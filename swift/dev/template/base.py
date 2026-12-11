@@ -1938,26 +1938,37 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _tokenize_run_by_prefix(self, merged: str, pieces: List[str]) -> Tuple[List[int], List[int]]:
         """``_tokenize_run`` for a tokenizer exposing no offsets (slow sentencepiece).
 
-        Encode the merged string once and locate each piece boundary by encoding the prefix there;
-        trust a boundary only when the ids match exactly, else encode each piece on its own.
+        Encode the merged string once and locate each piece boundary by encoding the prefix there.
+        A prefix that ends on a word-start stride tokenizes its LAST token differently from the full
+        string (the stride merges with the next word), so accept the boundary one token earlier and
+        mask that spanning token. Re-tokenizing per piece instead would reintroduce exactly the
+        boundary strides the merged encoding exists to avoid, changing the ids the jinja produces.
         """
         token_ids = list(self._tokenize(merged))
         bounds, position = [], 0
+        spanning = set()
         for piece in pieces[:-1]:
             position += len(piece)
             prefix = list(self._tokenize(merged[:position]))
-            if prefix != token_ids[:len(prefix)] or (bounds and len(prefix) < bounds[-1]):
+            if prefix == token_ids[:len(prefix)] and not (bounds and len(prefix) < bounds[-1]):
+                bounds.append(len(prefix))
+            elif len(prefix) > 1 and prefix[:-1] == token_ids[:len(prefix) - 1]:
+                bounds.append(len(prefix) - 1)
+                spanning.add(len(prefix) - 1)
+            else:
                 token_ids, owners = [], []
                 for index, single in enumerate(pieces):
                     ids = self._tokenize(single)
                     token_ids += ids
                     owners += [index] * len(ids)
                 return token_ids, owners
-            bounds.append(len(prefix))
         owners = []
         for index, bound in enumerate(bounds + [len(token_ids)]):
             previous = bounds[index - 1] if index else 0
             owners += [index] * (bound - previous)
+        for index in spanning:
+            if 0 <= index < len(owners):
+                owners[index] = -1
         return token_ids, owners
 
     def _encode_context_list(self,
