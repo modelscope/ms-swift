@@ -810,6 +810,11 @@ class ModelLoader:
         rope = dict(rope)
         rope_type = rope.get('rope_type', rope.get('type'))
         if rope_type == 'default' and 'factor' not in rope:
+            # A per-layer-type mapping (LFM3's {'full_attention': {...}, 'sliding_attention': {...}}) is
+            # 5.x-style remote code reading ``rope_parameters``, which aliases ``rope_scaling``: nulling
+            # it hands that code None. Only the flat injected 4.x default is reverted.
+            if any(isinstance(v, dict) for v in rope.values()):
+                return
             theta = rope.get('rope_theta')
             if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
                 HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
