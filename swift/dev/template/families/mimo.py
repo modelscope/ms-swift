@@ -203,10 +203,6 @@ class MiMoV2Template(Template):
 @dataclass
 class MiMoV26TemplateMeta(MiMoV2TemplateMeta):
     default_system: Optional[str] = None
-    # V2.6's jinja wraps every assistant turn that carries no reasoning in the empty think
-    # block; MiMoV2Template already opts every turn in via _non_thinking_prefix_start.
-    non_thinking_prefix: str = '<think></think>'
-    train_final_think_block: str = '<think></think>'
 
 
 register_template(MiMoV2TemplateMeta('mimo_v2', template_cls=MiMoV2Template))

@@ -34,9 +34,7 @@ register_template(
         prefix=[],
         prompt=['User: {{QUERY}}\n'],
         # two user turns are two `User:` blocks; no eos in between
-        response_opener=['Assistant: '],
-        # the jinja keeps the space before a response but ends the generation prompt at ':'
-        strip_opener_whitespace=True,
+        response_opener=['Assistant:'],
         chat_sep=['</s>\n'],
         suffix=[],
         system_prefix=['{{SYSTEM}}\n'],

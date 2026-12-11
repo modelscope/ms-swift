@@ -433,13 +433,7 @@ class Gemma4Template(Template):
 @dataclass
 class Gemma4TemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=lambda: ['<bos>'])
-    prompt: Prompt = field(default_factory=lambda: ['<|turn>user\n{{QUERY}}<turn|>\n'])
-    # the model opener belongs to the response, not the user block: the jinja opens no model turn
-    # between two consecutive user turns.
-    response_opener: Prompt = field(default_factory=lambda: ['<|turn>model\n'])
-    # tool_call/tool_response/follow-up text share one model turn, so the continuation opens none
-    suppress_opener_after_tool: bool = True
-    inline_tool_turn: bool = True
+    prompt: Prompt = field(default_factory=lambda: ['<|turn>user\n{{QUERY}}<turn|>\n<|turn>model\n'])
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<turn|>\n'])
     suffix: Prompt = field(default_factory=lambda: ['<turn|>\n'])
     system_prefix: Optional[Prompt] = field(default_factory=lambda: ['<bos><|turn>system\n{{SYSTEM}}<turn|>\n'])

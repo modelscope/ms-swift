@@ -30,7 +30,7 @@ register_template(
         ['<s>[INST] '],
         ['{{QUERY}} [/INST]'],
         ['</s><s>[INST] '],
-        ['</s> '],
+        ['</s>'],
         system_prefix=['<s>[INST] <<SYS>>\n{{SYSTEM}}\n<</SYS>>\n\n'],
     ))
 

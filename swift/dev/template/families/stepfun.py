@@ -399,6 +399,6 @@ register_template(
         default_enable_thinking=True,
         force_thinking=True,
         # prefix when the turn has no reasoning content
-        non_thinking_prefix='<think>\n\n</think>\n',
-        train_final_think_block='<think>\n\n</think>\n',
+        non_thinking_prefix='\n\n\n\n',
+        train_final_think_block='\n\n\n\n',
     ))
