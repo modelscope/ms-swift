@@ -1527,8 +1527,10 @@ def _check_sdar(cfg: 'RLConfig') -> None:
 def _check_teacher_fsdp(cfg: 'RLConfig', distributed_config: Optional['DistributedConfig']) -> None:
     if not cfg.teacher_fsdp:
         return
-    if cfg.rl_type not in DISTILL_RL_TYPES:
-        raise ValueError('teacher_fsdp is only supported for rl_type gkd, opsd, or mopd.')
+    if cfg.rl_type != 'gkd':
+        raise ValueError('teacher_fsdp is only supported for rl_type=gkd.')
+    if cfg.teacher_backend != 'model':
+        raise ValueError("teacher_fsdp requires teacher_backend='model'.")
     if cfg.teacher_deepspeed:
         raise ValueError('teacher_fsdp and teacher_deepspeed are mutually exclusive.')
     if not cfg.teacher_model or cfg._teacher_use_disable_adapter:
