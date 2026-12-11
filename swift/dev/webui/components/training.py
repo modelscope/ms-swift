@@ -301,11 +301,10 @@ class TrainStepStage(StageComponent):
             task_kwargs['temperature'] = temperature
         optimizer_steps = 0
         if backend_owns_gradient_accumulation(model):
-            # Megatron internalises the micro-batch schedule: the feature LIST is the plan (GA = its
-            # length), one call is one optimizer step; loss kwargs are sliced worker-side.
+            # Megatron slices one update batch and accumulates its gradients in forward_backward.
             model.forward_backward(
                 inputs=features, loss_key=loss_key, micro_batch_size=micro or None, **task_kwargs, **loss_kwargs)
-            model.clip_grad_and_step(max_grad_norm=max_grad_norm)
+            model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=1)
             optimizer_steps = 1
         else:
             bounds = [(start, min(start + micro, len(features))) for start in range(0, len(features), micro)]
