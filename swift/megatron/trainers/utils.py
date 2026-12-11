@@ -470,6 +470,30 @@ def compute_per_token_logps_fn(model, args, data_iterator, temperature=1.0, no_g
     return per_token_logps, routing_topk_idx
 
 
+def get_local_cu_seqlens_cp(cu_seqlens: torch.Tensor,
+                            local_len: int,
+                            cp_size: int,
+                            cp_rank: int,
+                            cp_partition_mode: str = 'zigzag') -> torch.Tensor:
+    """Map packed (padding-free) global ``cu_seqlens`` to boundaries inside this CP rank's local shard.
+
+    Used by per-sample reductions (e.g. DPO sequence log-probs) that sum over each sample's tokens
+    on the local shard and then all-reduce across the CP group.
+
+    - ``zigzag``: every sample is split into ``2 * cp_size`` chunks and each rank holds ``1 / cp_size``
+      of every sample, so local boundaries are ``cu_seqlens // cp_size`` (the previous behaviour).
+    - ``contiguous``: the whole flattened packed sequence is split into ``cp_size`` contiguous ranges and
+      rank ``r`` holds ``[r * local_len, (r + 1) * local_len)``. A sample may live on one rank or span
+      several, so the global boundaries are shifted by the rank offset and clamped to the local range.
+      Summing the per-rank partial sums over the CP group recovers the full per-sample sums.
+    """
+    if cp_size <= 1:
+        return cu_seqlens
+    if cp_partition_mode == 'contiguous':
+        return (cu_seqlens - cp_rank * local_len).clamp(0, local_len)
+    return cu_seqlens // cp_size
+
+
 def reconstruct_tensor_cp(cp_size, tensor, packed_seq_params, num_samples, cp_partition_mode='zigzag'):
     """In CP mode, all_gather and reconstruct full tensor sequences."""
     cp_rank = mpu.get_context_parallel_rank()
