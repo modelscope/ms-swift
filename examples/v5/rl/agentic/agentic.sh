@@ -19,9 +19,9 @@ export USE_SWIFT_V5=1
 #
 # Budget: Qwen3.5-4B thinks first, and one episode has to call a tool and still reach \boxed{}. At 1024/3072
 # most trajectories are cut off mid-reasoning, so MathAccuracy_reward stays near 0.05 and 81-94% of rows get
-# a zero advantage (identical scores inside a --num_generations group). A step then trains an all-zero window
-# often enough that loss/grad_norm read 0 on many steps -- it is intermittent, not guaranteed: one 2-step run
-# at these caps gave grad_norm 0.167 then 0. Raising the caps alone lifts reward to 0.22 but leaves 69% zero
+# a zero advantage (identical scores inside a --num_generations group). A step can then train an all-zero
+# window and report loss/grad_norm 0 -- intermittent, not guaranteed: over 4 steps at these caps one run gave
+# grad_norm 0.202, 0, 0.184, 0.0016, and a 2-step run gave 0.167 then 0. Raising the caps alone lifts reward to 0.22 but leaves 69% zero
 # rows and grad_norm 0 on both steps. All three changes together reach reward 0.48 with 37% zero rows and a
 # gradient on every step at the original batch 2 x accum 4 window (0.199, then 0.114), which is why they are set.
 #

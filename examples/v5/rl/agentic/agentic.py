@@ -64,8 +64,8 @@ def build_configs() -> RecipeConfigs:
         logging=LoggingConfig(logging_steps=1),
         # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
         # epsilon (0.2) keep their defaults. The caps and enable_thinking match agentic.sh: at 1024/3072 with
-        # thinking on, reward stays near 0.05 and most rows get a zero advantage, so steps often report
-        # grad_norm 0; see that file for the measured numbers.
+        # thinking on, reward stays near 0.05-0.09 and about 75% of rows get a zero advantage, so a step can
+        # train an all-zero window and report grad_norm 0; see that file for the measured numbers.
         rl=RLConfig(
             rl_type='grpo',
             max_completion_length=4096,
