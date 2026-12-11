@@ -378,6 +378,27 @@ def test_all_cli_parsers_accept_minimal_argv(tmp_path):
         assert configs['rl_config'].rl_type == rl_type
 
 
+@pytest.mark.parametrize('teacher_type_args', [(), ('--teacher_model_type', 'qwen3_moe')], ids=['omitted', 'explicit'])
+def test_rl_cli_rejects_mopd_with_or_without_teacher_model_type(teacher_type_args, capsys):
+    from swift.dev.cli.rl import parse_rl_configs
+
+    with pytest.raises(SystemExit) as exc_info:
+        parse_rl_configs([
+            '--model',
+            'Qwen/Qwen3-4B',
+            '--load_args',
+            'false',
+            '--rl_type',
+            'mopd',
+            '--teacher_model',
+            'Qwen/Qwen3-30B-A3B',
+            *teacher_type_args,
+        ])
+
+    assert exc_info.value.code == 2
+    assert "invalid choice: 'mopd'" in capsys.readouterr().err
+
+
 def test_megatron_rlhf_parser_applies_megatron_surface(monkeypatch):
     from swift.dev.cli.rl import parse_rl_configs
 
