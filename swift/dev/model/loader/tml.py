@@ -109,7 +109,7 @@ class Inkling2LoopLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         import torch
 
-        model_cls = self.resolve_model_cls()
+        model_cls = self._resolve_load_model_cls()
         original = model_cls._get_dtype_plan
 
         def dtype_plan(model, dtype):

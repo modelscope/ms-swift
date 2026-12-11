@@ -21,13 +21,9 @@ class Ling3Loader(ModelLoader):
 
     @staticmethod
     def _ensure_torch_fx_flag():
-        # transformers 5.x dropped is_torch_fx_available; the published 4.x-era remote modeling
-        # imports it at module scope. process_config runs driver-side while the remote module is
-        # resolved actor-side, so both entries need the shim in their own process.
-        import transformers.utils.import_utils as import_utils
-
-        if not hasattr(import_utils, 'is_torch_fx_available'):
-            import_utils.is_torch_fx_available = lambda: True
+        # process_config runs driver-side while the remote module is resolved actor-side, so both
+        # entries need the shim in their own process.
+        ModelLoader.compat_torch_fx_flag()
 
     def process_config(self, config):
         self._ensure_torch_fx_flag()
@@ -108,7 +104,7 @@ class Ling3Loader(ModelLoader):
     def build_model_from_config(self, config, processor, **kwargs):
         self._apply_trust_remote_code(kwargs)
         with self._construction_context(self.model_info.model_dir, config, kwargs):
-            model = self.resolve_model_cls().from_config(config, **kwargs)
+            model = self._resolve_load_model_cls().from_config(config, **kwargs)
             # Meta peers rebuild RoPE when FSDP materializes their buffers via _apply.
             model._tied_weights_keys = {}
         return model

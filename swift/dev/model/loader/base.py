@@ -626,6 +626,16 @@ class ModelLoader:
     # True for remote-code checkpoints (a custom ``modeling_*.py``); makes the build_* hooks pass
     # ``trust_remote_code=True`` via ``setdefault``, so an explicit caller kwarg always wins.
     trust_remote_code: bool = False
+    #: The caller's explicit --trust_remote_code, forwarded by the ray build path. twinkle's actor
+    #: ctor calls build_config(model_id) with no kwargs, so without this the flag resolved on the
+    #: driver never reaches the worker's config load and a remote-code checkpoint hits
+    #: transformers' interactive confirmation (EOF inside the actor). None leaves the family
+    #: declaration in charge.
+    _caller_trust_remote_code: Optional[bool] = None
+    #: Per-load class override, set by the builder for seq_cls/reranker so the head is the
+    #: num_labels-wide SequenceClassification class while every other loader hook still runs.
+    #: A class attribute would be shared by every checkpoint of the family; this rides the instance.
+    _load_model_cls: Optional[str] = None
 
     def __init__(self, model_info, **kwargs):
         # `model_info` describes one concrete checkpoint, so it arrives per instance rather than
@@ -650,15 +660,31 @@ class ModelLoader:
         Trusting executes the checkpoint's own Python inside this process, so the warning is never
         silent. An explicit ``trust_remote_code=False`` from the caller is preserved.
         """
-        if not self.trust_remote_code:
+        if self._caller_trust_remote_code is not None:
+            kwargs.setdefault('trust_remote_code', self._caller_trust_remote_code)
+        elif self.trust_remote_code:
+            kwargs.setdefault('trust_remote_code', True)
+        else:
             return
-        if kwargs.setdefault('trust_remote_code', True) and type(self) not in _TRC_WARNED_FAMILIES:
+        if kwargs.get('trust_remote_code') and type(self) not in _TRC_WARNED_FAMILIES:
             _TRC_WARNED_FAMILIES.add(type(self))
             logger.warning(
                 "%s loads checkpoints with trust_remote_code=True: the checkpoint's own Python "
                 'code will execute inside this process. Only use checkpoints you trust.',
                 type(self).__name__,
             )
+        if kwargs.get('trust_remote_code'):
+            self.compat_torch_fx_flag()
+
+    @staticmethod
+    def compat_torch_fx_flag() -> None:
+        # 4.x-era remote modeling files import is_torch_fx_available at module scope and transformers
+        # 5.x removed it. Every entry that can resolve a dynamic module needs the shim in its OWN
+        # process: build_config runs driver-side, build_model actor-side.
+        import transformers.utils.import_utils as import_utils
+
+        if not hasattr(import_utils, 'is_torch_fx_available'):
+            import_utils.is_torch_fx_available = lambda: True
 
     def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
         from swift.dev.utils.hf_config import make_remote_code_config_picklable
@@ -701,6 +727,11 @@ class ModelLoader:
         """
         assert cls.model_cls is not None, f'{cls.__name__} must declare `model_cls`.'
         return _import_candidates(cls.model_cls, cls, 'model_cls')
+
+    def _resolve_load_model_cls(self) -> type:
+        if self._load_model_cls is not None:
+            return _import_candidates(self._load_model_cls, type(self), 'model_cls')
+        return self.resolve_model_cls()
 
     @classmethod
     def from_model_dir(cls, model_dir: str):
@@ -931,7 +962,7 @@ class ModelLoader:
         if experts_impl is not None:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
-        model_cls = self.resolve_model_cls()
+        model_cls = self._resolve_load_model_cls()
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -948,7 +979,7 @@ class ModelLoader:
                 and type(self).build_model_from_config is ModelLoader.build_model_from_config):
             raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
                              'with the same construction adaptations before enabling memory_efficient_init.')
-        model_cls = self.resolve_model_cls()
+        model_cls = self._resolve_load_model_cls()
         if hasattr(model_cls, 'from_config'):
             self._apply_trust_remote_code(kwargs)
             model = model_cls.from_config(config, **kwargs)
