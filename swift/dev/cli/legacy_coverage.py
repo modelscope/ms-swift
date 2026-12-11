@@ -321,8 +321,6 @@ LEGACY_ALIASES: Dict[str, str] = {
     # The v4 Megatron boolean --finetune folds onto the resume contract: true = a weights-only new
     # run, false = a full resume (which then requires --resume_from_checkpoint).
     'finetune': 'resume_only_model',
-    # The card count is no longer a separate input: it is the trainer's pure data-parallel layout.
-    'nproc_per_node': 'parallel_spec',
 }
 
 CHECKPOINT_NON_TRAINING_FIELDS: Tuple[str, ...] = tuple(name for name in CHECKPOINT_FIELDS

@@ -393,11 +393,15 @@ def _sampler_engine_args(
     if adapter_mapping:
         enable_lora(resolved, backend, list(adapter_mapping.values()))
     if model_config is not None:
-        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.builder.model import _resolve_model_loader, effective_trust_remote_code
 
+        # Same rule as the sampler builders: explicit trust_remote_code, else a declaring family
+        # loader's; with neither the key is left out and the engine keeps its own default.
+        trust = effective_trust_remote_code(model_config)
+        if trust is not None:
+            resolved.setdefault('trust_remote_code', trust)
         loader = _resolve_model_loader(model_config)
         if loader is not None:
-            resolved.setdefault('trust_remote_code', loader.trust_remote_code)
             if backend in ('pt', 'transformers') and 'model_cls' not in resolved:
                 # The served TransformersEngine must replay the family loader's construction, or
                 # it falls back to AutoModelForCausalLM while the pinned SwiftTemplate is the family's.

@@ -119,6 +119,7 @@ class Qwen2VLLoader(ModelLoader):
         return processor
 
     def process_model(self, model):
+        model = super().process_model(model)
         return model
 
 
@@ -382,6 +383,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         return Qwen2VLLoader.model_arch.fget(self)
 
     def process_model(self, model):
+        model = super().process_model(model)
         from ._qwen4_exp import _patch_qwen4_exp_ple_input_ids
 
         _disable_cudnn_sdpa_for_head_dim_256(model.config)
@@ -545,6 +547,7 @@ class OvisLoader(ModelLoader):
         return ModelArch(language_model='llm', vision_tower=['visual_tokenizer', 'vte'])
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.visual_tokenizer.to(model.dtype)
         model.vte.to(model.dtype)
         model.generation_config.cache_implementation = None
@@ -605,6 +608,7 @@ class Ovis2_5Loader(ModelLoader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.visual_tokenizer.to(model.dtype)
         model.vte.to(model.dtype)
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
@@ -1026,6 +1030,7 @@ class MidashengLMLoader(ModelLoader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.audio_encoder.float()
         return model
 
@@ -1151,6 +1156,7 @@ class _QwenOmniLoader(Qwen2VLLoader):
         return processor
 
     def process_model(self, model):
+        model = super().process_model(model)
         self.delegate_to_submodel(model, 'thinker')
         # These intermediates are not returnable tensors; keep them out of the inference outputs.
         model.config.keys_to_ignore_at_inference += ['hidden_states', 'attention_mask']
@@ -1263,6 +1269,7 @@ class Qwen3ASRLoader(ModelLoader):
         return super().build_config(model_dir, **kwargs)
 
     def process_model(self, model):
+        model = super().process_model(model)
         self.delegate_to_submodel(model, 'thinker')
         return model
 
@@ -1437,6 +1444,7 @@ class Qwen3TTSLoader(ModelLoader):
         return processor
 
     def process_model(self, model):
+        model = super().process_model(model)
         from twinkle.patch import apply_patch
 
         from swift.dev.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
@@ -1496,6 +1504,7 @@ class WeMMEmbeddingLoader(Qwen3_5EmbLoader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         from twinkle.patch import apply_patch
 
         from swift.dev.patch.wemm_embedding import WeMMEmbeddingPatch

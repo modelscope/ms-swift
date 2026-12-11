@@ -7,7 +7,8 @@ export USE_SWIFT_V5=1
 #
 # --qk_clip_enabled defaults false: QK-Clip rescales the Q/K weights whenever a step's peak attention logit
 # exceeds --qk_clip_tau, which suits from-scratch pretraining, not SFT -- an instruct model's logits already
-# sit near 1e3, so the default tau collapses Q/K. Opt in only with e.g. --qk_clip_tau 10000.
+# sit near 1e3, so enabling it needs a tau above them (the default --qk_clip_tau 10000); a smaller tau
+# rescales Q/K on nearly every step.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \

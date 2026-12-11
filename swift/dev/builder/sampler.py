@@ -349,15 +349,16 @@ def build_sampler(
         if engine in ('vllm', 'sglang') and device_mesh is None and remote_group is None:
             kwargs.setdefault('tensor_parallel_size', 1)
 
-        # A loader that declares trust_remote_code needs it on EVERY built-in engine (its
-        # checkpoints ship remote code); an undeclared loader keeps each engine's own default.
+        # The user's explicit trust_remote_code, else a declaring loader's, lands on EVERY built-in
+        # engine; with neither the key is left out and each engine keeps its own default.
         # setdefault keeps an explicit engine_args override.
-        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.builder.model import _resolve_model_loader, effective_trust_remote_code
 
+        trust = effective_trust_remote_code(model_config)
+        if trust is not None:
+            kwargs.setdefault('trust_remote_code', trust)
         loader = _resolve_model_loader(model_config)
         if loader is not None:
-            if loader.trust_remote_code:
-                kwargs.setdefault('trust_remote_code', True)
             if engine == 'transformers' and 'model_cls' not in kwargs:
                 # A class name survives Ray/JSON and replays the full family construction lifecycle.
                 cls = type(loader)

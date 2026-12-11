@@ -131,6 +131,7 @@ class Inkling2LoopLoader(ModelLoader):
 
     def process_model(self, model):
         # Trainer resume reads native state_dict keys, not the release aliases.
+        model = super().process_model(model)
         model.save_pretrained = partial(model.save_pretrained, save_original_format=False)
         _set_wrap_classes(model)
         _align_adapter_dtypes(model)

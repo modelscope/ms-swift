@@ -94,7 +94,7 @@ def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
 
 @pytest.mark.multi_device
 def test_multi_gpu_ray_example_smokes(tmp_path, sft_rows):
-    """``--mode ray --nproc_per_node 2`` in-process Ray driver, argv verbatim
+    """``--mode ray --parallel_spec dp2`` in-process Ray driver, argv verbatim
     (per_device_train_batch_size 2 >= dp 2, as the script pins)."""
     out_dir = str(tmp_path / 'mg_ray_out')
     from swift.dev.cli.sft import sft_main
@@ -119,8 +119,8 @@ def test_multi_gpu_ray_example_smokes(tmp_path, sft_rows):
         'all-linear',
         '--mode',
         'ray',
-        '--nproc_per_node',
-        '2',
+        '--parallel_spec',
+        'dp2',
         '--max_steps',
         '3',
         '--per_device_train_batch_size',

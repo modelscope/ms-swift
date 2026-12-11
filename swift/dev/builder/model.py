@@ -874,6 +874,18 @@ def _resolve_model_loader(model_config: ModelConfig):
     return loader_cls(model_info)
 
 
+def effective_trust_remote_code(model_config: ModelConfig) -> Optional[bool]:
+    """The ``trust_remote_code`` a model-side load (sampler engine, deployment, resource estimation)
+    uses: the user's explicit value, else ``True`` for a family loader that declares remote code,
+    else ``None``. ``None`` leaves the key out, so each engine keeps its own default; an undeclared
+    loader's class default ``False`` is not a statement and must not be fed to the engine.
+    """
+    if model_config.trust_remote_code is not None:
+        return model_config.trust_remote_code
+    loader = _resolve_model_loader(model_config)
+    return True if loader is not None and loader.trust_remote_code else None
+
+
 def _build_hf_config(model_config: ModelConfig, model_loader=None):
     """Build the one HF config shared by Transformers and Megatron model construction.
 

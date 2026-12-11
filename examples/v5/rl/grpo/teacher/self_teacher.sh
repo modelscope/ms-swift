@@ -9,7 +9,7 @@ export USE_SWIFT_V5=1
 # --teacher_backend model scores by forward pass. Cards: trainer [0], policy sampler [1], under
 # --sampler_mode standalone.
 set -euo pipefail
-CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
+CUDA_VISIBLE_DEVICES=0,1 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --teacher_model Qwen/Qwen3.5-4B \

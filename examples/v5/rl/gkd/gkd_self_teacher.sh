@@ -7,7 +7,7 @@ export USE_SWIFT_V5=1
 # The dynamic self-teacher reuses the policy topology, so --teacher_model_parallel_spec must be unset.
 # --sampler_mode standalone, cards: --parallel_spec dp1 = trainer [0], --sampler_parallel_spec dp1 = sampler [1].
 set -euo pipefail
-CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
+CUDA_VISIBLE_DEVICES=0,1 swift rl \
     --rlhf_type gkd \
     --model Qwen/Qwen3.5-4B \
     --teacher_model Qwen/Qwen3.5-4B \

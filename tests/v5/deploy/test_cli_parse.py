@@ -161,11 +161,13 @@ def test_deploy_merge_lora_and_logging(fake_model):
 # --- distributed / engine args --------------------------------------------------------
 
 
-def test_distributed_mode_folds_the_legacy_card_count(fake_model):
-    """The legacy --nproc_per_node folds onto --parallel_spec as a bare card count, which the Config
-    normalizes to its pure data-parallel layout."""
-    dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])['distributed_config']
+def test_distributed_mode_takes_a_bare_card_count(fake_model):
+    """--parallel_spec takes a bare card count, which the Config normalizes to its pure data-parallel
+    layout; the retired --nproc_per_node flag is refused rather than folded."""
+    dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--parallel_spec', '4'])['distributed_config']
     assert dist.mode == 'ray' and dist.parallel_spec == 'dp4' and dist.world_size == 4
+    with pytest.raises(ValueError, match='nproc_per_node'):
+        parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])
 
 
 def test_rollout_vllm_engine_args(fake_model):

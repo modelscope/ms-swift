@@ -45,6 +45,7 @@ def build_configs() -> RecipeConfigs:
         template=TemplateConfig(
             template='qwen3_5',
             max_length=8192,
+            enable_thinking=False,
             system='You are a front-end engineer. Write the page the user asks for to index.html with your '
             'file tools, then open it in a browser to check it.',
         ),
@@ -69,10 +70,11 @@ def build_configs() -> RecipeConfigs:
         tuner=TunerConfig(),
         logging=LoggingConfig(logging_steps=1),
         # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
-        # epsilon (0.2) keep their defaults.
+        # epsilon (0.2) keep their defaults. 8192 completion tokens are needed for an episode to reach
+        # score_page: at 1024 every trajectory is cut off and no row gets a score (see coding.sh).
         rl=RLConfig(
             rl_type='grpo',
-            max_completion_length=1024,
+            max_completion_length=8192,
             log_completions=True,
         ),
         # A reward model (not a rule): sandbox_rewards below hands it to the rollout, which serves it to
@@ -89,7 +91,8 @@ def build_configs() -> RecipeConfigs:
             vllm_gpu_memory_utilization=0.5,
             tools=['sandbox'],
             max_turns=8,
-            max_trajectory_tokens=6144,
+            # The trajectory cap must leave room for the tool output on top of a full completion.
+            max_trajectory_tokens=16384,
             sandbox_rewards=True,
             episode_end='score_page',
             sandbox_num_envs=2,

@@ -1528,10 +1528,14 @@ def _estimate_resource_plan(configs: 'RecipeConfigs', template: Any, prompt_rows
         return None
     if rollout_config.resource_gpu_memory_gib is None:
         raise ValueError('resource_gpu_memory_gib is required for resource estimation.')
+    from swift.dev.builder.model import effective_trust_remote_code
     from swift.dev.utils.hf_config import HfConfigFactory
     from twinkle_agentic.async_rl.cluster_adapter import RLResourceEstimator
 
-    revision, trust_remote_code = model_config.model_revision, bool(model_config.trust_remote_code)
+    # The estimator reads the config like any model-side load: explicit trust_remote_code, else the
+    # family loader's declaration (a remote-code family cannot be read without it).
+    revision = model_config.model_revision
+    trust_remote_code = bool(effective_trust_remote_code(model_config))
     hf_config = HfConfigFactory.load_hf_config(
         model_config.model, trust_remote_code=trust_remote_code, revision=revision)
     if hf_config is None:
