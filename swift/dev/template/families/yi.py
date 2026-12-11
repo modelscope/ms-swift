@@ -1,27 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import torch
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
-from ..utils import Prompt
 from .utils import ChatmlTemplateMeta
 
 
 # Yi-Coder's chat jinja has no default system (chatml with no system turn when none is given)
-@dataclass
-class YiCoderTemplateMeta(ChatmlTemplateMeta):
-    # The jinja closes EVERY user turn with the assistant opener, so two consecutive user turns
-    # render an empty assistant turn between them. Keeping the opener inside the prompt (and no
-    # separate response_opener) reproduces that; chatml's split opener emits it once per round.
-    prompt: Prompt = field(default_factory=lambda: ['<|im_start|>user\n{{QUERY}}<|im_end|>\n<|im_start|>assistant\n'])
-    response_opener: Optional[Prompt] = None
-
-
-register_template(YiCoderTemplateMeta(LLMTemplateType.yi_coder))
+register_template(ChatmlTemplateMeta(LLMTemplateType.yi_coder))
 
 yi_vl_default_system = (
     'This is a chat between an inquisitive human and an AI assistant. Assume the role of the AI assistant. '

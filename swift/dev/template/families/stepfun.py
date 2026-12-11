@@ -393,8 +393,6 @@ register_template(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
         agent_template='step3_vl',
-        # the agent's tool block already closes the tool turn and opens the assistant one
-        suppress_opener_after_tool=True,
         default_system=None,
         is_thinking=True,
         thinking_prefix='<think>\n',

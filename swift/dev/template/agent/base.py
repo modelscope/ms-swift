@@ -191,10 +191,6 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         prefix, suffix = prompt.split('{{QUERY}}', 1)
         chat_sep = ''.join(self.template_meta.chat_sep or [])
         assistant_start = suffix[len(chat_sep):] if chat_sep and suffix.startswith(chat_sep) else suffix
-        if not assistant_start:
-            # the opener was split out of prompt into response_opener, so the prompt suffix carries
-            # none of it; the tool block still ends with the opener and has to be trimmed.
-            assistant_start = ''.join(p for p in (self.template_meta.response_opener or []) if isinstance(p, str))
         try:
             _, tool_content = self._format_tool_responses('', tool_messages)
         except NotImplementedError:
