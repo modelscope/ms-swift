@@ -257,7 +257,8 @@ def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwarg
     mm_arch = archs[0][:-len(suffix)] + 'ForConditionalGeneration'
     from vllm.model_executor.models.registry import ModelRegistry
     if mm_arch not in ModelRegistry.get_supported_archs():
-        logger.warning(f'multimodal seq_cls routing: vLLM has no {mm_arch} implementation; leaving architecture unchanged.')
+        logger.warning(
+            f'multimodal seq_cls routing: vLLM has no {mm_arch} implementation; leaving architecture unchanged.')
         return
     kwargs.setdefault('hf_overrides', {'architectures': [mm_arch]})
     kwargs.setdefault('convert', 'classify')

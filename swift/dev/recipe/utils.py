@@ -14,7 +14,6 @@ from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import collect  # noqa: F401 -- the recipes import it from here
 
 if TYPE_CHECKING:
-    from twinkle import DeviceMesh
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
     from twinkle_agentic.rollout import MultiTurnRollout
@@ -28,6 +27,7 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.recipe.resources import OnlineResources
     from swift.dev.template import Template
+    from twinkle import DeviceMesh
 
 logger = get_logger()
 
@@ -1528,9 +1528,10 @@ def _estimate_resource_plan(configs: 'RecipeConfigs', template: Any, prompt_rows
         return None
     if rollout_config.resource_gpu_memory_gib is None:
         raise ValueError('resource_gpu_memory_gib is required for resource estimation.')
+    from twinkle_agentic.async_rl.cluster_adapter import RLResourceEstimator
+
     from swift.dev.builder.model import effective_trust_remote_code
     from swift.dev.utils.hf_config import HfConfigFactory
-    from twinkle_agentic.async_rl.cluster_adapter import RLResourceEstimator
 
     # The estimator reads the config like any model-side load: explicit trust_remote_code, else the
     # family loader's declaration (a remote-code family cannot be read without it).
@@ -1617,17 +1618,17 @@ def initialize_rl_devices(
     parallel sizes written back before twinkle.initialize) or None; the meshes map each auxiliary
     group to its DeviceMesh. ``group_requests`` supplies the recipe's frozen-model groups.
     """
-    import twinkle
-    from twinkle import DeviceGroup, DeviceMesh, Platform
-    from twinkle.perf import Perf
     from twinkle_agentic.async_rl import resource_device_groups
 
+    import twinkle
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.sandbox import SANDBOX
     from swift.dev.builder.streaming import CONTROL_GROUP, ENV_GROUP, ROLLOUT_GROUP
     from swift.dev.config import process_configs, validate_configs, validate_rollout_configs
     from swift.dev.config.process import _SAMPLER_ENGINE_FIELDS
     from swift.dev.config.validate import _changed_fields
+    from twinkle import DeviceGroup, DeviceMesh, Platform
+    from twinkle.perf import Perf
 
     model_config, template_config, dataset_config = configs.model, configs.template, configs.dataset
     train_config, distributed_config, checkpoint_config = configs.train, configs.distributed, configs.checkpoint
@@ -1716,8 +1717,7 @@ def initialize_rl_devices(
     unnamed_flags = []
     # Without colocation the sampler owns other cards, so the trainer's share of the visible devices
     # cannot be inferred; under colocate the trainer takes all of them and needs no layout.
-    if (manual_placement and distributed_config.parallel_spec is None
-            and rollout_config.sampler_mode != 'colocate'):
+    if (manual_placement and distributed_config.parallel_spec is None and rollout_config.sampler_mode != 'colocate'):
         unnamed_flags.append('--parallel_spec (the trainer)')
     sampler_knobs = set(_SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler, {}).values())
     spelled_knobs = sampler_knobs & set(_changed_fields(rollout_config))
@@ -1728,7 +1728,7 @@ def initialize_rl_devices(
         raise ValueError(
             'the sampler does not share the trainer\'s cards, so every role that holds cards must name its own '
             f'layout. Missing: {"; ".join(missing)}. A role\'s layout is its own *_parallel_spec argument '
-            "(--critic_parallel_spec, --orm_parallel_spec, ...). Or write --sampler_mode colocate, where a role "
+            '(--critic_parallel_spec, --orm_parallel_spec, ...). Or write --sampler_mode colocate, where a role '
             "without a layout takes the trainer's cards.")
     # One mesh per auxiliary, built once so the group's rank count and the model's sharding cannot
     # drift; an estimate plan rewrites the specs, so the dict is dropped and re-derived at the build.
@@ -1820,8 +1820,8 @@ def initialize_rl_devices(
     Perf.initialize({})  # the cluster's actors register themselves once built (see the run_*)
     # A VL model on text-only prompts still runs vLLM's dummy-media warmup, whose profiling can fail
     # without real images; all-zero limits take vLLM's sanctioned text-only mode (no mm profiling).
-    if (backend == 'vllm' and rollout_config.vllm_limit_mm_per_prompt is None
-            and template.model_meta.is_multimodal and _text_only_prompt_rows(prompt_rows)):
+    if (backend == 'vllm' and rollout_config.vllm_limit_mm_per_prompt is None and template.model_meta.is_multimodal
+            and _text_only_prompt_rows(prompt_rows)):
         rollout_config.vllm_limit_mm_per_prompt = {'image': 0, 'video': 0, 'audio': 0}
         logger.info('RL prompts carry no media: vllm_limit_mm_per_prompt=%s (text-only engine).',
                     rollout_config.vllm_limit_mm_per_prompt)
@@ -1865,9 +1865,8 @@ def build_rl_sampler(
         # call, and returns the twinkle SampleResponse the rollout's type guards require.
         # R3 replays the routing the served engine reports, so ask for it per request.
         return HTTPSampler(sampler, template, return_routed_experts=router_replay_mode == 'R3')
-    from twinkle import DeviceMesh
-
     from swift.dev.builder import build_engine_args, build_sampler
+    from twinkle import DeviceMesh
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
@@ -1947,11 +1946,10 @@ def resolve_reward_scorers(
     own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated). A PRM model
     must resolve SCALAR.
     """
-    from twinkle.reward import FunctionWorker
-
     from swift.dev.builder import build_reward_model
     from swift.dev.reward.reward import get_reward_funcs
     from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+    from twinkle.reward import FunctionWorker
 
     plan = resolve_channel(
         list(getattr(reward_config, channel)),
@@ -2301,9 +2299,8 @@ def build_generative_eval(
             exit=None,
         )
 
-    from twinkle.checkpoint_engine import CheckpointEngineManager
-
     from swift.dev.builder import build_dp_mesh, build_sampler
+    from twinkle.checkpoint_engine import CheckpointEngineManager
 
     # The hand-over sleeps the engine to free the GPU for the trainer, which each backend permits
     # only with its own memory-saver flag on (vLLM: enable_sleep_mode, sglang: enable_memory_saver).
@@ -2703,6 +2700,7 @@ class RunTracker:
         self._loss_count = 0
         self._logged_prompts = set()
         import uuid
+
         from twinkle.metric import create_metrics_reporter
 
         self.run_id = uuid.uuid4().hex

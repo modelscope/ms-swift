@@ -3,7 +3,6 @@
 import math
 import os
 from pathlib import Path
-from twinkle.advantage import GRPOAdvantage
 
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -24,6 +23,7 @@ from swift.dev.recipe.utils import (Checkpointer, RolloutStepState, close_driver
 from swift.dev.utils.naming import register_loss
 from swift.dev.utils.plugin import PluginRegistry
 from swift.dev.utils.scoring import copy_inputs
+from twinkle.advantage import GRPOAdvantage
 
 OUTPUT_DIR = 'output/coding'
 # The reward model the sandbox scores against: its base model and its seq_cls adapter (a hub id, a
@@ -40,8 +40,7 @@ RM_ADAPTER = os.environ.get('RM_ADAPTER', 'output/rm/checkpoint-final')
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as coding.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
             max_length=8192,
