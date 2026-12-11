@@ -58,7 +58,7 @@ def get_template(
     max_length: Optional[int] = None,
     *,
     template_type: Optional[str] = None,
-    truncation_strategy: Literal['raise', 'left', 'right', 'split'] = 'raise',
+    truncation_strategy: Literal['raise', 'left', 'right', 'split', 'message_right'] = 'raise',
     max_pixels: Optional[int] = None,  # h * w
     agent_template: Optional[str] = None,
     norm_bbox: Literal['norm1000', 'none', None] = None,
@@ -105,12 +105,13 @@ def get_template(
             (e.g., 'chatml', 'qwen', 'llama3'). If None, automatically detected from model
             metadata or args.json in the model directory. Defaults to None.
             Template auto-detection priority: explicit template_type > args.json > model metadata
-        truncation_strategy (Literal['raise', 'left', 'right', 'split'], optional):
+        truncation_strategy (Literal['raise', 'left', 'right', 'split', 'message_right'], optional):
             Strategy for handling sequences that exceed max_length:
             - 'raise': Raise MaxLengthError
             - 'left': Truncate from the left, preserving recent context
             - 'right': Truncate from the right, preserving initial context
             - 'split': Split into multiple sequences of max_length
+            - 'message_right': Drop trailing complete messages (and their aligned media) until length <= max_length
             Defaults to 'raise'.
         max_pixels (Optional[int], optional): Maximum number of pixels (height × width) for
             image inputs in vision-language models. Images exceeding this limit are rescaled
