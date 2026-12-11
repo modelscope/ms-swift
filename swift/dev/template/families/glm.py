@@ -302,22 +302,10 @@ register_template(GLM4vTemplateMeta(MLLMTemplateType.glm4v, template_cls=GLM4VTe
 
 class GLM4_5Template(GLM4Template):
 
-    def _jinja_encode(self, inputs: StdTemplateInputs):
-        for message in inputs.messages:
-            if (message['role'] == 'assistant' and isinstance(message['content'], str)
-                    and message['content'].endswith('<|observation|>')):
-                message['content'] = message['content'][:-len('<|observation|>')]
-        return super()._jinja_encode(inputs)
-
-
-register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template, default_enable_thinking=True))
-
-
-class GLM4_7Template(GLM4_5Template):
-
     def _swift_encode(self, inputs: StdTemplateInputs):
-        # The jinja renders the full empty block only after the last user message; earlier
-        # turns keep just the closing marker ('<think></think>' GLM5.1, '</think>' GLM4.7).
+        # The jinja emits an empty think block before EVERY assistant turn that carries no reasoning,
+        # not just the final one: the full block after the last user message, the history block before
+        # it (the full empty block for GLM4.5, just the closing marker for GLM5.1 / GLM4.7).
         history_block = self.template_meta.history_thinking_prefix
         final_block = (
             history_block if self._get_enable_thinking(inputs) is False else self.template_meta.non_thinking_prefix)
@@ -333,6 +321,19 @@ class GLM4_7Template(GLM4_5Template):
                 if isinstance(content, str) and not content.startswith(('<think>', '</think>')):
                     message['content'] = (history_block if i < last_user else final_block) + content
         return super()._swift_encode(inputs)
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        for message in inputs.messages:
+            if (message['role'] == 'assistant' and isinstance(message['content'], str)
+                    and message['content'].endswith('<|observation|>')):
+                message['content'] = message['content'][:-len('<|observation|>')]
+        return super()._jinja_encode(inputs)
+
+
+register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template, default_enable_thinking=True))
+
+
+class GLM4_7Template(GLM4_5Template):
 
     def _get_response_prefix(self, inputs=None):
         # The generation prefill follows the official enable_thinking switch.
