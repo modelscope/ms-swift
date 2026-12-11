@@ -1224,6 +1224,11 @@ def _build_transformers_model(
         # it). seq_cls/reranker are excluded -- their num_labels head overrides model_cls.
         if model_loader is not None and model_config.task_type not in ('seq_cls', 'reranker'):
             kwargs['model_loader'] = model_loader
+        # The actor loads the checkpoint, so an explicit --trust_remote_code has to ride the ctor:
+        # driver-side resolution never reaches it, and a remote-code checkpoint then hits
+        # transformers' interactive confirmation and dies on EOF inside the worker.
+        if model_config.trust_remote_code is not None:
+            kwargs['trust_remote_code'] = model_config.trust_remote_code
         # gradient_checkpointing is a ctor kwarg twinkle gates worker-side, so --gradient_checkpointing
         # false is honored under Ray too (unsloth/ST manage their own).
         if train_config is not None:

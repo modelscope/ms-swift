@@ -72,7 +72,7 @@ class PaddleOCR1_5Loader(ModelLoader):
 
 @register_model
 class ErnieVLLoader(ModelLoader):
-    """ERNIE-4.5-VL: a transformers-native MoE VLM.
+    """ERNIE-4.5-VL: a MoE VLM whose checkpoints ship their own configuration/modeling code.
 
     ``MOEAllGatherLayerV2`` is the ZeRO-3 leaf, declared via ``ModelArch.moe_block`` (matched by
     class name, no dynamic import). ``add_image_preprocess`` needs both model and processor, so it
@@ -80,9 +80,15 @@ class ErnieVLLoader(ModelLoader):
     """
 
     model_type = 'ernie_vl'
-    model_cls = 'transformers:AutoModelForImageTextToText'
+    # The published auto_map registers AutoConfig / AutoModel / AutoModelForCausalLM only, so
+    # AutoModelForImageTextToText cannot resolve the remote config class.
+    model_cls = 'transformers:AutoModel'
     architectures = ['Ernie4_5_VLMoeForConditionalGeneration']
     template = 'ernie_vl'
+    # The published checkpoints carry auto_map pointing at configuration_ernie4_5_vl /
+    # modeling_ernie4_5_vl, so the config load needs remote code. twinkle's actor ctor calls
+    # build_config(model_id) with no kwargs, where only this declaration can supply the flag.
+    trust_remote_code = True
     requires = ['transformers>=4.52', 'moviepy']
     is_multimodal = True
     tags = ['vision']

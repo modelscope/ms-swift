@@ -970,7 +970,24 @@ class ModelLoader:
         # temperature/top_p without do_sample otherwise fails save-time validation after training
         # has already succeeded.
         self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
+        self.compat_tied_weights_keys(model)
         return model
+
+    @staticmethod
+    def compat_tied_weights_keys(model) -> None:
+        """Normalize the 4.x list form of ``_tied_weights_keys`` to the dict 5.x save walks.
+
+        Remote code written for 4.x declares e.g. ``["output.weight"]``; transformers 5.x
+        ``_get_tied_weight_keys`` calls ``.keys()`` on it and save dies with
+        ``'list' object has no attribute 'keys'``. With tying disabled the list names nothing that
+        is actually tied, so the empty dict is the faithful 5.x form. An instance attribute shadows
+        the class declaration without mutating remote code shared by other checkpoints.
+        """
+        if getattr(getattr(model, 'config', None), 'tie_word_embeddings', False):
+            return
+        for module in model.modules():
+            if isinstance(getattr(module, '_tied_weights_keys', None), list):
+                module._tied_weights_keys = {}
 
     @staticmethod
     def finalize_load(model, processor, info, model_dir, *, new_special_tokens=None, pad_token_id=None):
