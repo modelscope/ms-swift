@@ -8,7 +8,6 @@ from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
 from .utils import ChatmlTemplateMeta
 
-
 # Yi-Coder's chat jinja has no default system (chatml with no system turn when none is given)
 register_template(ChatmlTemplateMeta(LLMTemplateType.yi_coder))
 

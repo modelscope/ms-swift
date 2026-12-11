@@ -675,6 +675,54 @@ class ModelLoader:
             )
         if kwargs.get('trust_remote_code'):
             self.compat_torch_fx_flag()
+            self.compat_tied_weights_keys_read()
+            self.compat_rope_init_default()
+
+    @staticmethod
+    def compat_rope_init_default() -> None:
+        # 4.x remote code does ``ROPE_INIT_FUNCTIONS[rope_type]`` with rope_type='default'; 5.x moved
+        # the standard case to a per-model compute_default_rope_parameters and dropped the key, so
+        # the lookup raises KeyError('default'). Restore it with the same math 5.x uses there.
+        import torch
+        from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
+
+        if 'default' in ROPE_INIT_FUNCTIONS:
+            return
+
+        def compute_default_rope_parameters(config, device=None, **kwargs):
+            rope_parameters = getattr(config, 'rope_parameters', None) or {}
+            base = rope_parameters.get('rope_theta', getattr(config, 'rope_theta', 10000.0))
+            dim = getattr(config, 'head_dim', None) or config.hidden_size // config.num_attention_heads
+            dim = int(dim * getattr(config, 'partial_rotary_factor', 1.0))
+            inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float) / dim))
+            return inv_freq.to(device), 1.0
+
+        ROPE_INIT_FUNCTIONS['default'] = compute_default_rope_parameters
+
+    @staticmethod
+    def compat_tied_weights_keys_read() -> None:
+        # 4.x remote code declares ``_tied_weights_keys`` as a LIST of targets tied to the input
+        # embeddings. 5.x reads it as a {target: source} dict inside post_init -- before any loader
+        # hook runs -- so process_model's normalization is too late and construction dies with
+        # ``'list' object has no attribute 'keys'``. Coerce at the read boundary, deriving the source
+        # from the instance's own input embeddings rather than guessing a parameter path.
+        from transformers.modeling_utils import PreTrainedModel
+
+        origin = PreTrainedModel.get_expanded_tied_weights_keys
+        if getattr(origin, '_swift_tied_list_compat', False):
+            return
+
+        def get_expanded_tied_weights_keys(self, all_submodels: bool = False):
+            if isinstance(self._tied_weights_keys, list):
+                embedding = self.get_input_embeddings()
+                weight = getattr(embedding, 'weight', None)
+                source = next(
+                    (name for name, param in self.named_parameters(remove_duplicate=False) if param is weight), None)
+                self._tied_weights_keys = {key: source for key in self._tied_weights_keys} if source else {}
+            return origin(self, all_submodels=all_submodels)
+
+        get_expanded_tied_weights_keys._swift_tied_list_compat = True
+        PreTrainedModel.get_expanded_tied_weights_keys = get_expanded_tied_weights_keys
 
     @staticmethod
     def compat_torch_fx_flag() -> None:
@@ -847,6 +895,11 @@ class ModelLoader:
             theta = rope.get('rope_theta')
             if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
                 HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
+            # 5.x makes rope_scaling a property ALIAS of rope_parameters, so nulling one nulls both.
+            # Keep the dict for a native backbone loaded off an auto_map checkpoint (gte-Qwen2's
+            # reranker head): its remote code is deliberately not trusted, yet the native Qwen2
+            # rotary still subscripts rope_parameters.
+            config._swift_rope_parameters_before_null = rope
             HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
             return
         if rope_type is not None:
@@ -939,6 +992,20 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
+    @staticmethod
+    def _restore_native_rope_parameters(config, trust_remote_code) -> None:
+        # _compat_rope_scaling nulls rope_scaling for auto_map checkpoints, which in 5.x also nulls
+        # its alias rope_parameters. When remote code is NOT trusted the checkpoint loads through
+        # native transformers modeling, which still subscripts that dict -- put the stashed dict back.
+        # An Auto* class is native by module yet dispatches to remote code when trust is on, so the
+        # decision has to ride the trust flag, not the resolved class's module.
+        if trust_remote_code:
+            return
+        stash = getattr(config, '_swift_rope_parameters_before_null', None)
+        if stash is None or getattr(config, 'rope_parameters', None) is not None:
+            return
+        config.rope_parameters = stash
+
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from swift.dev.builder.model import _patch_tp_plan
         from twinkle.patch.awq import apply_awq_compat
@@ -963,6 +1030,7 @@ class ModelLoader:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
         model_cls = self._resolve_load_model_cls()
+        self._restore_native_rope_parameters(config, kwargs.get('trust_remote_code'))
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -980,8 +1048,9 @@ class ModelLoader:
             raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
                              'with the same construction adaptations before enabling memory_efficient_init.')
         model_cls = self._resolve_load_model_cls()
+        self._apply_trust_remote_code(kwargs)
+        self._restore_native_rope_parameters(config, kwargs.get('trust_remote_code'))
         if hasattr(model_cls, 'from_config'):
-            self._apply_trust_remote_code(kwargs)
             model = model_cls.from_config(config, **kwargs)
         else:
             model = model_cls._from_config(config, **kwargs)
