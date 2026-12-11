@@ -1104,6 +1104,15 @@ class ModelLoader:
                 continue
             inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
             module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)
+            # 4.x-style rotary classes cache cos/sin from inv_freq. Rebuild through the module's own
+            # setter so the scaling subclass's formula is used, not a re-derivation here.
+            cached = getattr(module, 'cos_cached', None)
+            setter = getattr(module, '_set_cos_sin_cache', None)
+            if cached is None or setter is None or cached.device.type == 'meta':
+                continue
+            seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
+                                                                             None) or cached.shape[0]
+            setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
         left = [
             name for name, buf in model.named_buffers()
             if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()
