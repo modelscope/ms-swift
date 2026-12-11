@@ -56,6 +56,8 @@ def encode_classify(texts: list[str]) -> list[list[float]]:
     # retrieve_future -- re-submitting would only queue a fresh task and never observe the result.
     if envelope.get('status') != 'completed':
         rid = envelope.get('request_id')
+        if rid is None:
+            raise RuntimeError(f'seq_cls encode returned {envelope.get("status")!r} without a request_id to poll: {envelope}')
         for _ in range(120):
             for path in (f'{BASE_URL}/twinkle/retrieve_future', f'{BASE_URL}/sampler/{MODEL}/twinkle/retrieve_future'):
                 try:
