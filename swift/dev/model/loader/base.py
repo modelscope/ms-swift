@@ -1074,7 +1074,44 @@ class ModelLoader:
         # has already succeeded.
         self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
         self.compat_tied_weights_keys(model)
+        self.compat_non_persistent_buffers(model)
         return model
+
+    @staticmethod
+    def compat_non_persistent_buffers(model) -> None:
+        """Recompute rotary ``inv_freq`` buffers that 5.x meta loading left uninitialized.
+
+        ``modeling_utils._load_state_dict_into_meta_model`` refills every non-persistent buffer with
+        ``torch.empty_like`` and relies on ``_initialize_missing_keys`` -> ``_init_weights`` to give
+        it a real value. Remote code written for 4.x only initializes Linear/Embedding there, so the
+        rotary ``inv_freq`` keeps whatever was in that memory: sometimes NaN (loss goes NaN while the
+        run still exits 0), sometimes finite garbage (silently wrong positions). Native 5.x models
+        recompute it themselves, so only ``auto_map`` checkpoints are touched.
+
+        The formula is the one these remote rotary classes use in ``__init__``; the linear/dynamic
+        subclasses inherit it and only override ``forward``, so recomputing is exact for them.
+        """
+        import torch
+
+        if not getattr(getattr(model, 'config', None), 'auto_map', None):
+            return
+        for module in model.modules():
+            if 'inv_freq' not in getattr(module, '_non_persistent_buffers_set', set()):
+                continue
+            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
+            buf = getattr(module, 'inv_freq', None)
+            if dim is None or base is None or buf is None or buf.device.type == 'meta':
+                continue
+            inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
+            module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)
+        left = [
+            name for name, buf in model.named_buffers()
+            if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()
+        ]
+        if left:
+            raise ValueError(
+                f'Non-finite buffers remain after load: {left[:8]} ({len(left)} total). The checkpoint\'s remote '
+                'code does not initialize them and training would silently produce NaN losses.')
 
     @staticmethod
     def compat_tied_weights_keys(model) -> None:
