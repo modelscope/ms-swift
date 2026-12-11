@@ -164,14 +164,10 @@ register_template(Mistral3TemplateMeta('devstral', default_system=devstral_small
 
 
 class Mistral2506Template(Mistral2503Template):
-    # 2506's jinja renders each user turn as its own [INST] block; the 2512 jinja folds two
-    # consecutive user turns into one block joined by a blank line.
-    fold_consecutive_users = False
 
     def _swift_prepare_inputs(self, inputs):
         super()._swift_prepare_inputs(inputs)
-        if not self.fold_consecutive_users:
-            return
+        # the jinja folds two consecutive user turns into one `[INST]` block, joined by a blank line
         messages = inputs.messages
         i = 1
         while i < len(messages):
@@ -205,7 +201,6 @@ register_template(
 
 
 class Mistral2512Template(Mistral2506Template):
-    fold_consecutive_users = True
 
     def _get_mistral_system(self):
         model_dir = self.model_info.model_dir
@@ -228,7 +223,6 @@ register_template(
 
 
 class Mistral2512ThinkingTemplate(Mistral2506Template):
-    fold_consecutive_users = True
 
     def _get_mistral_system(self):
         model_dir = self.model_info.model_dir
