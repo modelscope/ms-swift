@@ -17,6 +17,13 @@
 # served model) and add --server_base_url plus --orm_adapters twinkle://<training id>/...
 #
 # Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler + the --orm reward model behind its HTTP endpoint
+#
+# Budget: Qwen3.5-4B thinks first, and one episode has to write index.html with file tools AND open it in a
+# browser. At --max_completion_length 1024 every trajectory is cut off mid-page (64/64 truncated, only 1 row
+# ever reached a tool call), so --episode_end score_page never fires and NO row gets a score: advantages are
+# all zero and loss/grad_norm stay 0 for every step. Raising the completion budget alone is not enough either
+# -- --max_trajectory_tokens 6144 then binds first (46/64 scored, still grad_norm 0). All three changes below
+# are needed together: 60/64 rows scored, grad_norm 0.636719.
 export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \
@@ -37,10 +44,11 @@ swift rl \
     --sandbox_num_envs 2 \
     --sandbox_command_timeout 120 \
     --sandbox_memory_limit_gb 9999 \
-    --max_trajectory_tokens 6144 \
+    --max_trajectory_tokens 16384 \
     --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 1024 \
+    --max_completion_length 8192 \
+    --enable_thinking false \
     --max_length 8192 \
     --max_steps 20 \
     --log_completions true \
