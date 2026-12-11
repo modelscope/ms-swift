@@ -129,7 +129,11 @@ register_template(
     TemplateMeta(
         MLLMTemplateType.llava_next_video_hf,
         prefix=['{{SYSTEM}} '],
-        prompt=['USER: {{QUERY}} ASSISTANT:'],
+        prompt=['USER: {{QUERY}} '],
+        # the jinja opens the assistant segment once per response, not after every user message:
+        # two consecutive user turns render two USER segments and a single ASSISTANT opener. The
+        # trailing space belongs to the user segment, so consecutive users stay separated.
+        response_opener=['ASSISTANT:'],
         chat_sep=[' '],
         # the jinja ends the last text segment with a space, no eos
         suffix=[' '],
