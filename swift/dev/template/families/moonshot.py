@@ -476,6 +476,10 @@ class KimiK3Template(Template):
         # chat encoder (encoding_k3.py). Accept both via chat_template_kwargs.
         kwargs = {} if inputs is None else inputs.chat_template_kwargs
         thinking_effort = kwargs.get('thinking_effort') or kwargs.get('reasoning_effort')
+        if thinking_effort is None and self._get_enable_thinking(inputs):
+            # tokenization_kimi.py does kwargs.setdefault('thinking_effort', 'max'), so the official
+            # render carries the effort frame even when the caller passes no effort at all.
+            thinking_effort = 'max'
         if thinking_effort is not None:
             assert thinking_effort in self.valid_thinking_efforts, (
                 f'Unsupported thinking_effort={thinking_effort!r}; '
