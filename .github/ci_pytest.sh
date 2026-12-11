@@ -9,7 +9,8 @@
 # as failures).
 #
 # The exclusion is OFF on a modern box, so the full suite still runs there and in the
-# periodic local run. Override either way with CI_LEGACY_GPU=1 / =0.
+# periodic local run. The CPU leg (no --gpus, driver too old for the CUDA image) reuses it.
+# Override either way with CI_LEGACY_GPU=1 / =0.
 #
 # The list lives in ci_legacy_ignore.txt next to this script: one repo-relative path per
 # line, '#' starts a comment. A line prefixed `deselect:` names a single test node id instead
@@ -22,14 +23,19 @@ list="$here/ci_legacy_ignore.txt"
 
 legacy="${CI_LEGACY_GPU:-}"
 if [ -z "$legacy" ]; then
-  # Ask the driver, not the model name: compute capability < 8.0 has no bf16 matmul.
+  # Ask the driver, not the model name: compute capability < 8.0 has no bf16 matmul. A box with no
+  # accelerator at all (the CPU leg) lacks at least what a legacy GPU lacks, so it excludes too.
   legacy="$(python - <<'PY'
 try:
     import torch
-    caps = [torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())]
-    print(1 if caps and max(c[0] for c in caps) < 8 else 0)
+    if torch.cuda.is_available():
+        caps = [torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())]
+        print(1 if max(c[0] for c in caps) < 8 else 0)
+    else:
+        npu = getattr(torch, 'npu', None)
+        print(0 if npu is not None and npu.is_available() else 1)
 except Exception:
-    print(0)
+    print(1)
 PY
 )"
 fi
@@ -56,7 +62,7 @@ if [ "$legacy" = "1" ]; then
       echo "ci_pytest: ignore entry no longer exists: $path" >&2
     fi
   done < "$list"
-  echo "ci_pytest: legacy GPU (sm<8.0): excluding $n path(s) from $list"
+  echo "ci_pytest: legacy GPU (sm<8.0) or no accelerator: excluding $n path(s) from $list"
 else
   echo "ci_pytest: modern GPU or CI_LEGACY_GPU=0: full suite, no exclusions"
 fi

@@ -59,6 +59,12 @@ jobs:
             runner: gpu
             image: ${{ vars.CI_GPU_IMAGE }}
             options: --gpus all --shm-size=16gb
+          # Same image without --gpus: the NVIDIA container hook is what demands cuda>=13.0 of the
+          # host driver, so a box with an older driver still runs the CPU cases on this leg.
+          - accelerator: cpu
+            runner: gpu
+            image: ${{ vars.CI_GPU_IMAGE }}
+            options: --shm-size=16gb
           - accelerator: npu
             runner: linux-aarch64-a2-1
             image: ascendai/cann:8.3.rc2-910b-ubuntu22.04-py3.11
