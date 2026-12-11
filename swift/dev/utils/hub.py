@@ -108,11 +108,18 @@ def _offline_cache_error(describe: str, exc: BaseException) -> Exception:
                            f'or point --dataset at the local directory/file that already holds it.')
 
 
-def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
+def _resolve_hashed_cache_config(dataset_id: str,
+                                 subset_name: str,
+                                 version: Optional[str] = None,
+                                 fallback_to_named: bool = True):
     """Resolve a modelscope cache whose config dir is a hashed config id, not the config name.
 
     Returns ``(config_dir_name, version, hash)`` for the most recent matching build, or ``None`` when
-    a complete plain-name build already exists (upstream handles it) or nothing matches.
+    nothing matches. ``version`` restricts the candidates to builds stored under that dataset
+    version; the hub's default revision ('master' / 'main') leaves every version eligible.
+    ``fallback_to_named`` is False when the datasets reader failed on a half-built directory
+    although the plain config directory holds a complete build: that build is then loaded explicitly
+    instead of being left to the reader, which just failed on it.
     """
     import glob
     import json
@@ -122,21 +129,26 @@ def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
     parts = dataset_id.split('/')
     parts[-1] = camelcase_to_snakecase(parts[-1])
     root = os.path.join(MS_DATASETS_CACHE, '___'.join(parts))
+    # The hub's default revision names a branch, not a cached dataset version.
+    if version in (None, 'master', 'main'):
+        version = None
     wanted = subset_name or 'default'
     plain_dir = os.path.join(root, wanted)
-    # Only a complete plain-name build (dataset_info.json under <version>/<hash>) counts;
-    # a half-built residue must not block the hashed-config rescue.
-    if os.path.isdir(plain_dir) and glob.glob(os.path.join(plain_dir, '*', '*', 'dataset_info.json')):
+    # A complete plain-name build (dataset_info.json under <version>/<hash>) needs no rescue:
+    # upstream names and loads it itself.
+    if fallback_to_named and os.path.isdir(plain_dir) and glob.glob(
+            os.path.join(plain_dir, '*', '*', 'dataset_info.json')):
         return None
     candidates = {}
     for info_path in glob.glob(os.path.join(root, '*', '*', '*', 'dataset_info.json')):
         leaf = Path(info_path).parent  # .../<config_dir>/<version>/<hash>
         try:
             with open(info_path, encoding='utf-8') as f:
-                config_name = json.load(f).get('config_name')
+                info = json.load(f)
         except (OSError, ValueError):
             continue
-        if config_name == wanted:
+        config_name = info.get('config_name') if isinstance(info, dict) else None
+        if config_name == wanted and (version is None or leaf.parent.name == version):
             candidates.setdefault(leaf.parent.parent.name, []).append(leaf)
     if not candidates:
         return None
@@ -162,7 +174,7 @@ def _is_cache_miss(exc: BaseException) -> bool:
             and os.path.basename(getattr(exc, 'filename', '') or '') == 'dataset_info.json')
 
 
-def _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, exc):
+def _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, exc, version=None):
     """Read a fully-built modelscope cache that datasets' Cache reader rejects (hashed config id).
 
     Only for upstream cache-miss errors under ``reuse_dataset_if_exists``; the most recent build wins
@@ -170,7 +182,8 @@ def _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, downl
     """
     if download_mode != 'reuse_dataset_if_exists' or not _is_cache_miss(exc):
         return None
-    resolved = _resolve_hashed_cache_config(dataset_id, subset_name)
+    resolved = _resolve_hashed_cache_config(
+        dataset_id, subset_name, version=version, fallback_to_named=isinstance(exc, ValueError))
     if resolved is None:
         return None
     config_dir_name, version, cache_hash = resolved
@@ -210,7 +223,8 @@ def _ms_offline_load(dataset_id, subset_name, split, streaming, revision, downlo
                 **load_kwargs,
             )
     except Exception as ms_exc:
-        rescued = _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, ms_exc)
+        rescued = _load_hashed_cache_fallback(
+            dataset_id, subset_name, split, streaming, download_mode, ms_exc, version=revision)
         if rescued is not None:
             return rescued
         if not _is_network_error(ms_exc):
@@ -227,7 +241,8 @@ def _ms_offline_load(dataset_id, subset_name, split, streaming, revision, downlo
                 **load_kwargs,
             )
         except Exception as ds_exc:
-            rescued = _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, ds_exc)
+            rescued = _load_hashed_cache_fallback(
+                dataset_id, subset_name, split, streaming, download_mode, ds_exc, version=revision)
             if rescued is not None:
                 return rescued
             raise
