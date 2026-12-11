@@ -19,13 +19,24 @@ class Ling3Loader(ModelLoader):
     requires = ['transformers>=4.57.1,<6', 'einops', 'flash-linear-attention']
     models = ['inclusionAI/Ling-3.0-tiny', 'inclusionAI/Ling-3.0-flash']
 
-    def process_config(self, config):
+    @staticmethod
+    def _ensure_torch_fx_flag():
+        # transformers 5.x dropped is_torch_fx_available; the published 4.x-era remote modeling
+        # imports it at module scope. process_config runs driver-side while the remote module is
+        # resolved actor-side, so both entries need the shim in their own process.
         import transformers.utils.import_utils as import_utils
 
         if not hasattr(import_utils, 'is_torch_fx_available'):
             import_utils.is_torch_fx_available = lambda: True
+
+    def process_config(self, config):
+        self._ensure_torch_fx_flag()
         if getattr(config, 'rope_parameters', None) is None:
             config.rope_parameters = {'rope_type': 'default', 'rope_theta': config.rope_theta}
+        # postprocess_load_config runs after this hook and its 4.x compat step nulls rope_scaling,
+        # which 5.x aliases to rope_parameters -- so the repair above (and the injected default the
+        # tf5 shim needs) is undone before build_model. Keep the pre-null dict to restore there.
+        self._ling3_rope_parameters = getattr(config, 'rope_parameters', None)
         return config
 
     @staticmethod
@@ -70,9 +81,16 @@ class Ling3Loader(ModelLoader):
         from ._ling3_compat import is_ling3_tiny
         from ._ling3_rope import ling3_rope_construction, transformers_compatibility
 
+        self._ensure_torch_fx_flag()
         self._mirror_legacy_flash_attn_flag(model_dir, config)
         tiny = is_ling3_tiny(config)
         path = transformers_compatibility(__version__, warn=True) if tiny else None
+        if tiny and path == 'tf5' and getattr(config, 'rope_parameters', None) is None:
+            # The tf5 shim reads rope_parameters['rope_theta'] and the remote MLA constructor reads
+            # rope_scaling; the 4.x compat step nulled both. Restore the checkpoint's own flat dict.
+            params = getattr(self, '_ling3_rope_parameters', None)
+            if params is not None:
+                config.rope_parameters = dict(params)
         rope = getattr(config, 'rope_scaling', None)
         if isinstance(rope, dict) and 'factor' not in rope:
             if not tiny or (path == 'tf4' and rope.get('rope_type', 'default') == 'default'
