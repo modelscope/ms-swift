@@ -222,6 +222,41 @@ def _template_engine_kwargs(template: Any, engine: str, kwargs: Dict[str, Any]) 
             kwargs.setdefault(name, value)
 
 
+def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwargs: Dict[str, Any]) -> None:
+    """Route a multimodal-family seq_cls checkpoint to vLLM's multimodal architecture.
+
+    A multimodal-family sequence-classification checkpoint (e.g. ``Qwen3_5ForSequenceClassification``)
+    names its weights ``model.language_model.*`` / ``model.visual.*`` plus ``score.weight``. vLLM's
+    suffix normalization (``ModelRegistry._normalize_arch``) maps ``*ForSequenceClassification`` onto
+    the TEXT ``*ForCausalLM`` backbone, whose loader expects ``model.*`` and rejects the
+    ``language_model`` subtree (``ValueError: There is no module or parameter named 'language_model'``).
+    Routing the checkpoint to the multimodal ``*ForConditionalGeneration`` implementation (which
+    ``as_seq_cls_model`` wraps with the score head) matches the checkpoint's weight names.
+
+    Only fires for a vLLM seq_cls build whose config is genuinely multimodal (has ``vision_config``)
+    and whose architecture is ``*ForSequenceClassification``; text-only seq_cls checkpoints and every
+    generation/embedding path are untouched. An explicit caller ``hf_overrides``/``convert`` wins.
+    """
+    if task_type != 'seq_cls':
+        return
+    if 'hf_overrides' in kwargs or kwargs.get('convert') not in (None, 'auto'):
+        return
+    from swift.dev.builder.model import _build_hf_config
+    try:
+        config = _build_hf_config(model_config)
+    except Exception:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+        return
+    archs = getattr(config, 'architectures', None) or []
+    suffix = 'ForSequenceClassification'
+    if not archs or not archs[0].endswith(suffix):
+        return
+    if getattr(config, 'vision_config', None) is None:
+        return  # text-only family: the text backbone the suffix normalization picks is correct
+    mm_arch = archs[0][:-len(suffix)] + 'ForConditionalGeneration'
+    kwargs.setdefault('hf_overrides', {'architectures': [mm_arch]})
+    kwargs.setdefault('convert', 'classify')
+
+
 def build_sampler(
     model_config: ModelConfig,
     *,
@@ -296,6 +331,7 @@ def build_sampler(
             # (swaps the LM head for the pooling head), sglang ``is_embedding=True``.
             if engine == 'vllm':
                 kwargs.setdefault('runner', 'pooling')
+                _route_multimodal_seq_cls(model_config, task_type, kwargs)
             elif engine == 'sglang':
                 kwargs.setdefault('is_embedding', True)
         if adapters:

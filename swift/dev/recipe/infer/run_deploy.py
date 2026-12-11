@@ -403,6 +403,11 @@ def _sampler_engine_args(
                 # it falls back to AutoModelForCausalLM while the pinned SwiftTemplate is the family's.
                 cls = type(loader)
                 resolved.setdefault('model_loader', f'{cls.__module__}:{cls.__name__}')
+        if backend == 'vllm':
+            # A multimodal-family seq_cls checkpoint must load vLLM's multimodal architecture, not the
+            # text backbone its suffix normalization would pick (weight names model.language_model.*).
+            from swift.dev.builder.sampler import _route_multimodal_seq_cls
+            _route_multimodal_seq_cls(model_config, model_config.task_type or 'causal_lm', resolved)
     return resolved
 
 

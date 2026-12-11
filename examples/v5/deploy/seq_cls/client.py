@@ -6,6 +6,7 @@ import httpx
 import os
 import time
 import uuid
+
 from twinkle.protocol.headers import build_request_headers
 
 BASE_URL = os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000/api/v1')
@@ -37,17 +38,40 @@ def encode_classify(texts: list[str]) -> list[list[float]]:
         'adapter_name': MODEL,
     }
     last_err: str | None = None
+    envelope: dict = {}
     for _ in range(120):
         try:
             resp = httpx.post(url, json=body, headers=headers, timeout=120.0)
-            envelope = resp.json() if resp.status_code == 200 else {}
-            if envelope.get('status') == 'completed':
-                return [list(map(float, row)) for row in envelope['result']['data']]
+            if resp.status_code == 200:
+                envelope = resp.json()
+                break
             last_err = f'HTTP {resp.status_code}: {resp.text[:300]}'
         except Exception as exc:  # noqa: BLE001 - connection refused while the replica warms up
             last_err = repr(exc)
         time.sleep(5)
-    raise RuntimeError(f'seq_cls sampler never became ready: {last_err}')
+    else:
+        raise RuntimeError(f'seq_cls sampler never became ready: {last_err}')
+    # A fast op settles inside the submit's inline fast-path window; a slower backbone (e.g. a 4B
+    # multimodal seq_cls checkpoint) returns 'running' and must be polled to a terminal state via
+    # retrieve_future -- re-submitting would only queue a fresh task and never observe the result.
+    if envelope.get('status') != 'completed':
+        rid = envelope.get('request_id')
+        for _ in range(120):
+            for path in (f'{BASE_URL}/twinkle/retrieve_future', f'{BASE_URL}/sampler/{MODEL}/twinkle/retrieve_future'):
+                try:
+                    rr = httpx.post(path, json={'request_id': rid}, headers=headers, timeout=30.0)
+                    if rr.status_code == 200:
+                        envelope = rr.json()
+                        if envelope.get('status') in ('completed', 'failed', 'error'):
+                            break
+                except Exception:  # noqa: BLE001 - fall through to the alternate route
+                    pass
+            if envelope.get('status') in ('completed', 'failed', 'error'):
+                break
+            time.sleep(2)
+    if envelope.get('status') != 'completed':
+        raise RuntimeError(f'seq_cls encode did not complete: {envelope.get("status")} {envelope.get("error")}')
+    return [list(map(float, row)) for row in envelope['result']['data']]
 
 
 def main() -> None:
