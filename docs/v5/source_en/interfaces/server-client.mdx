@@ -382,8 +382,6 @@ USE_SWIFT_V5=1 swift sft \
 
 `--backend` corresponds to the server-side training engine, and `--model` is the name of an already deployed model. Changing the model argument of the CLI does not automatically create an undeployed GPU model. The LoRA rank and the number of adapters trained at the same time cannot exceed the server's `max_r` and `max_loras`. `--task_type` corresponds to the task names in the server configuration section; tasks with a readout head require the host to be already deployed with the same `task_type`.
 
-When `--backend` is omitted, Swift reads the model's training backend from the gateway before deriving and validating backend-specific arguments. If the gateway does not report a backend, you can set it with `--backend`.
-
 ## Complete example
 
 [examples/v5/server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) provides end-to-end runnable configuration and client scripts: `server_config.yaml` deploys four applications, `serve.sh` starts the Ray head and the service, and `client.py` trains two named adapters (`assistant`, `coder`) on the same base model, then saves and samples with the base model and each adapter to verify.

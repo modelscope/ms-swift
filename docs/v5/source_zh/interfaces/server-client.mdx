@@ -382,8 +382,6 @@ USE_SWIFT_V5=1 swift sft \
 
 `--backend` 对应服务端训练引擎，`--model` 是已经部署的模型名。更换 CLI 的模型参数不会自动创建一个未部署的 GPU 模型。LoRA rank 和同时训练的 adapter 数量不能超过服务端 `max_r` 与 `max_loras`。`--task_type` 对应服务端配置一节的任务名，带读出头的任务要求服务端已按同一 `task_type` 部署宿主。
 
-省略 `--backend` 时，Swift 先从 gateway 读取模型的训练后端，再推导和校验后端专属参数。若 gateway 未返回后端，可通过 `--backend` 显式指定。
-
 ## 完整示例
 
 [examples/v5/server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) 给出端到端可运行的配置与客户端脚本：`server_config.yaml` 部署四个 application，`serve.sh` 启动 Ray head 与服务，`client.py` 在同一基础模型上训练两个命名 adapter（`assistant`，`coder`），保存后分别用基础模型与各 adapter 采样验证。
