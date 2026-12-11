@@ -965,6 +965,11 @@ class ModelLoader:
         return tokenizer
 
     def process_model(self, model):
+        # twinkle's TransformersModel owns the actor-side load and calls process_model, not
+        # finalize_load, so the generation-config repair has to ride here too: a checkpoint shipping
+        # temperature/top_p without do_sample otherwise fails save-time validation after training
+        # has already succeeded.
+        self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
         return model
 
     @staticmethod
