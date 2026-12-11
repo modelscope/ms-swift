@@ -1124,7 +1124,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
                 loss = (neg_loss + pos_loss).sum() / group_rewards.size(0)
 
-            if self.beta != 0.0:
+            if self.beta != 0.0 and per_token_kl is not None:
                 kl_loss = (per_token_kl * completion_mask).sum() / completion_mask.sum().clamp(min=1.0)
                 loss = loss + kl_loss * self.beta
         elif self.loss_type in WINDOW_NORMALIZED_LOSS_TYPES:
