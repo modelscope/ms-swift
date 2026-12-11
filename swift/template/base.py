@@ -1656,6 +1656,27 @@ class Template(ProcessorMixin):
         placeholder_tokens = torch.tensor(self.placeholder_tokens)
         input_ids_tensor = torch.tensor(input_ids)
         protected = (input_ids_tensor[:, None] == placeholder_tokens).any(dim=-1)
+        for key in ('mm_token_type_ids', 'image_token_types'):
+            token_types = encoded.get(key)
+            if token_types is not None:
+                token_types_tensor = torch.as_tensor(token_types)
+                if token_types_tensor.ndim == 2 and token_types_tensor.shape[0] == 1:
+                    token_types_tensor = token_types_tensor[0]
+                elif token_types_tensor.ndim != 1:
+                    raise ValueError(f'{key} must be 1D (L,) or 2D (1, L), got shape {tuple(token_types_tensor.shape)}')
+                if token_types_tensor.shape[0] != protected.shape[0]:
+                    raise ValueError(f'{key} length ({token_types_tensor.shape[0]}) does not match '
+                                     f'input_ids length ({protected.shape[0]})')
+                protected = protected | (token_types_tensor > 0)
+        if protected.any() and len(input_ids) > 1:
+            # Preserve one boundary token on each side of every protected media span
+            # (e.g. <|vision_start|> / <|vision_end|>) so right/left truncation does not
+            # drop visual delimiters or merge distinct visual runs in mm_token_type_ids
+            # (which breaks itertools.groupby-based get_rope_index in Qwen-VL / Qwen4-MoE).
+            boundary = torch.zeros_like(protected)
+            boundary[:-1] |= protected[1:]
+            boundary[1:] |= protected[:-1]
+            protected = protected | boundary
         n_protected = protected.sum().item()
         if n_protected < self.max_length:
             non_protected = (~protected).nonzero(as_tuple=True)[0]
@@ -1676,7 +1697,25 @@ class Template(ProcessorMixin):
         for key in ('mm_token_type_ids', 'image_token_types'):
             token_types = encoded.get(key)
             if token_types is not None:
-                encoded[key] = token_types[protected]
+                if isinstance(token_types, torch.Tensor):
+                    if (token_types.ndim == 2 and token_types.shape[0] == 1
+                            and token_types.shape[1] == protected.shape[0]):
+                        encoded[key] = token_types[:, protected]
+                    elif token_types.ndim == 1 and token_types.shape[0] == protected.shape[0]:
+                        encoded[key] = token_types[protected]
+                    else:
+                        raise ValueError(f'{key} shape {tuple(token_types.shape)} does not match '
+                                         f'input_ids length ({protected.shape[0]})')
+                else:
+                    token_types_tensor = torch.as_tensor(token_types)
+                    if (token_types_tensor.ndim == 2 and token_types_tensor.shape[0] == 1
+                            and token_types_tensor.shape[1] == protected.shape[0]):
+                        encoded[key] = token_types_tensor[:, protected].tolist()
+                    elif token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
+                        encoded[key] = token_types_tensor[protected].tolist()
+                    else:
+                        raise ValueError(f'{key} shape {tuple(token_types_tensor.shape)} does not match '
+                                         f'input_ids length ({protected.shape[0]})')
         return input_ids, labels
 
     @staticmethod
