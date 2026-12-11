@@ -4,6 +4,7 @@ in-process; handle arguments are narrowed to class name + serializable kwargs, s
 need remote variants (the local ones pass peft/Loss instances)."""
 from __future__ import annotations
 
+import os
 import threading
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -134,7 +135,8 @@ def detect_remote_backend(model_config: 'ModelConfig', distributed_config: 'Dist
     if gateway_root not in _served_training_backends:
         url = _capabilities_url(base)
         try:
-            _served_training_backends[gateway_root] = _fetch_training_backends(url, distributed_config.server_api_key)
+            api_key = distributed_config.server_api_key or os.getenv('TWINKLE_SERVER_TOKEN')
+            _served_training_backends[gateway_root] = _fetch_training_backends(url, api_key)
         except Exception as exc:
             logger.warning(f'[remote] backend auto-detection skipped: GET {url} failed ({exc}); the run keeps the '
                            "client default 'hf' branch -- pass --backend megatron explicitly for a megatron server.")
@@ -198,7 +200,7 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
     detect_remote_backend(model_config, distributed_config)
     handle, client = _remote_handle(model_config, distributed_config)
     logger.info(f'[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}')
-    return RemoteModel(handle, client)
+    return RemoteModel(handle, client, distributed_config=distributed_config)
 
 
 class RemoteModel:
@@ -208,9 +210,14 @@ class RemoteModel:
     (``result``-wrapped dicts); the mode-blind recipe reads dicts, so the unwrap lives here.
     """
 
-    def __init__(self, handle: Any, client: Any = None) -> None:
+    def __init__(self,
+                 handle: Any,
+                 client: Any = None,
+                 *,
+                 distributed_config: Optional[DistributedConfig] = None) -> None:
         self._handle = handle
         self.client = client
+        self.distributed_config = distributed_config
         self._device_mesh = None
 
     @property

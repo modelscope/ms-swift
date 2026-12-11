@@ -103,6 +103,9 @@ def process_configs(
 
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
+    if distributed_config.mode == 'remote':
+        from swift.dev.builder.remote import detect_remote_backend
+        detect_remote_backend(model_config, distributed_config)
     is_megatron = is_megatron_backend(distributed_config)
     _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config, reward_config)
     # Resolve the trainer's card count here, on the driver: without a parallel_spec it falls back

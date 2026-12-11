@@ -411,9 +411,8 @@ class GraphSession:
         """A new declaration revision (edit-then-continue): revalidate; only
         the changed residents invalidate, training state demands a reset.
 
-        The device plan is immutable -- groups were declared at
-        ``twinkle.initialize`` -- so any placement change is rejected with a
-        rebuild instruction instead of silently running on the old groups.
+        Placement and the remote target are bound at bootstrap. Changing either
+        requires a new session.
         """
         declaration = cmd.get('declaration') or cmd.get('graph')
         if not declaration:
@@ -423,6 +422,8 @@ class GraphSession:
             plan = plan_device_groups(graph)
         except GraphValidationError as exc:
             return {'ok': False, 'error': str(exc)}
+        if _remote_target(graph.resource) != _remote_target(self._graph.resource):
+            return {'ok': False, 'state': 'rebuild_required', 'error': '远端服务地址或凭据已变更，请重建会话'}
         if plan.signature() != self._device_plan.signature():
             return {
                 'ok': False,

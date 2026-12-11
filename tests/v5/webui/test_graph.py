@@ -107,6 +107,21 @@ class TestKindMatrix:
         again = Graph.from_declaration(copy.deepcopy(result)).to_dict()
         assert json.loads(json.dumps(again)) == result  # canonical form is stable
 
+    def test_remote_export_preserves_target_and_redacts_api_key(self):
+        declaration = base_declaration()
+        declaration['resource'] = {
+            'mode': 'remote',
+            'server_url': 'https://gateway.example',
+            'server_api_key': 'test-credential',
+        }
+        graph = Graph.from_declaration(declaration)
+
+        restored = Graph.from_yaml(graph.to_yaml())
+        assert restored.resource.server_url == graph.resource.server_url
+        assert restored.resource.server_api_key == ''
+        assert 'test-credential' not in graph.to_python()
+        assert Graph.from_declaration(graph.to_dict(redact=False)).resource == graph.resource
+
 
 class TestDeclarationMigration:
     """The v2/v3 -> current explicit upgrade path."""

@@ -155,6 +155,7 @@ class TrainStepStage(StageComponent):
         if getattr(self, '_optimizer_built', False):
             return
         from swift.dev.builder.optimizer import configure_optimizer
+        from swift.dev.config import DistributedConfig
         kv = {
             'optim': self.params.get('optim', 'adamw'),
             'learning_rate': self.params.get('lr', 1e-5),
@@ -168,7 +169,11 @@ class TrainStepStage(StageComponent):
         num_training_steps = _int_value(self.params.get('num_training_steps', 1000), 1000)
         from .resources import _configs, _fill
         train_config = _fill(_configs().TrainConfig, {k: v for k, v in kv.items() if v is not None}, self.node_id)
-        configure_optimizer(model, train_config, num_training_steps=num_training_steps)
+        distributed_config = getattr(model, 'distributed_config', None)
+        if not isinstance(distributed_config, DistributedConfig):
+            distributed_config = None
+        configure_optimizer(
+            model, train_config, num_training_steps=num_training_steps, distributed_config=distributed_config)
         self._optimizer_built = True
 
     def _register_metrics(self, model: Any) -> None:
@@ -296,11 +301,10 @@ class TrainStepStage(StageComponent):
             task_kwargs['temperature'] = temperature
         optimizer_steps = 0
         if backend_owns_gradient_accumulation(model):
-            # Megatron internalises the micro-batch schedule: the feature LIST is the plan (GA = its
-            # length), one call is one optimizer step; loss kwargs are sliced worker-side.
+            # Megatron slices one update batch and accumulates its gradients in forward_backward.
             model.forward_backward(
                 inputs=features, loss_key=loss_key, micro_batch_size=micro or None, **task_kwargs, **loss_kwargs)
-            model.clip_grad_and_step(max_grad_norm=max_grad_norm)
+            model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=1)
             optimizer_steps = 1
         else:
             bounds = [(start, min(start + micro, len(features))) for start in range(0, len(features), micro)]

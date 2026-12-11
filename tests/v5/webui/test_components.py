@@ -1,13 +1,130 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 import pytest
+from unittest.mock import Mock
 
-from swift.dev.webui.component import ComponentError
+from swift.dev.webui.component import ComponentError, RemoteTarget
 from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
-from swift.dev.webui.components.resources import LossComponent, ScorerComponent
+from swift.dev.webui.components.resources import LossComponent, ModelComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
-from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, SCHEDULER_OPTIONS
+from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, REGISTRY_VERSION, SCHEDULER_OPTIONS
 from ._fakes import MODEL_ID
+
+
+@pytest.mark.parametrize(('params', 'served_backend', 'expected_optimizer', 'expected_scheduler'), [
+    ({
+        'backend': 'hf'
+    }, 'megatron', 'MegatronOptimizer', 'default'),
+    ({}, 'transformers', 'AdamW', 'CosineWarmupScheduler'),
+    ({}, None, 'AdamW', 'CosineWarmupScheduler'),
+    ({
+        'backend': 'megatron'
+    }, None, 'MegatronOptimizer', 'default'),
+    ({
+        'distributed_config': {
+            'backend': 'hf'
+        }
+    }, 'megatron', 'AdamW', 'CosineWarmupScheduler'),
+])
+def test_remote_workflow_configures_optimizer_for_served_backend(monkeypatch, params, served_backend,
+                                                                 expected_optimizer, expected_scheduler):
+    from swift.dev.builder import remote
+
+    cap = {'model_name': MODEL_ID}
+    if served_backend is not None:
+        cap['training_backend'] = served_backend
+    get = Mock()
+    get.return_value.json.return_value = {'supported_models': [cap]}
+    handle = Mock()
+    monkeypatch.setenv('TWINKLE_SERVER_TOKEN', 'test-token')
+    monkeypatch.setattr('requests.get', get)
+    monkeypatch.setattr(remote, '_served_training_backends', {})
+    monkeypatch.setattr(remote, '_remote_handle', lambda *_: (handle, None))
+
+    component = ModelComponent('model', {'model': MODEL_ID, **params})
+    component.remote_target = RemoteTarget('https://gateway.example')
+    model = component.build({})
+    TrainStepStage('train', {'num_training_steps': 10})._configure_optimizer(model)
+
+    assert handle.set_optimizer.call_args.args[0] == expected_optimizer
+    scheduler = handle.set_lr_scheduler.call_args.args[0]
+    assert getattr(scheduler, '__name__', scheduler) == expected_scheduler
+    if expected_scheduler == 'default':
+        assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_style'] == 'cosine'
+        assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_steps'] == 10
+    if params.get('backend') == 'megatron' or params.get('distributed_config'):
+        get.assert_not_called()
+    else:
+        get.assert_called_once_with(
+            'https://gateway.example/api/v1/twinkle/get_server_capabilities',
+            headers={'Authorization': 'Bearer test-token'},
+            timeout=10)
+
+
+def test_remote_megatron_train_step_accumulates_inside_one_backward():
+    from swift.dev.builder.remote import RemoteLossSpec, RemoteModel
+    from swift.dev.config import DistributedConfig
+
+    handle = Mock()
+    model = RemoteModel(handle, distributed_config=DistributedConfig(mode='remote', backend='megatron'))
+    stage = TrainStepStage('train', {'micro_batch_size': 1, 'gradient_accumulation_steps': 2})
+    features = [{'input_ids': [1, 2], 'labels': [1, 2]}, {'input_ids': [3, 4], 'labels': [3, 4]}]
+
+    result = stage.invoke({'model': model, 'loss': RemoteLossSpec('CrossEntropyLoss', {}), 'batch': features}, [])
+
+    handle.forward_backward.assert_called_once_with(inputs=features, loss_key='train:train', micro_batch_size=1)
+    handle.clip_grad_and_step.assert_called_once_with(max_grad_norm=1.0, gradient_accumulation_steps=1)
+    assert result['optimizer_steps'] == 1
+
+
+@pytest.mark.parametrize('resource', [
+    {
+        'mode': 'local',
+        'cards': [0]
+    },
+    {
+        'mode': 'cluster',
+        'cluster_address': 'ray://cluster.example:10001',
+        'cluster_gpus': 1
+    },
+])
+def test_native_megatron_workflow_uses_model_optimizer_config(monkeypatch, resource):
+    from swift.dev.webui.session import GraphSession
+
+    handle = Mock(spec=['set_optimizer', 'set_lr_scheduler'])
+    build_model = Mock(return_value=handle)
+    monkeypatch.setattr('swift.dev.builder.model.build_model', build_model)
+    session = GraphSession({
+        'version':
+        REGISTRY_VERSION,
+        'workflow_id':
+        'native-megatron',
+        'resource':
+        resource,
+        'nodes': [{
+            'id': 'model',
+            'type': 'model',
+            'params': {
+                'model': MODEL_ID,
+                'backend': 'megatron',
+                'train_type': 'full',
+                'distributed_config': {
+                    'overlap_param_gather_with_optimizer_step': True
+                },
+            },
+        }],
+        'edges': [],
+    })
+    binding = session._build_binding(session._graph.node('model'))
+    model = binding.build({})
+    TrainStepStage('train', {'num_training_steps': 10})._configure_optimizer(model)
+
+    assert build_model.call_args.kwargs['remote_group']
+    assert handle.set_optimizer.call_args.args == ('MegatronOptimizer', )
+    assert handle.set_optimizer.call_args.kwargs['overlap_param_gather_with_optimizer_step'] is True
+    assert handle.set_lr_scheduler.call_args.args == ('default', )
+    assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_style'] == 'cosine'
+    assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_steps'] == 10
 
 
 class TestLossComponent:

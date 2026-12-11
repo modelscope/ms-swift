@@ -181,7 +181,11 @@ class ModelComponent(ResourceComponent):
         if self.remote_target is not None:
             # mode='remote': a served-model handle over the resource page's endpoint; ``model`` is
             # the server-side served id. build_model self-dispatches inside the builders.
-            dist_kv.update({'mode': 'remote', 'backend': backend, 'server_base_url': self.remote_target.server_url})
+            dist_kv.update({'mode': 'remote', 'server_base_url': self.remote_target.server_url})
+            # TrainBench serializes its 'hf' default even when the user leaves the backend alone.
+            # Leave that default unset for server detection. An override can live in distributed_config.
+            if backend != 'hf':
+                dist_kv['backend'] = backend
             if self.remote_target.server_api_key:
                 dist_kv['server_api_key'] = self.remote_target.server_api_key
         else:
@@ -234,6 +238,9 @@ class ModelComponent(ResourceComponent):
             moe_config=moe_config,
             remote_group=self.remote_group or None,
         )
+        if self.remote_target is None:
+            # The native Ray handle is passed to downstream training nodes.
+            self.obj.distributed_config = dist_config
         if has_adapter(tuner_config):
             # apply_tuner is a separate step after build_model; without it train_type='lora'
             # silently degrades to a full-parameter run.
