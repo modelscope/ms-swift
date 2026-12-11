@@ -27,7 +27,6 @@ swift sft \
     --recompute_granularity full \
     --recompute_method uniform \
     --recompute_num_layers 1 \
-    --mtp_num_layers 0 \
     --torch_dtype bfloat16 \
     --learning_rate 1e-4 \
     --num_train_epochs 3 \
