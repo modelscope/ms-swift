@@ -322,11 +322,24 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         model_dirs = model_dirs.copy()
     if model and model.model_dir and model.model_dir not in model_dirs:
         model_dirs.append(model.model_dir)
-    for src_file in (additional_saved_files or []) + ['preprocessor_config.json', 'args.json']:
+    explicit_files = list(additional_saved_files or [])
+    default_saved_files = ['preprocessor_config.json', 'args.json']
+    preserve_if_exists = {'args.json'}
+    if model is None:
+        # When `model` is None (e.g., Megatron `save_safetensors` export),
+        # `model.save_pretrained()` is skipped, so `generation_config.json`
+        # (and optional `chat_template.jinja` / `configuration.json`) would
+        # otherwise be missing from the exported checkpoint.
+        fallback_files = ['generation_config.json', 'chat_template.jinja', 'configuration.json']
+        default_saved_files.extend(f for f in fallback_files if f not in explicit_files)
+        preserve_if_exists.update(f for f in fallback_files if f not in explicit_files)
+    for src_file in explicit_files + default_saved_files:
         tgt_path = os.path.join(output_dir, src_file)
-        if os.path.exists(tgt_path) and src_file == 'args.json':
+        if os.path.exists(tgt_path) and src_file in preserve_if_exists:
             continue
         for model_dir in model_dirs:
+            if not model_dir:
+                continue
             src_path: str = os.path.join(model_dir, src_file)
             if os.path.isfile(src_path):
                 shutil.copy(src_path, tgt_path)
