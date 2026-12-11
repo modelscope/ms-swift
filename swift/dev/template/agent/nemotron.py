@@ -30,8 +30,9 @@ class Nemotron3_5AgentTemplate(Qwen3CoderAgentTemplate):
             pre_message['content'] = content.strip()
             if pre_message['content']:
                 return '\n' + tool_content
-        # Without assistant text, the jinja still separates its '<think></think>' from the first call.
+        # Without assistant text the jinja emits a newline plus the empty think block before the
+        # calls; the base only adds that block to the final round, so this turn carries it here.
         template_meta = getattr(self, 'template_meta', None)
         if template_meta is not None and template_meta.non_thinking_prefix:
-            return '\n' + tool_content
+            return template_meta.non_thinking_prefix + '\n' + tool_content
         return tool_content
