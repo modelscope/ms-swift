@@ -568,34 +568,14 @@ register_template(
         suffix=['<|endofresponse|>'],
     ))
 
-
-class HunyuanMoeTemplate(Template):
-    """The jinja prefixes '<|startoftext|>' to every user turn except the first one.
-
-    The first turn's marker comes from prefix / system_prefix, and chat_sep no longer carries it,
-    so a user turn following another user turn (no assistant between) still gets its marker.
-    """
-
-    def _swift_prepare_inputs(self, inputs):
-        super()._swift_prepare_inputs(inputs)
-        seen_user = False
-        for message in inputs.messages:
-            if message['role'] != 'user':
-                continue
-            if seen_user and isinstance(message['content'], str):
-                message['content'] = '<|startoftext|>' + message['content']
-            seen_user = True
-
-
 register_template(
     TemplateMeta(
         LLMTemplateType.hunyuan_moe,
         prefix=['<|startoftext|>'],
         system_prefix=['<|startoftext|>{{SYSTEM}}<|extra_4|>'],
         prompt=['{{QUERY}}<|extra_0|>'],
-        chat_sep=['<|eos|>'],
+        chat_sep=['<|eos|><|startoftext|>'],
         suffix=['<|eos|>'],
-        template_cls=HunyuanMoeTemplate,
     ))
 
 
