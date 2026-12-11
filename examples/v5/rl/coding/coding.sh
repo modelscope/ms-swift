@@ -24,7 +24,9 @@
 # all zero and loss/grad_norm stay 0 for every step. Turning thinking off alone does not help (2/64 scored).
 # 4096 completion tokens with thinking off already yields a gradient (28/64 scored, grad_norm 1.0625), but
 # --max_trajectory_tokens 6144 then caps the episode: at 8192 completion tokens only 46/64 rows get scored.
-# Raising the trajectory cap as well scores 60/64 rows (grad_norm 0.636719), which is why all three are set.
+# Raising the trajectory cap as well scores 60/64 rows (grad_norm 0.636719). Thinking off is not required at
+# these caps -- 8192/16384 with thinking still on scores 61/64 and gives grad_norm 0.383 from step 2 -- it is
+# set because it shortens each episode, and because at 4096 completion tokens it is what makes the difference.
 export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \
