@@ -14,6 +14,10 @@ export USE_SWIFT_V5=1
 # --sandbox_memory_limit_gb only feed the local / microVM builders and are dead here. Scoring is unchanged:
 # --orm accuracy scores the finished trajectory. --sandbox_kind openenv_client instead needs --sandbox_api_url.
 #
+# The caps and --enable_thinking false match agentic.sh, and for the same reason: at 1024/3072 with thinking
+# on, reward stays near 0.23 and 75% of rows get a zero advantage. With these caps reward reaches 0.48 and
+# 50% of rows get a zero advantage. See agentic.sh for the measured numbers.
+#
 # Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler; coding_env runs in-process on CPU
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" \
@@ -31,11 +35,12 @@ swift rl \
     --sandbox_env_name coding_env \
     --sandbox_env_kwargs '{"command_timeout": 60, "memory_limit_gb": 2.0}' \
     --sandbox_num_envs 2 \
-    --max_trajectory_tokens 3072 \
+    --max_trajectory_tokens 8192 \
     --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 1024 \
-    --max_length 4096 \
+    --max_completion_length 4096 \
+    --enable_thinking false \
+    --max_length 8192 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 2 \
     --gradient_accumulation_steps 4 \
