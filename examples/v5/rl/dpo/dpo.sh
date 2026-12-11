@@ -19,7 +19,12 @@ export USE_SWIFT_V5=1
 #
 # Layout (no --parallel_spec -> trainer takes every visible card):
 #   [0] trainer dp1 (LoRA) -- reference is the same base with the adapter disabled, no second card
-#   full-parameter on one card: add --sampler_mode colocate --offload_ref_model true -> [0] trainer + reference
+#   full-parameter on one card: add --tuner full --sampler_mode colocate --offload_ref_model true
+#   -> [0] trainer + reference, and DROP --learning_rate 1e-4 above: that is a LoRA-scale rate, and the
+#   full-parameter default derived for you is 1e-6. Keeping 1e-4 drives rewards/margins past 80 by step 3
+#   (accuracies 100%), where -log sigmoid(margin) underflows bf16 and loss AND grad_norm report a true 0
+#   for every remaining step. At the derived 1e-6 the same 5 steps stay live (grad_norm 300->246,
+#   margins 0->0.29), which is the shape to look for.
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type dpo \
