@@ -837,7 +837,11 @@ class ModelLoader:
             # decoding does not warn on every generate call.
             if generation_config.temperature == 0:
                 generation_config.do_sample = False
-            if generation_config.do_sample is False:
+            # transformers 5 leaves do_sample None when the checkpoint omits it, and its save-time
+            # validation rejects sampling params unless do_sample is True -- so None needs the same
+            # repair as an explicit False.
+            if not generation_config.do_sample:
+                generation_config.do_sample = False
                 generation_config.temperature = 1.0
                 generation_config.top_p = 1.0
                 generation_config.top_k = 50
