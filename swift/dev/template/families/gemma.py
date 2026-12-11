@@ -3,9 +3,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from dataclasses import dataclass, field
-from twinkle.template.contract import unshift_values
 from typing import Any, Dict, List, Literal, Optional
 
+from twinkle.template.contract import unshift_values
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
 from ..inputs import StdTemplateInputs

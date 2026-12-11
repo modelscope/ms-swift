@@ -207,7 +207,6 @@ register_template(
 class Mistral2512Template(Mistral2506Template):
     fold_consecutive_users = True
 
-
     def _get_mistral_system(self):
         model_dir = self.model_info.model_dir
         file_path = os.path.join(model_dir, 'SYSTEM_PROMPT.txt')
@@ -230,7 +229,6 @@ register_template(
 
 class Mistral2512ThinkingTemplate(Mistral2506Template):
     fold_consecutive_users = True
-
 
     def _get_mistral_system(self):
         model_dir = self.model_info.model_dir

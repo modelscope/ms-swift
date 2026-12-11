@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from twinkle.patch import apply_context
-
 from swift.dev.patch import TransformersIgnoreCheckImportsPatch
+from twinkle.patch import apply_context
 from .base import ModelArch, ModelLoader, register_model
 
 

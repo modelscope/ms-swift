@@ -5,9 +5,9 @@ import torch
 from dataclasses import dataclass, field
 from PIL import Image
 from torch import nn as nn
-from twinkle.utils import to_device
 from typing import Any, Dict, List, Literal, Optional
 
+from twinkle.utils import to_device
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..inputs import StdTemplateInputs
@@ -591,13 +591,11 @@ class KimiK3Template(Template):
 @dataclass
 class KimiK3TemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=list)
-    prompt: Prompt = field(default_factory=lambda: [
-        '<|open|>message role="user"<|sep|>{{QUERY}}<|close|>message<|sep|><|end_of_msg|>'
-    ])
+    prompt: Prompt = field(
+        default_factory=lambda: ['<|open|>message role="user"<|sep|>{{QUERY}}<|close|>message<|sep|><|end_of_msg|>'])
     # the assistant envelope opens once per response, not after every user message: two
     # consecutive user turns render two user messages and a single assistant opener.
-    response_opener: Optional[Prompt] = field(
-        default_factory=lambda: ['<|open|>message role="assistant"<|sep|>'])
+    response_opener: Optional[Prompt] = field(default_factory=lambda: ['<|open|>message role="assistant"<|sep|>'])
     suppress_opener_after_tool: bool = True
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<|close|>message<|sep|><|end_of_msg|>'])
     suffix: Prompt = field(default_factory=lambda: ['<|close|>message<|sep|><|end_of_msg|>'])

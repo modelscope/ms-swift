@@ -10,14 +10,14 @@ from ..register import TemplateMeta, register_template
 from ..utils import Prompt
 from .utils import ChatmlTemplateMeta
 
+
 # Yi-Coder's chat jinja has no default system (chatml with no system turn when none is given)
 @dataclass
 class YiCoderTemplateMeta(ChatmlTemplateMeta):
     # The jinja closes EVERY user turn with the assistant opener, so two consecutive user turns
     # render an empty assistant turn between them. Keeping the opener inside the prompt (and no
     # separate response_opener) reproduces that; chatml's split opener emits it once per round.
-    prompt: Prompt = field(
-        default_factory=lambda: ['<|im_start|>user\n{{QUERY}}<|im_end|>\n<|im_start|>assistant\n'])
+    prompt: Prompt = field(default_factory=lambda: ['<|im_start|>user\n{{QUERY}}<|im_end|>\n<|im_start|>assistant\n'])
     response_opener: Optional[Prompt] = None
 
 

@@ -576,6 +576,7 @@ class LLavaOneVision2Template(LLavaOneVision1_5Template):
         returns a tensor or a ModelOutput with a meaningful pooler_output.
         """
         from PIL import Image
+
         from twinkle.utils import to_device
 
         input_ids = inputs['input_ids']

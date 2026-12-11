@@ -568,6 +568,7 @@ register_template(
         suffix=['<|endofresponse|>'],
     ))
 
+
 class HunyuanMoeTemplate(Template):
     """The jinja prefixes '<|startoftext|>' to every user turn except the first one.
 
