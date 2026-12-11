@@ -8,9 +8,10 @@ export USE_SWIFT_V5=1
 # Layout (cards taken in order, --orm accuracy is a rule and holds no card):
 #   [0] [1] sampler dp2 (two vLLM replicas) | [2] [3] PRM dp2 (reward model on its own cards)
 #
-# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): with --max_new_tokens
-# 2048 the whole budget can go into reasoning, leaving an empty final answer and a dropped row.
-# --enable_thinking false keeps every candidate's answer inside the budget.
+# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): at --max_new_tokens
+# 2048 the whole budget goes into reasoning, the final answer stays empty and the row is dropped.
+# Raising the budget is not a reliable pairing (runaway thinking stays open even at 8192), so pair the
+# budget with --enable_thinking false: every candidate then yields a visible answer within 2048.
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \

@@ -8,9 +8,10 @@ export USE_SWIFT_V5=1
 # Layout (--parallel_spec dp4: dp = replica count, each replica owns tp*pp = 1 card):
 #   [0] vLLM replica0 | [1] replica1 | [2] replica2 | [3] replica3
 #
-# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): with --max_new_tokens
-# 2048 the whole per-turn budget can go into reasoning, leaving an empty final answer and a dropped row.
-# --enable_thinking false keeps every turn's answer/tool call inside the budget.
+# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): at --max_new_tokens
+# 2048 the whole per-turn budget goes into reasoning, the final answer stays empty and the row is dropped.
+# Raising the budget is not a reliable pairing (runaway thinking stays open even at 8192), so pair the
+# budget with --enable_thinking false: every turn then yields a visible answer/tool call within 2048.
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \
