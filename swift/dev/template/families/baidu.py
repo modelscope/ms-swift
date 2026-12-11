@@ -22,14 +22,6 @@ class ERNIETemplateMeta(TemplateMeta):
     system_prefix: Optional[Prompt] = field(default_factory=lambda: ['<|begin_of_sentence|>{{SYSTEM}}\n'])
 
 
-@dataclass
-class ERNIEVLTemplateMeta(ERNIETemplateMeta):
-    # The VL jinja writes 'User: ' + content with no trailing newline and puts the newline in
-    # front of 'Assistant: ' instead, so two consecutive user turns get no separator between them.
-    prompt: Prompt = field(default_factory=lambda: ['User: {{QUERY}}'])
-    response_opener: Optional[Prompt] = field(default_factory=lambda: ['\nAssistant: '])
-
-
 register_template(ERNIETemplateMeta(LLMTemplateType.ernie))
 
 
@@ -293,7 +285,7 @@ class ERNIE_VLTemplate(Template):
 
 
 register_template(
-    ERNIEVLTemplateMeta(
+    ERNIETemplateMeta(
         MLLMTemplateType.ernie_vl,
         template_cls=ERNIE_VLTemplate,
         is_thinking=True,
@@ -306,7 +298,7 @@ ERNIE_VL_SYSTEM = (
     'You are a multimodal AI assistant called ERNIE developed by Baidu based on the PaddlePaddle framework.')
 
 register_template(
-    ERNIEVLTemplateMeta(
+    ERNIETemplateMeta(
         MLLMTemplateType.ernie_vl_thinking,
         template_cls=ERNIE_VLTemplate,
         is_thinking=True,

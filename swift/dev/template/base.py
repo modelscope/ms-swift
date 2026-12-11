@@ -2413,7 +2413,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 # Not the last round: separate this response from the next turn.
                 context_list = ['{{RESPONSE}}']
                 next_queries = rounds[round_idx + 1][0]
-                inline_tool = (template_meta.inline_tool_turn and next_queries and next_queries[0]['role'] == 'tool')
+                inline_tool = (template_meta.inline_tool_turn and all(
+                    q['role'] == 'tool' and not q.get('_tool_user_followup') for q in next_queries))
                 if not inline_tool:
                     extra_context_list = template_meta.chat_sep
                     extra_context_type = ContextType.OTHER
