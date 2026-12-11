@@ -286,6 +286,29 @@ class MiMoLoader(ModelLoader):
         ('XiaomiMiMo/MiMo-7B-RL', 'XiaomiMiMo/MiMo-7B-RL'),
     ]
 
+    def process_config(self, config):
+        config = super().process_config(config)
+        self._mimo_rope_parameters = getattr(config, 'rope_parameters', None)
+        return config
+
+    def _restore_rope_parameters(self, config):
+        # The remote modeling subclasses native transformers layers whose rotary embedding reads
+        # config.rope_parameters unconditionally. postprocess_load_config's 4.x compat step nulled
+        # it after process_config ran (rope_scaling aliases rope_parameters in 5.x), so put the
+        # checkpoint's own dict back before construction rather than letting the layer see None.
+        if getattr(config, 'rope_parameters', None) is None:
+            params = getattr(self, '_mimo_rope_parameters', None)
+            if params is not None:
+                config.rope_parameters = dict(params)
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        self._restore_rope_parameters(config)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    def build_model_from_config(self, config, processor, **kwargs):
+        self._restore_rope_parameters(config)
+        return super().build_model_from_config(config, processor, **kwargs)
+
 
 @register_model
 class MiMoRLLoader(MiMoLoader):
