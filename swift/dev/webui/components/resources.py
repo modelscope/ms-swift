@@ -180,7 +180,11 @@ class ModelComponent(ResourceComponent):
         if self.remote_target is not None:
             # mode='remote': a served-model handle over the resource page's endpoint; ``model`` is
             # the server-side served id. build_model self-dispatches inside the builders.
-            dist_kv.update({'mode': 'remote', 'backend': backend, 'server_base_url': self.remote_target.server_url})
+            dist_kv.update({'mode': 'remote', 'server_base_url': self.remote_target.server_url})
+            # TrainBench serializes its 'hf' default even when the user leaves the backend alone.
+            # Leave that default unset for server detection. An override can live in distributed_config.
+            if backend != 'hf':
+                dist_kv['backend'] = backend
             if self.remote_target.server_api_key:
                 dist_kv['server_api_key'] = self.remote_target.server_api_key
         else:

@@ -1,13 +1,64 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 import pytest
+from unittest.mock import Mock
 
-from swift.dev.webui.component import ComponentError
+from swift.dev.webui.component import ComponentError, RemoteTarget
 from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
-from swift.dev.webui.components.resources import LossComponent, ScorerComponent
+from swift.dev.webui.components.resources import LossComponent, ModelComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
 from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, SCHEDULER_OPTIONS
 from ._fakes import MODEL_ID
+
+
+@pytest.mark.parametrize(('params', 'served_backend', 'expected_optimizer', 'expected_scheduler'), [
+    ({
+        'backend': 'hf'
+    }, 'megatron', 'MegatronOptimizer', 'default'),
+    ({}, 'transformers', 'AdamW', 'CosineWarmupScheduler'),
+    ({}, None, 'AdamW', 'CosineWarmupScheduler'),
+    ({
+        'backend': 'megatron'
+    }, None, 'MegatronOptimizer', 'default'),
+    ({
+        'distributed_config': {
+            'backend': 'hf'
+        }
+    }, 'megatron', 'AdamW', 'CosineWarmupScheduler'),
+])
+def test_remote_workflow_configures_optimizer_for_served_backend(monkeypatch, params, served_backend,
+                                                                 expected_optimizer, expected_scheduler):
+    from swift.dev.builder import remote
+
+    cap = {'model_name': MODEL_ID}
+    if served_backend is not None:
+        cap['training_backend'] = served_backend
+    get = Mock()
+    get.return_value.json.return_value = {'supported_models': [cap]}
+    handle = Mock()
+    monkeypatch.setenv('TWINKLE_SERVER_TOKEN', 'test-token')
+    monkeypatch.setattr('requests.get', get)
+    monkeypatch.setattr(remote, '_served_training_backends', {})
+    monkeypatch.setattr(remote, '_remote_handle', lambda *_: (handle, None))
+
+    component = ModelComponent('model', {'model': MODEL_ID, **params})
+    component.remote_target = RemoteTarget('https://gateway.example')
+    model = component.build({})
+    TrainStepStage('train', {'num_training_steps': 10})._configure_optimizer(model)
+
+    assert handle.set_optimizer.call_args.args[0] == expected_optimizer
+    scheduler = handle.set_lr_scheduler.call_args.args[0]
+    assert getattr(scheduler, '__name__', scheduler) == expected_scheduler
+    if expected_scheduler == 'default':
+        assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_style'] == 'cosine'
+        assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_steps'] == 10
+    if params.get('backend') == 'megatron' or params.get('distributed_config'):
+        get.assert_not_called()
+    else:
+        get.assert_called_once_with(
+            'https://gateway.example/api/v1/twinkle/get_server_capabilities',
+            headers={'Authorization': 'Bearer test-token'},
+            timeout=10)
 
 
 class TestLossComponent:
