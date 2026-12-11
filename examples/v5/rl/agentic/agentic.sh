@@ -17,6 +17,14 @@ export USE_SWIFT_V5=1
 # the accumulated turns. train/completion_length reports the multi-turn length. For a smoke run take a `#64`
 # slice, --max_steps 4 and --sandbox_num_envs 1, keeping --max_turns and --tools.
 #
+# Budget: Qwen3.5-4B thinks first, and one episode has to call a tool and still reach \boxed{}. At 1024/3072
+# most trajectories are cut off mid-reasoning, so MathAccuracy_reward stays near 0.05 and 81-94% of rows get
+# a zero advantage (identical scores inside a --num_generations group). A step then trains an all-zero window
+# often enough that loss/grad_norm read 0 on many steps -- it is intermittent, not guaranteed: one 2-step run
+# at these caps gave grad_norm 0.167 then 0. Raising the caps alone lifts reward to 0.22 but leaves 69% zero
+# rows and grad_norm 0 on both steps. All three changes together reach reward 0.48 with 37% zero rows and a
+# gradient on every step at the original batch 2 x accum 4 window (0.199, then 0.114), which is why they are set.
+#
 # Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler; sandbox envs are CPU processes, not GPUs
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
@@ -29,11 +37,12 @@ swift rl \
     --max_turns 3 \
     --tools sandbox \
     --sandbox_num_envs 2 \
-    --max_trajectory_tokens 3072 \
+    --max_trajectory_tokens 8192 \
     --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 1024 \
-    --max_length 4096 \
+    --max_completion_length 4096 \
+    --enable_thinking false \
+    --max_length 8192 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 2 \
     --gradient_accumulation_steps 4 \

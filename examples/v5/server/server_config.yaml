@@ -52,7 +52,11 @@ applications:
       server_config:
         per_token_model_limit: 3
       supported_models:
-        - Qwen/Qwen3.5-4B
+        # training_backend repeats the model app's own `backend` arg below, so `swift sft --mode
+        # remote` auto-detects the served engine instead of keeping its client default. Keep the
+        # two in sync when switching that app to megatron.
+        - model_name: Qwen/Qwen3.5-4B
+          training_backend: transformers
     deployments:
       - name: TinkerCompatServer
         max_ongoing_requests: 50
