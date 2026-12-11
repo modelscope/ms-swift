@@ -155,7 +155,7 @@ class TrainStepStage(StageComponent):
         if getattr(self, '_optimizer_built', False):
             return
         from swift.dev.builder.optimizer import configure_optimizer
-        from swift.dev.builder.remote import RemoteModel
+        from swift.dev.config import DistributedConfig
         kv = {
             'optim': self.params.get('optim', 'adamw'),
             'learning_rate': self.params.get('lr', 1e-5),
@@ -169,7 +169,9 @@ class TrainStepStage(StageComponent):
         num_training_steps = _int_value(self.params.get('num_training_steps', 1000), 1000)
         from .resources import _configs, _fill
         train_config = _fill(_configs().TrainConfig, {k: v for k, v in kv.items() if v is not None}, self.node_id)
-        distributed_config = model.distributed_config if isinstance(model, RemoteModel) else None
+        distributed_config = getattr(model, 'distributed_config', None)
+        if not isinstance(distributed_config, DistributedConfig):
+            distributed_config = None
         configure_optimizer(
             model, train_config, num_training_steps=num_training_steps, distributed_config=distributed_config)
         self._optimizer_built = True

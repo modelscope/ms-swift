@@ -228,6 +228,9 @@ class ModelComponent(ResourceComponent):
             moe_config=moe_config,
             remote_group=self.remote_group or None,
         )
+        if self.remote_target is None:
+            # The native Ray handle is passed to downstream training nodes.
+            self.obj.distributed_config = dist_config
         if has_adapter(tuner_config):
             # apply_tuner is a separate step after build_model; without it train_type='lora'
             # silently degrades to a full-parameter run.
