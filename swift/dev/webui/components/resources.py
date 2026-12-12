@@ -191,11 +191,10 @@ class ModelComponent(ResourceComponent):
         else:
             # The session boots ray; there is no local form. The placement rides the session's
             # device plan: without a layout the model is data parallel over every planned card.
-            dist_kv.update({
-                'mode': 'ray',
-                'backend': backend,
-                'parallel_spec': str(self.params.get('parallel_spec') or f'dp{self._card_count()}'),
-            })
+            dist_kv.update({'mode': 'ray', 'backend': backend})
+            # The node's own layout knob wins over the escape-hatch dict; with neither, every planned
+            # card holds one data-parallel replica.
+            dist_kv.setdefault('parallel_spec', str(self.params.get('parallel_spec') or f'dp{self._card_count()}'))
         dist_config = _fill(config_pkg.DistributedConfig, dist_kv, self.node_id)
         if self.remote_target is None:
             from twinkle import DeviceMesh
@@ -320,7 +319,7 @@ class SamplerComponent(ResourceComponent):
 
     The engine owns its planned DeviceGroup (``remote_group``), never a card shared with a
     trainer; tokenizer/template come from the same id. ``parallel_spec`` sets the parallel
-    width (tp); ``engine_args`` keep explicit overrides. A remote-mode session builds an
+    width (tp*pp) and the replica count (dp); ``engine_args`` keep explicit overrides. A remote-mode session builds an
     ``HTTPSampler`` client face over the server's served engine instead of a local engine.
     """
 
@@ -330,7 +329,7 @@ class SamplerComponent(ResourceComponent):
 
     def build(self, inputs: Dict[str, Any]) -> Any:
         from swift.dev.builder.sampler import build_sampler
-        from ..placement import sampler_tp
+        from ..placement import engine_layout
 
         model_id = str(self.params.get('model') or '').strip()
         if not model_id:
@@ -377,12 +376,11 @@ class SamplerComponent(ResourceComponent):
             self.obj = HTTPSampler(sampler, template)
             return self.obj
         engine_args = dict(self.params.get('engine_args') or {})
-        # The engine's shape mirrors its DeviceGroup (tp GPUs per worker, cards/tp workers), derived
-        # exactly as the planner sized the group; an explicit engine_args entry still wins.
+        # The engine's shape mirrors its DeviceGroup (width GPUs per worker, `replicas` workers),
+        # derived exactly as the planner sized the group; an explicit engine_args entry still wins.
         cards = self._card_count()
-        tp = sampler_tp(str(self.params.get('parallel_spec') or ''), cards)
-        engine_args.setdefault('tensor_parallel_size', tp)
-        replicas = cards // tp
+        width, replicas = engine_layout(str(self.params.get('parallel_spec') or ''), cards)
+        engine_args.setdefault('tensor_parallel_size', width)
         if replicas > 1:
             engine_args.setdefault('data_parallel_size', replicas)
         from twinkle import DeviceMesh

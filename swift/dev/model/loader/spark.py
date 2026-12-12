@@ -34,9 +34,10 @@ class Spark2_5Loader(ModelLoader):
         self._patch_remote_code(model_dir)
         return super().build_config(model_dir, **kwargs)
 
-    @staticmethod
-    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None):
-        ModelLoader.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl='eager')
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False):
+        super().postprocess_load_config(
+            config, torch_dtype=torch_dtype, attn_impl='eager', trust_remote_code=trust_remote_code)
 
     @staticmethod
     def _patch_remote_code(model_dir: str) -> None:

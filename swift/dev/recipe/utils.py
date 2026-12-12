@@ -217,7 +217,6 @@ def initial_adapter_dir(tuner_config: Optional['TunerConfig'], distributed_confi
 
     A plain init needs neither snapshot nor converted copy, so the knob stays None.
     """
-    from swift.dev.builder import is_megatron_backend
     from swift.dev.builder.adapter import is_base_modifying_init
 
     if not has_adapter(tuner_config) or not is_base_modifying_init(tuner_config.init_weights):
@@ -226,7 +225,7 @@ def initial_adapter_dir(tuner_config: Optional['TunerConfig'], distributed_confi
         # The client handle has no save_initial_adapter (the snapshot lives in the server's
         # store); a base-modifying init is refused at validate time rather than half-wired here.
         return None
-    if is_megatron_backend(distributed_config):
+    if distributed_config.is_megatron:
         logger.warning(
             'base-modifying LoRA init %r on the megatron backend: checkpoint conversion '
             '(converted/default) is not wired there; only the raw adapter is saved.',
@@ -548,7 +547,6 @@ def _restore_training(
     Weights / optimizer / scheduler / RNG are restored here; the caller seeds its loop counters
     and the data position from the returned state.
     """
-    from swift.dev.builder import is_megatron_backend
     from swift.dev.utils.storage import Storage
 
     path = checkpoint_config.resume_from_checkpoint if checkpoint_config is not None else None
@@ -561,7 +559,7 @@ def _restore_training(
         if has_adapter(tuner_config):
             resume_kwargs['adapter_name'] = 'default'
         return model.resume_from_checkpoint(path, **resume_kwargs)
-    if checkpoint_config is not None and is_megatron_backend(distributed_config):
+    if checkpoint_config is not None and distributed_config.is_megatron:
         resume_kwargs.update(
             no_load_optim=checkpoint_config.no_load_optim,
             no_load_rng=checkpoint_config.no_load_rng,
@@ -1536,7 +1534,7 @@ def _estimate_resource_plan(configs: 'RecipeConfigs', template: Any, prompt_rows
     # The estimator reads the config like any model-side load: explicit trust_remote_code, else the
     # family loader's declaration (a remote-code family cannot be read without it).
     revision = model_config.model_revision
-    trust_remote_code = bool(effective_trust_remote_code(model_config))
+    trust_remote_code = effective_trust_remote_code(model_config) is not False
     hf_config = HfConfigFactory.load_hf_config(
         model_config.model, trust_remote_code=trust_remote_code, revision=revision)
     if hf_config is None:
@@ -1696,7 +1694,7 @@ def initialize_rl_devices(
     # trainer's under colocate, where all roles share the trainer's cards; anywhere else there are
     # no cards left for it to take, so its layout has to be written.
     manual_placement = rollout_config.resource_mode == 'manual'
-    inherited = distributed_config.parallel_spec or f'dp{distributed_config.world_size}'
+    inherited = distributed_config.replica_spec
     for request in raw_requests:
         if len(request) == 2:
             name, spec = request
@@ -2550,17 +2548,18 @@ def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int
 
 
 def backend_owns_gradient_accumulation(model) -> bool:
-    """True when the backend's ``forward_backward`` internalizes gradient accumulation.
+    """True when ``forward_backward`` slices the update batch into micro-batches itself.
 
-    The workflow can submit a full update batch to Megatron, which splits and
-    accumulates the micro-batches in one backward call.
+    The recipes hand the whole batch to ``forward_backward`` with ``gradient_accumulation_steps=1``
+    on every backend and never ask. The WebUI training node slices the batch itself for the other
+    backends and submits one micro-batch per call; a Megatron model (local or remote) takes the whole
+    batch, with ``micro_batch_size`` naming the slice width.
     """
-    from swift.dev.builder.model import is_megatron_backend
     from swift.dev.builder.remote import RemoteModel
 
     if isinstance(model, RemoteModel):
         config = model.distributed_config
-        return config is not None and is_megatron_backend(config)
+        return config is not None and config.is_megatron
     try:
         from twinkle.model.megatron import MegatronModel
     except Exception:

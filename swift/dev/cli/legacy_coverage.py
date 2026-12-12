@@ -48,7 +48,9 @@ REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'save_missing_weights',
     # vllm_use_async_engine is retired: today's vLLM has no such engine arg (the async engine is
     # chosen by the engine class).
-    'vllm_use_async_engine')
+    'vllm_use_async_engine',
+    # nproc_per_node is retired: the layout is --parallel_spec (a bare card count N is dpN).
+    'nproc_per_node')
 # Per-field replacement text where the migration path is specific enough to name.
 REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
     'vllm_enable_lora': 'LoRA support is enabled automatically whenever adapters are passed (--adapters'
@@ -93,6 +95,7 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
     'use_logits_to_keep': 'memory-efficient loss computation is always enabled',
     'seq_kd': 'sequence-level knowledge distillation is expressed through the GKD objective; drop --seq_kd',
     'save_missing_weights': 'conversion always saves missing weights; drop --save_missing_weights',
+    'nproc_per_node': 'use --parallel_spec instead (a card count N means dpN, e.g. 4 = 4 data-parallel replicas)',
 }
 # eval scores a local sampler or a --eval_url endpoint through the native runner, so the remote
 # backend selector and the OpenCompass-only local-data toggle are obsolete.

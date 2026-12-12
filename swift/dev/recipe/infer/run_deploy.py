@@ -421,15 +421,17 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
     ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline); twinkle refuses a
     sampler group whose width disagrees with the engine's ``tensor_parallel_size``, and
     ``ranks`` must tile by it: one worker per ``width`` ranks. The group's card count is the
-    run's: ``parallel_spec``, else every device the driver sees.
+    run's: ``parallel_spec``, else every device the driver sees. The width is the spec's tp x pp
+    when the layout names them, else the engine args'.
     """
-    from twinkle import Platform
+    from twinkle import DeviceMesh, Platform
 
     nproc = distributed_config.world_size or 1
     engine_args = engine_args or {}
-    tp = int(engine_args.get('tensor_parallel_size') or 1)
+    axes = DeviceMesh.parse_spec(distributed_config.parallel_spec) if distributed_config.parallel_spec else {}
+    tp = int(axes.get('tp_size') or engine_args.get('tensor_parallel_size') or 1)
     # SGLang spells its pipeline width pp_size.
-    pp = int(engine_args.get('pipeline_parallel_size') or engine_args.get('pp_size') or 1)
+    pp = int(axes.get('pp_size') or engine_args.get('pipeline_parallel_size') or engine_args.get('pp_size') or 1)
     width = tp * pp
     if width > 1 and nproc % width:
         raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs a '

@@ -98,7 +98,7 @@ def test_rope_scaling_compat_remote_code_only(auto_map, rope_scaling, rope_theta
     config.rope_scaling = rope_scaling
     if rope_theta is not None:
         config.rope_theta = rope_theta
-    ModelLoader._compat_rope_scaling(config)
+    ModelLoader._compat_rope_scaling(config, remote_code=True)
     assert config.rope_scaling == expected_scaling
     if expected_theta is not None:
         assert config.rope_theta == expected_theta

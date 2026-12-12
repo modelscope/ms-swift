@@ -276,6 +276,9 @@ class MiMoLoader(ModelLoader):
     model_type = 'mimo'
     model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
+    # The remote model instantiates native transformers attention layers; their rotary embedding
+    # reads ``config.rope_parameters`` as a dict during construction.
+    keeps_rope_parameters = True
     architectures = ['MiMoForCausalLM']
     template = 'qwen'
     requires = ['transformers>=4.37']
@@ -285,29 +288,6 @@ class MiMoLoader(ModelLoader):
         ('XiaomiMiMo/MiMo-7B-RL-Zero', 'XiaomiMiMo/MiMo-7B-RL-Zero'),
         ('XiaomiMiMo/MiMo-7B-RL', 'XiaomiMiMo/MiMo-7B-RL'),
     ]
-
-    def process_config(self, config):
-        config = super().process_config(config)
-        self._mimo_rope_parameters = getattr(config, 'rope_parameters', None)
-        return config
-
-    def _restore_rope_parameters(self, config):
-        # The remote modeling subclasses native transformers layers whose rotary embedding reads
-        # config.rope_parameters unconditionally. postprocess_load_config's 4.x compat step nulled
-        # it after process_config ran (rope_scaling aliases rope_parameters in 5.x), so put the
-        # checkpoint's own dict back before construction rather than letting the layer see None.
-        if getattr(config, 'rope_parameters', None) is None:
-            params = getattr(self, '_mimo_rope_parameters', None)
-            if params is not None:
-                config.rope_parameters = dict(params)
-
-    def build_model(self, model_dir, config, processor, **kwargs):
-        self._restore_rope_parameters(config)
-        return super().build_model(model_dir, config, processor, **kwargs)
-
-    def build_model_from_config(self, config, processor, **kwargs):
-        self._restore_rope_parameters(config)
-        return super().build_model_from_config(config, processor, **kwargs)
 
 
 @register_model
@@ -505,8 +485,8 @@ class Olmo3Loader(ModelLoader):
     additional_saved_files = ['chat_template.jinja']
     models = ['allenai/Olmo-3-7B-Think']
 
-    @staticmethod
-    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None):
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False):
         from transformers.utils import is_torch_npu_available
 
         if is_torch_npu_available():
@@ -518,4 +498,5 @@ class Olmo3Loader(ModelLoader):
                     'Olmo3 on NPU requires attn_impl sdpa (recommended) or eager to preserve '
                     'sliding-window attention. FlashAttention, padding_free and packing are not supported.')
             attn_impl = attn_impl or 'sdpa'
-        ModelLoader.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_impl)
+        super().postprocess_load_config(
+            config, torch_dtype=torch_dtype, attn_impl=attn_impl, trust_remote_code=trust_remote_code)

@@ -34,11 +34,9 @@ def ref_parallel_spec(rl: RLConfig, configs: RecipeConfigs) -> Optional[str]:
     is kept in step with the policy weight for weight, so it has to share the policy's sharding:
     None inherits the policy's layout, and a written one has to describe the same one (validate).
     """
-    from swift.dev.builder.teacher import trainer_parallel_spec
-
     if not rl.sync_ref_model:
         return rl.ref_parallel_spec
-    return rl.ref_parallel_spec or trainer_parallel_spec(configs.distributed)
+    return rl.ref_parallel_spec or configs.distributed.layout_spec
 
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
@@ -181,11 +179,9 @@ def build_critic(configs: RecipeConfigs,
             value_tuner = configs.tuner
         # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
         # master params + bf16 grads + precision-aware Adam state, halving the optimizer buffer.
-        from swift.dev.builder.model import is_megatron_backend
-
         actor_dtype = getattr(rl, 'actor_param_dtype', 'float32')
         critic_train = configs.train
-        if actor_dtype != 'float32' and is_megatron_backend(value_dist):
+        if actor_dtype != 'float32' and value_dist.is_megatron:
             critic_train = copy.copy(configs.train)
             critic_train.main_params_dtype = 'fp16'
             critic_train.main_grads_dtype = 'bf16'

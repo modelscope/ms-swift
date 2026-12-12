@@ -602,6 +602,10 @@ class ModelLoader:
     ignore_patterns: Optional[List[str]] = None
     mcore_model_type: Optional[str] = None
     is_multimodal: bool = False
+    # The model's construction reads ``config.rope_parameters`` as a dict even when its remote code
+    # runs (native rotary layers inside the remote model), so the 4.x rope-scaling compat step
+    # leaves the injected default in place instead of nulling it.
+    keeps_rope_parameters: bool = False
     # The task a family is inherently built for (a bge reranker, a gte embedding); ``None`` for a
     # generic backbone. The user's ``ModelConfig.task_type`` overrides this pin; ``None`` -> causal_lm.
     task_type: Optional[str] = None
@@ -690,10 +694,14 @@ class ModelLoader:
             return
 
         def compute_default_rope_parameters(config, device=None, **kwargs):
+            # The checkpoint's own top-level values win; 5.x copies both into rope_parameters when
+            # it migrates an older config.
             rope_parameters = getattr(config, 'rope_parameters', None) or {}
-            base = rope_parameters.get('rope_theta', getattr(config, 'rope_theta', 10000.0))
+            base = getattr(config, 'rope_theta', None) or rope_parameters.get('rope_theta', 10000.0)
+            partial_rotary_factor = getattr(config, 'partial_rotary_factor', None)
+            partial_rotary_factor = 1.0 if partial_rotary_factor is None else partial_rotary_factor
             dim = getattr(config, 'head_dim', None) or config.hidden_size // config.num_attention_heads
-            dim = int(dim * getattr(config, 'partial_rotary_factor', 1.0))
+            dim = int(dim * partial_rotary_factor)
             inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float) / dim))
             return inv_freq.to(device), 1.0
 
@@ -811,9 +819,14 @@ class ModelLoader:
         from twinkle.patch import apply_context
 
         kwargs = {} if trust_remote_code is None else {'trust_remote_code': trust_remote_code}
+        self._apply_trust_remote_code(kwargs)
         with apply_context(None, TransformersDynamicModulePatch()):
             config = self.process_config(self.build_config(model_dir, revision=revision, **kwargs))
-            self.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_implementation)
+            self.postprocess_load_config(
+                config,
+                torch_dtype=torch_dtype,
+                attn_impl=attn_implementation,
+                trust_remote_code=bool(kwargs.get('trust_remote_code')))
             # A requested rope override must be written before the model builds so it initializes
             # with the right position encoding; applying it here keeps the sampler config identical.
             if rope_scaling is not None or max_model_len is not None:
@@ -836,16 +849,20 @@ class ModelLoader:
             return 'flash_attention_2'
         return attn_impl
 
-    @staticmethod
-    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None) -> None:
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False) -> None:
         """Raw-load config fixups the family's ``process_config`` does not cover: inference-ignore
-        keys, the resolved dtype (vision sub-configs included), AWQ loading compat, and the
-        attention-implementation write."""
+        keys, the resolved dtype (vision sub-configs included), AWQ loading compat, the 4.x
+        rope-scaling compat and the attention-implementation write.
+
+        ``trust_remote_code`` says whether the checkpoint's own modeling code will build the model;
+        it decides the rope-scaling step (see :meth:`_compat_rope_scaling`).
+        """
         from swift.dev.utils import HfConfigFactory
         from twinkle.patch.awq import apply_awq_compat
 
         apply_awq_compat(config)
-        ModelLoader._compat_rope_scaling(config)
+        cls._compat_rope_scaling(config, remote_code=trust_remote_code)
         if getattr(config, 'auto_map', None):
             ModelLoader.compat_dynamic_cache_legacy()
             # Some 4.x remote-code configs never declare pad_token_id but their modeling reads it in
@@ -867,15 +884,19 @@ class ModelLoader:
             for key in ('_flash_attn_2_enabled', 'use_flash_attn', '_use_flash_attention_2'):
                 HfConfigFactory.set_config_attr(config, key, use_flash_attn, include_vit=True, ensure_set=False)
 
-    @staticmethod
-    def _compat_rope_scaling(config) -> None:
+    @classmethod
+    def _compat_rope_scaling(cls, config, remote_code: bool) -> None:
         """Restore the checkpoint's RoPE-scaling intent across the transformers 4.x -> 5.x key rename.
 
         5.x injects ``{'rope_type': 'default', ...}`` even when the checkpoint declared
         ``rope_scaling=None``; remote code written for 4.x reads ``rope_scaling['type']`` and only
         understands ``'linear'``/``'dynamic'``. Revert the injected default to ``None`` and alias
-        ``type`` <-> ``rope_type`` for real scaling. Only remote-code configs (``auto_map`` present)
-        are touched: native models subscript the scaling dict unconditionally and would crash on None.
+        ``type`` <-> ``rope_type`` for real scaling.
+
+        Only remote-code configs (``auto_map`` present) are touched: native models subscript the
+        scaling dict unconditionally and would crash on None. The revert also needs ``remote_code``:
+        a model built without the checkpoint's code, or one whose family declares
+        ``keeps_rope_parameters``, has a native rotary layer that reads the dict during construction.
         """
         from swift.dev.utils import HfConfigFactory
 
@@ -896,11 +917,8 @@ class ModelLoader:
             if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
                 HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
             # 5.x makes rope_scaling a property ALIAS of rope_parameters, so nulling one nulls both.
-            # Keep the dict for a native backbone loaded off an auto_map checkpoint (gte-Qwen2's
-            # reranker head): its remote code is deliberately not trusted, yet the native Qwen2
-            # rotary still subscripts rope_parameters.
-            config._swift_rope_parameters_before_null = rope
-            HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
+            if remote_code and not cls.keeps_rope_parameters:
+                HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
             return
         if rope_type is not None:
             rope.setdefault('type', rope_type)
@@ -992,22 +1010,6 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
-    @staticmethod
-    def _restore_native_rope_parameters(config, trust_remote_code) -> None:
-        # _compat_rope_scaling nulls rope_scaling for auto_map checkpoints, which in 5.x also nulls
-        # its alias rope_parameters. When remote code is NOT trusted the checkpoint loads through
-        # native transformers modeling, which still subscripts that dict -- put the stashed dict back.
-        # An Auto* class is native by module yet dispatches to remote code when trust is on, so the
-        # decision has to ride the trust flag, not the resolved class's module.
-        stash = getattr(config, '_swift_rope_parameters_before_null', None)
-        if stash is None:
-            return
-        # Pop either way: the stash rides config.__dict__ and would otherwise be written into the
-        # saved config.json.
-        del config._swift_rope_parameters_before_null
-        if trust_remote_code or getattr(config, 'rope_parameters', None) is not None:
-            return
-        config.rope_parameters = stash
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from swift.dev.builder.model import _patch_tp_plan
@@ -1033,7 +1035,6 @@ class ModelLoader:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
         model_cls = self._resolve_load_model_cls()
-        self._restore_native_rope_parameters(config, kwargs.get('trust_remote_code'))
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -1052,7 +1053,6 @@ class ModelLoader:
                              'with the same construction adaptations before enabling memory_efficient_init.')
         model_cls = self._resolve_load_model_cls()
         self._apply_trust_remote_code(kwargs)
-        self._restore_native_rope_parameters(config, kwargs.get('trust_remote_code'))
         if hasattr(model_cls, 'from_config'):
             model = model_cls.from_config(config, **kwargs)
         else:
@@ -1101,14 +1101,14 @@ class ModelLoader:
             buf = getattr(module, 'inv_freq', None)
             if buf is None or buf.device.type == 'meta':
                 continue
-            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
             rope_init_fn = getattr(module, 'rope_init_fn', None)
-            if dim is not None and base is not None:
-                inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
-            elif rope_init_fn is not None and getattr(module, 'config', None) is not None:
-                # 5.x-style remote rotary (e.g. BailingMoeV3) derives inv_freq from rope_init_fn and
-                # keeps no dim/base; use its own callable so the scaling semantics stay exact.
+            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
+            if rope_init_fn is not None and getattr(module, 'config', None) is not None:
+                # The module's own initializer carries the scaling semantics (a linear/dynamic
+                # subclass overrides forward only); the dim/base formula below is the unscaled one.
                 inv_freq, _ = rope_init_fn(module.config, buf.device)
+            elif dim is not None and base is not None:
+                inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
             else:
                 continue
             module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)

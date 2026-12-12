@@ -94,8 +94,9 @@ def _training_defaults_to_ray(argv: List[str]) -> bool:
     NPROC_PER_NODE/NNODES env must NOT relaunch them under torch.distributed.run -- each torchrun
     child would otherwise start its own Ray driver. Only an explicit --mode local keeps the
     relaunch; the megatron backend is a ray default as well (each rank actor builds its own
-    torch.distributed process group). dev infer is the same: its ray group width comes from
-    nproc_per_node (which reads NPROC_PER_NODE), so the env sizes the group instead of relaunching.
+    torch.distributed process group). dev infer is the same: its ray group width is --parallel_spec
+    (NPROC_PER_NODE, else the visible devices, when the flag is absent), so the env sizes the group
+    instead of relaunching.
     """
     for index, arg in enumerate(argv):
         value = argv[index + 1] if index + 1 < len(argv) else None

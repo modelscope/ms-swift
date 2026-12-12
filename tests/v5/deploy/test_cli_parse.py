@@ -311,11 +311,11 @@ def test_bare_deploy_is_one_engine_on_a_multi_card_box(fake_model, monkeypatch):
     """``swift deploy --model m`` on an 8-card machine names no layout: ONE engine replica, not eight
     copies on every visible card. A width knob widens that one replica; a replica count the user
     wrote is kept."""
-    import swift.dev.builder.model as builder_model
     import swift.dev.config as config_mod
     import swift.dev.recipe.infer as recipe_mod
+    import swift.dev.utils.torch_utils as torch_utils
 
-    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 8)
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 8)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     captured = {}

@@ -60,26 +60,22 @@ def processor_kwargs(template: Any) -> Dict[str, Any]:
 
 
 def processor_cp_size(distributed_config) -> int:
-    """The policy's context-parallel width for token padding: explicit knob or parallel_spec."""
-    cp_size = distributed_config.context_parallel_size
-    if distributed_config.parallel_spec:
-        from twinkle import DeviceMesh
-        cp_size = max(cp_size, DeviceMesh.parse_spec(distributed_config.parallel_spec).get('cp_size', 1) or 1)
-    return cp_size
+    """The policy's context-parallel width for token padding, read off the layout the mesh is built with."""
+    return int(distributed_config.parallel_axes.get('cp_size', 1))
 
 
 def fp8_seq_align_option(model_config, distributed_config) -> Optional[int]:
     """The processor's fp8/fp4 token-dimension alignment; None when fp8/fp4 is off or the backend
     is not megatron, so bf16 runs keep twinkle's padding untouched."""
-    if distributed_config.backend != 'megatron':
+    if not distributed_config.is_megatron:
         return None
     if model_config.fp8_format is None and model_config.fp4_format is None:
         return None
     attn_backend = resolve_megatron_attn_backend(
         model_config.attn_impl, mixed_precision=mixed_precision_for(model_config.torch_dtype))
     seq_align_to = get_sequence_padding_to(
-        distributed_config.tensor_model_parallel_size,
-        distributed_config.sequence_parallel,
+        int(distributed_config.parallel_axes.get('tp_size', 1)),
+        bool(distributed_config.parallel_axes.get('sequence_parallel')),
         processor_cp_size(distributed_config),
         attn_backend.name,
         fp8_format=model_config.fp8_format,
@@ -99,7 +95,7 @@ def input_processor_kwargs(template, template_config, distributed_config, model_
     cp_size = processor_cp_size(distributed_config)
     # Megatron CP rides the packed/cu_seqlens path: a dense mask would be split by twinkle (ids)
     # and again by mcore (full mask), so the two cuts disagree. See builder/remote.py.
-    kwargs['padding_free'] = template_config.padding_free or (distributed_config.backend == 'megatron' and cp_size > 1)
+    kwargs['padding_free'] = template_config.padding_free or (distributed_config.is_megatron and cp_size > 1)
     # The collator must pad on the same side as the Template (builders/template.py forwards
     # padding_side to it), or a training-time --padding_side left reaches the Template only.
     kwargs['padding_side'] = template_config.padding_side

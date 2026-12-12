@@ -759,9 +759,9 @@ def test_world_size_falls_back_to_visible_devices(monkeypatch):
     import sys
     import types
 
-    # Inject the builder module rather than importing it: its real import pulls the model stack.
-    fake = types.SimpleNamespace(_visible_device_count=lambda: 3)
-    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    # Inject the utils module rather than importing it: its real import pulls the model stack.
+    fake = types.SimpleNamespace(visible_device_count=lambda: 3)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     assert DistributedConfig(mode='ray').world_size == 3
@@ -775,8 +775,8 @@ def test_world_size_fallback_is_resolved_once_on_the_driver(monkeypatch):
     import types
 
     visible = {'count': 3}
-    fake = types.SimpleNamespace(_visible_device_count=lambda: visible['count'])
-    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    fake = types.SimpleNamespace(visible_device_count=lambda: visible['count'])
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     dc = DistributedConfig(mode='ray')
@@ -904,8 +904,8 @@ def test_sampler_engine_parallel_reads_the_layout_axes(monkeypatch):
     import sys
     import types
 
-    fake = types.SimpleNamespace(_visible_device_count=lambda: 8)
-    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    fake = types.SimpleNamespace(visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
 
@@ -960,8 +960,8 @@ def test_sampler_engine_parallel_matches_a_written_replica_count_to_the_visible_
     import sys
     import types
 
-    fake = types.SimpleNamespace(_visible_device_count=lambda: 8)
-    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    fake = types.SimpleNamespace(visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(ValueError, match=r'--vllm_data_parallel_size=2 .* \(2 cards\), but the run has 8 cards'):

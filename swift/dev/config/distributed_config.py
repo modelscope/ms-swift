@@ -52,6 +52,18 @@ def normalize_parallel_spec(value: Any) -> Any:
     return f'dp{count}'
 
 
+#: The per-axis size fields, each paired with the DeviceMesh axis it spells in a layout.
+_AXIS_SIZE_FIELDS = (
+    ('tensor_model_parallel_size', 'tp_size'),
+    ('pipeline_model_parallel_size', 'pp_size'),
+    ('context_parallel_size', 'cp_size'),
+    ('expert_model_parallel_size', 'ep_size'),
+    ('expert_tensor_parallel_size', 'etp_size'),
+    ('virtual_pipeline_model_parallel_size', 'vpp_size'),
+)
+_AXIS_NAMES = {'tp_size': 'tp', 'pp_size': 'pp', 'cp_size': 'cp', 'ep_size': 'ep', 'etp_size': 'etp', 'vpp_size': 'vpp'}
+
+
 @dataclass
 class DistributedConfig(Config):
     """Distributed training and parallelism settings."""
@@ -131,10 +143,72 @@ class DistributedConfig(Config):
         if self.mode != 'ray':
             return None
         if '_visible_world_size' not in self.__dict__:
-            from swift.dev.builder.model import _visible_device_count
+            from swift.dev.utils.torch_utils import visible_device_count
 
-            self._visible_world_size = max(int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count(), 1)
+            self._visible_world_size = max(int(os.environ.get('NPROC_PER_NODE') or 0) or visible_device_count(), 1)
         return self._visible_world_size
+
+    @property
+    def is_megatron(self) -> bool:
+        """Whether the model is built through the Megatron stack.
+
+        ``'unsloth'`` rides the transformers family: it swaps the construction class, not the
+        strategy/parallel machinery, so every megatron-only guard keeps rejecting it.
+        """
+        if self.backend in (None, 'hf', 'unsloth'):
+            return False
+        if self.backend == 'megatron':
+            return True
+        raise ValueError(f"DistributedConfig.backend must be one of {{'megatron', 'hf', 'unsloth'}}, got "
+                         f'{self.backend!r}.')
+
+    @property
+    def parallel_axes(self) -> Dict[str, Any]:
+        """The layout as DeviceMesh axes, read from the one place it is declared.
+
+        ``parallel_spec`` when it is given, else the per-axis size fields; only widths above 1 are
+        listed, plus ``sequence_parallel`` when it is on. The data-parallel width is not among them:
+        it is whatever ranks the other axes leave.
+        """
+        from twinkle import DeviceMesh
+
+        if self.parallel_spec:
+            return DeviceMesh.parse_spec(self.parallel_spec)
+        axes: Dict[str, Any] = {}
+        for field_name, axis in _AXIS_SIZE_FIELDS:
+            size = getattr(self, field_name)
+            if size is not None and size > 1:
+                axes[axis] = size
+        if self.sequence_parallel:
+            axes['sequence_parallel'] = True
+        return axes
+
+    @property
+    def layout_spec(self) -> str:
+        """The layout as one DeviceMesh spec: ``parallel_spec``, else the size fields spelled out
+        (``tp2pp2``) plus the data-parallel width the card count leaves (``dp2``) when it is known.
+        With nothing else declared every card is one replica (``dpN``)."""
+        if self.parallel_spec:
+            return self.parallel_spec
+        axes = self.parallel_axes
+        parts = [_AXIS_NAMES[axis] + str(axes[axis]) for axis in _AXIS_NAMES if axis in axes]
+        # EP/ETP shard experts inside the TP/DP grid and VPP subdivides PP stages: only TP/PP/CP
+        # take ranks away from data parallelism.
+        occupied = 1
+        for axis in ('tp_size', 'pp_size', 'cp_size'):
+            occupied *= int(axes.get(axis, 1))
+        dp_size = (self.world_size or 0) // occupied
+        if dp_size > 1:
+            parts.append(f'dp{dp_size}')
+        if axes.get('sequence_parallel'):
+            parts.append('sp')
+        return ''.join(parts) or f'dp{self.world_size or 1}'
+
+    @property
+    def replica_spec(self) -> str:
+        """``parallel_spec`` when it is given, else ``dpN``: one data-parallel replica per card. The
+        layout a role that shares the trainer's cards takes when it names no layout of its own."""
+        return self.parallel_spec or f'dp{self.world_size or 1}'
 
     # === Megatron ===
     # Distributed subset of legacy MegatronArguments; None keeps Megatron's own default.

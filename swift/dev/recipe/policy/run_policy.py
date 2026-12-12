@@ -474,7 +474,7 @@ class PolicyMetrics:
 
 
 def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_final: bool = True) -> list[dict]:
-    from swift.dev.builder import build_prompt_dataloader, is_megatron_backend
+    from swift.dev.builder import build_prompt_dataloader
     from swift.dev.builder.optimizer import resolve_max_grad_norm
     from twinkle.perf import Perf
 
@@ -667,7 +667,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
             # resume needs the adapter name.
             if has_adapter(configs.tuner) and configs.tuner.tuner == 'lora':
                 options['adapter_name'] = 'default'
-            if is_megatron_backend(configs.distributed):
+            if configs.distributed.is_megatron:
                 options.update(
                     no_load_optim=checkpoint.no_load_optim,
                     no_load_rng=checkpoint.no_load_rng,

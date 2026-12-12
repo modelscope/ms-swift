@@ -120,7 +120,6 @@ def test_remote_mode_keeps_a_frozen_reward_model_without_a_layout():
 ])
 def test_non_world_axes_do_not_reduce_the_data_parallel_world(monkeypatch, distributed, expected_dp):
     from swift.dev.builder.teacher import _model_parallel_spec
-    from swift.dev.config.validate import _effective_model_axes
     from twinkle import DeviceMesh
 
     # The bare Megatron knobs name no card count: the ray driver takes it from NPROC_PER_NODE.
@@ -128,8 +127,13 @@ def test_non_world_axes_do_not_reduce_the_data_parallel_world(monkeypatch, distr
     monkeypatch.setenv('NPROC_PER_NODE', str(distributed['cards']))
     for name in ('WORLD_SIZE', ):
         monkeypatch.delenv(name, raising=False)
-    axes = _effective_model_axes(dist)
-    assert axes['dp_size'] == expected_dp
+    # The layout names no card count; the data-parallel width is the ranks it leaves on ``cards``.
+    axes = dist.parallel_axes
+    assert 'dp_size' not in axes
+    occupied = 1
+    for key in ('tp_size', 'pp_size', 'cp_size'):
+        occupied *= int(axes.get(key, 1))
+    assert distributed['cards'] // occupied == expected_dp
     mesh = DeviceMesh.from_spec(
         _model_parallel_spec(SimpleNamespace(distributed=dist, rl=SimpleNamespace(teacher_model_parallel_spec=None))))
     assert mesh.world_size == distributed['cards']

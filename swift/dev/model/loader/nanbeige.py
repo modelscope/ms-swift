@@ -3,10 +3,10 @@
 
 The released remote code targets transformers 4.5x. Under transformers 5 `from_pretrained` builds
 the model on the meta device and materialises non-persistent buffers with `to_empty()`, so
-`RotaryEmbedding.inv_freq` keeps uninitialised memory and the first forward returns NaN. The
-released config also sets `use_cache=false`: both loops reuse the same decoder layers, so one KV
-slot per layer cannot represent both passes. Both facts are fixed after loading instead of
-patching the remote modeling file.
+`RotaryEmbedding.inv_freq` keeps uninitialised memory and the first forward returns NaN (the base
+loader recomputes it). The released config also sets `use_cache=false`: both loops reuse the same
+decoder layers, so one KV slot per layer cannot represent both passes. Both are handled after
+loading instead of patching the remote modeling file.
 """
 from __future__ import annotations
 
@@ -15,19 +15,19 @@ import torch
 from .base import ModelLoader, register_model
 
 
-@torch.no_grad()
-def _restore_rotary_buffers(model) -> int:
+def _release_rotary_caches(model) -> int:
+    """Release the cos/sin caches of every rotary module; returns how many there are.
+
+    The remote forward rebuilds cos/sin per call, so the precomputed 524288-entry caches are never
+    read -- only resident.
+    """
     count = 0
     for module in model.modules():
         inv_freq = getattr(module, 'inv_freq', None)
-        if not isinstance(inv_freq, torch.Tensor) or not hasattr(module, 'dim') or not hasattr(module, 'base'):
+        recomputeable = getattr(module, 'rope_init_fn', None) is not None or (hasattr(module, 'dim')
+                                                                              and hasattr(module, 'base'))
+        if not recomputeable or not isinstance(inv_freq, torch.Tensor):
             continue
-        # Reproduce the remote `__init__`: fp32 on CPU, then the same dtype cast as from_pretrained.
-        restored = 1.0 / (module.base**(torch.arange(0, module.dim, 2, dtype=torch.int64).float() / module.dim))
-        if restored.shape != inv_freq.shape:
-            raise ValueError(f'Nanbeige RoPE shape mismatch: {restored.shape} vs {inv_freq.shape}.')
-        module.inv_freq = restored.to(device=inv_freq.device, dtype=inv_freq.dtype)
-        # The remote forward rebuilds cos/sin per call; the precomputed 524288-entry caches are unused.
         for name in ('_cos_cached', '_sin_cached'):
             if getattr(module, name, None) is not None:
                 setattr(module, name, torch.zeros(0, device=inv_freq.device, dtype=inv_freq.dtype))
@@ -40,8 +40,8 @@ class NanbeigeLoader(ModelLoader):
     """Nanbeige4.3: remote-code ``modeling_nanbeige.py``, exported by transformers 4.5x.
 
     transformers>=5 loads the weights on the meta device and only materialises persistent buffers,
-    leaving the non-persistent RoPE ``inv_freq`` at uninitialised memory; ``use_cache`` must also
-    stay off because the looped decoder runs the same layers twice. Both are restored after load.
+    leaving the non-persistent RoPE ``inv_freq`` at uninitialised memory (the base loader recomputes
+    it); ``use_cache`` must also stay off because the looped decoder runs the same layers twice.
     """
 
     model_type = 'nanbeige'
@@ -62,9 +62,9 @@ class NanbeigeLoader(ModelLoader):
         if rope_type != 'default':
             raise NotImplementedError(f'Nanbeige RoPE scaling ({rope_type}) is not restored by the loader; '
                                       'only the released default RoPE is supported.')
-        count = _restore_rotary_buffers(model)
+        count = _release_rotary_caches(model)
         if count == 0:
-            raise RuntimeError('Nanbeige loader found no RotaryEmbedding buffers to restore.')
+            raise RuntimeError('Nanbeige loader found no RotaryEmbedding buffer to recompute.')
         # transformers>=5 expects `{target: source}`; the remote class still declares a list and the
         # released config does not tie embeddings, which breaks `save_pretrained` after a merge.
         model._tied_weights_keys = {}

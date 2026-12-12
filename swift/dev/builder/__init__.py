@@ -5,7 +5,7 @@ from .adapter import SUPPORTED_TUNER_TYPES, apply_tuner
 from .dataset import (build_dataset, build_lazy_dataloader, build_prompt_dataloader, load_prompt_only_rows, prompt_row,
                       split_prompt_and_reference, to_trajectory)
 from .model import (apply_full_param_freeze, apply_new_special_tokens, build_dp_mesh, build_model, build_parallel_mesh,
-                    build_ref_model, frozen_auxiliary_distributed_config, is_megatron_backend, load_model_processor,
+                    build_ref_model, frozen_auxiliary_distributed_config, load_model_processor,
                     resolve_new_special_tokens, resolve_rl_dp_size)
 from .reward import build_reward_model
 from .sampler import (apply_generation_baseline, build_engine_args, build_sampler, is_pooling_task, pooled_data,
@@ -31,7 +31,6 @@ __all__ = [
     'build_parallel_mesh',
     'build_ref_model',
     'frozen_auxiliary_distributed_config',
-    'is_megatron_backend',
     'load_model_processor',
     'resolve_new_special_tokens',
     'resolve_rl_dp_size',

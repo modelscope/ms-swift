@@ -118,10 +118,6 @@ class Qwen2VLLoader(ModelLoader):
         processor.global_vars = patch_qwen_vl_utils(vision_process)
         return processor
 
-    def process_model(self, model):
-        model = super().process_model(model)
-        return model
-
 
 @register_model
 class QVQLoader(Qwen2VLLoader):
@@ -1219,9 +1215,6 @@ class Qwen3OmniMoeLoader(_QwenOmniLoader):
         config.thinker_config.audio_token_id = processor.tokenizer.encode('<|audio_pad|>')[0]
         return processor
 
-    def process_model(self, model):
-        return super().process_model(model)
-
 
 # Qwen3 speech: the model classes ship in the `qwen-asr` / `qwen-tts` pip packages, not transformers;
 # version pins guard the package's compatibility, not the checkpoint's.
@@ -1287,7 +1280,7 @@ class Qwen3TTSLoader(ModelLoader):
 
     Three transformers 4.x/5.x gaps are bridged before importing the package:
     ``compat_check_model_inputs`` (the 4.x ``@deco()`` factory spelling would raise at import),
-    ``compat_rope_init_functions`` (5.x removed ``ROPE_INIT_FUNCTIONS['default']``, which the vendored
+    ``compat_rope_init_default`` (5.x removed ``ROPE_INIT_FUNCTIONS['default']``, which the vendored
     rotary classes index), and ``compat_rope_buffer_init`` (5.x meta loading leaves the vendored
     rotary ``inv_freq`` uninitialized -- silent numeric corruption, not an exception).
     """
@@ -1309,42 +1302,6 @@ class Qwen3TTSLoader(ModelLoader):
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model=['talker'], generator=['speaker_encoder'])
-
-    @staticmethod
-    def compat_rope_init_functions():
-        """Restore the ``"default"`` RoPE init entry that transformers 5.x removed.
-
-        ``qwen_tts``'s vendored rotary classes index ``ROPE_INIT_FUNCTIONS`` with
-        ``rope_type="default"`` and raise ``KeyError`` without it. Re-register the 4.x default
-        computation when absent (with a fallback to the 5.x ``rope_parameters`` migration for
-        theta / partial_rotary_factor). Idempotent; mutating the shared dict also covers modules
-        that bound ``ROPE_INIT_FUNCTIONS`` at import time.
-        """
-        import torch
-        from transformers import modeling_rope_utils as rope_utils
-
-        init_functions = rope_utils.ROPE_INIT_FUNCTIONS
-        if 'default' in init_functions:
-            return
-
-        def _compute_default_rope_parameters(config, device=None, seq_len=None, **rope_kwargs):
-            rope_parameters = getattr(config, 'rope_parameters', None) or {}
-            base = getattr(config, 'rope_theta', None)
-            if base is None:
-                base = rope_parameters.get('rope_theta', 10000.0)
-            partial_rotary_factor = getattr(config, 'partial_rotary_factor', None)
-            if partial_rotary_factor is None:
-                partial_rotary_factor = rope_parameters.get('partial_rotary_factor', 1.0)
-            head_dim = getattr(config, 'head_dim', None)
-            if head_dim is None:
-                head_dim = config.hidden_size // config.num_attention_heads
-            dim = int(head_dim * partial_rotary_factor)
-            inv_freq = 1.0 / (
-                base**(torch.arange(0, dim, 2, dtype=torch.int64).to(device=device, dtype=torch.float) / dim))
-            return inv_freq, 1.0
-
-        _compute_default_rope_parameters._swift_compat = True
-        init_functions['default'] = _compute_default_rope_parameters
 
     @staticmethod
     def compat_rope_buffer_init():
@@ -1417,7 +1374,7 @@ class Qwen3TTSLoader(ModelLoader):
 
     def build_config(self, model_dir: str, **kwargs):
         ModelLoader.compat_check_model_inputs()
-        self.compat_rope_init_functions()
+        self.compat_rope_init_default()
         self.compat_rope_buffer_init()
         self.compat_config_special_tokens()
         from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
@@ -1430,7 +1387,7 @@ class Qwen3TTSLoader(ModelLoader):
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
         ModelLoader.compat_check_model_inputs()
-        self.compat_rope_init_functions()
+        self.compat_rope_init_default()
         self.compat_rope_buffer_init()
         self.compat_config_special_tokens()
         from qwen_tts import Qwen3TTSTokenizer

@@ -268,7 +268,7 @@ def test_tui_tools_multiturn_flags(fake_model):
 def test_dataset_tools_flags(fake_model):
     """dataset/infer.sh: an external tool plugin + a sampled group over ray. external_plugins ->
     PluginConfig, tools/sandbox/max_turns -> RolloutConfig, num_samples/output_format ->
-    InferConfig, mode/nproc -> DistributedConfig."""
+    InferConfig, mode/parallel_spec -> DistributedConfig."""
     r = parse_infer_configs([
         '--model',
         fake_model,
@@ -292,8 +292,8 @@ def test_dataset_tools_flags(fake_model):
         'all',
         '--mode',
         'ray',
-        '--nproc_per_node',
-        '4',
+        '--parallel_spec',
+        'dp4',
         '--vllm_gpu_memory_utilization',
         '0.85',
         '--max_new_tokens',
@@ -313,7 +313,7 @@ def test_dataset_tools_flags(fake_model):
     assert r['cli_config'].num_samples == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    # a bare card count is normalized to its layout when the Config is built
+    # the layout names the card count
     assert r['distributed_config'].parallel_spec == 'dp4'
     assert r['generation_config'].temperature == 1.0
     assert r['generation_config'].max_new_tokens == 2048
@@ -322,7 +322,7 @@ def test_dataset_tools_flags(fake_model):
 def test_math_prm_orm_ray_flags(fake_model):
     """math_prm_orm_ray.sh: a model PRM channel + a rule ORM channel over ray. Both ``--orm`` and ``--prm``
     land on the RLConfig reward surface (``reward_config``) -- rules and model ids share one merged list
-    per channel; num_samples/output_format -> InferConfig, mode/nproc -> DistributedConfig."""
+    per channel; num_samples/output_format -> InferConfig, mode/parallel_spec -> DistributedConfig."""
     r = parse_infer_configs([
         '--model',
         fake_model,
@@ -340,8 +340,8 @@ def test_math_prm_orm_ray_flags(fake_model):
         'Qwen/Qwen2.5-Math-PRM-7B',
         '--mode',
         'ray',
-        '--nproc_per_node',
-        '2',
+        '--parallel_spec',
+        'dp2',
         '--vllm_gpu_memory_utilization',
         '0.85',
         '--max_new_tokens',
@@ -472,9 +472,9 @@ def test_interactive_repl_is_one_driver_on_a_multi_card_box(monkeypatch):
     """``swift infer --model m`` on an 8-card machine names no layout: the REPL drives ONE sampler,
     as it always did on a single card -- not one replica per visible card. A replica count the user
     wrote is still honoured, and still refused above one."""
-    import swift.dev.builder.model as builder_model
+    import swift.dev.utils.torch_utils as torch_utils
 
-    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 8)
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 8)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     rollout = RolloutConfig()

@@ -98,7 +98,6 @@ def process_configs(
                        'imports torch_npu unconditionally, so the switch follows the platform).')
     os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] = _npu_patch
 
-    from swift.dev.builder import is_megatron_backend
     from swift.dev.utils.plugin import PluginRegistry
 
     # Plugins must be registered before validation resolves their configured names.
@@ -106,7 +105,7 @@ def process_configs(
     if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import detect_remote_backend
         detect_remote_backend(model_config, distributed_config)
-    is_megatron = is_megatron_backend(distributed_config)
+    is_megatron = distributed_config.is_megatron
     _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config, reward_config)
     # Resolve the trainer's card count here, on the driver: without a parallel_spec it falls back
     # to the visible devices, and a worker actor only ever sees its own card(s).
@@ -402,17 +401,11 @@ def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed
         raise ValueError('global_batch_size is a Megatron-only derived setting. Use '
                          'gradient_accumulation_steps with the transformers backend.')
 
-    world_size = int(os.environ.get('WORLD_SIZE') or distributed_config.world_size or 1)
-    # The mesh prefers parallel_spec; when it is given, its axes are the layout and the bare
-    # size knobs are ignored -- derive from the same source the mesh builds with.
-    axes = {}
-    if distributed_config.parallel_spec:
-        from twinkle import DeviceMesh
-
-        axes = DeviceMesh.parse_spec(distributed_config.parallel_spec)
-    tp = axes.get('tp_size', distributed_config.tensor_model_parallel_size)
-    pp = axes.get('pp_size', distributed_config.pipeline_model_parallel_size)
-    cp = axes.get('cp_size', distributed_config.context_parallel_size)
+    world_size = distributed_config.world_size or 1
+    # A parallel_spec is the whole layout (the bare size knobs are ignored); read the widths the
+    # same way the mesh is built with.
+    axes = distributed_config.parallel_axes
+    tp, pp, cp = (int(axes.get(axis, 1)) for axis in ('tp_size', 'pp_size', 'cp_size'))
     model_parallel_size = tp * pp * cp
     if model_parallel_size < 1 or world_size % model_parallel_size:
         raise ValueError(
@@ -479,7 +472,7 @@ def _derive_virtual_pipeline(distributed_config: 'DistributedConfig', is_megatro
     if distributed_config.pipeline_model_parallel_layout is not None:
         num_stages = _layout_num_stages(distributed_config.pipeline_model_parallel_layout)
         if num_stages is not None:
-            pp = distributed_config.pipeline_model_parallel_size
+            pp = int(distributed_config.parallel_axes.get('pp_size', 1))
             if num_stages % pp:
                 raise ValueError(
                     f'pipeline_model_parallel_layout describes {num_stages} stages, which is not divisible by '
@@ -715,7 +708,7 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if distributed_config.world_size is None:
         return
-    rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
+    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

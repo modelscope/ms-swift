@@ -33,7 +33,7 @@ def prepare_template(
     _, processor = load_model_processor(configs.model)
     template = build_template(configs.template, processor, **({'task_type': task_type} if task_type else {}))
     # Megatron training needs the 2d-mask/packing collator path; templates gate packing on this flag.
-    template.use_megatron = configs.distributed.backend == 'megatron'
+    template.use_megatron = configs.distributed.is_megatron
     if mode is not None:
         template.set_mode(mode)
     write_ckpt_args_json(
@@ -141,7 +141,7 @@ def prepare_training_model(
                 full_tuner.freeze_vit and full_tuner.freeze_aligner
                 and bool(unsharded_multimodal_modules(model_loader, full_tuner)))
 
-            if (distributed_config.fsdp and distributed_config.backend != 'megatron'
+            if (distributed_config.fsdp and not distributed_config.is_megatron
                     and (distributed_config.world_size or Platform.get_world_size()) > 1
                     and processor_cp_size(distributed_config) == 1 and template.multimodal_graph_adapter is not None
                     and not towers_whole):

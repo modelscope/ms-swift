@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional, get_args
+from typing import TYPE_CHECKING, Optional, get_args
 
 from swift.dev.utils.logger import get_logger
 from .adapter_config import has_adapter
@@ -35,9 +35,7 @@ def validate_configs(
     training: bool = True,
 ) -> None:
     """Validate cross-Config constraints before anything heavy is built; raises ValueError."""
-    from swift.dev.builder import is_megatron_backend
-
-    is_megatron = is_megatron_backend(distributed_config)
+    is_megatron = distributed_config.is_megatron
 
     from .process import normalize_rl_type
 
@@ -1312,13 +1310,15 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
 
         ref_spec = cfg.ref_parallel_spec
         ref_axes = DeviceMesh.parse_spec(ref_spec)
-        policy_axes = _effective_model_axes(distributed_config)
+        # Only the sharding axes matter: the data-parallel width is the ranks the same cards leave
+        # on both sides.
+        policy_axes = distributed_config.parallel_axes
         # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
         if any(
                 int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
                 for key in ref_axes.keys() | policy_axes.keys()):
             raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
-                             f'({distributed_config.parallel_spec or policy_axes!r}), got {ref_spec!r}. Leave '
+                             f'({distributed_config.layout_spec}), got {ref_spec!r}. Leave '
                              f'ref_parallel_spec unset to inherit it, or describe the same layout.')
 
 
@@ -1536,39 +1536,6 @@ def _check_distillation(cfg: 'RLConfig', model_config: Optional['ModelConfig'] =
         raise ValueError('GKD gkd_logits_topk must be >= 1 when set.')
 
 
-def _effective_model_axes(distributed_config: 'DistributedConfig') -> Dict[str, Any]:
-    """Canonical training axes from either parallel_spec or the legacy per-axis fields."""
-    from twinkle import DeviceMesh
-
-    if distributed_config.parallel_spec:
-        return DeviceMesh.parse_spec(distributed_config.parallel_spec)
-    axes = {}
-    for name, value in (
-        ('tensor_model_parallel_size', 'tp_size'),
-        ('pipeline_model_parallel_size', 'pp_size'),
-        ('context_parallel_size', 'cp_size'),
-        ('expert_model_parallel_size', 'ep_size'),
-        ('expert_tensor_parallel_size', 'etp_size'),
-        ('virtual_pipeline_model_parallel_size', 'vpp_size'),
-    ):
-        size = getattr(distributed_config, name, None)
-        if size is not None and size > 1:
-            axes[value] = size
-    if distributed_config.sequence_parallel:
-        axes['sequence_parallel'] = True
-    world_size = distributed_config.world_size
-    if world_size:
-        # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
-        # None consumes additional ranks, so only TP/PP/CP reduce the residual DP size.
-        occupied = 1
-        for key in ('tp_size', 'pp_size', 'cp_size'):
-            occupied *= int(axes.get(key, 1))
-        dp_size = int(world_size) // occupied
-        if dp_size > 1:
-            axes['dp_size'] = dp_size
-    return axes
-
-
 def _check_teacher_config(
     cfg: 'RLConfig',
     distributed_config: Optional['DistributedConfig'],
@@ -1666,7 +1633,7 @@ def _check_teacher_config(
                 key: value
                 for key, value in DeviceMesh.parse_spec(cfg.teacher_model_parallel_spec).items() if value != 1
             }
-            effective = {key: value for key, value in _effective_model_axes(distributed_config).items() if value != 1}
+            effective = distributed_config.parallel_axes
             if requested != effective:
                 raise ValueError('teacher_model_parallel_spec must match the policy training layout in P0; '
                                  'different student/teacher Megatron parallel layouts are not supported yet.')
@@ -2817,13 +2784,7 @@ def _context_parallel_size(distributed_config: 'DistributedConfig') -> int:
     written back to the size fields). Every CP gate reads this one, so ``--parallel_spec dp1cp2``
     cannot walk past a gate.
     """
-    cp = distributed_config.context_parallel_size or 1
-    spec = distributed_config.parallel_spec
-    if spec:
-        from twinkle.utils.device_mesh import DeviceMesh
-
-        cp = max(cp, int(DeviceMesh.parse_spec(spec).get('cp_size') or 1))
-    return cp
+    return max(distributed_config.context_parallel_size or 1, int(distributed_config.parallel_axes.get('cp_size', 1)))
 
 
 def _check_backend_specific(

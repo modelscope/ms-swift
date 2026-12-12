@@ -116,8 +116,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             )
         else:
             config = _build_hf_config(load_config)
-            ModelLoader.postprocess_load_config(config, torch_dtype=info.torch_dtype, attn_impl=model_config.attn_impl)
             generic_trust = True if model_config.trust_remote_code is None else model_config.trust_remote_code
+            ModelLoader.postprocess_load_config(
+                config, torch_dtype=info.torch_dtype, attn_impl=model_config.attn_impl, trust_remote_code=generic_trust)
             if os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
                     os.path.join(model_dir, 'processor_config.json')):
                 # A multimodal checkpoint ships a (pre)processor config; a plain LLM ships only a
@@ -312,29 +313,16 @@ def _patch_tp_plan():
         os.environ['WORLD_SIZE'] = world_size
 
 
-def _visible_device_count() -> int:
-    """How many accelerator devices this process sees (cuda > npu > mps > 0)."""
-    import torch
-    from transformers.utils import is_torch_mps_available, is_torch_npu_available
-
-    if is_torch_npu_available():
-        return torch.npu.device_count()
-    if torch.cuda.is_available():
-        return torch.cuda.device_count()
-    if is_torch_mps_available():
-        return 1
-    return 0
-
-
 def _is_multi_gpu_per_process() -> bool:
     """Whether each process sees more than one device -- the shape that makes transformers
     infer a tp_plan from ``WORLD_SIZE`` during from_pretrained (legacy ``is_mp``)."""
     if os.environ.get('SWIFT_SINGLE_DEVICE_MODE', '0') == '1':
         return False
     from swift.dev.utils import get_dist_setting
+    from swift.dev.utils.torch_utils import visible_device_count
 
     _, _, _, local_world_size = get_dist_setting()
-    return _visible_device_count() // max(local_world_size, 1) >= 2
+    return visible_device_count() // max(local_world_size, 1) >= 2
 
 
 def _apply_raw_init_strategy(model, init_strategy: str) -> None:
@@ -500,7 +488,7 @@ def build_model(
             model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
             model_config.model_type = match_model_type(model_ref)
         model_config.model = safe_snapshot_download(model_config.model, revision=model_config.model_revision)
-    if is_megatron_backend(distributed_config):
+    if distributed_config.is_megatron:
         return _build_megatron_model(
             model_config,
             distributed_config,
@@ -658,7 +646,7 @@ def build_ref_model(
     frozen = build_model(
         config,
         dist,
-        train_config if is_megatron_backend(dist) and same_family else None,
+        train_config if dist.is_megatron and same_family else None,
         device_mesh=device_mesh,
         megatron_config=megatron_config if same_family else None,
         moe_config=moe_config if same_family else None,
@@ -679,17 +667,6 @@ def build_ref_model(
         frozen.set_processor(InputProcessor, **processor_options)
         frozen.set_template(template)
     return frozen
-
-
-def is_megatron_backend(distributed_config: DistributedConfig) -> bool:
-    backend = distributed_config.backend
-    if backend in (None, 'hf', 'unsloth'):
-        # 'unsloth' rides the transformers family: it swaps the construction class, not the
-        # strategy/parallel machinery, so every megatron-only guard keeps rejecting it.
-        return False
-    if backend == 'megatron':
-        return True
-    raise ValueError(f"DistributedConfig.backend must be one of {{'megatron', 'hf', 'unsloth'}}, got {backend!r}.")
 
 
 def frozen_auxiliary_distributed_config(
@@ -911,7 +888,7 @@ def _build_hf_config(model_config: ModelConfig, model_loader=None):
     _apply_rope_scaling(config, model_config)
     from swift.dev.model.loader.base import ModelLoader
 
-    ModelLoader._compat_rope_scaling(config)
+    ModelLoader._compat_rope_scaling(config, remote_code=effective_trust_remote_code(model_config))
     return config
 
 
@@ -1522,7 +1499,9 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
     """DistributedConfig -> DeviceMesh from the declared parallel sizes (tp/pp/cp/ep/etp/vpp/sp).
 
     Backend-agnostic (transformers degenerates to a pure DP mesh) and a pure function of the config
-    (no torch.distributed/mpu reads). ``none_if_single_rank=True`` -> None for dw<=1 / no world.
+    (no torch.distributed/mpu reads). A ``parallel_spec`` names the whole layout; else the per-axis
+    size fields are read through ``DistributedConfig.parallel_axes``.
+    ``none_if_single_rank=True`` -> None for dw<=1 / no world.
     """
     world_size = None if distributed_config is None else distributed_config.world_size
     if none_if_single_rank:
@@ -1539,10 +1518,9 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
             return None
         return mesh
 
-    tp = distributed_config.tensor_model_parallel_size
-    pp = distributed_config.pipeline_model_parallel_size
-    cp = distributed_config.context_parallel_size
-    ep = distributed_config.expert_model_parallel_size
+    axes = distributed_config.parallel_axes
+    tp, pp, cp = (int(axes.get(axis, 1)) for axis in ('tp_size', 'pp_size', 'cp_size'))
+    ep = int(axes.get('ep_size', 1))
 
     if world_size is None:
         raise ValueError("The Megatron backend needs DistributedConfig.mode='ray' (the DeviceMesh world size is "
@@ -1563,13 +1541,13 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
         mesh_kwargs['cp_size'] = cp
     if ep > 1:
         mesh_kwargs['ep_size'] = ep
-    if distributed_config.expert_tensor_parallel_size > 1:
-        mesh_kwargs['etp_size'] = distributed_config.expert_tensor_parallel_size
-    if distributed_config.virtual_pipeline_model_parallel_size is not None:
-        mesh_kwargs['vpp_size'] = distributed_config.virtual_pipeline_model_parallel_size
+    # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
+    for axis in ('etp_size', 'vpp_size'):
+        if axis in axes:
+            mesh_kwargs[axis] = axes[axis]
     # Megatron TP sequence-parallelism rides on the DeviceMesh (twinkle reads it via
     # strategy.sequence_parallel -> device_mesh.sequence_parallel); only meaningful with tp > 1.
-    if distributed_config.sequence_parallel:
+    if axes.get('sequence_parallel'):
         mesh_kwargs['sequence_parallel'] = True
     mesh = DeviceMesh.from_sizes(**mesh_kwargs)
     if none_if_single_rank and getattr(mesh, 'data_world_size', 1) <= 1:
@@ -1590,7 +1568,7 @@ def resolve_rl_dp_size(distributed_config: DistributedConfig,
     if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import remote_data_world_size
         return remote_data_world_size(model_config, distributed_config)
-    if is_megatron_backend(distributed_config):
+    if distributed_config.is_megatron:
         return build_parallel_mesh(distributed_config).data_world_size
     mesh = build_dp_mesh(distributed_config, sequence_parallel_size)
     if mesh is None:

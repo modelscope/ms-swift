@@ -37,7 +37,7 @@ def _drive(monkeypatch, *extra):
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr('swift.dev.utils.hub.safe_snapshot_download', lambda model, **kwargs: model)
-    monkeypatch.setattr('swift.dev.builder.model._visible_device_count', lambda: 2)
+    monkeypatch.setattr('swift.dev.utils.torch_utils.visible_device_count', lambda: 2)
     parsed = parse_rl_configs([*_BASE, *extra])
     configs = RecipeConfigs(
         model=parsed['model_config'],
@@ -96,7 +96,6 @@ def test_synced_reference_takes_the_policy_layout():
     one (paired EMA) inherits the policy's layout, spelled either way."""
     from types import SimpleNamespace
 
-    from swift.dev.builder.teacher import trainer_parallel_spec
     from swift.dev.config import DistributedConfig, RLConfig
     from swift.dev.recipe.policy.assembly import ref_parallel_spec
 
@@ -104,7 +103,7 @@ def test_synced_reference_takes_the_policy_layout():
     frozen = RLConfig(rl_type='grpo')
     written = DistributedConfig(parallel_spec='tp2')
     knobs = DistributedConfig(mode='local', tensor_model_parallel_size=2)
-    assert trainer_parallel_spec(written) == 'tp2' and trainer_parallel_spec(knobs) == 'tp2'
+    assert written.layout_spec == 'tp2' and knobs.layout_spec == 'tp2'
     assert ref_parallel_spec(synced, SimpleNamespace(distributed=written)) == 'tp2'
     assert ref_parallel_spec(synced, SimpleNamespace(distributed=knobs)) == 'tp2'
     # a written layout is the reference's own; validate compares it with the policy's

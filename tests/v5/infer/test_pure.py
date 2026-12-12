@@ -184,14 +184,14 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
 
     # ray without a layout sizes the sampler group by the visible devices (the rule
     # process_configs applies to a ray run), never narrower than one rank.
-    import swift.dev.builder.model as builder_model
+    import swift.dev.utils.torch_utils as torch_utils
 
-    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 3)
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 3)
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
     _initialize_for_sampling(DistributedConfig(mode='ray'), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0, 1, 2], 1)] and captured['nproc_per_node'] is None
-    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 0)
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 0)
     _initialize_for_sampling(DistributedConfig(mode='ray'), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)]
 
