@@ -1,11 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 import pytest
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from swift.dev.webui.component import ComponentError, RemoteTarget
-from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
-from swift.dev.webui.components.resources import LossComponent, ModelComponent, ScorerComponent
+from swift.dev.webui.components.data import GenerateStage, ScoreStage, StreamingDriverComponent
+from swift.dev.webui.components.resources import LossComponent, ModelComponent, RolloutComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
 from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, REGISTRY_VERSION, SCHEDULER_OPTIONS
 from ._fakes import MODEL_ID
@@ -125,6 +126,78 @@ def test_native_megatron_workflow_uses_model_optimizer_config(monkeypatch, resou
     assert handle.set_lr_scheduler.call_args.args == ('default', )
     assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_style'] == 'cosine'
     assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_steps'] == 10
+
+
+@pytest.mark.parametrize('remote', [False, True])
+def test_rollout_component_places_remote_sampler_in_client_process(monkeypatch, remote):
+    from swift.dev.webui.components import resources
+    from swift.dev.webui.placement import NUMERIC_GROUP
+
+    calls = []
+
+    class RecordingRollout:
+
+        def __init__(self, *args, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(resources, 'build_template_from', lambda *args, **kwargs: object())
+    monkeypatch.setattr('twinkle_agentic.rollout.multi_turn.MultiTurnRollout', RecordingRollout)
+    component = RolloutComponent('rollout', {})
+    if remote:
+        component.remote_target = RemoteTarget('https://gateway.example')
+
+    component.build({'sampler': object()})
+
+    assert calls[0]['remote_group'] == (None if remote else NUMERIC_GROUP)
+
+
+@pytest.mark.parametrize('remote', [False, True])
+def test_generate_stage_places_remote_sampler_in_client_process(monkeypatch, remote):
+    from swift.dev.webui.components import resources
+    from swift.dev.webui.placement import NUMERIC_GROUP
+
+    calls = []
+
+    class RecordingRollout:
+
+        def __init__(self, *args, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(resources, 'build_template_from', lambda *args, **kwargs: object())
+    monkeypatch.setattr('twinkle_agentic.rollout.MultiTurnRollout', RecordingRollout)
+    stage = GenerateStage('generate', {})
+    if remote:
+        stage.remote_target = RemoteTarget('https://gateway.example')
+
+    stage._rollout_for(object())
+
+    assert calls[0]['remote_group'] == (None if remote else NUMERIC_GROUP)
+
+
+@pytest.mark.parametrize('remote', [False, True])
+def test_streaming_driver_places_remote_sampler_in_client_process(monkeypatch, remote):
+    from swift.dev.builder import streaming
+    from swift.dev.webui.components import resources
+    from swift.dev.webui.placement import NUMERIC_GROUP
+
+    calls = []
+
+    def recording_rollout(*args, **kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(resources, 'build_template_from', lambda *args, **kwargs: object())
+    monkeypatch.setattr(streaming, 'build_rollout', recording_rollout)
+    monkeypatch.setattr(streaming, 'build_streaming_driver', lambda **kwargs: object())
+    monkeypatch.setattr(streaming, 'rollout_sampling_params', lambda *args: None)
+    component = StreamingDriverComponent('driver', {})
+    if remote:
+        component.remote_target = RemoteTarget('https://gateway.example')
+    prompt = SimpleNamespace(type='dataloader', obj=object())
+
+    component._build_driver({'engine': [('sampler', object())], 'prompts': prompt})
+
+    assert calls[0]['remote_group'] == (None if remote else NUMERIC_GROUP)
 
 
 class TestLossComponent:
