@@ -13,7 +13,7 @@ _FORMAT_EXAMPLE = ('<tool_call>{function-name}\n'
                    '<arg_key>{arg-key-2}</arg_key>\n'
                    '<arg_value>{arg-value-2}</arg_value>\n'
                    '...\n'
-                   '</tool_call>\n')
+                   '</tool_call>')
 
 
 class Ling3AgentTemplate(BaseAgentTemplate):
@@ -74,14 +74,21 @@ class Ling3AgentTemplate(BaseAgentTemplate):
             return system.strip() + '\n' + tool_section
         return tool_section
 
+    def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
+        # Jinja: the first tool_call is preceded by '\n' only when the assistant content is
+        # non-empty; every following call always gets '\n' from _format_tool_calls.
+        if pre_message and pre_message.get('content'):
+            return '\n' + tool_content
+        return tool_content
+
     def _format_tool_calls(self, tool_call_messages) -> str:
-        # Jinja: \n before each tool_call when (loop.first and content) or not loop.first.
-        # Since _format_tool_calls returns ONLY tool calls (content is separate),
-        # the first call gets no prefix, subsequent calls get \n.
+        # Jinja: '\n' after the function name, then one '<arg_key>/k<arg_value>' line per
+        # argument, then '\n</tool_call>'. A call without arguments therefore renders
+        # '<tool_call>name\n\n</tool_call>'.
         parts = []
         for message in tool_call_messages:
             tool_call = self._parse_tool_call(message['content'])
-            tc = '<tool_call>' + tool_call['name']
+            tc = '<tool_call>' + tool_call['name'] + '\n'
             for arg_key, arg_value in tool_call['arguments'].items():
                 # the jinja puts every <arg_key> on its own line, right after the function name
                 tc += '\n<arg_key>' + arg_key + '</arg_key>'
