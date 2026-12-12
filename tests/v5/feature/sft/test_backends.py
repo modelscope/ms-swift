@@ -51,9 +51,9 @@ def _build_dev_argv(tmp_out, **overrides):
     values = _sft_values(tmp_out, **overrides)
     # Tracker setup is still fail-loud; logging_steps itself is consumed by the dev training loop.
     values.pop('report_to')
-    # Pin nproc_per_node=1: the ray default sizes the 'model' group by visible devices, while the
+    # Pin parallel_spec='dp1': the ray default sizes the 'model' group by visible devices, while the
     # legacy entry runs in-process as ONE rank; both must take the same global batch.
-    values.setdefault('nproc_per_node', 1)
+    values.setdefault('parallel_spec', 'dp1')
     argv = []
     for name, value in values.items():
         argv.append(f'--{name}')

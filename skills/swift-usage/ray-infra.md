@@ -12,10 +12,10 @@ Facts that prevent misconfiguration:
 
 - **RL is always Ray**: `swift rl` forces `mode=ray` for every online `rlhf_type`. The sampler
   engine is `--rollout_sampler vllm|sglang` (there is no `use_vllm` switch), and its placement
-  defaults to `--sampler_mode disaggregated` — the sampler gets its own GPUs; opt into
+  defaults to `--sampler_mode standalone` — the sampler gets its own GPUs; opt into
   `--sampler_mode colocate` to share the trainer's.
-- **`--nproc_per_node` is REQUIRED under ray** (and remote): the driver holds no GPU and has no
-  WORLD_SIZE to infer from.
+- The trainer's card count under ray comes from `--parallel_spec` (a bare count `N` means `dpN`);
+  without it the driver takes `NPROC_PER_NODE`, else every visible device.
 - Under `ray`, `--model`'s parallel layout comes from `parallel_spec` / TP/PP/CP/EP flags, not
   from the launcher.
 
@@ -103,11 +103,11 @@ deployments:
 
 ## RL topology specifics
 
-- `--sampler_mode colocate` (opt-in; the default is `disaggregated`): sampler shares the
+- `--sampler_mode colocate` (opt-in; the default is `standalone`): sampler shares the
   trainer's GPUs;
   weight sync is CUDA-IPC with a sleep/wake device hand-over each step.
   `--vllm_gpu_memory_utilization` must leave room for training.
-- `--sampler_mode disaggregated` (the default): the sampler gets its OWN GPUs (NCCL weight sync); required for
+- `--sampler_mode standalone` (the default): the sampler gets its OWN GPUs (NCCL weight sync); required for
   `--async_mode` (one_step_off / fully_async), which overlaps rollout with training.
 - Weight transport between trainer and sampler goes through the checkpoint engine
   (`CheckpointEngineManager`: direct / Broadcast / IPC / NCCL / HCCL), never through the
@@ -115,7 +115,7 @@ deployments:
 
 ## Gotchas
 
-- `--nproc_per_node` required under `ray`/`remote` (driver holds no GPU).
+- Without `--parallel_spec` a ray trainer takes `NPROC_PER_NODE`, else every visible device.
 - Colocated vLLM + training on the same GPUs: budget `gpu_memory_utilization` for both.
 - A component's `remote_group` must name a group you declared in `initialize` — mismatched
   names fail at placement, not silently.

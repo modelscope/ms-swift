@@ -15,24 +15,19 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+        ModelConfig(model='Qwen/Qwen3.5-4B'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
         DatasetConfig(dataset=['swift/self-cognition#600']),
         # global_batch_size = the optimizer-update width; per_device 1 = the micro-batch.
         'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            per_device_train_batch_size=1,
-            global_batch_size=8,
-            learning_rate=1e-4,
-            min_lr=1e-5,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=3, global_batch_size=8, min_lr=1e-5, warmup_ratio=0.05),
         # THE PARALLEL PLAN: TP=2 + sequence parallel + full recompute, on the megatron backend.
+        # parallel_spec='tp2' is the card count and the split in one word: two ranks, each holding
+        # half of every weight matrix.
         'distributed_config':
         DistributedConfig(
-            mode='ray',
             parallel_spec='tp2',
             backend='megatron',
             sequence_parallel=True,
@@ -45,9 +40,9 @@ def build_configs() -> dict:
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_safetensors=True, resume_only_model=True),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        LoggingConfig(),
         'tuner_config':
-        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        TunerConfig(),
         'quantize_config':
         QuantizeConfig(),
     }

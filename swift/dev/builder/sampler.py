@@ -13,8 +13,8 @@ from swift.dev.utils.naming import resolve_plugin_class
 from swift.dev.utils.plugin import PluginKind, PluginRegistry
 
 if TYPE_CHECKING:
-    from swift.dev.config import (GenerationConfig, InferConfig, ModelConfig, QuantizeConfig, RolloutConfig,
-                                  TemplateConfig)
+    from swift.dev.config import (DistributedConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig,
+                                  RolloutConfig, TemplateConfig)
 
 logger = get_logger()
 
@@ -99,12 +99,16 @@ _POOLING_TASK_MAP = {
 _GENERATIVE_TASK_TYPES = ('causal_lm', 'generative_reranker')
 
 
-def build_engine_args(backend: str, infer_config: Optional['InferConfig'],
-                      rollout_config: 'RolloutConfig') -> Dict[str, Any]:
+def build_engine_args(backend: str,
+                      infer_config: Optional['InferConfig'],
+                      rollout_config: 'RolloutConfig',
+                      distributed_config: Optional['DistributedConfig'] = None) -> Dict[str, Any]:
     """Map inference and rollout Config fields to sampler engine arguments.
 
     ``infer_config`` is None for a command that has none (an RL rollout, a judge); the transformers
-    engine then keeps its own batch ceiling.
+    engine then keeps its own batch ceiling. ``distributed_config`` is given where the sampler IS the
+    run (infer / eval / deploy): its ``parallel_spec`` then names the engine's tensor and pipeline
+    width; an RL rollout leaves it out, its layout being the trainer's.
     """
     if backend == 'pt':
         backend = 'transformers'
@@ -146,7 +150,21 @@ def build_engine_args(backend: str, infer_config: Optional['InferConfig'],
                 logger.warning(f'sglang config: dropping retired/unknown engine knobs at default {retired}')
                 for k in retired:
                     del result[k]
-    result.update(getattr(rollout_config, f'{prefix}engine_kwargs', None) or {})
+    engine_kwargs = getattr(rollout_config, f'{prefix}engine_kwargs', None) or {}
+    result.update(engine_kwargs)
+    if distributed_config is not None and backend in ('vllm', 'sglang'):
+        from swift.dev.config.process import sampler_engine_parallel
+
+        # parallel_spec -- else the engine's own size knobs -- names the engine's tensor and pipeline
+        # width (SGLang spells the latter pp_size). Under ray each worker builds one engine on its
+        # tp*pp cards and the mesh holds the replicas, so the engine's own data parallelism stays at
+        # one. The engine's own kwargs stay the last word over the layout, as over the size knobs.
+        tp, pp, _ = sampler_engine_parallel(distributed_config, rollout_config, backend)
+        pp_key = 'pipeline_parallel_size' if backend == 'vllm' else 'pp_size'
+        result['tensor_parallel_size'] = engine_kwargs.get('tensor_parallel_size', tp)
+        result[pp_key] = engine_kwargs.get(pp_key, pp)
+        if distributed_config.world_size is not None:
+            result['data_parallel_size'] = 1
     return result
 
 
@@ -202,6 +220,48 @@ def _template_engine_kwargs(template: Any, engine: str, kwargs: Dict[str, Any]) 
     with _rendering(engine):
         for name, value in template.prepare_engine_kwargs().items():
             kwargs.setdefault(name, value)
+
+
+def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwargs: Dict[str, Any]) -> None:
+    """Route a multimodal-family seq_cls checkpoint to vLLM's multimodal architecture.
+
+    A multimodal-family sequence-classification checkpoint (e.g. ``Qwen3_5ForSequenceClassification``)
+    names its weights ``model.language_model.*`` / ``model.visual.*`` plus ``score.weight``. vLLM's
+    suffix normalization (``ModelRegistry._normalize_arch``) maps ``*ForSequenceClassification`` onto
+    the TEXT ``*ForCausalLM`` backbone, whose loader expects ``model.*`` and rejects the
+    ``language_model`` subtree (``ValueError: There is no module or parameter named 'language_model'``).
+    Routing the checkpoint to the multimodal ``*ForConditionalGeneration`` implementation (which
+    ``as_seq_cls_model`` wraps with the score head) matches the checkpoint's weight names.
+
+    Only fires for a vLLM seq_cls build whose config is genuinely multimodal (has ``vision_config``)
+    and whose architecture is ``*ForSequenceClassification``; text-only seq_cls checkpoints and every
+    generation/embedding path are untouched. An explicit caller ``hf_overrides``/``convert`` wins.
+    """
+    if task_type != 'seq_cls':
+        return
+    if 'hf_overrides' in kwargs or kwargs.get('convert') not in (None, 'auto'):
+        return
+    from swift.dev.builder.model import _build_hf_config
+    try:
+        config = _build_hf_config(model_config)
+    except Exception as exc:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+        logger.warning(f'multimodal seq_cls routing: config probe failed ({exc!r}); leaving architecture unchanged.')
+        return
+    archs = getattr(config, 'architectures', None) or []
+    suffix = 'ForSequenceClassification'
+    if not archs or not archs[0].endswith(suffix):
+        return
+    # Multimodal families carry vision/audio/thinker sub-configs; gate on any, not vision alone (audio/omni seq_cls).
+    if not any(getattr(config, k, None) is not None for k in ('vision_config', 'audio_config', 'thinker_config')):
+        return  # text-only family: the text backbone the suffix normalization picks is correct
+    mm_arch = archs[0][:-len(suffix)] + 'ForConditionalGeneration'
+    from vllm.model_executor.models.registry import ModelRegistry
+    if mm_arch not in ModelRegistry.get_supported_archs():
+        logger.warning(
+            f'multimodal seq_cls routing: vLLM has no {mm_arch} implementation; leaving architecture unchanged.')
+        return
+    kwargs.setdefault('hf_overrides', {'architectures': [mm_arch]})
+    kwargs.setdefault('convert', 'classify')
 
 
 def build_sampler(
@@ -278,6 +338,7 @@ def build_sampler(
             # (swaps the LM head for the pooling head), sglang ``is_embedding=True``.
             if engine == 'vllm':
                 kwargs.setdefault('runner', 'pooling')
+                _route_multimodal_seq_cls(model_config, task_type, kwargs)
             elif engine == 'sglang':
                 kwargs.setdefault('is_embedding', True)
         if adapters:
@@ -289,15 +350,16 @@ def build_sampler(
         if engine in ('vllm', 'sglang') and device_mesh is None and remote_group is None:
             kwargs.setdefault('tensor_parallel_size', 1)
 
-        # A loader that declares trust_remote_code needs it on EVERY built-in engine (its
-        # checkpoints ship remote code); an undeclared loader keeps each engine's own default.
+        # The user's explicit trust_remote_code, else a declaring loader's, lands on EVERY built-in
+        # engine; with neither the key is left out and each engine keeps its own default.
         # setdefault keeps an explicit engine_args override.
-        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.builder.model import _resolve_model_loader, effective_trust_remote_code
 
+        trust = effective_trust_remote_code(model_config)
+        if trust is not None:
+            kwargs.setdefault('trust_remote_code', trust)
         loader = _resolve_model_loader(model_config)
         if loader is not None:
-            if loader.trust_remote_code:
-                kwargs.setdefault('trust_remote_code', True)
             if engine == 'transformers' and 'model_cls' not in kwargs:
                 # A class name survives Ray/JSON and replays the full family construction lifecycle.
                 cls = type(loader)

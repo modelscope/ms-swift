@@ -47,11 +47,9 @@ def run_deploy(
     from twinkle_server.launcher import ensure_ray_cluster
 
     from swift.dev.config import DeployConfig as _DeployConfig
-    from swift.dev.config import DistributedConfig as _DistributedConfig
 
     deploy_config = deploy_config or _DeployConfig()
-    distributed_config = distributed_config or _DistributedConfig()
-
+    # distributed_config=None reaches build_server_config, which defaults the placement to one replica.
     _validate(deploy_config, quantize_config, backend)
     _warn_unapplied_generation_defaults(generation_config)
     import ipaddress
@@ -152,7 +150,9 @@ def build_server_config(
     from swift.dev.config import DistributedConfig as _DistributedConfig
 
     deploy_config = deploy_config or _DeployConfig()
-    distributed_config = distributed_config or _DistributedConfig()
+    # No placement given: one replica. The card count lives in parallel_spec, and a bare default here
+    # would fall back to every visible device; the CLI path hands a processed config in.
+    distributed_config = distributed_config or _DistributedConfig(parallel_spec='dp1')
     adapter_mapping = dict(adapter_mapping or {})
 
     if deploy_config.merge_lora and adapter_mapping:
@@ -393,41 +393,56 @@ def _sampler_engine_args(
     if adapter_mapping:
         enable_lora(resolved, backend, list(adapter_mapping.values()))
     if model_config is not None:
-        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.builder.model import _resolve_model_loader, effective_trust_remote_code
 
+        # Same rule as the sampler builders: explicit trust_remote_code, else a declaring family
+        # loader's; with neither the key is left out and the engine keeps its own default.
+        trust = effective_trust_remote_code(model_config)
+        if trust is not None:
+            resolved.setdefault('trust_remote_code', trust)
         loader = _resolve_model_loader(model_config)
         if loader is not None:
-            resolved.setdefault('trust_remote_code', loader.trust_remote_code)
             if backend in ('pt', 'transformers') and 'model_cls' not in resolved:
                 # The served TransformersEngine must replay the family loader's construction, or
                 # it falls back to AutoModelForCausalLM while the pinned SwiftTemplate is the family's.
                 cls = type(loader)
                 resolved.setdefault('model_loader', f'{cls.__module__}:{cls.__name__}')
+        if backend == 'vllm':
+            # A multimodal-family seq_cls checkpoint must load vLLM's multimodal architecture, not the
+            # text backbone its suffix normalization would pick (weight names model.language_model.*).
+            from swift.dev.builder.sampler import _route_multimodal_seq_cls
+            _route_multimodal_seq_cls(model_config, model_config.task_type or 'causal_lm', resolved)
     return resolved
 
 
 def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Dict[str, Any]] = None) -> tuple:
-    """``(device_group, device_mesh, nproc_per_node)`` dicts for the sampler deployment.
+    """``(device_group, device_mesh, card_count)`` dicts for the sampler deployment.
 
     ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline); twinkle refuses a
     sampler group whose width disagrees with the engine's ``tensor_parallel_size``, and
-    ``ranks`` must tile by it: one worker per ``width`` ranks.
+    ``ranks`` must tile by it: one worker per ``width`` ranks. The group's card count is the
+    run's: ``parallel_spec``, else every device the driver sees. The width is the spec's tp x pp
+    when the layout names them, else the engine args'.
     """
-    from twinkle import Platform
+    from twinkle import DeviceMesh, Platform
 
-    nproc = distributed_config.nproc_per_node or 1
+    nproc = distributed_config.world_size or 1
     engine_args = engine_args or {}
-    tp = int(engine_args.get('tensor_parallel_size') or 1)
-    pp = int(engine_args.get('pipeline_parallel_size') or 1)
+    axes = DeviceMesh.parse_spec(distributed_config.parallel_spec) if distributed_config.parallel_spec else {}
+    tp = int(axes.get('tp_size') or engine_args.get('tensor_parallel_size') or 1)
+    # SGLang spells its pipeline width pp_size.
+    pp = int(axes.get('pp_size') or engine_args.get('pipeline_parallel_size') or engine_args.get('pp_size') or 1)
     width = tp * pp
     if width > 1 and nproc % width:
-        raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs '
-                         f'nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans '
-                         f'{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it.')
-    from swift.dev.builder import build_parallel_mesh
-
-    mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
-    dp_size = int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
+        raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs a '
+                         f'card count that is a multiple of {width} (got {nproc}): each engine worker spans '
+                         f'{width} GPUs. Adjust --parallel_spec, or set the parallel sizes so they divide it.')
+    # The mesh must span every rank the group declares: twinkle's SamplerArgs validator requires
+    # DeviceMesh.from_sizes(**device_mesh).world_size == ranks. A pure tp/pp layout has
+    # data_world_size == 1 (build_parallel_mesh(none_if_single_rank=True) even returns None there),
+    # so a DP-only mesh drops the engine's tp/pp axes and the validator refuses the deployment.
+    # Spell the axes out: dp replicas x tp x pp == nproc by the divisibility check above.
+    dp_size = nproc // width
     device_group = {
         'name': 'sampler',
         'ranks': nproc,
@@ -435,6 +450,10 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
         'gpus_per_worker': width,
     }
     device_mesh = {'dp_size': dp_size}
+    if tp > 1:
+        device_mesh['tp_size'] = tp
+    if pp > 1:
+        device_mesh['pp_size'] = pp
     return device_group, device_mesh, nproc
 
 

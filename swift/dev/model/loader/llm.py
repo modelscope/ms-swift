@@ -276,6 +276,9 @@ class MiMoLoader(ModelLoader):
     model_type = 'mimo'
     model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
+    # The remote model instantiates native transformers attention layers; their rotary embedding
+    # reads ``config.rope_parameters`` as a dict during construction.
+    keeps_rope_parameters = True
     architectures = ['MiMoForCausalLM']
     template = 'qwen'
     requires = ['transformers>=4.37']
@@ -482,8 +485,8 @@ class Olmo3Loader(ModelLoader):
     additional_saved_files = ['chat_template.jinja']
     models = ['allenai/Olmo-3-7B-Think']
 
-    @staticmethod
-    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None):
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False):
         from transformers.utils import is_torch_npu_available
 
         if is_torch_npu_available():
@@ -495,4 +498,5 @@ class Olmo3Loader(ModelLoader):
                     'Olmo3 on NPU requires attn_impl sdpa (recommended) or eager to preserve '
                     'sliding-window attention. FlashAttention, padding_free and packing are not supported.')
             attn_impl = attn_impl or 'sdpa'
-        ModelLoader.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_impl)
+        super().postprocess_load_config(
+            config, torch_dtype=torch_dtype, attn_impl=attn_impl, trust_remote_code=trust_remote_code)

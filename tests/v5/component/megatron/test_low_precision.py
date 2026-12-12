@@ -26,7 +26,7 @@ def _configs(*, use_distributed_optimizer=True, backend='megatron', **model_over
         'train_config':
         TrainConfig(),
         'distributed_config':
-        DistributedConfig(backend=backend, nproc_per_node=1, use_distributed_optimizer=use_distributed_optimizer),
+        DistributedConfig(backend=backend, parallel_spec='dp1', use_distributed_optimizer=use_distributed_optimizer),
     }
 
 

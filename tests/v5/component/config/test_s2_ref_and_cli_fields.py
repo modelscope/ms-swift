@@ -163,9 +163,9 @@ def test_remote_aux_parallel_spec_gate_is_reachable_from_the_cli():
         'remote', '--server_base_url', 'http://127.0.0.1:8000'
     ]
     for extra, knob in ((['--orm_parallel_spec',
-                          'dp2'], 'orm_parallel_spec'), (['--prm', 'prm-model', '--prm_parallel_spec', 'dp2'],
-                                                         'prm_parallel_spec'), (['--reference_parallel_spec',
-                                                                                 'dp2'], 'reference_parallel_spec')):
+                          'dp2'], 'orm_parallel_spec'), (['--prm', 'prm-model', '--prm_parallel_spec',
+                                                          'dp2'], 'prm_parallel_spec'), (['--ref_parallel_spec',
+                                                                                          'dp2'], 'ref_parallel_spec')):
         with pytest.raises(ValueError, match=knob):
             configs = parse_rl_configs(base + extra)
             process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)

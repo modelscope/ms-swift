@@ -268,7 +268,7 @@ def test_tui_tools_multiturn_flags(fake_model):
 def test_dataset_tools_flags(fake_model):
     """dataset/infer.sh: an external tool plugin + a sampled group over ray. external_plugins ->
     PluginConfig, tools/sandbox/max_turns -> RolloutConfig, num_samples/output_format ->
-    InferConfig, mode/nproc -> DistributedConfig."""
+    InferConfig, mode/parallel_spec -> DistributedConfig."""
     r = parse_infer_configs([
         '--model',
         fake_model,
@@ -292,8 +292,8 @@ def test_dataset_tools_flags(fake_model):
         'all',
         '--mode',
         'ray',
-        '--nproc_per_node',
-        '4',
+        '--parallel_spec',
+        'dp4',
         '--vllm_gpu_memory_utilization',
         '0.85',
         '--max_new_tokens',
@@ -313,7 +313,8 @@ def test_dataset_tools_flags(fake_model):
     assert r['cli_config'].num_samples == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].nproc_per_node == 4
+    # the layout names the card count
+    assert r['distributed_config'].parallel_spec == 'dp4'
     assert r['generation_config'].temperature == 1.0
     assert r['generation_config'].max_new_tokens == 2048
 
@@ -321,7 +322,7 @@ def test_dataset_tools_flags(fake_model):
 def test_math_prm_orm_ray_flags(fake_model):
     """math_prm_orm_ray.sh: a model PRM channel + a rule ORM channel over ray. Both ``--orm`` and ``--prm``
     land on the RLConfig reward surface (``reward_config``) -- rules and model ids share one merged list
-    per channel; num_samples/output_format -> InferConfig, mode/nproc -> DistributedConfig."""
+    per channel; num_samples/output_format -> InferConfig, mode/parallel_spec -> DistributedConfig."""
     r = parse_infer_configs([
         '--model',
         fake_model,
@@ -339,8 +340,8 @@ def test_math_prm_orm_ray_flags(fake_model):
         'Qwen/Qwen2.5-Math-PRM-7B',
         '--mode',
         'ray',
-        '--nproc_per_node',
-        '2',
+        '--parallel_spec',
+        'dp2',
         '--vllm_gpu_memory_utilization',
         '0.85',
         '--max_new_tokens',
@@ -355,7 +356,7 @@ def test_math_prm_orm_ray_flags(fake_model):
     assert r['infer_config'].num_return_sequences == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].nproc_per_node == 2
+    assert r['distributed_config'].parallel_spec == 'dp2'
 
 
 def test_temperature_owner_is_generation_config(fake_model):
@@ -449,3 +450,48 @@ def test_dpo_n_best_to_keep_must_be_lt_num_return():
     from swift.dev.config import InferConfig
     with pytest.raises(ValueError, match='n_best_to_keep'):
         _sampling_guard(InferConfig(output_format='dpo', num_return_sequences=2, n_best_to_keep=2))
+
+
+def test_interactive_dp_width_counts_workers_not_cards():
+    """A tp=N engine spans N cards per worker: one replica is still one driver, however many cards
+    it takes; sampler_gpus_per_worker only has to agree with that width."""
+    rollout = RolloutConfig()
+    one = DistributedConfig(mode='ray', parallel_spec='tp2')
+    assert _interactive_dp_width(one, 1, rollout_config=rollout, backend='vllm') == 1
+    _guard_interactive(one, 'causal_lm', rollout_config=rollout, backend='vllm')
+    assert _interactive_dp_width(one, 2, rollout_config=rollout, backend='vllm') == 1
+    two = DistributedConfig(mode='ray', parallel_spec='dp2tp2')
+    assert _interactive_dp_width(two, 1, rollout_config=rollout, backend='vllm') == 2
+    with pytest.raises(ValueError, match='single data-parallel driver'):
+        _guard_interactive(two, 'causal_lm', rollout_config=rollout, backend='vllm')
+    with pytest.raises(ValueError, match='disagrees with the sampler layout'):
+        _interactive_dp_width(two, 4, rollout_config=rollout, backend='vllm')
+
+
+def test_interactive_repl_is_one_driver_on_a_multi_card_box(monkeypatch):
+    """``swift infer --model m`` on an 8-card machine names no layout: the REPL drives ONE sampler,
+    as it always did on a single card -- not one replica per visible card. A replica count the user
+    wrote is still honoured, and still refused above one."""
+    import swift.dev.utils.torch_utils as torch_utils
+
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 8)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    rollout = RolloutConfig()
+    bare = DistributedConfig(mode='ray')
+    assert bare.world_size == 8
+    assert _interactive_dp_width(bare, 1, rollout_config=rollout, backend='vllm') == 1
+    _guard_interactive(bare, 'causal_lm', rollout_config=rollout, backend='vllm')
+    # the transformers sampler spells the same default, dp only
+    assert _interactive_dp_width(bare, 1, rollout_config=rollout, backend='transformers') == 1
+    # an engine knob naming the replica count is a written count: one that spans the cards is
+    # honoured (and refused above one), one that does not is rejected as a layout
+    eight = RolloutConfig(vllm_data_parallel_size=8)
+    assert _interactive_dp_width(bare, 1, rollout_config=eight, backend='vllm') == 8
+    with pytest.raises(ValueError, match='single data-parallel driver'):
+        _guard_interactive(bare, 'causal_lm', rollout_config=eight, backend='vllm')
+    with pytest.raises(ValueError, match='but the run has 8 cards'):
+        _interactive_dp_width(bare, 1, rollout_config=RolloutConfig(vllm_data_parallel_size=2), backend='vllm')
+    # --vllm_tensor_parallel_size alone widens the one worker instead
+    assert _interactive_dp_width(
+        bare, 1, rollout_config=RolloutConfig(vllm_tensor_parallel_size=2), backend='vllm') == 1

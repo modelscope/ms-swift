@@ -215,6 +215,14 @@ def build_streaming_driver(*,
         } if remote else {}))
 
 
+def engine_memory_fraction(rollout_config: Any) -> Optional[float]:
+    """The share of a card the rollout engine reserves: vLLM's ``gpu_memory_utilization``, or SGLang's
+    ``mem_fraction_static``; ``None`` when the engine keeps its own default."""
+    if rollout_config.rollout_sampler == 'vllm':
+        return rollout_config.vllm_gpu_memory_utilization
+    return getattr(rollout_config, 'sglang_mem_fraction_static', None)
+
+
 def build_cluster_adapter(resource_plan: Any,
                           rollout_config: Any,
                           *,
@@ -228,7 +236,7 @@ def build_cluster_adapter(resource_plan: Any,
     serves; the hysteresis window and the hold are counted in weight syncs. ``lend=False`` keeps the
     trainer's ranks out (another trained model shares them and would not be offloaded).
     """
-    from twinkle_agentic.async_rl import ClusterAdapter, engine_memory_fraction
+    from twinkle_agentic.async_rl import ClusterAdapter
 
     return ClusterAdapter({'sampler': sampler},
                           model=model,

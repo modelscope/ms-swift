@@ -106,7 +106,7 @@ def _validate(**cfg_kwargs):
 
     validate_configs(
         ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), TrainConfig(**cfg_kwargs),
-        DistributedConfig(backend='megatron', mode='local', nproc_per_node=1))
+        DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
 
 
 def test_inconsistent_weight_decay_schedule_fails_before_anything_is_built():
@@ -168,7 +168,7 @@ def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypa
         dist_kwargs = {'data_parallel_sharding_strategy': 'no_shard', **dist_kwargs}
         validate_configs(
             ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), TrainConfig(**train_kwargs),
-            DistributedConfig(backend='megatron', mode='local', nproc_per_node=1, **dist_kwargs))
+            DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1', **dist_kwargs))
 
     check({}, {})  # default: gc on, granularity 'selective' -- consistent, silent
     assert warnings == []

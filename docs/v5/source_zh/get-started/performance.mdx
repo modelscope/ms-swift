@@ -66,7 +66,7 @@ fully_async 让生成与训练重叠，并将样本延迟限制在一个权重�
 
 ### 多机部署步骤
 
-1. 按公开 [GRPO 示例](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5/rl/grpo) 准备 `grpo-122b.yaml`，设置模型与数据路径，采用上表的 LoRA、长度与并行配置。
+1. 按公开 [GRPO 示例](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) 准备 `grpo-122b.yaml`，设置模型与数据路径，采用上表的 LoRA、长度与并行配置。
 2. 初始化 4 节点 Ray 集群，分配 16 张训练卡与 16 张采样卡，训练使用 Megatron，采样使用 vLLM。
 3. 由 driver 执行 `RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray`，训练结束后导出 adapter。
 
@@ -115,7 +115,7 @@ v5 的 ray、训练服务与 router replay 运行中，训练 reward 均有提�
 
 ## GRPO 使用步骤
 
-1. 从 [在线强化学习](../algorithms/online-rl.mdx) 与公开 [examples/v5](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5) 选取示例，准备模型和 JSONL 数据；`solution` 字段用于奖励计算。
+1. 从 [在线强化学习](../algorithms/online-rl.mdx) 与公开 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 选取示例，准备模型和 JSONL 数据；`solution` 字段用于奖励计算。
 2. 使用 ray 分卡部署，按 GPU 数量设置训练与采样资源，运行同步 GRPO。
 3. 启用异步执行时，在训练参数中添加 `--async_mode fully_async --max_staleness 1 --rollout_importance_sampling_mode token_truncate`。
 

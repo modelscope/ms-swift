@@ -39,6 +39,7 @@ class NemotronHOmniLoader(NemotronHLoader):
         return ModelArch(language_model='language_model', aligner='vision_projector', vision_tower='vision_model')
 
     def process_model(self, model):
+        model = super().process_model(model)
         from ._nemotron_media import patch_nemotron_omni_media
 
         return patch_nemotron_omni_media(model)

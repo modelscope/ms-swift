@@ -166,3 +166,39 @@ def test_retired_flags_are_refused_with_a_classified_reason(flag, value):
         parse_eval_configs([*BASE, '--eval_dataset', 'gsm8k', flag, value])
     assert f'{flag} is unsupported' in str(exc.value)
     assert 'Alternative:' in str(exc.value)
+
+
+# --------------------------------------------------------------------------- sampler layout
+
+
+def test_parallel_spec_is_part_of_the_eval_surface():
+    from swift.dev.config import DistributedConfig
+
+    dist = _parse('--eval_dataset', 'gsm8k', '--parallel_spec', 'tp2')['distributed_config']
+    assert isinstance(dist, DistributedConfig) and dist.parallel_spec == 'tp2'
+
+
+def test_eval_main_applies_the_layout_width_and_refuses_replicas(monkeypatch, tmp_path):
+    """The layout's tp/pp reach the one local engine; its dp names replicas, which eval cannot
+    place, so it is refused instead of being dropped."""
+    # The refusal legs name no layout, so the run's cards are the visible ones: pin them, or a machine
+    # with more cards trips the span guard before the replica refusal this test is about.
+    monkeypatch.setattr('swift.dev.utils.torch_utils.visible_device_count', lambda: 2)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    captured = {}
+    monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        'swift.dev.recipe.infer.run_eval',
+        lambda model_config, template_config, eval_config, **kwargs: captured.update(kwargs) or {'Native': []})
+    adapter = tmp_path / 'lora'
+    adapter.mkdir()
+    eval_main([
+        *BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', '--parallel_spec', 'tp2', '--adapters',
+        str(adapter)
+    ])
+    assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['pipeline_parallel_size']) == (2,
+                                                                                                                    1)
+    for extra in (['--parallel_spec', 'dp2'], ['--vllm_data_parallel_size', '2']):
+        with pytest.raises(ValueError, match='cannot spread sampler replicas'):
+            eval_main([*BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', *extra])

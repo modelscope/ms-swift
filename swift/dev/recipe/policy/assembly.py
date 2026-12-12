@@ -27,6 +27,18 @@ def needs_critic(rl: RLConfig) -> bool:
     return rl.advantage_estimator == 'gae'
 
 
+def ref_parallel_spec(rl: RLConfig, configs: RecipeConfigs) -> Optional[str]:
+    """The reference model's layout.
+
+    A frozen reference is laid out as written (None = one rank). Under --sync_ref_model the reference
+    is kept in step with the policy weight for weight, so it has to share the policy's sharding:
+    None inherits the policy's layout, and a written one has to describe the same one (validate).
+    """
+    if not rl.sync_ref_model:
+        return rl.ref_parallel_spec
+    return rl.ref_parallel_spec or configs.distributed.layout_spec
+
+
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
     from swift.dev.reward.scorer import split_channel
@@ -40,9 +52,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if needs_critic(rl) or (rl.beta and rl.calculate_KL is not False):
         if not disable and (rl.ref_model or needs_critic(rl)):
-            spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
-                    if rl.sync_ref_model else rl.ref_parallel_spec)
-            requests.append((REF_GROUP, spec))
+            requests.append((REF_GROUP, ref_parallel_spec(rl, configs)))
     requests.extend(teacher_group_requests(configs))
     requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
     # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
@@ -154,7 +164,6 @@ def build_critic(configs: RecipeConfigs,
         # world-1 critic given the policy's dp=N mesh would create groups outside its process group.
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
-        value_dist.nproc_per_node = critic_world
         value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
         # The per-axis knobs still describe the policy; other readers (processor padding width,
         # DeepSpeed batch size) consult them, so spell the critic's layout there too.
@@ -170,11 +179,9 @@ def build_critic(configs: RecipeConfigs,
             value_tuner = configs.tuner
         # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
         # master params + bf16 grads + precision-aware Adam state, halving the optimizer buffer.
-        from swift.dev.builder.model import is_megatron_backend
-
         actor_dtype = getattr(rl, 'actor_param_dtype', 'float32')
         critic_train = configs.train
-        if actor_dtype != 'float32' and is_megatron_backend(value_dist):
+        if actor_dtype != 'float32' and value_dist.is_megatron:
             critic_train = copy.copy(configs.train)
             critic_train.main_params_dtype = 'fp16'
             critic_train.main_grads_dtype = 'bf16'
@@ -323,8 +330,7 @@ def build_policy_objects(
             'scorers': scorers
         } if scorers else {}),
     )
-    ref_spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
-                if rl.sync_ref_model else rl.ref_parallel_spec)
+    ref_spec = ref_parallel_spec(rl, configs)
     reference = None
     if critic is not None or (rl.beta and rl.calculate_KL is not False):
         reference = build_ref_model(

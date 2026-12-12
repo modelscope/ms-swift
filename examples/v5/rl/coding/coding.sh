@@ -1,40 +1,34 @@
-# v5 CODING GRPO: the policy writes a web page in a sandbox, a reward model scores a screenshot of it.
+# v5 coding GRPO: the policy writes a web page in a sandbox and a reward model scores a screenshot of it.
+# Read ../agentic/agentic.sh first for the sandboxed multi-turn rollout; only the reward source differs.
+
+# --sandbox_rewards true serves the --orm reward model on an HTTP endpoint next to the policy. At episode end
+# the --episode_end plugin score_page (loaded by --external_plugins) screenshots index.html with Playwright and
+# POSTs it there; the returned score becomes the episode reward, weighted by --env_reward_weight.
 #
-# Builds on ../agentic/agentic.sh (read it first for the sandboxed multi-turn rollout). What makes it
-# CODING is where the reward comes from:
-#   1. `--sandbox_rewards true` hands the reward model of --orm to the rollout. The rollout serves it on
-#      its own HTTP endpoint, next to the policy: POST {base_url}/rewards/<reward model name>.
-#   2. When an episode ends, the rollout runs the 'episode_end' plugin `score_page` (score_page.py,
-#      loaded by --external_plugins) in the episode's sandbox. The script screenshots index.html with
-#      Playwright and POSTs the screenshot to that address.
-#   3. The rollout asks the reward model for a score, answers the script with it, and adds the same
-#      score to the episode's reward: that score is the training reward (an env reward, so
-#      --env_reward_weight weights it). The driver scores nothing itself.
-# The rollout hands TWINKLE_BASE_URL, TWINKLE_API_KEY (the episode id) and TWINKLE_REWARDS (the
-# reward model names) to every script it runs in the sandbox; score_page.py reads them.
+# --orm_task_type seq_cls with --orm_adapters "$RM_ADAPTER" attaches a trained scoring adapter to the --orm base
+# model. Train one first, e.g. swift sft --task_type seq_cls --num_labels 1 --problem_type regression --tuner lora
+# on screenshots labelled by page quality. RM_ADAPTER also accepts a twinkle:// URI of a training server.
 #
-# RM_ADAPTER is the seq_cls adapter of the reward model (a local checkpoint directory, or a twinkle://
-# URI of the training server); RM_MODEL is its base model (default Qwen/Qwen3.5-4B). Train one first,
-# for example from screenshots labelled by how good the page looks:
-#   swift sft --model Qwen/Qwen3.5-4B --task_type seq_cls --num_labels 1 --problem_type regression \
-#       --tuner lora --dataset rm_train.jsonl --output_dir output/rm
+# The sandbox needs Playwright with Chromium (pip install playwright && playwright install chromium), and
+# Chromium needs far more address space than the 2 GB default: --sandbox_memory_limit_gb 9999 here, otherwise the
+# screenshot step dies with "Target crashed".
 #
-# The sandbox needs Playwright with Chromium: pip install playwright && playwright install chromium.
-# Chromium needs more address space than the default per-script cap (2 GB): coding.py turns the
-# cap off (sandbox_memory_limit_gb=None), the CLI below raises it to 9999 GB (the CLI cannot spell
-# None). With the 2 GB default the screenshot step dies with "Browser.new_page: Target crashed";
-# any cap up to 64 GB still crashes Chromium, 512 GB and above work.
+# For --mode remote drop CUDA_VISIBLE_DEVICES, --sampler_mode, --attn_impl and --torch_dtype (the server owns the
+# served model) and add --server_base_url plus --orm_adapters twinkle://<training id>/...
 #
-# mode=remote (twinkle-server): drop CUDA_VISIBLE_DEVICES, --nproc_per_node and --vllm_mode (the sampler
-# is the server's own) and --attn_impl / --torch_dtype (the server owns the served model), add the
-# server's flags, and point the adapter at its saved checkpoint:
-#   --mode remote --backend megatron --server_base_url <url> --orm_adapters twinkle://<training id>/...
+# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler + the --orm reward model behind its HTTP endpoint
 #
-# For a fast smoke run shrink the bounded dimensions only: a tiny policy, --max_steps 4, a short
-# --max_completion_length and --sandbox_num_envs 1. Keep --tools sandbox, --sandbox_rewards true and
-# --episode_end score_page.
-# MEASURED: not run (added 2026-12-09).
-CUDA_VISIBLE_DEVICES=1,3 \
+# Budget: Qwen3.5-4B thinks first, and one episode has to write index.html with file tools AND open it in a
+# browser. At --max_completion_length 1024 every trajectory is cut off mid-page (64/64 truncated, only 1 row
+# ever reached a tool call), so --episode_end score_page never fires and NO row gets a score: advantages are
+# all zero and loss/grad_norm stay 0 for every step. Turning thinking off alone does not help (2/64 scored).
+# 4096 completion tokens with thinking off already yields a gradient (28/64 scored, grad_norm 1.0625), but
+# --max_trajectory_tokens 6144 then caps the episode: at 8192 completion tokens only 46/64 rows get scored.
+# Raising the trajectory cap as well scores 60/64 rows (grad_norm 0.636719). Thinking off is not required at
+# these caps -- 8192/16384 with thinking still on scores 61/64 and gives grad_norm 0.383 from step 2 -- it is
+# set because it shortens each episode, and because at 4096 completion tokens it is what makes the difference.
+export USE_SWIFT_V5=1
+CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \
 swift rl \
     --rlhf_type grpo \
@@ -42,11 +36,6 @@ swift rl \
     --attn_impl flash_attention_2 \
     --dataset prompts.jsonl \
     --system "You are a front-end engineer. Write the page the user asks for to index.html with your file tools, then open it in a browser to check it." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --external_plugins score_page.py \
     --orm "Qwen/Qwen3.5-4B" \
     --orm_adapters "$RM_ADAPTER" \
@@ -58,21 +47,14 @@ swift rl \
     --sandbox_num_envs 2 \
     --sandbox_command_timeout 120 \
     --sandbox_memory_limit_gb 9999 \
-    --max_trajectory_tokens 6144 \
-    --nproc_per_node 2 \
-    --vllm_mode colocate \
+    --max_trajectory_tokens 16384 \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
-    --max_completion_length 1024 \
+    --max_completion_length 8192 \
+    --enable_thinking false \
     --max_length 8192 \
     --max_steps 20 \
     --log_completions true \
     --output_dir output/coding \
-    --gradient_checkpointing true \
     --save_steps 10 \
     --save_total_limit 2

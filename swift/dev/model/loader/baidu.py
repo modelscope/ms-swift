@@ -72,7 +72,7 @@ class PaddleOCR1_5Loader(ModelLoader):
 
 @register_model
 class ErnieVLLoader(ModelLoader):
-    """ERNIE-4.5-VL: a transformers-native MoE VLM.
+    """ERNIE-4.5-VL: a MoE VLM whose checkpoints ship their own configuration/modeling code.
 
     ``MOEAllGatherLayerV2`` is the ZeRO-3 leaf, declared via ``ModelArch.moe_block`` (matched by
     class name, no dynamic import). ``add_image_preprocess`` needs both model and processor, so it
@@ -80,9 +80,15 @@ class ErnieVLLoader(ModelLoader):
     """
 
     model_type = 'ernie_vl'
-    model_cls = 'transformers:AutoModelForImageTextToText'
+    # The published auto_map registers AutoConfig / AutoModel / AutoModelForCausalLM only, so
+    # AutoModelForImageTextToText cannot resolve the remote config class.
+    model_cls = 'transformers:AutoModel'
     architectures = ['Ernie4_5_VLMoeForConditionalGeneration']
     template = 'ernie_vl'
+    # The published checkpoints carry auto_map pointing at configuration_ernie4_5_vl /
+    # modeling_ernie4_5_vl, so the config load needs remote code. twinkle's actor ctor calls
+    # build_config(model_id) with no kwargs, where only this declaration can supply the flag.
+    trust_remote_code = True
     requires = ['transformers>=4.52', 'moviepy']
     is_multimodal = True
     tags = ['vision']
@@ -107,6 +113,30 @@ class ErnieVLLoader(ModelLoader):
         model = super().build_model(model_dir, config, processor, **kwargs)
         model.add_image_preprocess(processor)
         return model
+
+    def process_config(self, config):
+        config = super().process_config(config)
+        # Ernie4_5_VLMoEConfig.__init__ declares moe_use_hard_gate=True and assigns it, then calls
+        # super().__init__(**kwargs); the parent Ernie4_5_MoEConfig.__init__ declares the same
+        # parameter with default False and reassigns it, so the VL default is always clobbered.
+        # With hard_gate False the modeling code passes gate=None into MOELayer, whose
+        # use_correction_bias branch then reads self.gate.config and dies with
+        # "'NoneType' object has no attribute 'config'". Restore the VL default only when the
+        # checkpoint itself did not declare the key, so an explicit choice is still honoured.
+        import json
+        import os
+
+        if getattr(config, 'moe_use_hard_gate', None) is not False:
+            return config
+        path = os.path.join(getattr(config, '_name_or_path', '') or '', 'config.json')
+        try:
+            with open(path, encoding='utf-8') as f:
+                declared = json.load(f)
+        except (OSError, ValueError):
+            return config
+        if 'moe_use_hard_gate' not in declared:
+            config.moe_use_hard_gate = True
+        return config
 
 
 @register_model

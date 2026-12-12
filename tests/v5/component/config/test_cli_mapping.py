@@ -405,7 +405,9 @@ def test_megatron_rlhf_parser_applies_megatron_surface(monkeypatch):
         'megatron',
     ])
     assert configs['distributed_config'].backend == 'megatron'
-    assert configs['distributed_config'].nproc_per_node == 4
+    # The trainer is sized by the launcher: 4 torchrun ranks, no layout of its own.
+    assert configs['distributed_config'].parallel_spec is None
+    assert configs['distributed_config'].world_size == 4
     assert configs['train_config'].gradient_accumulation_steps == 1
     assert configs['model_config'].torch_dtype == 'bfloat16'
     assert configs['model_config'].attn_impl == 'fused'
@@ -424,14 +426,14 @@ def test_rl_mode_remote_survives_parse_for_every_family():
         assert configs['rollout_config'].sampler_mode is None, rl_type
 
 
-def test_rl_mode_defaults_to_ray_with_a_disaggregated_sampler():
-    """Without --mode remote the online family forces mode='ray' + the disaggregated sampler
+def test_rl_mode_defaults_to_ray_with_a_standalone_sampler():
+    """Without --mode remote the online family forces mode='ray' + the standalone sampler
     default; the offline preference family forces the mode only (it rolls out nothing)."""
     from swift.dev.cli.rl import parse_rl_configs
 
     online = parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', 'grpo'])
     assert online['distributed_config'].mode == 'ray'
-    assert online['rollout_config'].sampler_mode == 'disaggregated'
+    assert online['rollout_config'].sampler_mode == 'standalone'
     offline = parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', 'dpo'])
     assert offline['distributed_config'].mode == 'ray'
     assert offline['rollout_config'].sampler_mode is None

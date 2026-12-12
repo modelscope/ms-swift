@@ -180,7 +180,8 @@ _CONFIG_ARCH: Tuple[Tuple[Tuple[str, ...], Dict[str, List[str]]], ...] = (
         'vision_tower': ['model.vision_tower', 'model.audio_tower'],
         'aligner': ['model.embed_vision', 'model.embed_audio'],
     }),
-    (('llavaonevision15', ), {
+    # OneVision-2 shares the OneVision-1.5 module layout (see LlavaOnevision2Loader).
+    (('llavaonevision15', 'llavaonevision2'), {
         'language_model': ['model.language_model', 'lm_head'],
         'vision_tower': ['model.visual'],
         'aligner': ['model.visual.merger'],

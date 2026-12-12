@@ -59,7 +59,7 @@ def test_sampling_replay_keeps_accepting_a_parallel_spec_without_cp():
         'reward_config': RewardConfig(orm=['orm-model'], orm_parallel_spec='dp2')
     },
     {
-        'rl_config': RLConfig(rl_type='grpo', reference_parallel_spec='dp2')
+        'rl_config': RLConfig(rl_type='grpo', ref_parallel_spec='dp2')
     },
     {
         'rl_config': RLConfig(rl_type='grpo', ref_parallel_spec='dp2')
@@ -89,45 +89,53 @@ def test_remote_mode_keeps_a_frozen_reward_model_without_a_layout():
 
 @pytest.mark.parametrize('distributed,expected_dp', [
     ({
-        'nproc_per_node': 2,
+        'cards': 2,
         'expert_model_parallel_size': 2
     }, 2),
     ({
-        'nproc_per_node': 4,
+        'cards': 4,
         'tensor_model_parallel_size': 2,
         'expert_model_parallel_size': 2
     }, 2),
     ({
-        'nproc_per_node': 4,
+        'cards': 4,
         'pipeline_model_parallel_size': 2,
         'expert_model_parallel_size': 2
     }, 2),
     ({
-        'nproc_per_node': 4,
+        'cards': 4,
         'context_parallel_size': 2,
         'expert_model_parallel_size': 2
     }, 2),
     ({
-        'nproc_per_node': 4,
+        'cards': 4,
         'expert_model_parallel_size': 2,
         'expert_tensor_parallel_size': 2
     }, 4),
     ({
-        'nproc_per_node': 4,
+        'cards': 4,
         'pipeline_model_parallel_size': 2,
         'virtual_pipeline_model_parallel_size': 2
     }, 2),
 ])
-def test_non_world_axes_do_not_reduce_the_data_parallel_world(distributed, expected_dp):
+def test_non_world_axes_do_not_reduce_the_data_parallel_world(monkeypatch, distributed, expected_dp):
     from twinkle import DeviceMesh
 
     from swift.dev.builder.teacher import _model_parallel_spec
-    from swift.dev.config.validate import _effective_model_axes
 
-    dist = DistributedConfig(**distributed)
-    axes = _effective_model_axes(dist)
-    assert axes['dp_size'] == expected_dp
+    # The bare Megatron knobs name no card count: the ray driver takes it from NPROC_PER_NODE.
+    dist = DistributedConfig(**{name: value for name, value in distributed.items() if name != 'cards'})
+    monkeypatch.setenv('NPROC_PER_NODE', str(distributed['cards']))
+    for name in ('WORLD_SIZE', ):
+        monkeypatch.delenv(name, raising=False)
+    # The layout names no card count; the data-parallel width is the ranks it leaves on ``cards``.
+    axes = dist.parallel_axes
+    assert 'dp_size' not in axes
+    occupied = 1
+    for key in ('tp_size', 'pp_size', 'cp_size'):
+        occupied *= int(axes.get(key, 1))
+    assert distributed['cards'] // occupied == expected_dp
     mesh = DeviceMesh.from_spec(
         _model_parallel_spec(SimpleNamespace(distributed=dist, rl=SimpleNamespace(teacher_model_parallel_spec=None))))
-    assert mesh.world_size == distributed['nproc_per_node']
+    assert mesh.world_size == distributed['cards']
     assert mesh.mesh.shape[mesh.mesh_dim_names.index('dp')] == expected_dp

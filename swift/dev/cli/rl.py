@@ -88,9 +88,9 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     # unported knobs). Must precede the mode='ray' overrides, which would turn remote into local Ray.
     if distributed_config.mode != 'remote':
         # The online family rolls out on a separate vLLM/SGLang sampler over Ray with weight sync;
-        # default DISAGGREGATED (sampler owns its GPUs); --sampler_mode colocate folds it onto the trainer.
+        # default STANDALONE (sampler owns its GPUs); --sampler_mode colocate folds it onto the trainer.
         if rl_config.rl_type in ONLINE_RL_TYPES:
-            rollout_config.sampler_mode = rollout_config.sampler_mode or 'disaggregated'
+            rollout_config.sampler_mode = rollout_config.sampler_mode or 'standalone'
             distributed_config.mode = 'ray'
         # The offline RLHF family runs mode='ray' with the policy and a full-param frozen
         # reference as separate actors; it rolls out nothing, so only the mode is forced.
@@ -170,7 +170,8 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
     elif rl_type == 'rft':
         from swift.dev.recipe.rft import run_rft as run
     elif rl_type in PREFERENCE_RL_TYPES:
-        # The offline RLHF family takes no rollout/generation configs.
+        # The offline RLHF family takes no generation config, but it does take the rollout one:
+        # --sampler_mode is what lets a full-parameter reference share the trainer's cards.
         from swift.dev.recipe.rlhf import run_dpo as run
 
         return run(
@@ -187,6 +188,7 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
             quantize_config=configs['quantize_config'],
             megatron_config=configs['megatron_config'],
             moe_config=configs['moe_config'],
+            rollout_config=configs['rollout_config'],
             output_dir=configs['checkpoint_config'].output_dir,
         )
     else:

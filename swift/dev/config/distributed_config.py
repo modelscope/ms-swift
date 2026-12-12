@@ -1,10 +1,67 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from .base import Config
+
+CARD_COUNT_RULE = 'a bare card count must be a positive integer (4 means dp4: 4 cards, data parallel only).'
+
+
+def bare_card_count(value: Any) -> Optional[int]:
+    """The card count a bare layout value names; ``None`` for a named layout, left to the DeviceMesh
+    parser (its keys start with a letter)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or isinstance(value, float):
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            # Neither a count nor a layout name. Returning None here would hand it to the mesh parser
+            # as "a named layout", and every downstream falsy check then reads it as "unset" -- so an
+            # explicitly empty --parallel_spec would silently size the run from the visible cards.
+            raise ValueError(f'{value!r}: an empty parallel_spec is not a layout. Pass a card count '
+                             '(4 means dp4) or a named layout such as tp2dp2, or omit the flag entirely.')
+        if text.isdigit():
+            return int(text)
+        # A leading digit or minus is meant as a count: never a layout the parser should spell out.
+        if not (text[0].isdigit() or text[0] == '-'):
+            return None
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    # Another spelling (a mapping) is the DeviceMesh parser's to accept or refuse.
+    return None
+
+
+def normalize_parallel_spec(value: Any) -> Any:
+    """The DeviceMesh spelling of a layout value: a bare card count becomes ``'dpN'``.
+
+    ``4`` and ``'4'`` both name the pure data-parallel layout on 4 cards. A bool, a non-positive or a
+    fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
+    parser. Idempotent.
+    """
+    count = bare_card_count(value)
+    if count is None:
+        return value
+    if count < 1:
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    return f'dp{count}'
+
+
+#: The per-axis size fields, each paired with the DeviceMesh axis it spells in a layout.
+_AXIS_SIZE_FIELDS = (
+    ('tensor_model_parallel_size', 'tp_size'),
+    ('pipeline_model_parallel_size', 'pp_size'),
+    ('context_parallel_size', 'cp_size'),
+    ('expert_model_parallel_size', 'ep_size'),
+    ('expert_tensor_parallel_size', 'etp_size'),
+    ('virtual_pipeline_model_parallel_size', 'vpp_size'),
+)
+_AXIS_NAMES = {'tp_size': 'tp', 'pp_size': 'pp', 'cp_size': 'cp', 'ep_size': 'ep', 'etp_size': 'etp', 'vpp_size': 'vpp'}
 
 
 @dataclass
@@ -25,7 +82,6 @@ class DistributedConfig(Config):
     # 'remote' drives a twinkle-server (model = served id, backend = server engine); 'ray' (default)
     # runs actors in DeviceGroups; 'local' is in-process -- a torchrun driver must not use mode='ray'.
     mode: Literal['ray', 'local', 'remote'] = 'ray'
-    nproc_per_node: Optional[int] = None
     # Run name handed to twinkle.initialize(name=...); only read in mode='ray'.
     ray_exp_name: Optional[str] = None
     # Gateway root of the twinkle-server to drive in mode='remote' (required there, ignored
@@ -57,7 +113,102 @@ class DistributedConfig(Config):
 
     # === Parallel layout (backend-agnostic) ===
     # 'dp4tp2pp2' via DeviceMesh.from_spec (dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp + 'sp'); both read it.
+    # A bare positive integer N is the same as 'dpN' (N cards, data parallel only).
     parallel_spec: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        # Every reader (world_size, the mesh builders, the Megatron shim that runs before
+        # process_configs) must see the canonical spelling, so the layout is normalized here.
+        self.parallel_spec = normalize_parallel_spec(self.parallel_spec)
+
+    @property
+    def world_size(self) -> Optional[int]:
+        """The trainer's card count; ``None`` when nothing declares it (a plain local run).
+
+        The count is never a separate input: ``parallel_spec`` names it through its axes. Without a
+        spec a ray driver takes ``NPROC_PER_NODE``, else every device it sees (CUDA_VISIBLE_DEVICES /
+        ASCEND_RT_VISIBLE_DEVICES already filter it); that fallback is resolved once and kept, because
+        a worker actor only sees its own card(s). A torchrun-launched Megatron trainer builds its
+        DeviceMesh up front and declares the count in ``WORLD_SIZE``; the transformers backend in
+        local mode keeps ``None`` and reads the process group when it builds.
+        """
+        if self.parallel_spec:
+            from twinkle import DeviceMesh
+
+            return DeviceMesh.from_spec(self.parallel_spec).mesh.size
+        if self.backend == 'megatron':
+            launcher_world = int(os.environ.get('WORLD_SIZE') or 0)
+            if launcher_world:
+                return launcher_world
+        if self.mode != 'ray':
+            return None
+        if '_visible_world_size' not in self.__dict__:
+            from swift.dev.utils.torch_utils import visible_device_count
+
+            self._visible_world_size = max(int(os.environ.get('NPROC_PER_NODE') or 0) or visible_device_count(), 1)
+        return self._visible_world_size
+
+    @property
+    def is_megatron(self) -> bool:
+        """Whether the model is built through the Megatron stack.
+
+        ``'unsloth'`` rides the transformers family: it swaps the construction class, not the
+        strategy/parallel machinery, so every megatron-only guard keeps rejecting it.
+        """
+        if self.backend in (None, 'hf', 'unsloth'):
+            return False
+        if self.backend == 'megatron':
+            return True
+        raise ValueError(f"DistributedConfig.backend must be one of {{'megatron', 'hf', 'unsloth'}}, got "
+                         f'{self.backend!r}.')
+
+    @property
+    def parallel_axes(self) -> Dict[str, Any]:
+        """The layout as DeviceMesh axes, read from the one place it is declared.
+
+        ``parallel_spec`` when it is given, else the per-axis size fields; only widths above 1 are
+        listed, plus ``sequence_parallel`` when it is on. The data-parallel width is not among them:
+        it is whatever ranks the other axes leave.
+        """
+        from twinkle import DeviceMesh
+
+        if self.parallel_spec:
+            return DeviceMesh.parse_spec(self.parallel_spec)
+        axes: Dict[str, Any] = {}
+        for field_name, axis in _AXIS_SIZE_FIELDS:
+            size = getattr(self, field_name)
+            if size is not None and size > 1:
+                axes[axis] = size
+        if self.sequence_parallel:
+            axes['sequence_parallel'] = True
+        return axes
+
+    @property
+    def layout_spec(self) -> str:
+        """The layout as one DeviceMesh spec: ``parallel_spec``, else the size fields spelled out
+        (``tp2pp2``) plus the data-parallel width the card count leaves (``dp2``) when it is known.
+        With nothing else declared every card is one replica (``dpN``)."""
+        if self.parallel_spec:
+            return self.parallel_spec
+        axes = self.parallel_axes
+        parts = [_AXIS_NAMES[axis] + str(axes[axis]) for axis in _AXIS_NAMES if axis in axes]
+        # EP/ETP shard experts inside the TP/DP grid and VPP subdivides PP stages: only TP/PP/CP
+        # take ranks away from data parallelism.
+        occupied = 1
+        for axis in ('tp_size', 'pp_size', 'cp_size'):
+            occupied *= int(axes.get(axis, 1))
+        dp_size = (self.world_size or 0) // occupied
+        if dp_size > 1:
+            parts.append(f'dp{dp_size}')
+        if axes.get('sequence_parallel'):
+            parts.append('sp')
+        return ''.join(parts) or f'dp{self.world_size or 1}'
+
+    @property
+    def replica_spec(self) -> str:
+        """``parallel_spec`` when it is given, else ``dpN``: one data-parallel replica per card. The
+        layout a role that shares the trainer's cards takes when it names no layout of its own."""
+        return self.parallel_spec or f'dp{self.world_size or 1}'
 
     # === Megatron ===
     # Distributed subset of legacy MegatronArguments; None keeps Megatron's own default.

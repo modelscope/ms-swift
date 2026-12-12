@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# qwen4_moe LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node).
-# Reference-only. Requires an mcore-bridge build registering the qwen4_moe -> qwen4_exp alias (the
-# current bridge main lacks it; same prerequisite as examples/v4/models/qwen4_moe/megatron_sft.sh).
-# The frozen PLE n-gram table stays on host memory. Multi-node: join one Ray cluster first.
+# qwen4_moe LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node). Needs an
+# mcore-bridge build registering the qwen4_moe -> qwen4_exp alias. --target_modules names the mcore projection
+# names; --global_batch_size is the whole-step batch; NGRAM_EMBEDDING_CPU_OFFLOAD keeps the PLE table on host.
+#
+# Layout (tp1 pp1 ep8 on 8 ranks): [0]..[7] each hold 1/8 of the experts; dense weights replicated per rank
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \
@@ -26,7 +27,6 @@ swift sft \
     --recompute_granularity full \
     --recompute_method uniform \
     --recompute_num_layers 1 \
-    --mtp_num_layers 0 \
     --torch_dtype bfloat16 \
     --learning_rate 1e-4 \
     --num_train_epochs 3 \

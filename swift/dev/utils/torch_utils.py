@@ -4,6 +4,20 @@ from twinkle.utils import to_device  # noqa: F401
 from typing import List, Tuple
 
 
+def visible_device_count() -> int:
+    """How many accelerator devices this process sees (cuda > npu > mps > 0)."""
+    import torch
+    from transformers.utils import is_torch_mps_available, is_torch_npu_available
+
+    if is_torch_npu_available():
+        return torch.npu.device_count()
+    if torch.cuda.is_available():
+        return torch.cuda.device_count()
+    if is_torch_mps_available():
+        return 1
+    return 0
+
+
 def get_n_params_grads(model) -> Tuple[List[int], List[int]]:
     """Per-parameter element counts and trainable-element counts.
 

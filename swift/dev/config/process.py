@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -76,10 +76,13 @@ def process_configs(
     quantize_config: Optional['QuantizeConfig'] = None,
     plugin_config: Optional['PluginConfig'] = None,
     reward_config: Optional['RewardConfig'] = None,
+    training: bool = True,
 ) -> None:
     """Load configured plugins and resolve every cross-Config derived value in place.
 
     Idempotent: running it twice leaves the same result, so callers may repeat the lifecycle.
+    ``training`` is False for the commands that only run a model (infer, eval, deploy, export, merge):
+    their TrainConfig is a placeholder and its learning rate is left alone.
     """
     # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (read once
     # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
@@ -95,7 +98,6 @@ def process_configs(
                        'imports torch_npu unconditionally, so the switch follows the platform).')
     os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] = _npu_patch
 
-    from swift.dev.builder import is_megatron_backend
     from swift.dev.utils.plugin import PluginRegistry
 
     # Plugins must be registered before validation resolves their configured names.
@@ -103,11 +105,16 @@ def process_configs(
     if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import detect_remote_backend
         detect_remote_backend(model_config, distributed_config)
-    is_megatron = is_megatron_backend(distributed_config)
-    _derive_ray_world_size(distributed_config)
+    is_megatron = distributed_config.is_megatron
+    _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config, reward_config)
+    # Resolve the trainer's card count here, on the driver: without a parallel_spec it falls back
+    # to the visible devices, and a worker actor only ever sees its own card(s).
+    distributed_config.world_size
 
     normalize_rl_type(rl_config)
     _derive_gradient_accumulation_steps(train_config, distributed_config, is_megatron)
+    if training:
+        _derive_learning_rate(train_config, tuner_config, rl_config)
     # Order matters: the eval schedule reads split_dataset_ratio after the val-dataset rule zeroed
     # it, and task_type must settle (rm -> seq_cls) before the per-token-loss default reads it.
     _derive_vit_gradient_checkpointing(train_config, tuner_config)
@@ -134,6 +141,7 @@ def process_configs(
         # only in the CLI path would be a no-op for recipes built in Python.
         _derive_async_mode(rollout_config)
         _derive_colocate_sleep_level(rollout_config)
+        _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
 
 
@@ -165,6 +173,7 @@ def process_and_validate_configs(
         quantize_config=configs.get('quantize_config'),
         plugin_config=configs.get('plugin_config'),
         reward_config=configs.get('reward_config'),
+        training='train_config' in configs,
     )
     if before_validate is not None:
         before_validate()
@@ -365,26 +374,22 @@ def _login_hub(dataset_config: Optional['DatasetConfig']) -> None:
     get_hub(dataset_config.use_hf).try_login(dataset_config.hub_token)
 
 
-def _derive_ray_world_size(distributed_config: 'DistributedConfig') -> None:
-    """Fill ``nproc_per_node`` for ray from ``parallel_spec``, else from the visible devices.
+def _normalize_parallel_specs(*configs) -> None:
+    """Spell every ``*parallel_spec`` in the DeviceMesh grammar: a bare card count becomes ``'dpN'``.
 
-    The ray 'model' DeviceGroup needs a width. ``parallel_spec`` already names it -- its axes
-    multiply to the rank count -- so deriving from it keeps the group width and the mesh the spec
-    builds in agreement, and a disaggregated run no longer has to spell the width a second time as
-    --nproc_per_node. Without a spec, fall back to NPROC_PER_NODE, else every device this driver
-    sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it). An explicit
-    nproc_per_node always wins; build_dp_mesh still checks it against the spec. Idempotent.
+    ``4`` and ``'4'`` both name the pure data-parallel layout on 4 cards. A bool, a non-positive or a
+    fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
+    parser. Idempotent.
     """
-    if distributed_config.mode != 'ray' or distributed_config.nproc_per_node is not None:
-        return
-    if distributed_config.parallel_spec:
-        from twinkle import DeviceMesh
+    from .distributed_config import normalize_parallel_spec
 
-        distributed_config.nproc_per_node = DeviceMesh.from_spec(distributed_config.parallel_spec).mesh.size
-        return
-    from swift.dev.builder.model import _visible_device_count
-
-    distributed_config.nproc_per_node = max(int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count(), 1)
+    for config in configs:
+        if config is None:
+            continue
+        for config_field in dataclasses.fields(config):
+            if not config_field.name.endswith('parallel_spec'):
+                continue
+            setattr(config, config_field.name, normalize_parallel_spec(getattr(config, config_field.name)))
 
 
 def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed_config: 'DistributedConfig',
@@ -396,17 +401,11 @@ def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed
         raise ValueError('global_batch_size is a Megatron-only derived setting. Use '
                          'gradient_accumulation_steps with the transformers backend.')
 
-    world_size = int(os.environ.get('WORLD_SIZE') or distributed_config.nproc_per_node or 1)
-    # The mesh prefers parallel_spec; when it is given, its axes are the layout and the bare
-    # size knobs are ignored -- derive from the same source the mesh builds with.
-    axes = {}
-    if distributed_config.parallel_spec:
-        from twinkle import DeviceMesh
-
-        axes = DeviceMesh.parse_spec(distributed_config.parallel_spec)
-    tp = axes.get('tp_size', distributed_config.tensor_model_parallel_size)
-    pp = axes.get('pp_size', distributed_config.pipeline_model_parallel_size)
-    cp = axes.get('cp_size', distributed_config.context_parallel_size)
+    world_size = distributed_config.world_size or 1
+    # A parallel_spec is the whole layout (the bare size knobs are ignored); read the widths the
+    # same way the mesh is built with.
+    axes = distributed_config.parallel_axes
+    tp, pp, cp = (int(axes.get(axis, 1)) for axis in ('tp_size', 'pp_size', 'cp_size'))
     model_parallel_size = tp * pp * cp
     if model_parallel_size < 1 or world_size % model_parallel_size:
         raise ValueError(
@@ -473,7 +472,7 @@ def _derive_virtual_pipeline(distributed_config: 'DistributedConfig', is_megatro
     if distributed_config.pipeline_model_parallel_layout is not None:
         num_stages = _layout_num_stages(distributed_config.pipeline_model_parallel_layout)
         if num_stages is not None:
-            pp = distributed_config.pipeline_model_parallel_size
+            pp = int(distributed_config.parallel_axes.get('pp_size', 1))
             if num_stages % pp:
                 raise ValueError(
                     f'pipeline_model_parallel_layout describes {num_stages} stages, which is not divisible by '
@@ -533,6 +532,31 @@ def _derive_vit_gradient_checkpointing(train_config: 'TrainConfig', tuner_config
     if train_config.gradient_checkpointing is None:
         return
     train_config.vit_gradient_checkpointing = train_config.gradient_checkpointing
+
+
+def _derive_learning_rate(train_config: 'TrainConfig', tuner_config: Optional['TunerConfig'],
+                          rl_config: Optional['RLConfig']) -> None:
+    """Fill the learning rate the user left alone with the one its tuner and family train well at.
+
+    Full-parameter training takes 1e-5, an RL run (any ``swift rl`` type) 1e-6; an adapter (LoRA,
+    trainable tokens) takes ten times the full-parameter rate of its family. Only a rate nobody wrote
+    is filled: an explicit one, even one equal to a default, stands. Idempotent.
+    """
+    from .validate import _changed_fields
+
+    if 'learning_rate' in _changed_fields(train_config):
+        return
+    family = 'RL' if rl_config is not None else 'SFT'
+    rate = 1e-6 if rl_config is not None else 1e-5
+    if has_adapter(tuner_config):
+        # An adapter trains a decade up. Name that rate instead of multiplying: 1e-6 * 10 is
+        # 9.999999999999999e-06 in binary floating point, which is neither the 1e-5 the rule promises
+        # nor a value any caller can compare against.
+        rate = 1e-5 if rl_config is not None else 1e-4
+        family = f'{family} with an adapter'
+    train_config.learning_rate = rate
+    logger.info(f'Setting learning_rate={rate:g}, the default for {family} training. Pass --learning_rate to '
+                'override it.')
 
 
 def _derive_packing(dataset_config: 'DatasetConfig', template_config: 'TemplateConfig') -> None:
@@ -663,6 +687,30 @@ _SAMPLER_ENGINE_FIELDS = {
 }
 
 
+def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollout_config: 'RolloutConfig') -> None:
+    """Under colocate the sampler shares the trainer's cards: with no layout of its own it takes all
+    of them, one replica per card.
+
+    A layout of its own -- ``sampler_parallel_spec`` or an explicitly set engine width knob -- is
+    left alone, and so is every non-manual ``resource_mode``, whose estimator owns the layout.
+    Idempotent.
+    """
+    if (rollout_config.sampler_mode != 'colocate' or rollout_config.resource_mode != 'manual'
+            or rollout_config.sampler_parallel_spec is not None):
+        return
+    from .validate import _changed_fields
+
+    engine_fields = _SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler)
+    if engine_fields is None:
+        # An engine that cannot back a rollout is refused by validation, which names the reason.
+        return
+    if set(engine_fields.values()) & set(_changed_fields(rollout_config)):
+        return
+    if distributed_config.world_size is None:
+        return
+    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+
+
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     """Split ``sampler_parallel_spec`` into the selected engine's own tp/pp/dp knobs.
 
@@ -685,7 +733,10 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     if rejected:
         raise ValueError(
             f'sampler_parallel_spec={spec!r}: the sampler engine has no {rejected} axis; only tp/pp/dp apply.')
-    fields = _SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler]
+    fields = _SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler)
+    if fields is None:
+        # An engine that cannot back a rollout is refused by validation, which names the reason.
+        return
     changed = set(_changed_fields(rollout_config))
     for axis, kwarg in _SAMPLER_SPEC_AXES:
         if kwarg not in axes:
@@ -696,6 +747,64 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
             raise ValueError(f'sampler_parallel_spec={spec!r} and --{name}={current} specify different sampler '
                              f'{axis.upper()} values. Keep one spelling.')
         setattr(rollout_config, name, axes[kwarg])
+
+
+def sampler_engine_parallel(distributed_config: 'DistributedConfig', rollout_config: Optional['RolloutConfig'],
+                            backend: str) -> Tuple[int, int, Optional[int]]:
+    """The sampler's ``(tensor, pipeline, replicas)`` widths where the sampler IS the run (infer / eval / deploy).
+
+    ``parallel_spec`` is the sampler's layout there: its tp and pp axes are the engine's width, its dp axis
+    the replica count. The engine's own width knobs (``vllm_tensor_parallel_size``, ...) spell the same
+    widths one size at a time; a knob set to a DIFFERENT value than the layout is a conflict, one left
+    alone is filled from the layout. The replica count is ``None`` when nothing names it: every card
+    then holds one replica. A written replica count has to span the run's cards exactly. The
+    transformers sampler has no tensor parallelism, so only ``dp`` applies.
+    """
+    from twinkle import DeviceMesh
+
+    from .validate import _changed_fields
+
+    if backend == 'pt':
+        backend = 'transformers'
+    if backend in ('no', 'openai'):
+        # No engine is built, so no layout of its own to resolve or refuse.
+        return 1, 1, None
+    spec = distributed_config.parallel_spec
+    axes = DeviceMesh.parse_spec(spec) if spec else {}
+    fields = _SAMPLER_ENGINE_FIELDS.get(backend)
+    supported = {'tp_size', 'pp_size', 'dp_size'} if fields is not None else {'dp_size'}
+    rejected = sorted(set(axes) - supported)
+    if rejected:
+        raise ValueError(f'--parallel_spec {spec!r}: the {backend} sampler has no {rejected} axis; only '
+                         f'{sorted(supported)} apply.')
+    if fields is None:
+        return 1, 1, int(axes['dp_size']) if 'dp_size' in axes else None
+    from .rollout_config import RolloutConfig
+
+    rollout_config = rollout_config or RolloutConfig()
+    changed = set(_changed_fields(rollout_config))
+    widths = []
+    for axis, name in zip(('tp_size', 'pp_size', 'dp_size'), fields.values()):
+        value = int(getattr(rollout_config, name) or 1)
+        if axis in axes:
+            if name in changed and value != axes[axis]:
+                raise ValueError(f'--parallel_spec {spec!r} and --{name}={value} describe different sampler '
+                                 'layouts. Keep one spelling, or pass the same width.')
+            value = int(axes[axis])
+        widths.append(value)
+    tp, pp, dp = widths
+    # A replica count is only "written" by the dp axis or by an explicitly set size knob: the dp
+    # knob's default of 1 is no statement and every card gets a replica.
+    dp_named = 'dp_size' in axes or fields['dp'] in changed
+    if not dp_named:
+        return tp, pp, None
+    cards = distributed_config.world_size
+    if cards is not None and cards != dp * tp * pp:
+        layout = f'--parallel_spec {spec!r}' if spec else f'--{fields["dp"]}={dp}'
+        raise ValueError(f'{layout} names {dp} sampler replicas of tp*pp={tp * pp} cards ({dp * tp * pp} cards), '
+                         f'but the run has {cards} cards. A layout spans every card: match the sizes to the '
+                         'card count, or write the layout as one --parallel_spec.')
+    return tp, pp, dp
 
 
 def _derive_rl_task_type(model_config: 'ModelConfig', rl_config: Optional['RLConfig']) -> None:

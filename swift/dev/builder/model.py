@@ -119,8 +119,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             )
         else:
             config = _build_hf_config(load_config)
-            ModelLoader.postprocess_load_config(config, torch_dtype=info.torch_dtype, attn_impl=model_config.attn_impl)
             generic_trust = True if model_config.trust_remote_code is None else model_config.trust_remote_code
+            ModelLoader.postprocess_load_config(
+                config, torch_dtype=info.torch_dtype, attn_impl=model_config.attn_impl, trust_remote_code=generic_trust)
             if os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
                     os.path.join(model_dir, 'processor_config.json')):
                 # A multimodal checkpoint ships a (pre)processor config; a plain LLM ships only a
@@ -132,6 +133,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 from transformers import AutoTokenizer
 
                 processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=generic_trust)
+        # The generic Auto* path bypasses process_tokenizer; apply the same tokenizer.json restore.
+        ModelLoader.compat_forced_metaspace(getattr(processor, 'tokenizer', processor), model_dir)
         info.config = config
         # The template/dataset tokenizer comes from HERE, so new tokens must be added here too or
         # rows encode into subword ids; finalize_load with model=None finalizes the processor alone
@@ -187,7 +190,13 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 origin_dtype = torch.get_default_dtype()
                 torch.set_default_dtype(getattr(config, 'torch_dtype', None) or torch.float32)
                 if hasattr(model_cls, 'from_config'):
-                    model = model_cls.from_config(copy.deepcopy(config))
+                    # from_config re-resolves the class from config.auto_map, so a remote-code
+                    # checkpoint needs the flag here too even though build_config already had it.
+                    trust = {}
+                    if getattr(config, 'auto_map', None):
+                        trust['trust_remote_code'] = (True if model_config.trust_remote_code is None else
+                                                      model_config.trust_remote_code)
+                    model = model_cls.from_config(copy.deepcopy(config), **trust)
                 else:
                     model = model_cls(copy.deepcopy(config))
                 torch.set_default_dtype(origin_dtype)
@@ -315,29 +324,16 @@ def _patch_tp_plan():
         os.environ['WORLD_SIZE'] = world_size
 
 
-def _visible_device_count() -> int:
-    """How many accelerator devices this process sees (cuda > npu > mps > 0)."""
-    import torch
-    from transformers.utils import is_torch_mps_available, is_torch_npu_available
-
-    if is_torch_npu_available():
-        return torch.npu.device_count()
-    if torch.cuda.is_available():
-        return torch.cuda.device_count()
-    if is_torch_mps_available():
-        return 1
-    return 0
-
-
 def _is_multi_gpu_per_process() -> bool:
     """Whether each process sees more than one device -- the shape that makes transformers
     infer a tp_plan from ``WORLD_SIZE`` during from_pretrained (legacy ``is_mp``)."""
     if os.environ.get('SWIFT_SINGLE_DEVICE_MODE', '0') == '1':
         return False
     from swift.dev.utils import get_dist_setting
+    from swift.dev.utils.torch_utils import visible_device_count
 
     _, _, _, local_world_size = get_dist_setting()
-    return _visible_device_count() // max(local_world_size, 1) >= 2
+    return visible_device_count() // max(local_world_size, 1) >= 2
 
 
 def _apply_raw_init_strategy(model, init_strategy: str) -> None:
@@ -391,8 +387,8 @@ def _apply_raw_init_strategy(model, init_strategy: str) -> None:
 def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size: int = 1) -> Optional['DeviceMesh']:
     """The transformers-backend data-parallel DeviceMesh (dp x ulysses), for local AND ray modes.
 
-    Local reads Platform.get_world_size(), ray reads nproc_per_node; local + sp=1 with no spec
-    returns None. dp spans ALL ranks, so SP peers share one data rank (identical samples).
+    Local reads Platform.get_world_size(), ray reads the trainer's card count (world_size); local + sp=1
+    with no spec returns None. dp spans ALL ranks, so SP peers share one data rank (identical samples).
 
     This is also the ONLY seam that reads and validates ``parallel_spec`` on the supervised local
     path: callers must not gate it behind ``sequence_parallel_size > 1``, or with SP=1 nothing
@@ -404,10 +400,7 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
     is_ray = distributed_config.mode == 'ray'
 
     if is_ray:
-        world = distributed_config.nproc_per_node
-        if world is None:
-            raise ValueError("DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the 'model' "
-                             'DeviceGroup and its data-parallel mesh). Pass it explicitly -- there is no default.')
+        world = distributed_config.world_size
     else:
         from twinkle.utils import Platform
 
@@ -418,8 +411,8 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
         # from_sizes silently grows a world of 1 to the spec's rank product; fail here, at the
         # one seam every caller shares, instead of deep inside the worker's mesh init.
         if mesh.mesh.size != world:
-            raise ValueError(f'parallel_spec {spec!r} implies {mesh.mesh.size} ranks, but '
-                             f'nproc_per_node={world}; size the cards (or the spec) so they agree.')
+            raise ValueError(f'parallel_spec {spec!r} implies {mesh.mesh.size} ranks, but the trainer has '
+                             f'{world} cards; size the cards (or the spec) so they agree.')
         if sequence_parallel_size > 1 and (mesh.ulysses_size or 1) != sequence_parallel_size:
             raise ValueError(f'parallel_spec {spec!r} has ulysses_size={mesh.ulysses_size or 1}, '
                              f'but sequence_parallel_size={sequence_parallel_size}.')
@@ -506,7 +499,7 @@ def build_model(
             model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
             model_config.model_type = match_model_type(model_ref)
         model_config.model = safe_snapshot_download(model_config.model, revision=model_config.model_revision)
-    if is_megatron_backend(distributed_config):
+    if distributed_config.is_megatron:
         return _build_megatron_model(
             model_config,
             distributed_config,
@@ -664,7 +657,7 @@ def build_ref_model(
     frozen = build_model(
         config,
         dist,
-        train_config if is_megatron_backend(dist) and same_family else None,
+        train_config if dist.is_megatron and same_family else None,
         device_mesh=device_mesh,
         megatron_config=megatron_config if same_family else None,
         moe_config=moe_config if same_family else None,
@@ -687,17 +680,6 @@ def build_ref_model(
     return frozen
 
 
-def is_megatron_backend(distributed_config: DistributedConfig) -> bool:
-    backend = distributed_config.backend
-    if backend in (None, 'hf', 'unsloth'):
-        # 'unsloth' rides the transformers family: it swaps the construction class, not the
-        # strategy/parallel machinery, so every megatron-only guard keeps rejecting it.
-        return False
-    if backend == 'megatron':
-        return True
-    raise ValueError(f"DistributedConfig.backend must be one of {{'megatron', 'hf', 'unsloth'}}, got {backend!r}.")
-
-
 def frozen_auxiliary_distributed_config(
     distributed_config: DistributedConfig,
     world_size: int,
@@ -716,8 +698,7 @@ def frozen_auxiliary_distributed_config(
         mode='ray',
         backend=distributed_config.backend,
         bridge_backend=distributed_config.bridge_backend,
-        nproc_per_node=world_size,
-        parallel_spec=parallel_spec,
+        parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
         # main-param buffer is pure waste and can OOM the card on a large teacher.
@@ -881,6 +862,18 @@ def _resolve_model_loader(model_config: ModelConfig):
     return loader_cls(model_info)
 
 
+def effective_trust_remote_code(model_config: ModelConfig) -> Optional[bool]:
+    """The ``trust_remote_code`` a model-side load (sampler engine, deployment, resource estimation)
+    uses: the user's explicit value, else ``True`` for a family loader that declares remote code,
+    else ``None``. ``None`` leaves the key out, so each engine keeps its own default; an undeclared
+    loader's class default ``False`` is not a statement and must not be fed to the engine.
+    """
+    if model_config.trust_remote_code is not None:
+        return model_config.trust_remote_code
+    loader = _resolve_model_loader(model_config)
+    return True if loader is not None and loader.trust_remote_code else None
+
+
 def _build_hf_config(model_config: ModelConfig, model_loader=None):
     """Build the one HF config shared by Transformers and Megatron model construction.
 
@@ -906,7 +899,9 @@ def _build_hf_config(model_config: ModelConfig, model_loader=None):
     _apply_rope_scaling(config, model_config)
     from swift.dev.model.loader.base import ModelLoader
 
-    ModelLoader._compat_rope_scaling(config)
+    # keeps_rope_parameters is a family declaration: the base class does not carry it.
+    compat_cls = type(model_loader) if model_loader is not None else ModelLoader
+    compat_cls._compat_rope_scaling(config, remote_code=effective_trust_remote_code(model_config))
     return config
 
 
@@ -1111,7 +1106,7 @@ def _build_transformers_model(
         # Resolve the "auto" batch placeholders here: neither HF Trainer nor accelerate's
         # dataloader-carrying prepare runs on this path, and a raw "auto" crashes DeepSpeed.
         # World size comes from the config (ray) or the environment (local torchrun).
-        world = distributed_config.nproc_per_node
+        world = distributed_config.world_size
         if not world:
             from twinkle.utils import Platform
 
@@ -1225,15 +1220,32 @@ def _build_transformers_model(
         if quantization_config is not None:
             kwargs['quantization_config'] = quantization_config
         # Full takeover: hand the resolved family loader to twinkle (config/processor/model through
-        # it). seq_cls/reranker are excluded -- their num_labels head overrides model_cls.
-        if model_loader is not None and model_config.task_type not in ('seq_cls', 'reranker'):
+        # it). seq_cls/reranker ride it too, with the head class overriding model_cls on the instance:
+        # withholding the loader meant process_model never ran on the actor, so the generation-config
+        # and tied-weight repairs the local path applies were skipped and saving crashed there.
+        if model_loader is not None:
+            if model_config.task_type in ('seq_cls', 'reranker'):
+                # A remote-code reward class is already what the family's model_cls resolves to.
+                if kwargs.get('model_cls') == 'AutoModelForSequenceClassification':
+                    model_loader._load_model_cls = 'transformers:AutoModelForSequenceClassification'
             kwargs['model_loader'] = model_loader
+        # The actor loads the checkpoint, so an explicit --trust_remote_code has to ride the ctor:
+        # driver-side resolution never reaches it, and a remote-code checkpoint then hits
+        # transformers' interactive confirmation and dies on EOF inside the worker.
+        if model_config.trust_remote_code is not None:
+            kwargs['trust_remote_code'] = model_config.trust_remote_code
+            if model_loader is not None:
+                # twinkle's actor ctor calls build_config(model_id) with no kwargs, so the resolved
+                # flag has to ride on the loader instance to reach that load too.
+                model_loader._caller_trust_remote_code = model_config.trust_remote_code
         # gradient_checkpointing is a ctor kwarg twinkle gates worker-side, so --gradient_checkpointing
         # false is honored under Ray too (unsloth/ST manage their own).
         if train_config is not None:
             kwargs['gradient_checkpointing'] = train_config.gradient_checkpointing
             if train_config.gradient_checkpointing_kwargs:
                 kwargs['gradient_checkpointing_kwargs'] = train_config.gradient_checkpointing_kwargs
+            if train_config.memory_efficient_init:
+                kwargs['memory_efficient_init'] = True
         if model_loader is not None:
             kwargs['model_arch'] = _loader_model_arch(model_loader)
         if (train_config is not None and train_config.vit_gradient_checkpointing is not None
@@ -1500,36 +1512,37 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
     """DistributedConfig -> DeviceMesh from the declared parallel sizes (tp/pp/cp/ep/etp/vpp/sp).
 
     Backend-agnostic (transformers degenerates to a pure DP mesh) and a pure function of the config
-    (no torch.distributed/mpu reads). ``none_if_single_rank=True`` -> None for dw<=1 / no world.
+    (no torch.distributed/mpu reads). A ``parallel_spec`` names the whole layout; else the per-axis
+    size fields are read through ``DistributedConfig.parallel_axes``.
+    ``none_if_single_rank=True`` -> None for dw<=1 / no world.
     """
+    world_size = None if distributed_config is None else distributed_config.world_size
     if none_if_single_rank:
         if distributed_config is None:
             return None
-        if distributed_config.nproc_per_node is None and not distributed_config.parallel_spec:
+        if world_size is None and not distributed_config.parallel_spec:
             return None
     from twinkle import DeviceMesh
 
     spec = distributed_config.parallel_spec
     if spec:
-        mesh = DeviceMesh.from_spec(spec, world_size=distributed_config.nproc_per_node)
+        mesh = DeviceMesh.from_spec(spec, world_size=world_size)
         if none_if_single_rank and getattr(mesh, 'data_world_size', 1) <= 1:
             return None
         return mesh
 
-    tp = distributed_config.tensor_model_parallel_size
-    pp = distributed_config.pipeline_model_parallel_size
-    cp = distributed_config.context_parallel_size
-    ep = distributed_config.expert_model_parallel_size
+    axes = distributed_config.parallel_axes
+    tp, pp, cp = (int(axes.get(axis, 1)) for axis in ('tp_size', 'pp_size', 'cp_size'))
+    ep = int(axes.get('ep_size', 1))
 
-    world_size = distributed_config.nproc_per_node
     if world_size is None:
-        raise ValueError('DistributedConfig.nproc_per_node is required for the Megatron backend (it sets the '
-                         'DeviceMesh world size). Pass it explicitly -- there is no default, since a wrong '
-                         'world size silently builds the wrong data-parallel layout.')
+        raise ValueError("The Megatron backend needs DistributedConfig.mode='ray' (the DeviceMesh world size is "
+                         'the trainer\'s card count, which only a ray DeviceGroup declares).')
     model_parallel = tp * pp * cp
     if world_size % model_parallel != 0:
         raise ValueError(
-            f'nproc_per_node={world_size} is not divisible by tp*pp*cp={model_parallel} (tp={tp}, pp={pp}, cp={cp}).')
+            f'the trainer card count {world_size} is not divisible by tp*pp*cp={model_parallel} (tp={tp}, pp={pp}, '
+            f'cp={cp}).')
     dp_size = world_size // model_parallel
 
     mesh_kwargs = {'world_size': world_size, 'dp_size': dp_size}
@@ -1541,13 +1554,13 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
         mesh_kwargs['cp_size'] = cp
     if ep > 1:
         mesh_kwargs['ep_size'] = ep
-    if distributed_config.expert_tensor_parallel_size > 1:
-        mesh_kwargs['etp_size'] = distributed_config.expert_tensor_parallel_size
-    if distributed_config.virtual_pipeline_model_parallel_size is not None:
-        mesh_kwargs['vpp_size'] = distributed_config.virtual_pipeline_model_parallel_size
+    # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
+    for axis in ('etp_size', 'vpp_size'):
+        if axis in axes:
+            mesh_kwargs[axis] = axes[axis]
     # Megatron TP sequence-parallelism rides on the DeviceMesh (twinkle reads it via
     # strategy.sequence_parallel -> device_mesh.sequence_parallel); only meaningful with tp > 1.
-    if distributed_config.sequence_parallel:
+    if axes.get('sequence_parallel'):
         mesh_kwargs['sequence_parallel'] = True
     mesh = DeviceMesh.from_sizes(**mesh_kwargs)
     if none_if_single_rank and getattr(mesh, 'data_world_size', 1) <= 1:
@@ -1568,7 +1581,7 @@ def resolve_rl_dp_size(distributed_config: DistributedConfig,
     if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import remote_data_world_size
         return remote_data_world_size(model_config, distributed_config)
-    if is_megatron_backend(distributed_config):
+    if distributed_config.is_megatron:
         return build_parallel_mesh(distributed_config).data_world_size
     mesh = build_dp_mesh(distributed_config, sequence_parallel_size)
     if mesh is None:
@@ -1687,7 +1700,7 @@ def _build_megatron_model(
     """Build a MegatronModel via the selected bridge backend.
 
     twinkle must already be initialized in Ray mode so the 'model' DeviceGroup exists. The world
-    size is nproc_per_node (== the DeviceGroup size); the driver is not part of the process group.
+    size is the trainer's card count (== the DeviceGroup size); the driver is not part of the process group.
     """
     from twinkle.model.megatron import MegatronModel
 

@@ -158,9 +158,10 @@ class ModelComponent(ResourceComponent):
     """The trainable f_theta: build_model over ModelConfig/DistributedConfig.
 
     Placement rides the session's device plan: ``remote_group`` names the model's DeviceGroup,
-    the card spec sizes ``nproc_per_node``, ``parallel_spec`` shapes the mesh. A remote-mode
-    session builds a served-model handle over the twinkle-server instead. Both backends go
-    through the same ``build_model`` entry with zero backend branches here.
+    and ``parallel_spec`` is its layout -- the card spec as a bare card count, or an explicit spec
+    that shapes the mesh. A remote-mode session builds a served-model handle over the
+    twinkle-server instead. Both backends go through the same ``build_model`` entry with zero
+    backend branches here.
     """
 
     type = 'model'
@@ -189,14 +190,22 @@ class ModelComponent(ResourceComponent):
                 dist_kv['server_api_key'] = self.remote_target.server_api_key
         else:
             # The session boots ray; there is no local form. The placement rides the session's
-            # device plan: the card spec sizes nproc_per_node, parallel_spec shapes the mesh.
-            dist_kv.update({
-                'mode': 'ray',
-                'backend': backend,
-                'nproc_per_node': self._card_count(),
-                'parallel_spec': str(self.params.get('parallel_spec') or '') or None,
-            })
+            # device plan: without a layout the model is data parallel over every planned card.
+            dist_kv.update({'mode': 'ray', 'backend': backend})
+            # The node's own layout knob wins over the escape-hatch dict; with neither, every planned
+            # card holds one data-parallel replica.
+            dist_kv.setdefault('parallel_spec', str(self.params.get('parallel_spec') or f'dp{self._card_count()}'))
         dist_config = _fill(config_pkg.DistributedConfig, dist_kv, self.node_id)
+        if self.remote_target is None:
+            from twinkle import DeviceMesh
+
+            # The DeviceGroup is planned with the node's whole card spec; a layout spanning fewer ranks
+            # would leave cards outside the model's mesh, silently shrinking its data-parallel size.
+            spec_ranks = DeviceMesh.from_spec(dist_config.parallel_spec).mesh.size
+            if spec_ranks != self._card_count():
+                raise ComponentError(f'{self.node_id}: parallel_spec={dist_config.parallel_spec!r} spans {spec_ranks} '
+                                     f'ranks, but the plan gives this node {self._card_count()} cards. Write a '
+                                     'layout that spans all of them (for example dp2tp2).')
         if self.remote_target is None and not self.remote_group:
             raise ComponentError(f'{self.node_id}: a model needs its planned DeviceGroup -- '
                                  'run it through a booted session (the resource page picks the cards)')
@@ -217,8 +226,8 @@ class ModelComponent(ResourceComponent):
         # _fill fails loudly on a name that is not a real field.
         train_kv = dict(self.params.get('train_config') or {})
         train_config = _fill(config_pkg.TrainConfig, train_kv, self.node_id) if train_kv else None
-        # The mesh is derived inside build_model from parallel_spec + nproc_per_node, the same
-        # derivation every recipe uses; under remote the served engine owns the layout.
+        # The mesh is derived inside build_model from parallel_spec, the same derivation every
+        # recipe uses; under remote the served engine owns the layout.
         self.obj = build_model(
             model_config,
             dist_config,
@@ -306,11 +315,11 @@ class DatasetComponent(ResourceComponent):
 
 
 class SamplerComponent(ResourceComponent):
-    """A resident inference engine over an explicit model id, DISAGGREGATED.
+    """A resident inference engine over an explicit model id, on its own GPUs.
 
     The engine owns its planned DeviceGroup (``remote_group``), never a card shared with a
     trainer; tokenizer/template come from the same id. ``parallel_spec`` sets the parallel
-    width (tp); ``engine_args`` keep explicit overrides. A remote-mode session builds an
+    width (tp*pp) and the replica count (dp); ``engine_args`` keep explicit overrides. A remote-mode session builds an
     ``HTTPSampler`` client face over the server's served engine instead of a local engine.
     """
 
@@ -320,7 +329,7 @@ class SamplerComponent(ResourceComponent):
 
     def build(self, inputs: Dict[str, Any]) -> Any:
         from swift.dev.builder.sampler import build_sampler
-        from ..placement import sampler_tp
+        from ..placement import engine_layout
 
         model_id = str(self.params.get('model') or '').strip()
         if not model_id:
@@ -367,12 +376,11 @@ class SamplerComponent(ResourceComponent):
             self.obj = HTTPSampler(sampler, template)
             return self.obj
         engine_args = dict(self.params.get('engine_args') or {})
-        # The engine's shape mirrors its DeviceGroup (tp GPUs per worker, cards/tp workers), derived
-        # exactly as the planner sized the group; an explicit engine_args entry still wins.
+        # The engine's shape mirrors its DeviceGroup (width GPUs per worker, `replicas` workers),
+        # derived exactly as the planner sized the group; an explicit engine_args entry still wins.
         cards = self._card_count()
-        tp = sampler_tp(str(self.params.get('parallel_spec') or ''), cards)
-        engine_args.setdefault('tensor_parallel_size', tp)
-        replicas = cards // tp
+        width, replicas = engine_layout(str(self.params.get('parallel_spec') or ''), cards)
+        engine_args.setdefault('tensor_parallel_size', width)
         if replicas > 1:
             engine_args.setdefault('data_parallel_size', replicas)
         from twinkle import DeviceMesh

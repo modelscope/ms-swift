@@ -49,7 +49,7 @@ def test_megatron_step1_loss_matches_hf_bf16_reference():
 
     twinkle.initialize(
         mode='ray',
-        nproc_per_node=2,
+        parallel_spec='dp2',
         groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
     try:
         dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -109,7 +109,7 @@ def test_megatron_bridge_step1_loss_matches_hf_bf16_reference():
 
     twinkle.initialize(
         mode='ray',
-        nproc_per_node=2,
+        parallel_spec='dp2',
         groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
     try:
         dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -174,7 +174,7 @@ def test_megatron_bridge_save_produces_loadable_hf_checkpoint(tmp_path):
 
     twinkle.initialize(
         mode='ray',
-        nproc_per_node=2,
+        parallel_spec='dp2',
         groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
     try:
         dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -535,7 +535,7 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
         (avoids Ray actor-name collision); only the checkpoint carries state across phases."""
         twinkle.initialize(
             mode='ray',
-            nproc_per_node=2,
+            parallel_spec='dp2',
             groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
         try:
             dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -624,7 +624,7 @@ def test_megatron_bridge_lora_save_produces_loadable_peft_adapter(tmp_path):
 
     twinkle.initialize(
         mode='ray',
-        nproc_per_node=2,
+        parallel_spec='dp2',
         groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
     try:
         dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -708,7 +708,7 @@ def test_megatron_bridge_lora_resume_restores_adapter_bit_identical(tmp_path):
     def phase(*, tuner_seed, n_opt_steps, out, name, save_optimizer=False, resume_from=None, resume_adapter=None):
         twinkle.initialize(
             mode='ray',
-            nproc_per_node=2,
+            parallel_spec='dp2',
             groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
         try:
             dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)
@@ -802,7 +802,7 @@ def test_megatron_bridge_lora_non_default_adapter_save_isolated(tmp_path):
         """One independent tenant: own twinkle session, one named (non-default) adapter, save it."""
         twinkle.initialize(
             mode='ray',
-            nproc_per_node=2,
+            parallel_spec='dp2',
             groups=[DeviceGroup(name='model', ranks=[0, 1], device_type='GPU', gpus_per_worker=1)])
         try:
             dm = DeviceMesh.from_sizes(world_size=2, dp_size=2)

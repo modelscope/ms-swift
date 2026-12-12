@@ -6,6 +6,7 @@ import os
 import re
 import torch
 from dataclasses import dataclass
+from twinkle.template.contract import INFER
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -244,7 +245,9 @@ class RewardModel:
 
         from swift.dev.utils.scoring import collect
 
-        features = [self.template.encode(copy.deepcopy(conversation(row))) for row in rows]
+        # Scoring is an inference-side encode: a training intent asks seq_cls for a label no scoring
+        # row carries.
+        features = [self.template.encode(copy.deepcopy(conversation(row)), intent=INFER) for row in rows]
         # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default
         # loss (cross-entropy) would crash on ``labels=None``; the score is the head's logits alone.
         outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls', compute_loss=False)

@@ -31,8 +31,7 @@ OUTPUT_DIR = 'output/grpo'
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as grpo.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
             max_length=3072,
@@ -49,30 +48,28 @@ def build_configs() -> RecipeConfigs:
             learning_rate=1e-4,
             warmup_ratio=0.05,
             max_steps=20,
-            gradient_checkpointing=True,
         ),
         # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
-        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        # Algorithm knobs: one group = num_generations samples per prompt; beta is the KL weight
-        # against the reference model; epsilon is the PPO-style clip range of the GRPO loss.
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
+        # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
+        # epsilon (0.2) keep their defaults.
         rl=RLConfig(
             rl_type='grpo',
-            num_generations=8,
-            advantage_estimator='grpo',
-            epsilon=0.2,
-            beta=0.04,
             max_completion_length=2048,
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate: trainer and sampler share the GPUs and switch by phase; disaggregated: separate
-        # GPUs. mode='remote' requires disaggregated (or leaving this unset).
+        # colocate: trainer and sampler share the GPUs and switch by phase; standalone: the
+        # sampler runs on its own GPUs. mode='remote' requires standalone (or leaving this unset).
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
-        generation=GenerationConfig(temperature=1.0),
+        generation=GenerationConfig(),
     )
 
 

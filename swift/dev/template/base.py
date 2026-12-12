@@ -729,6 +729,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
             _encoded = defaultdict(list)
             labels = []
 
+            if not inputs.positive and not inputs.negative:
+                # Reject at encode time where the row is identifiable; otherwise the row encodes to
+                # {'labels': []} with no input_ids and fails later as 'lengths should not be empty'.
+                raise ValueError('A reranker training row has neither `positive` nor `negative` legs: '
+                                 'labels are 1 per positive and 0 per negative, so encoding cannot '
+                                 'proceed. Provide at least one positive or negative message pair.')
+
             for positive in inputs.positive:
                 if instruction is not None and positive.system is None:
                     positive.system = instruction
@@ -762,19 +769,26 @@ class Template(ProcessorMixin, TwinkleTemplate):
 
     def _seq_cls_encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = self._encode_truncated(inputs)
-        if inputs.label is not None:
-            labels = inputs.label
-            problem_type = self.config.problem_type
-            if problem_type == 'single_label_classification':
-                labels = int(labels)
-            elif problem_type == 'multi_label_classification' and isinstance(labels, (list, tuple)):
-                # The generic batcher stacks per-sample values verbatim, so the multi-label
-                # ONE-HOT must exist at encode time (raw index lists would stack wrong).
-                one_hot = [0.0] * self.config.num_labels
-                for index in labels:
-                    one_hot[int(index)] = 1.0
-                labels = one_hot
-            encoded['labels'] = labels
+        if inputs.label is None:
+            if self.is_training:
+                # Reject at encode time where the row is identifiable; an unlabeled batch would
+                # otherwise omit labels and fail later inside the loss with 'NoneType' has no 'to'.
+                raise ValueError('seq_cls training rows need a `label` (the class index, or the index '
+                                 'list for multi_label_classification); this row carries none. Label the '
+                                 'row, or run it as inference.')
+            return encoded
+        labels = inputs.label
+        problem_type = self.config.problem_type
+        if problem_type == 'single_label_classification':
+            labels = int(labels)
+        elif problem_type == 'multi_label_classification' and isinstance(labels, (list, tuple)):
+            # The generic batcher stacks per-sample values verbatim, so the multi-label
+            # ONE-HOT must exist at encode time (raw index lists would stack wrong).
+            one_hot = [0.0] * self.config.num_labels
+            for index in labels:
+                one_hot[int(index)] = 1.0
+            labels = one_hot
+        encoded['labels'] = labels
         return encoded
 
     def _decision_encode(self, inputs: TemplateInputs) -> Dict[str, Any]:

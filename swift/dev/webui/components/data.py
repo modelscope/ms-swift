@@ -180,7 +180,7 @@ class StreamingDriverComponent(IteratorComponent):
                     'budget included); set it on the rollout node')
             rollout = episode
         else:
-            # The rollout needs a template held HERE: under disaggregated ray placement the
+            # The rollout needs a template held HERE: under standalone ray placement the
             # sampler's template lives on its remote actor, unreadable off the driver-side proxy.
             from .resources import build_template_from
             template = build_template_from(

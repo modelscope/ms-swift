@@ -162,12 +162,17 @@ def test_reference_sync_bounds_and_parallel_spec():
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_sync_steps=0))
     with pytest.raises(ValueError, match='ref_model_mixup_alpha'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_mixup_alpha=0.0))
-    distributed = DistributedConfig(backend='megatron', parallel_spec={'tp': 2})
+    distributed = DistributedConfig(backend='megatron', parallel_spec='tp2')
     with pytest.raises(ValueError, match='parallel_spec'):
         _check_reference_sync(
-            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 4}), distributed)
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp4'), distributed)
     _check_reference_sync(
-        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 2}), distributed)
+        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'), distributed)
+    # an axis one side leaves out counts as 1 there, so 'tp2' does not match the policy's 'tp2dp2'
+    with pytest.raises(ValueError, match='parallel_spec'):
+        _check_reference_sync(
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'),
+            DistributedConfig(backend='megatron', parallel_spec='tp2dp2'))
 
 
 def test_chord_router_replay_and_sampling_replay():
@@ -330,7 +335,7 @@ def test_multi_turn_and_rollout_basics():
 
 def test_resource_mode_and_async_gates(monkeypatch):
     """manual/estimate/adaptive; manual refuses inert resource knobs; estimate/adaptive
-    are online-only; async is online-only, needs disaggregated, refuses remax/dynamic-sample and
+    are online-only; async is online-only, needs standalone, refuses remax/dynamic-sample and
     the off-policy distillation mix; fully_async is grpo/ppo only."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
     # manual + an explicitly set resource knob: inert, refused
@@ -348,24 +353,23 @@ def test_resource_mode_and_async_gates(monkeypatch):
     with pytest.raises(ValueError, match='online loops'):
         _check_async_mode(RolloutConfig(async_mode='one_step_off'), RLConfig(rl_type='dpo'))
     grpo = RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate')
-    with pytest.raises(ValueError, match='disaggregated'):
+    with pytest.raises(ValueError, match='standalone'):
         _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='colocate'), grpo)
     with pytest.raises(ValueError, match='dynamic_sample'):
         _check_async_mode(
-            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
+            RolloutConfig(async_mode='one_step_off', sampler_mode='standalone'),
             RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate', dynamic_sample=True))
     with pytest.raises(ValueError, match='remax'):
         _check_async_mode(
-            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
+            RolloutConfig(async_mode='one_step_off', sampler_mode='standalone'),
             RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate', advantage_estimator='remax'))
     # grpo async without an IS correction
     with pytest.raises(ValueError, match='off-policy'):
-        _check_async_mode(
-            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
+        _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
     # fully_async for distillation: single-step only
     with pytest.raises(ValueError, match='GRPO and PPO'):
         _check_async_mode(
-            RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated'),
+            RolloutConfig(async_mode='fully_async', sampler_mode='standalone'),
             RLConfig(rl_type='gkd', lmbda=1.0, rollout_importance_sampling_mode='token_truncate'))
 
     # the streaming-driver helpers the gates lean on
@@ -382,21 +386,21 @@ _OFF_POLICY_GRPO = RLConfig(rl_type='grpo', rollout_importance_sampling_mode='to
 _ON_POLICY_GRPO = RLConfig(rl_type='grpo')
 
 
-def _disaggregated(**overrides):
-    return RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated', **overrides)
+def _standalone(**overrides):
+    return RolloutConfig(async_mode='one_step_off', sampler_mode='standalone', **overrides)
 
 
 def _pinned_staleness_violation():
-    rollout = _explicit(_disaggregated(), 'max_staleness')
+    rollout = _explicit(_standalone(), 'max_staleness')
     rollout.max_staleness = 2
     return rollout
 
 
 _STREAMING_VIOLATIONS = [
-    ('sync_step_zero', _disaggregated(parameter_sync_step=0), _OFF_POLICY_GRPO, 'must be >= 1'),
+    ('sync_step_zero', _standalone(parameter_sync_step=0), _OFF_POLICY_GRPO, 'must be >= 1'),
     ('one_step_off_staleness', _pinned_staleness_violation(), _OFF_POLICY_GRPO,
      'cannot be set under --async_mode one_step_off'),
-    ('fully_async_staleness', RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=0),
+    ('fully_async_staleness', RolloutConfig(async_mode='fully_async', sampler_mode='standalone', max_staleness=0),
      _OFF_POLICY_GRPO, 'must be >= 1 under --async_mode fully_async'),
     ('colocate_sync_step', RolloutConfig(async_mode='none', sampler_mode='colocate', parameter_sync_step=2),
      _ON_POLICY_GRPO, 'colocate needs --parameter_sync_step 1'),
@@ -415,14 +419,14 @@ def test_streaming_publication_guard(rollout, rl_config, match):
 
 def test_streaming_publication_valid_corners():
     """The valid corners: pinned staleness, a deeper fully_async buffer, colocate syncing every step."""
-    validate_rollout_config(_disaggregated(), _OFF_POLICY_GRPO)
+    validate_rollout_config(_standalone(), _OFF_POLICY_GRPO)
     validate_rollout_config(
-        RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=4), _OFF_POLICY_GRPO)
+        RolloutConfig(async_mode='fully_async', sampler_mode='standalone', max_staleness=4), _OFF_POLICY_GRPO)
     validate_rollout_config(RolloutConfig(async_mode='none', sampler_mode='colocate'), _ON_POLICY_GRPO)
 
 
 def test_offload_knobs_and_rollout_sampler(caplog):
-    """colocate honours offload_model on its own; disaggregated sleep_level warns as inert;
+    """colocate honours offload_model on its own; standalone sleep_level warns as inert;
     a rollout engine without weight sync is refused."""
     import logging
     with caplog.at_level(logging.WARNING, logger='swift.dev'):
@@ -432,13 +436,13 @@ def test_offload_knobs_and_rollout_sampler(caplog):
         assert not any('atomic' in rec.message or 'ignoring' in rec.message.lower() for rec in caplog.records)
 
         caplog.clear()
-        rollout = _explicit(RolloutConfig(sampler_mode='disaggregated'), 'sleep_level')
+        rollout = _explicit(RolloutConfig(sampler_mode='standalone'), 'sleep_level')
         validate_rollout_config(rollout)
         assert any('sleep_level' in rec.message for rec in caplog.records)
 
     with pytest.raises(ValueError, match='offload_model'):
         validate_rollout_config(
-            RolloutConfig(resource_mode='adaptive', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
+            RolloutConfig(resource_mode='adaptive', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
 
     with pytest.raises(ValueError, match='cannot back an online-RL rollout'):
         validate_rollout_config(RolloutConfig(rollout_sampler='transformers'))
@@ -735,7 +739,7 @@ def test_rlhf_reference_and_layout_gates():
     # its own mesh and the collected values align by sample order.
     from swift.dev.config.validate import _check_rl_sequence_parallel
     _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
-                                DistributedConfig(nproc_per_node=2), RLConfig(rl_type='ppo'), False)
+                                DistributedConfig(parallel_spec='dp2'), RLConfig(rl_type='ppo'), False)
 
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))
@@ -1014,3 +1018,14 @@ def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
     with caplog.at_level(logging.WARNING):
         _check_megatron_fsdp(DistributedConfig(backend='hf'), False)
     assert 'has no effect' not in caplog.text
+
+
+def test_reference_sync_compares_the_layouts_axis_by_axis():
+    """A written ref_parallel_spec has to describe the policy's layout on every axis: one left out
+    counts as 1, so 'tp2' does not match a 'tp2dp2' policy."""
+    distributed = DistributedConfig(backend='megatron', parallel_spec='tp2dp2')
+    synced = dict(rl_type='grpo', sync_ref_model=True, beta=0.04)
+    _check_reference_sync(RLConfig(**synced, ref_parallel_spec='dp2tp2'), distributed)
+    for written in ('tp2', 'tp2cp2', 'dp4tp2'):
+        with pytest.raises(ValueError, match='match the policy layout'):
+            _check_reference_sync(RLConfig(**synced, ref_parallel_spec=written), distributed)

@@ -15,11 +15,11 @@ class TestPlanDeviceGroups:
         assert groups == [('model', [0, 1, 2, 3]), ('sampler', [0, 1])]
         assert colocate is True
 
-    def test_disaggregated_sampler_gets_disjoint_ranks(self):
-        """Disaggregated gives the sampler its own ranks AFTER the trainer's -- no overlap."""
+    def test_standalone_sampler_gets_disjoint_ranks(self):
+        """Standalone gives the sampler its own ranks AFTER the trainer's -- no overlap."""
         from swift.dev.recipe.utils import plan_device_groups
 
-        groups, colocate = plan_device_groups(8, 'disaggregated', 4, [])
+        groups, colocate = plan_device_groups(8, 'standalone', 4, [])
         assert groups == [('model', list(range(8))), ('sampler', [8, 9, 10, 11])]
         assert colocate is False
         model_ranks = set(groups[0][1])
@@ -28,7 +28,7 @@ class TestPlanDeviceGroups:
     def test_auxiliary_groups_are_disjoint_too(self):
         from swift.dev.recipe.utils import plan_device_groups
 
-        groups, _ = plan_device_groups(8, 'disaggregated', 4, [('extra', 2)])
+        groups, _ = plan_device_groups(8, 'standalone', 4, [('extra', 2)])
         assert groups[-1] == ('extra', [12, 13])
         all_ranks = [r for _, ranks in groups for r in ranks]
         assert len(all_ranks) == len(set(all_ranks)), 'no rank may serve two groups'

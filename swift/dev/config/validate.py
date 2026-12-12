@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional, get_args
+from typing import TYPE_CHECKING, Optional, get_args
 
 from swift.dev.utils.logger import get_logger
 from .adapter_config import has_adapter
@@ -35,9 +35,7 @@ def validate_configs(
     training: bool = True,
 ) -> None:
     """Validate cross-Config constraints before anything heavy is built; raises ValueError."""
-    from swift.dev.builder import is_megatron_backend
-
-    is_megatron = is_megatron_backend(distributed_config)
+    is_megatron = distributed_config.is_megatron
 
     from .process import normalize_rl_type
 
@@ -246,8 +244,8 @@ def _check_remote_mode(
     auxiliary_layouts = [
         (f'rl_config.{name}', getattr(rl_config, name, None))
         # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
-        for name in ('ref_parallel_spec', 'reference_parallel_spec', 'teacher_model_parallel_spec',
-                     'teacher_sampler_parallel_spec', 'critic_parallel_spec')
+        for name in ('ref_parallel_spec', 'teacher_model_parallel_spec', 'teacher_sampler_parallel_spec',
+                     'critic_parallel_spec')
     ] + [(f'reward_config.{name}', getattr(reward_config, name, None))
          for name in ('orm_parallel_spec', 'prm_parallel_spec')]
     spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)
@@ -379,6 +377,11 @@ def _check_remote_rl(
         raise ValueError('--mode remote does not support --enable_sampling_replay (the replay engine is a '
                          'local sampler-construction flag; a served sampler is configured server-side). Drop '
                          'it, or run mode=ray.')
+    if rl_config.offload_ref_model:
+        # The frozen reference is moved by the local actor that holds it; a served reference is
+        # placed by the server.
+        raise ValueError('--mode remote does not support --offload_ref_model: the reference is a served model '
+                         'the server places, not a local actor to move. Drop it, or run mode=ray.')
     if (rl_config.advantage_estimator == 'gae' and checkpoint_config is not None
             and checkpoint_config.resume_from_checkpoint):
         # PPO's critic checkpoint lives in its OWN server-side training run remotely; no protocol
@@ -397,7 +400,7 @@ def _check_remote_rl(
             # The colocate dance (sleep/wake, offload, KV release) time-shares ONE process's devices;
             # remotely the sampler is a separate served app that already owns its own.
             raise ValueError("--mode remote does not support sampler_mode='colocate' (the served sampler owns its "
-                             'own devices; there is no borrow-and-return loop). Use the default disaggregated '
+                             'own devices; there is no borrow-and-return loop). Use the default standalone '
                              'placement, or run mode=ray.')
         if rollout_config.resource_mode == 'adaptive':
             raise ValueError("--mode remote does not support resource_mode='adaptive' (the elastic cluster adapter "
@@ -681,7 +684,7 @@ def validate_rollout_config(rollout_config: Optional['RolloutConfig'], rl_config
     """
     _check_rollout_sampler(rollout_config)
     _check_rollout_tools(rollout_config, rl_config)
-    _check_offload_knobs(rollout_config)
+    _check_offload_knobs(rollout_config, rl_config)
     _check_resource_mode(rollout_config, rl_config)
     _check_async_mode(rollout_config, rl_config)
     _check_weight_sync_backend(rollout_config, rl_config)
@@ -716,7 +719,7 @@ def _check_weight_sync_backend(rollout_config: Optional['RolloutConfig'], rl_con
         raise ValueError(
             '--weight_sync_backend delta_sharded needs disjoint trainer/rollout GPUs: a colocated sampler '
             'time-shares one device group with the trainer, while the delta transport addresses the rollout '
-            'ranks as their own worker set. Set --sampler_mode disaggregated (or server) instead.')
+            'ranks as their own worker set. Set --sampler_mode standalone (or server) instead.')
     if rollout_config.rollout_sampler not in ('vllm', 'sglang'):
         raise ValueError(
             f'--weight_sync_backend delta_sharded currently reaches only vllm and sglang rollout samplers; '
@@ -793,9 +796,9 @@ def _check_resource_mode(rollout_config: Optional['RolloutConfig'], rl_config: O
         raise ValueError('resource_mode="adaptive" borrows the trainer GPUs for shared rollout engines and offloads '
                          'the trainer while those engines exist. Set --offload_model true or --offload_optimizer true; '
                          'both false leaves no room and is refused.')
-    if rollout_config.sampler_mode != 'disaggregated':
+    if rollout_config.sampler_mode != 'standalone':
         raise ValueError('resource_mode="adaptive" keeps dedicated sampler actors and optionally borrows the '
-                         'complete trainer world; set sampler_mode="disaggregated" instead of configuring the '
+                         'complete trainer world; set sampler_mode="standalone" instead of configuring the '
                          'legacy exclusive colocate path.')
     if rl_config.rl_type in DISTILL_RL_TYPES and rl_config.lmbda != 1.0:
         raise ValueError('resource_mode="adaptive" requires lmbda=1 for distillation recipes: off-policy '
@@ -879,10 +882,10 @@ def _check_async_mode(rollout_config: Optional['RolloutConfig'], rl_config: Opti
         raise ValueError(f'{flag} trains GRPO on a rollout batch that is stale (off-policy), so it requires off-policy '
                          'correction: set --rollout_importance_sampling_mode (e.g. token_truncate or sequence_mask). '
                          'Use --async_mode none if you want a strictly on-policy loop.')
-    if rollout_config.sampler_mode != 'disaggregated':
+    if rollout_config.sampler_mode != 'standalone':
         raise ValueError(
             f'{flag} needs the sampler on its own GPUs to overlap generation with training, but '
-            f"sampler_mode={rollout_config.sampler_mode!r}. Set --sampler_mode disaggregated; 'colocate' time-shares "
+            f"sampler_mode={rollout_config.sampler_mode!r}. Set --sampler_mode standalone; 'colocate' time-shares "
             'one DeviceGroup and cannot overlap.')
     if rl_config.dynamic_sample:
         raise ValueError(
@@ -952,7 +955,7 @@ def _check_streaming_publication(rollout_config: 'RolloutConfig', mode: str) -> 
             'step wakes it, so every step must sync.')
 
 
-def _check_offload_knobs(rollout_config: Optional['RolloutConfig']) -> None:
+def _check_offload_knobs(rollout_config: Optional['RolloutConfig'], rl_config: Optional['RLConfig'] = None) -> None:
     """Warn when offload/sleep knobs do not apply to this sampler placement (non-fatal).
 
     Colocate honours ``offload_model`` and ``offload_optimizer`` independently. A sampler on its
@@ -960,6 +963,13 @@ def _check_offload_knobs(rollout_config: Optional['RolloutConfig']) -> None:
     """
     if rollout_config is None:
         return
+    if rl_config is not None and rl_config.offload_ref_model and rollout_config.sampler_mode != 'colocate':
+        # Still applied by the preference encoder; only the point of it (sharing the trainer's
+        # cards) is missing, so the reference just sits on a card of its own.
+        logger.warning(
+            'sampler_mode=%r gives the reference model its own card, so --offload_ref_model only '
+            'moves it between that card and the CPU for no gain: write --sampler_mode colocate to '
+            'share the trainer\'s cards, or drop --offload_ref_model.', rollout_config.sampler_mode)
     changed = _changed_fields(rollout_config)
     if rollout_config.sampler_mode == 'colocate':
         if rollout_config.sleep_level not in (0, 1, 2):
@@ -1293,15 +1303,23 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         raise ValueError('ref_model_sync_steps must be >= 1.')
     if not 0.0 < cfg.ref_model_mixup_alpha <= 1.0:
         raise ValueError('ref_model_mixup_alpha must be in (0, 1]; 0 would discard the reference entirely.')
-    # Paired EMA requires both sides to have IDENTICAL sharding. When reference_parallel_spec is explicit it
-    # must equal the policy's; None auto-inherits and is always valid.
-    if cfg.reference_parallel_spec is not None and distributed_config is not None:
-        policy_spec = distributed_config.parallel_spec
-        if cfg.reference_parallel_spec != policy_spec:
-            raise ValueError(
-                f'sync_ref_model paired EMA requires reference_parallel_spec to match the policy parallel_spec '
-                f'({policy_spec!r}), got {cfg.reference_parallel_spec!r}. Set reference_parallel_spec=None to '
-                f'auto-inherit, or use the same spec as the policy.')
+    # Paired EMA requires both sides to have IDENTICAL sharding. When ref_parallel_spec is explicit it
+    # has to describe the policy's layout (parallel_spec, else the per-axis knobs); None inherits it.
+    if cfg.ref_parallel_spec is not None and distributed_config is not None:
+        from twinkle import DeviceMesh
+
+        ref_spec = cfg.ref_parallel_spec
+        ref_axes = DeviceMesh.parse_spec(ref_spec)
+        # Only the sharding axes matter: the data-parallel width is the ranks the same cards leave
+        # on both sides.
+        policy_axes = distributed_config.parallel_axes
+        # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
+        if any(
+                int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
+                for key in ref_axes.keys() | policy_axes.keys()):
+            raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
+                             f'({distributed_config.layout_spec}), got {ref_spec!r}. Leave '
+                             f'ref_parallel_spec unset to inherit it, or describe the same layout.')
 
 
 def _check_chord(cfg: 'RLConfig') -> None:
@@ -1517,39 +1535,6 @@ def _check_distillation(cfg: 'RLConfig', model_config: Optional['ModelConfig'] =
         raise ValueError('GKD gkd_logits_topk must be >= 1 when set.')
 
 
-def _effective_model_axes(distributed_config: 'DistributedConfig') -> Dict[str, Any]:
-    """Canonical training axes from either parallel_spec or the legacy per-axis fields."""
-    from twinkle import DeviceMesh
-
-    if distributed_config.parallel_spec:
-        return DeviceMesh.parse_spec(distributed_config.parallel_spec)
-    axes = {}
-    for name, value in (
-        ('tensor_model_parallel_size', 'tp_size'),
-        ('pipeline_model_parallel_size', 'pp_size'),
-        ('context_parallel_size', 'cp_size'),
-        ('expert_model_parallel_size', 'ep_size'),
-        ('expert_tensor_parallel_size', 'etp_size'),
-        ('virtual_pipeline_model_parallel_size', 'vpp_size'),
-    ):
-        size = getattr(distributed_config, name, None)
-        if size is not None and size > 1:
-            axes[value] = size
-    if distributed_config.sequence_parallel:
-        axes['sequence_parallel'] = True
-    world_size = distributed_config.nproc_per_node
-    if world_size:
-        # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
-        # None consumes additional ranks, so only TP/PP/CP reduce the residual DP size.
-        occupied = 1
-        for key in ('tp_size', 'pp_size', 'cp_size'):
-            occupied *= int(axes.get(key, 1))
-        dp_size = int(world_size) // occupied
-        if dp_size > 1:
-            axes['dp_size'] = dp_size
-    return axes
-
-
 def _check_teacher_config(
     cfg: 'RLConfig',
     distributed_config: Optional['DistributedConfig'],
@@ -1647,7 +1632,7 @@ def _check_teacher_config(
                 key: value
                 for key, value in DeviceMesh.parse_spec(cfg.teacher_model_parallel_spec).items() if value != 1
             }
-            effective = {key: value for key, value in _effective_model_axes(distributed_config).items() if value != 1}
+            effective = distributed_config.parallel_axes
             if requested != effective:
                 raise ValueError('teacher_model_parallel_spec must match the policy training layout in P0; '
                                  'different student/teacher Megatron parallel layouts are not supported yet.')
@@ -2798,13 +2783,7 @@ def _context_parallel_size(distributed_config: 'DistributedConfig') -> int:
     written back to the size fields). Every CP gate reads this one, so ``--parallel_spec dp1cp2``
     cannot walk past a gate.
     """
-    cp = distributed_config.context_parallel_size or 1
-    spec = distributed_config.parallel_spec
-    if spec:
-        from twinkle.utils.device_mesh import DeviceMesh
-
-        cp = max(cp, int(DeviceMesh.parse_spec(spec).get('cp_size') or 1))
-    return cp
+    return max(distributed_config.context_parallel_size or 1, int(distributed_config.parallel_axes.get('cp_size', 1)))
 
 
 def _check_backend_specific(
@@ -3047,6 +3026,18 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Option
     # policy-recipe mechanism (_check_reference_sync), so it makes no reference for a preference recipe.
     uses_ref = rl_type in RL_TYPES_USING_REF_MODEL and (tuner == 'full' or bool(rl_config.ref_adapters) or
                                                         (rl_config.sync_ref_model and rl_type in POLICY_RL_TYPES))
+    if rl_config.offload_ref_model:
+        # Only the offline reference is moved by the preference encoder; the policy recipes manage
+        # their own reference, and the shared-weights LoRA view is the policy itself (no weights to move).
+        preference_ref = (
+            rl_type in RL_TYPES_USING_REF_MODEL - POLICY_RL_TYPES and not rl_config.reference_free
+            and (tuner == 'full' or bool(rl_config.ref_adapters)))
+        if not preference_ref:
+            raise ValueError(
+                '--offload_ref_model moves the separately built reference of dpo/kto between its logps '
+                f'forwards, but rl_type={rl_type!r} with tuner={tuner!r} builds none: LoRA without '
+                '--ref_adapters reads the reference off the policy itself, and the other algorithms fold the '
+                'reference into their loss. Remove --offload_ref_model.')
     if rl_config.ref_model is None:
         if rl_config.ref_adapters:
             raise ValueError('ref_adapters requires a reference model; call process_configs or set ref_model.')
@@ -3183,7 +3174,7 @@ def _check_rl_sequence_parallel(
 ) -> None:
     """Validate recipe-specific Ulysses SP support under Ray.
 
-    The world is nproc_per_node, not the single driver process world size.
+    The world is the trainer's card count, not the single driver process world size.
     """
     if rl_config is None or template_config.sequence_parallel_size <= 1:
         return
@@ -3204,14 +3195,14 @@ def _check_rl_sequence_parallel(
         is_megatron,
         sp,
     )
-    nproc = distributed_config.nproc_per_node
+    nproc = distributed_config.world_size
     if nproc is None or nproc < 2:
-        raise ValueError(f'sequence_parallel_size={sp} requires DistributedConfig.nproc_per_node>=2 (got '
-                         f"{nproc!r}): the ray 'model' DeviceGroup needs at least two ranks to split a sequence "
-                         'across. Set sequence_parallel_size=1 for a single-rank run.')
+        raise ValueError(f'sequence_parallel_size={sp} needs a trainer of at least 2 cards (got {nproc!r}): the ray '
+                         "'model' DeviceGroup needs at least two ranks to split a sequence across. Use a wider "
+                         '--parallel_spec, or set sequence_parallel_size=1 for a single-rank run.')
     if nproc % sp != 0:
-        raise ValueError(f'nproc_per_node={nproc} is not divisible by sequence_parallel_size={sp}: the SP groups '
-                         'must tile the ray ranks exactly. Adjust nproc_per_node or sequence_parallel_size.')
+        raise ValueError(f'the trainer card count {nproc} is not divisible by sequence_parallel_size={sp}: the SP '
+                         'groups must tile the ray ranks exactly. Adjust --parallel_spec or sequence_parallel_size.')
 
 
 def _check_hf_sequence_parallel(

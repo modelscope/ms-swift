@@ -170,7 +170,7 @@ run_sft(
         gradient_accumulation_steps=8,
         learning_rate=1e-4,
     ),
-    distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+    distributed_config=DistributedConfig(mode='ray', parallel_spec='dp1'),
     checkpoint_config=CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
     tuner_config=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
 )
@@ -211,7 +211,7 @@ If you find ms-swift useful, [star the repository](https://github.com/modelscope
 - 🔥 2026.10.01: Support for [Xing4.0-29B-A4B](https://www.modelscope.cn/models/XingChen-AGI/Xing4.0-29B-A4B): transformers-backend training and inference, with LoRA & full-parameter SFT on single/multi-GPU (DDP & DeepSpeed ZeRO-3) and grouped_mm expert acceleration (~3.7x). Refer to the [examples](examples/v4/models/xing4_0).
 - 🔥 2026.09.21: Support for [DeepSeek-V4.1-Flash](https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash): Megatron-SWIFT full-parameter training (SFT and GRPO) plus vLLM inference. Refer to the [examples](examples/v4/models/deepseek_v41).
 - 🔥 2026.09.01: Support inference and training for the Tencent Hunyuan multimodal embedding model [WeMM-Embedding](https://www.modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-2B) (2B/4B/9B), supporting image-text mixed input for vector representation. Refer to [embedding example](examples/v4/train/embedding).
-- 🔥 2026.08.26: Day-0 Support for [Qwen3.8-Flash-Next](https://www.modelscope.cn/models/Qwen/Qwen3.8-Flash-Next), refer to the [SFT examples](examples/v5/models/qwen3_8) for training.
+- 🔥 2026.08.26: Day-0 Support for [Qwen3.8-Flash-Next](https://www.modelscope.cn/models/Qwen/Qwen3.8-Flash-Next), refer to the [SFT examples](examples/v4/models/qwen4_exp) for training.
 - 🎁 2026.08.21: Support inference and training for the OpenMOSS multimodal model [MOSS-VL-Instruct-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Instruct-0708), with LoRA and full-parameter fine-tuning, covering single/multi-image, single/multi-video and mixed-media scenarios.
 - 🎁 2026.08.11: Support inference and training for the multimodal model [Muse-Glimmer-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-30B), with Megatron-SWIFT support as well.
 - 🎁 2026.07.22: Support inference for the moonshotai multimodal model [Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3), including the XTML chat template, thinking channel (`reasoning_effort`) and tool calling (`--agent_template kimi_k3`).
@@ -297,7 +297,7 @@ USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift pt \
     --mode ray \
-    --nproc_per_node 8 \
+    --parallel_spec dp8 \
     --model Qwen/Qwen3.5-4B-Base \
     --dataset swift/chinese-c4 \
     --streaming true \
@@ -329,7 +329,6 @@ USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode ray \
-    --nproc_per_node 2 \
     --backend megatron \
     --parallel_spec tp2 \
     --model Qwen/Qwen3.5-4B \
@@ -341,7 +340,7 @@ swift sft \
 
 ### Reinforcement Learning
 
-GRPO with a disaggregated vLLM sampler (GPU 0 trains, GPU 1 samples):
+GRPO with a standalone vLLM sampler (GPU 0 trains, GPU 1 samples):
 ```shell
 # pip install vllm math-verify
 USE_SWIFT_V5=1 \
@@ -350,7 +349,8 @@ swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
-    --sampler_mode disaggregated \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --vllm_gpu_memory_utilization 0.8 \
     --vllm_max_model_len 4096 \
     --generation_batch_size 8 \

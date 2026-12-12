@@ -15,11 +15,11 @@ from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig
 from swift.dev.config.process import (  # isort: skip
     _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
     _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
-    _derive_packing, _derive_per_token_loss, _derive_ray_world_size, _derive_rl_beta, _derive_rl_loss_scale,
-    _derive_rl_ref_model, _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec,
-    _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
-    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
+    _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale, _derive_rl_ref_model,
+    _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_split_dataset_ratio,
+    _derive_streaming_dataloader_workers, _derive_virtual_pipeline, _derive_vit_gradient_checkpointing,
+    _export_model_kwargs, _login_hub, _normalize_recompute_granularity, _prepare_output_dir, _resolve_adapters,
+    _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -34,9 +34,9 @@ def _explicit(config, *names):
 @pytest.mark.parametrize(
     'world, tp, pp, cp, micro, gbs, expected',
     [
-        (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: nproc default 1
+        (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: the card count is NPROC_PER_NODE
         (None, 1, 1, 1, 4, 8, 2),
-        ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over nproc
+        ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over NPROC_PER_NODE
         ('4', 2, 1, 1, 2, 16, 4),  # tp=2 halves the data-parallel size
         ('4', 1, 2, 1, 2, 16, 4),  # pp=2 likewise
         ('2', 1, 1, 2, 2, 8, 4),  # cp=2 likewise (cp is model-parallel too)
@@ -44,6 +44,8 @@ def _explicit(config, *names):
 def test_ga_derivation_from_global_batch_size(monkeypatch, world, tp, pp, cp, micro, gbs, expected):
     """GA = global_batch_size / (micro_batch * data_parallel); WORLD_SIZE takes precedence."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
+    # Without a launcher the trainer is sized by NPROC_PER_NODE, else by the machine's visible devices.
+    monkeypatch.setenv('NPROC_PER_NODE', '1')
     if world is not None:
         monkeypatch.setenv('WORLD_SIZE', world)
     train = TrainConfig(global_batch_size=gbs, per_device_train_batch_size=micro)
@@ -58,6 +60,7 @@ def test_ga_derivation_refusals(monkeypatch):
     model-parallel split and a non-divisible batch both fail loudly; an explicit conflicting GA
     is an error while the matching value passes."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
+    monkeypatch.setenv('NPROC_PER_NODE', '1')
     train = TrainConfig(global_batch_size=8, per_device_train_batch_size=2)
     with pytest.raises(ValueError, match='Megatron-only'):
         _derive_gradient_accumulation_steps(train, DistributedConfig(backend='hf'), False)
@@ -313,8 +316,8 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
             DatasetConfig(),
             TrainConfig(),
             DistributedConfig(),
-            TunerConfig(tuner='lora'),
-            RLConfig(rl_type='grpo'),
+            tuner_config=TunerConfig(tuner='lora'),
+            rl_config=RLConfig(rl_type='grpo'),
             rollout_config=rollout,
         )
         return rollout
@@ -326,7 +329,7 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
     # An explicit sleep level, 0 included, is the caller's decision.
     assert run(_explicit(RolloutConfig(sampler_mode='colocate'), 'sleep_level')).sleep_level == 0
     # A sampler that does not time-share the trainer's GPUs keeps the engine resident.
-    assert run(RolloutConfig(sampler_mode='disaggregated')).sleep_level == 0
+    assert run(RolloutConfig(sampler_mode='standalone')).sleep_level == 0
 
 
 def test_rm_task_type_derivation():
@@ -408,9 +411,9 @@ def test_mode_defaults_to_ray_on_both_entries():
     # The parser keeps the argv spelling as the record: a default it filled in is NOT explicit.
     from swift.dev.cli.parser import parse_configs
 
-    (configs, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    (configs, _) = parse_configs([DistributedConfig], ['--parallel_spec', 'dp2'])
     (parsed, ) = configs
-    assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
+    assert parsed.mode == 'ray' and parsed._explicit_fields == {'parallel_spec'}
     (configs, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
     (parsed, ) = configs
     assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
@@ -741,46 +744,264 @@ def test_sampler_parallel_spec_reaches_process_configs():
     assert rollout.vllm_tensor_parallel_size == 2
 
 
-# --- ray world size --------------------------------------------------------------------
+# --- trainer world size --------------------------------------------------------------
 
 
-def test_ray_world_size_derives_from_parallel_spec():
-    """parallel_spec already names the width; --nproc_per_node need not repeat it."""
-    dc = DistributedConfig(mode='ray', parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 2
-    dc = DistributedConfig(mode='ray', parallel_spec='dp2tp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 4
+def test_world_size_comes_from_the_parallel_spec():
+    """parallel_spec names the width through its axes; nothing has to repeat the card count."""
+    assert DistributedConfig(mode='ray', parallel_spec='dp2').world_size == 2
+    assert DistributedConfig(mode='ray', parallel_spec='dp2tp2').world_size == 4
+    assert DistributedConfig(mode='local', parallel_spec='tp2').world_size == 2
 
 
-def test_ray_world_size_keeps_an_explicit_nproc():
-    """An explicit nproc_per_node stands; build_dp_mesh still checks it against the spec."""
-    dc = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 4
-
-
-def test_ray_world_size_falls_back_to_visible_devices(monkeypatch):
-    """Without a spec the width is the visible device count, unless NPROC_PER_NODE seeds it."""
+def test_world_size_falls_back_to_visible_devices(monkeypatch):
+    """Without a spec a ray driver takes every visible device, unless NPROC_PER_NODE seeds it."""
     import sys
     import types
 
-    # Inject the builder module rather than importing it: its real import pulls the model stack.
-    fake = types.SimpleNamespace(_visible_device_count=lambda: 3)
-    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
-    monkeypatch.delenv('NPROC_PER_NODE', raising=False)
-    dc = DistributedConfig(mode='ray')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 3
+    # Inject the utils module rather than importing it: its real import pulls the model stack.
+    fake = types.SimpleNamespace(visible_device_count=lambda: 3)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    assert DistributedConfig(mode='ray').world_size == 3
     monkeypatch.setenv('NPROC_PER_NODE', '2')
+    assert DistributedConfig(mode='ray').world_size == 2
+
+
+def test_world_size_fallback_is_resolved_once_on_the_driver(monkeypatch):
+    """A worker actor only sees its own card(s): the count resolved on the driver is the one kept."""
+    import sys
+    import types
+
+    visible = {'count': 3}
+    fake = types.SimpleNamespace(visible_device_count=lambda: visible['count'])
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
     dc = DistributedConfig(mode='ray')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 2
+    assert dc.world_size == 3
+    visible['count'] = 1
+    assert dc.world_size == 3
+    assert DistributedConfig(mode='ray').world_size == 1
 
 
-def test_ray_world_size_leaves_local_mode_alone():
-    """mode='local' reads torchrun's world size at build time; the field stays None."""
-    dc = DistributedConfig(mode='local', parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node is None
+def test_world_size_reads_the_torchrun_launcher_in_local_mode(monkeypatch):
+    """A torchrun-launched Megatron trainer declares its count in WORLD_SIZE; the transformers
+    backend keeps None in local mode and reads the process group when it builds."""
+    monkeypatch.delenv('NPROC_PER_NODE', raising=False)
+    monkeypatch.setenv('WORLD_SIZE', '3')
+    assert DistributedConfig(backend='megatron', mode='local').world_size == 3
+    assert DistributedConfig(mode='local').world_size is None
+    monkeypatch.delenv('WORLD_SIZE', raising=False)
+    assert DistributedConfig(backend='megatron', mode='local').world_size is None
+
+
+# --- bare card count ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('bare', [4, '4', ' 4 ', '04'])
+def test_bare_card_count_is_normalized_at_construction(bare):
+    """Every reader sees the canonical spelling, also before process_configs runs (the Megatron shim,
+    the webui) or without it (a config built in Python)."""
+    assert DistributedConfig(mode='ray', parallel_spec=bare).parallel_spec == 'dp4'
+
+
+@pytest.mark.parametrize('bare', [True, 0, -1, 4.5, '4.5'])
+def test_bare_card_count_is_refused(bare):
+    with pytest.raises(ValueError, match='bare card count must be a positive integer'):
+        DistributedConfig(mode='ray', parallel_spec=bare)
+
+
+def test_megatron_shim_reads_a_bare_card_count_before_process_configs(monkeypatch):
+    """configure_megatron derives the gradient accumulation before process_configs is reached."""
+    from swift.dev.cli._megatron_compat import configure_megatron
+    from swift.dev.config import ModelConfig, TunerConfig
+
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    distributed = DistributedConfig(mode='ray', backend='megatron', parallel_spec='4')
+    train = TrainConfig(per_device_train_batch_size=1, global_batch_size=32)
+    configure_megatron(ModelConfig(model='m'), train, distributed, TunerConfig())
+    assert distributed.parallel_spec == 'dp4'
+    assert train.gradient_accumulation_steps == 8
+
+
+def test_every_parallel_spec_field_is_normalized_by_process_configs():
+    """The other holders (sampler, critic, reward channels) are normalized where they are derived."""
+    rollout, rl = RolloutConfig(sampler_parallel_spec='2'), RLConfig(rl_type='grpo', critic_parallel_spec='4')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(),
+        rollout_config=rollout,
+        rl_config=rl,
+    )
+    assert rollout.sampler_parallel_spec == 'dp2'
+    assert rl.critic_parallel_spec == 'dp4'
+
+
+# --- sampler layout -------------------------------------------------------------------
+
+
+def test_colocate_sampler_defaults_to_one_replica_per_card():
+    """Under colocate a sampler without a layout of its own takes every trainer card."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='dp2'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == 'dp2'
+    assert rollout.vllm_data_parallel_size == 2
+
+
+def test_colocate_sampler_spec_leaves_an_engine_it_cannot_split_to_validation():
+    """An engine with no width knobs is refused by validation, not by a KeyError in the derivation."""
+    rollout = RolloutConfig(sampler_mode='colocate', rollout_sampler='transformers', sampler_parallel_spec='dp1')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='dp1'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == 'dp1'
+
+
+def test_colocate_sampler_spec_waits_for_a_declared_card_count():
+    """Nothing declares the trainer's cards (a local run): no layout is written, not 'dpNone'."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(mode='local'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec is None
+
+
+# --- the sampler's layout where the sampler IS the run (infer / eval / deploy) -----------
+
+
+def _sampler_parallel(distributed_config, rollout_config=None, backend='vllm'):
+    from swift.dev.config import sampler_engine_parallel
+
+    return sampler_engine_parallel(distributed_config, rollout_config, backend)
+
+
+def test_sampler_engine_parallel_reads_the_layout_axes(monkeypatch):
+    """parallel_spec is the sampler's layout: tp/pp are the engine width, dp the replica count, and
+    an unnamed replica count leaves every card to one more worker."""
+    import sys
+    import types
+
+    fake = types.SimpleNamespace(visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2')) == (2, 1, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2pp2')) == (2, 2, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp2tp2')) == (2, 1, 2)
+    # a bare card count is one replica per card
+    assert _sampler_parallel(DistributedConfig(parallel_spec=8)) == (1, 1, 8)
+    # no layout: the engine's own size knobs spell the same widths, one size at a time
+    assert _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_tensor_parallel_size=4)) == (4, 1, None)
+    # dp is the replica count, so a layout spelling both axes must agree with both knobs
+    assert _sampler_parallel(
+        DistributedConfig(parallel_spec='dp4tp2'),
+        RolloutConfig(vllm_tensor_parallel_size=2, vllm_data_parallel_size=4)) == (2, 1, 4)
+    # a knob left alone is filled from the layout
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig()) == (2, 1, None)
+    # SGLang reads its own knobs
+    assert _sampler_parallel(DistributedConfig(), RolloutConfig(sglang_tp_size=2, sglang_pp_size=2),
+                             'sglang') == (2, 2, None)
+
+
+def test_sampler_engine_parallel_refuses_what_it_cannot_honour():
+    """A knob disagreeing with the layout, a training-only axis and a replica count that does not
+    span the cards are errors, never a silently dropped half of the layout."""
+    # the two spellings describe different widths
+    with pytest.raises(ValueError, match='different sampler layouts'):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp4'), RolloutConfig(vllm_tensor_parallel_size=2))
+    # the dp axis names replicas as well: 8 of them cannot agree with a knob naming 4
+    with pytest.raises(ValueError, match='different sampler layouts'):
+        _sampler_parallel(DistributedConfig(parallel_spec='dp8'), RolloutConfig(vllm_data_parallel_size=4))
+    # the same width through both spellings is fine
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'),
+                             RolloutConfig(vllm_tensor_parallel_size=2)) == (2, 1, None)
+    # the sampler engine has no cp / ep / ... axis
+    with pytest.raises(ValueError, match=r"no \['cp_size'\] axis"):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp2cp2'))
+    # transformers ('pt') has no tensor parallelism either
+    with pytest.raises(ValueError, match='transformers sampler has no'):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp2'), backend='pt')
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp2'), backend='transformers') == (1, 1, 2)
+    # a written replica count spans the run's cards exactly: 2 replicas of a 4-way engine are 8
+    # cards, and a 2-card run cannot hold them
+    with pytest.raises(ValueError, match=r'\(8 cards\), but the run has 2 cards'):
+        _sampler_parallel(DistributedConfig(parallel_spec='dp2'), RolloutConfig(vllm_tensor_parallel_size=4))
+    # 'openai' / 'no' build no engine: no layout of theirs to refuse
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), backend='openai') == (1, 1, None)
+
+
+def test_sampler_engine_parallel_matches_a_written_replica_count_to_the_visible_cards(monkeypatch):
+    """Without a layout the run's cards are the visible ones: a dp knob naming fewer replicas than
+    those cards hold is refused, because the engine's data parallelism is replaced by the workers."""
+    import sys
+    import types
+
+    fake = types.SimpleNamespace(visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.utils.torch_utils', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match=r'--vllm_data_parallel_size=2 .* \(2 cards\), but the run has 8 cards'):
+        _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_data_parallel_size=2))
+    # an in-process run declares no card count: nothing to match against
+    assert _sampler_parallel(DistributedConfig(mode='local'), RolloutConfig(vllm_data_parallel_size=2)) == (1, 1, 2)
+
+
+def test_learning_rate_default_follows_the_family_and_the_tuner():
+    """A learning rate nobody wrote is filled where both entry points meet: 1e-5 for SFT and 1e-6 for RL,
+    ten times that under an adapter. A written rate stands, a default-valued one included. A command that
+    only runs a model (``training=False``) leaves the placeholder TrainConfig alone."""
+
+    def run(*, tuner=None, rl=None, train=None, training=True):
+        train = train or TrainConfig()
+        process_configs(
+            ModelConfig(model='m'),
+            TemplateConfig(),
+            DatasetConfig(),
+            train,
+            DistributedConfig(),
+            tuner_config=tuner,
+            rl_config=rl,
+            training=training)
+        return train.learning_rate
+
+    assert run() == 1e-5
+    assert run(tuner=TunerConfig(tuner='full')) == 1e-5
+    assert run(tuner=TunerConfig()) == 1e-4
+    assert run(tuner=TunerConfig(tuner='trainable_tokens')) == 1e-4
+    assert run(tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo')) == 1e-6
+    assert run(tuner=TunerConfig(), rl=RLConfig(rl_type='grpo')) == 1e-5
+    assert run(tuner=TunerConfig(), rl=RLConfig(rl_type='dpo')) == 1e-5
+    # a rate the user wrote is never replaced
+    assert run(tuner=TunerConfig(), train=TrainConfig(learning_rate=1e-5)) == 1e-5
+    assert run(
+        tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo'), train=TrainConfig(learning_rate=3e-4)) == 3e-4
+    # idempotent: the second pass derives the same rate
+    train = TrainConfig()
+    assert run(tuner=TunerConfig(), train=train) == run(tuner=TunerConfig(), train=train) == 1e-4
+    # infer / eval / deploy / export / merge train nothing: no rate is derived, not even the adapter's
+    assert run(tuner=TunerConfig(), training=False) == TrainConfig().learning_rate == 1e-5
+    assert run(rl=RLConfig(rl_type='grpo'), training=False) == TrainConfig().learning_rate == 1e-5

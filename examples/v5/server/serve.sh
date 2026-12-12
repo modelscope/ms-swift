@@ -2,26 +2,17 @@
 # model + a vLLM sampler, driven directly (v5 has no `swift server` command).
 export USE_SWIFT_V5=1
 
-#
-# KEY GOTCHA: twinkle-server's launcher does ray.init(address='auto'), which only ATTACHES
-# to an existing Ray cluster and never starts one. So we must `ray start --head` first.
-# This script is idempotent: it reuses a running cluster on RAY_PORT if one is up.
-#
-# What gets deployed is defined entirely by server_config.yaml (server + model + sampler +
-# processor apps). The model app names swift.dev.model.loader:build_model_loader, so
-# ms-swift MUST be importable in this env (its Ray actors inherit it) -- from the ms-swift
-# root run `pip install -e .` first.
-#
-# Blocks in the foreground until Ctrl-C. Run client.py (via train.sh) from another shell.
-# MEASURED: peak VRAM ~12 GiB/card (Qwen3.5-4B, server smoke, 2 card(s), 2026-11-24)
+# server_config.yaml defines what is deployed (server + model + sampler + processor apps); its model app loads
+# the model through ms-swift, so ms-swift must be installed (`pip install -e .`). The launcher only attaches to
+# an existing Ray cluster, so this script starts one first. Blocks in the foreground until Ctrl-C.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 export TWINKLE_TRUST_REMOTE_CODE=1
 
-# 2 GPUs by default: 1 for the model app, 1 for the vLLM sampler (device_group ranks in the
-# YAML). GPU0 is often busy on shared boxes, so default to 1,2. Override with GPUS=.
-GPUS=${GPUS:-1,2}
+# 2 GPUs by default: 1 for the model app, 1 for the vLLM sampler (device_group ranks in the YAML).
+# Override the cards with GPUS=.
+GPUS=${GPUS:-0,1}
 RAY_PORT=${RAY_PORT:-6379}
 RAY_ADDRESS=127.0.0.1:${RAY_PORT}
 

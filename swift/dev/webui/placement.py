@@ -56,13 +56,16 @@ def group_name(node_id: str) -> str:
 _SPEC_SEPARATORS = '_-,. \t'
 
 
-def sampler_tp(spec: str, cards: int) -> int:
-    """The engine's tensor-parallel width off a ``parallel_spec`` string.
+def engine_layout(spec: str, cards: int) -> Tuple[int, int]:
+    """``(gpus_per_worker, replicas)`` of an engine node off its ``parallel_spec``.
 
-    Reads the ``tp`` token of the native DeviceMesh grammar; default is one engine spanning
-    every card. Only sizes the group's ranks -- the mesh is built by the component.
+    Reads the ``tp`` / ``pp`` / ``dp`` tokens of the native DeviceMesh grammar: one engine worker
+    spans tp*pp cards and ``dp`` is the replica count. No spec, or one naming no width, is one
+    engine with tp = every card. A layout that does not tile the node's cards is refused: the group
+    is planned here and the component builds its mesh from the same pair.
     """
     text = str(spec or '').strip().lower()
+    width, replicas = None, None
     while text:
         if text[0] in _SPEC_SEPARATORS:
             text = text[1:]
@@ -71,15 +74,20 @@ def sampler_tp(spec: str, cards: int) -> int:
         if match is None or not match.group(1):
             raise GraphValidationError(f'parallel_spec: 无法解析 {spec!r}')
         key, digits = match.group(1), match.group(2)
-        if key == 'tp':
+        if key in ('tp', 'pp', 'dp'):
             if not digits or int(digits) < 1:
-                raise GraphValidationError(f'parallel_spec: tp 需要正整数，得到 {spec!r}')
-            tp = int(digits)
-            if cards % tp:
-                raise GraphValidationError(f'parallel_spec: tp={tp} 不整除占卡数 {cards}，无法分片引擎')
-            return tp
+                raise GraphValidationError(f'parallel_spec: {key} 需要正整数，得到 {spec!r}')
+            if key == 'dp':
+                replicas = int(digits)
+            else:
+                width = (width or 1) * int(digits)
         text = text[match.end():]
-    return cards
+    width = width or 1
+    replicas = replicas or cards // width
+    if width * replicas != cards:
+        raise GraphValidationError(f'parallel_spec: {spec!r} 为 {replicas} 个 tp*pp={width} 的引擎（共 '
+                                   f'{width * replicas} 张卡），但节点只占 {cards} 张；请让规格铺满全部占卡')
+    return width, replicas
 
 
 def plan_device_groups(graph: Graph) -> DevicePlan:
@@ -131,11 +139,9 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
     groups = []
     for node in gpu_nodes:
         segment = cards[node.id]
+        width = 1
         if graph.descriptor(node.id).type == 'sampler':
-            tp = sampler_tp(str(node.params.get('parallel_spec') or ''), len(segment))
-            width = tp
-        else:
-            width = 1
+            width, _ = engine_layout(str(node.params.get('parallel_spec') or ''), len(segment))
         groups.append(GroupSpec(group_name(node.id), tuple(segment), width))
     # nproc_per_node is the GPU bundle's reserved size: reserve what the GPU groups actually take
     # (not the page's full card count) so a co-located deploy fits; GPU-free graphs keep slot_count.

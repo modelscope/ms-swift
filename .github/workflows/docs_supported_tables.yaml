@@ -3,8 +3,10 @@ name: "docs: supported models & datasets"
 # Regenerates the registry tables embedded in docs/v5/**/get-started/models-and-datasets.mdx after
 # every merge to main and, when they drifted, commits the result straight to main. The generators
 # (scripts/utils/run_model_info.py, run_dataset_info.py) only read the dev registries, so this is a
-# CPU job; the Megatron column needs mcore_bridge importable, which is why it is installed and
-# asserted below -- without it the generator marks every model as unsupported and still succeeds.
+# CPU job. The Megatron column comes from mcore-bridge's own registry, read from a source checkout
+# with ast: importing mcore_bridge applies Megatron patches that need Transformer Engine, a CUDA
+# library a CPU runner cannot install. The generator raises when that source is unreadable, so a
+# table marking every model unsupported can never be published.
 #
 # The push uses a personal token (secret DOCS_PUSH_TOKEN) because main is protected against the
 # default GITHUB_TOKEN; the token's account must be allowed to bypass that protection. Nothing is
@@ -26,6 +28,9 @@ permissions:
 env:
   # swift/dev imports twinkle, which no requirements file declares; pin the ref like ci.yaml does.
   TWINKLE_REF: main
+  # mcore-bridge is read as source, not installed: only its registry literals are needed.
+  MCORE_BRIDGE_REF: main
+  MCORE_BRIDGE_SRC: ${{ github.workspace }}/.mcore-bridge/src/mcore_bridge
 
 jobs:
   regenerate:
@@ -38,6 +43,11 @@ jobs:
           repository: modelscope/twinkle
           ref: ${{ env.TWINKLE_REF }}
           path: .twinkle
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/mcore-bridge
+          ref: ${{ env.MCORE_BRIDGE_REF }}
+          path: .mcore-bridge
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -48,9 +58,7 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install --no-deps -e ./.twinkle
-          pip install -e . mcore-bridge
-      - name: Assert the Megatron bridge is importable
-        run: python -c "import mcore_bridge.model"
+          pip install -e .
       - name: Regenerate
         run: |
           python scripts/utils/run_model_info.py

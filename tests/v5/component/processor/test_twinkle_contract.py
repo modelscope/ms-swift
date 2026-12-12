@@ -47,7 +47,7 @@ KNOWN_DIVERGENCE = {}
 #: name back this test fails so the override can be re-evaluated (and removed if redundant).
 DEAD_OVERRIDES = {
     'postprocess_tensor_gather':
-    'no caller nor definition anywhere in twinkle dev-swift-v5 (grepped src/); '
+    'no caller nor definition anywhere in twinkle main (grepped src/); '
     'twinkle reshapes via postprocess_tensor_cp / postprocess_tensor_sp',
 }
 
@@ -94,7 +94,7 @@ def test_twinkle_surface_exists():
             continue
         if not hasattr(target, member):
             missing.append(f'{dotted}.{member} is gone [consumer: {consumer}]')
-    assert not missing, ('twinkle dev-swift-v5 surface drifted; either update the pin or adapt the consumer:\n'
+    assert not missing, ('twinkle main surface drifted; either update the pin or adapt the consumer:\n'
                          + '\n'.join(missing))
 
 

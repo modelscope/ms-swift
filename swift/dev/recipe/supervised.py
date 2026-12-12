@@ -26,10 +26,7 @@ logger = get_logger()
 
 def _is_vpp_megatron(distributed_config: 'DistributedConfig') -> bool:
     """Whether the active backend is megatron with virtual pipeline stages enabled."""
-    from swift.dev.builder import is_megatron_backend
-
-    return (is_megatron_backend(distributed_config)
-            and (distributed_config.virtual_pipeline_model_parallel_size or 1) > 1)
+    return distributed_config.is_megatron and (distributed_config.parallel_axes.get('vpp_size') or 1) > 1
 
 
 def _probe_batch_identity(global_step: int, samples: list) -> None:

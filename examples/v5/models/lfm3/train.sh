@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Frozen-main LFM3 LoRA SFT, using the v5 CLI. Not executed in v5.
-# MODEL=LiquidAI/LFM3-VL-2B selects the registered VL loader/template.
+# LFM3 LoRA SFT with the v5 CLI.
 set -euo pipefail
 export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0} swift sft \

@@ -27,11 +27,15 @@ class PreferenceBatchEncoder:
                  rl_type: str,
                  reference: Optional[Any] = None,
                  calculate_kl: bool = True,
-                 data_parallel_size: int = 1):
+                 data_parallel_size: int = 1,
+                 offload_ref_model: bool = False):
         self.model = model
         self.template = template
         self.rl_type = rl_type
         self.reference = reference
+        #: Move the separately built reference to the CPU between its forwards: under
+        #: --sampler_mode colocate it shares the trainer's cards, one set of weights at a time.
+        self.offload_ref_model = offload_ref_model
         #: KTO only: whether to estimate the z_KL reference point from a mismatched KL batch. Off
         #: (``calculate_KL=False``) anchors the KTO loss at z_KL=0 and skips the two extra KL forwards.
         self.calculate_kl = calculate_kl
@@ -162,11 +166,18 @@ class PreferenceBatchEncoder:
                 micro_batch_size=micro_batch_size,
             )
         else:
-            outputs = self.reference.forward_only(
-                inputs=features,
-                compute_loss=False,
-                micro_batch_size=micro_batch_size,
-            )
+            if self.offload_ref_model:
+                # A no-op until the first offload below has moved something.
+                self.reference.reload_to_gpu()
+            try:
+                outputs = self.reference.forward_only(
+                    inputs=features,
+                    compute_loss=False,
+                    micro_batch_size=micro_batch_size,
+                )
+            finally:
+                if self.offload_ref_model:
+                    self.reference.offload_to_cpu()
         return outputs.get('logps')
 
     def __call__(self, unit: Any, *, micro_batch_size: int) -> Dict[str, Any]:

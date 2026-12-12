@@ -151,6 +151,7 @@ class FlorenceLoader(ModelLoader):
             return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.vision_tower.enable_checkpoint = True
         self.delegate_to_submodel(model, 'language_model', ['generate', 'forward'])
         return model
@@ -182,6 +183,7 @@ class MolmoELoader(MolmoLoader):
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_model(self, model):
+        model = super().process_model(model)
         from types import MethodType
 
         config = model.config
@@ -250,6 +252,7 @@ class MegrezOmniLoader(ModelLoader):
         return model._get_or_init_processor()
 
     def process_model(self, model):
+        model = super().process_model(model)
         self.delegate_to_submodel(model, 'llm')
         return model
 
@@ -283,6 +286,7 @@ class JinaRerankerM0Loader(ModelLoader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         from transformers.modeling_outputs import SequenceClassifierOutputWithPast
         from types import MethodType
 
@@ -498,6 +502,7 @@ class MossVLLoader(ModelLoader):
         # `MossVLForConditionalGeneration` ships `visual` / `language_model` BC properties but not
         # `separator_token`, so generic code resolving arch paths by attribute gets None for it.
         # Add the missing accessor, mirroring `visual`.
+        model = super().process_model(model)
         if not hasattr(type(model), 'separator_token'):
             type(model).separator_token = property(lambda self: self.model.separator_token)
         return model

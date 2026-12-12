@@ -1,42 +1,37 @@
 # v5 model-family examples
 
-Per-family `train.sh` + `infer.sh` scaffolds for the SWIFT **v5** command surface. Each family's
-`model_type` is resolved by swift from `--model` (no explicit `--model_type`/`--template` needed) and was
-verified against the loader registry in `swift/dev/model/loader/`. Set `USE_SWIFT_V5=1` to use the v5 CLI.
+Per-family training scripts for the SWIFT **v5** command surface. Each family's `model_type` is
+resolved by swift from `--model` (no explicit `--model_type`/`--template` needed) and was verified
+against the loader registry in `swift/dev/model/loader/`. Set `USE_SWIFT_V5=1` to use the v5 CLI.
+Inference recipes live in [../infer](../infer), not here.
 
-The six v5 target families:
+The five families:
 
-| dir | model_type (loader) | shape | train / infer | status |
+| dir | model | scripts | backend / layout | status |
 | --- | --- | --- | --- | --- |
-| `qwen3_5/` | `qwen3_5` (qwen.py) | multimodal (vision + audio), Qwen3.5-4B | LoRA SFT, `--freeze_vit/--freeze_aligner` + vLLM infer | **smoke-verified** (loss 2.69 → 0.89) |
-| `qwen3_next/` | `qwen3_next` (qwen.py) | 80B-A3B MoE | Megatron backend (ep8) + vLLM expert-parallel infer | reference-only (80B, uncached) |
-| `deepseek/` | `deepseek_v4` (deepseek.py) | Megatron-primary MoE (DeepSeek-V4-Flash) | Megatron backend (ep8 + pp2) + vLLM TP8 infer | reference-only (multi-node cluster) |
-| `qwen3_tts/` | `qwen3_tts` (qwen.py) | TTS (audio out), Qwen3-TTS-12Hz-1.7B | `--tuner full` SFT; `prepare_data.py` → `train.sh` → `infer.py` | reference-only (`qwen-tts` not installed) |
-| `gemma4/` | `gemma4` (gemma.py) | multimodal (vision + audio), gemma-4-E2B-it | LoRA SFT + DeepSpeed ZeRO2, vLLM infer | reference-only (gated, uncached) |
-| `gpt_oss/` | `gpt_oss` (llm.py) | ~20B sparse MoE (harmony chat + reasoning) | LoRA SFT (`--router_aux_loss_coef`), vLLM infer | reference-only (~42GB, uncached) |
+| `hy4_flash/` | `Tencent-Hunyuan/Hy4-Flash` (`MODEL_TYPE=hy_v4_flash_vl` selects `Hy4-Flash-VL` for image/video) | `train.sh` | LoRA SFT (`TUNER=full` for full-parameter), FSDP2 `fsdp${NPROC_TOTAL:-8}` through Ray | ported from frozen main, not executed in v5 |
+| `inkling2_mini/` | `thinkingmachines/Inkling-2-Mini` | `dpo.sh`, `fsdp.sh`, `grpo.sh`, `megatron.sh` | LoRA; transformers + FSDP2 `fsdp8`, or Megatron EP8 | reference-only (needs `transformers>=5.24`) |
+| `lfm3/` | `LiquidAI/LFM3-1.7B` (`MODEL=LiquidAI/LFM3-VL-2B` selects the VL loader) | `train.sh` | LoRA SFT, single GPU | ported from frozen main, not executed in v5 |
+| `nanbeige/` | `nanbeige/Nanbeige4.3-3B` | `fsdp.sh` | LoRA SFT, single GPU, transformers backend | reference-only (~13.4GiB at `max_length=512`) |
+| `qwen4_moe/` | `Qwen/Qwen4-35B-A3B` | `dpo.sh`, `fsdp.sh`, `grpo.sh`, `megatron.sh` | LoRA; transformers + FSDP2 `fsdp8`, or Megatron EP8 | reference-only (35B-A3B not smoke-run) |
 
 Conventions used across these scripts:
 
-- **Backend.** The dense / smaller families run on the default transformers backend; the large MoE families
-  (`qwen3_next`, `deepseek`) use `--backend megatron` with expert / pipeline parallelism, which swaps the
-  flag vocabulary (`--lr`/`--min_lr`/`--lr_warmup_fraction`/`--save_steps`/`--attention_backend flash`
-  instead of `--learning_rate`/`--lr_scheduler`/`--warmup_ratio`/`--save_interval`).
-- **Attention.** The transformers-backend bf16 recipes pin `--attn_impl flash_attention_2`: the default SDPA
-  path lands on a cuDNN attention kernel whose bf16 backward returns NaN on longer rows (clean for ~18 steps,
-  then loss becomes nan). The token is passed straight through to HF, so it must be `flash_attention_2`, not
-  legacy swift's `flash_attn`. The Megatron recipes express the same via `--attention_backend flash`.
-- **Inference.** `infer.sh` uses `--sampler vllm` by default (swap in `--sampler transformers`/`sglang`);
-  with no `--dataset` it opens an interactive REPL. To infer a fine-tune, replace `--model` with
-  `--adapters output/vx-xxx/checkpoint-xxx` — base model, template and system are read from `args.json`.
-- **"reference-only"** means the exact flag set was parsed and its `model_type` verified against the loader,
-  but the run could not be smoke-executed here for the stated reason (model too large, gated, uncached, or a
-  missing engine package). The header of each such script states the reason and the resource needed.
-
-## Legacy scripts co-resident in these dirs
-
-The six target dirs also still hold pre-v5 scripts (`qwen3_5/{transformers,packing,fp8,mcore,mcore_grpo_moe}.sh`,
-`qwen3_next/{transformers,mcore,mtp}.sh`, `gemma4/{diffusion_gemma,gemma4_unified,mcore}.sh`,
-`gpt_oss/{internvl3_5_gpt,mcore}.sh`), and `models/` keeps 12 further legacy-only multimodal families
-(`deepseek_ocr`, `deepseek_vl2`, `glm-4.6v`, `hunyuan_ocr`, `internvl3`, `keye`, `llama4`, `minicpmv`,
-`ovis2`, `paddle_ocr`, `qwen3_omni`, `qwen3_vl`). Several are referenced by the bilingual docs, so they are
-removed only in coordination with a docs update; each is superseded by the v5 `train.sh`/`infer.sh` above.
+- **Backend.** The transformers backend is the default; `inkling2_mini/megatron.sh` and
+  `qwen4_moe/megatron.sh` pass `--backend megatron` with expert parallelism. Both need an
+  mcore-bridge build registering the family (`inkling2_loop`, and the `qwen4_moe` -> `qwen4_exp`
+  alias); the headers state the prerequisite.
+- **Width.** Multi-GPU scripts declare `--parallel_spec fsdp8` and run through Ray: join every node
+  to one cluster, then run the command ONCE on the head. `hy4_flash/train.sh` takes the cluster-wide
+  trainer width from `NPROC_TOTAL`, not a per-node count.
+- **Attention.** It is a per-family requirement, not a free choice: `inkling2_mini` must use
+  `--attn_impl eager` (the looped sliding attention builds a 4D mask, so packing/padding_free are
+  rejected); `nanbeige` and `qwen4_moe` use `--attn_impl sdpa`; `lfm3` uses `flash_attention_2`;
+  the Megatron scripts use `--attn_impl local`.
+- **Frozen state.** `qwen4_moe` keeps the PLE n-gram table frozen on host memory and auto-excludes
+  the QSA indexer from `all-linear`; `nanbeige`'s looped decoder runs with the KV cache disabled
+  (`use_cache=false` in the released config, restored by the loader after load).
+- **"reference-only"** means the exact flag set was parsed and its `model_type` verified against the
+  loader, but the run was not smoke-executed here. The header of each such script states the
+  prerequisites -- notably `grpo.sh` of both MoE families needs a vLLM build registering the
+  architecture (`Inkling2Loop`, `Qwen4Moe`), since rollout decoding happens inside vLLM.

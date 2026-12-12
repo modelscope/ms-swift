@@ -21,7 +21,7 @@ def _configs(*, backend='megatron', **distributed_overrides):
         'template_config': TemplateConfig(template='qwen2_5'),
         'dataset_config': DatasetConfig(dataset=['dummy']),
         'train_config': TrainConfig(),
-        'distributed_config': DistributedConfig(backend=backend, nproc_per_node=1, **distributed_overrides),
+        'distributed_config': DistributedConfig(backend=backend, parallel_spec='dp1', **distributed_overrides),
     }
 
 
@@ -74,7 +74,7 @@ def _fsdp_kwargs(**distributed_overrides):
     from swift.dev.builder.model import _apply_fsdp_kwargs
     from swift.dev.config import DistributedConfig
     kwargs: dict = {}
-    _apply_fsdp_kwargs(kwargs, DistributedConfig(backend='megatron', nproc_per_node=1, **distributed_overrides))
+    _apply_fsdp_kwargs(kwargs, DistributedConfig(backend='megatron', parallel_spec='dp1', **distributed_overrides))
     return kwargs
 
 
@@ -99,8 +99,8 @@ def test_fsdp_defaults_off_so_a_ddp_run_adds_no_key():
     """The flag defaults off and the builder writes it only under a truthy guard, so a plain
     DDP run adds no key."""
     from swift.dev.config import DistributedConfig
-    assert DistributedConfig(backend='megatron', nproc_per_node=1).use_megatron_fsdp is False
-    assert DistributedConfig(backend='megatron', nproc_per_node=1, use_megatron_fsdp=False).use_megatron_fsdp \
+    assert DistributedConfig(backend='megatron', parallel_spec='dp1').use_megatron_fsdp is False
+    assert DistributedConfig(backend='megatron', parallel_spec='dp1', use_megatron_fsdp=False).use_megatron_fsdp \
         is False
 
 

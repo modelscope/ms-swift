@@ -13,7 +13,7 @@ from .megatron_config import MegatronConfig
 from .model_config import ModelConfig
 from .moe_config import MoEConfig
 from .plugin_config import PluginConfig
-from .process import bootstrap_run, process_and_validate_configs, process_configs
+from .process import bootstrap_run, process_and_validate_configs, process_configs, sampler_engine_parallel
 from .quantize_config import QuantizeConfig
 from .reward_config import RewardConfig
 from .rl_config import (DISTILL_RL_TYPES, ONLINE_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES, STREAMING_RL_TYPES,
@@ -55,6 +55,7 @@ __all__ = [
     'bootstrap_run',
     'process_and_validate_configs',
     'process_configs',
+    'sampler_engine_parallel',
     'validate_configs',
     'validate_rollout_configs',
 ]

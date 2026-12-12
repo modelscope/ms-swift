@@ -429,7 +429,7 @@ class TestBuildDatasetLoadOnce:
 
 class TestTwinkleLoaderLayout:
     """_twinkle_loader_layout decides the loader's batch WIDTH and whether it self-shards by DP
-    rank, from DistributedConfig (mode + nproc_per_node) only -- never from env (on the driver
+    rank, from DistributedConfig (mode + the layout's card count) only -- never from env (on the driver
     TWINKLE_MODE is unset even in ray mode, so an env probe would double-shard against slice_dp).
     twinkle's DataLoader takes the GLOBAL batch and slices it across DP ranks; a wrong width
     silently trains on a fraction of the intended batch.
@@ -445,7 +445,7 @@ class TestTwinkleLoaderLayout:
         monkeypatch.setenv('RANK', '0')
         monkeypatch.setenv('WORLD_SIZE', '4')
         global_batch, mesh = _twinkle_loader_layout(
-            self._dc(backend='megatron', mode='local', nproc_per_node=4, tensor_model_parallel_size=2), 2)
+            self._dc(backend='megatron', mode='local', parallel_spec='dp2tp2', tensor_model_parallel_size=2), 2)
         assert mesh is not None and mesh.data_world_size == 2  # 4 GPUs / tp=2
         assert global_batch == 4, 'global batch must be per_device * dp_world_size'
 
@@ -455,12 +455,12 @@ class TestTwinkleLoaderLayout:
         from swift.dev.builder.dataset import _twinkle_loader_layout
         monkeypatch.setenv('RANK', '0')
         monkeypatch.setenv('WORLD_SIZE', '4')
-        global_batch, mesh = _twinkle_loader_layout(self._dc(backend='megatron', mode='ray', nproc_per_node=4), 2)
+        global_batch, mesh = _twinkle_loader_layout(self._dc(backend='megatron', mode='ray', parallel_spec='dp4'), 2)
         assert mesh is None
         assert global_batch == 8  # dp == 4 (no tp/pp/cp)
 
     def test_single_process_keeps_the_per_device_batch(self):
-        """No nproc_per_node -> no DP layout to size: the width is the per-device batch, unscaled."""
+        """No declared card count -> no DP layout to size: the width is the per-device batch, unscaled."""
         from swift.dev.builder.dataset import _twinkle_loader_layout
         assert _twinkle_loader_layout(self._dc(backend='hf', mode='local'), 3) == (3, None)
 
@@ -522,13 +522,13 @@ class TestDropLast:
         for backend in ('megatron', 'hf'):
             mock_dl.reset_mock()
             mock_load.return_value = (make_mock_dataset(10), make_mock_dataset(3))
-            # nproc_per_node is mandatory on the Megatron path (build_device_mesh fails fast without
+            # A layout is mandatory on the Megatron path (build_device_mesh fails fast without
             # it); harmless on hf, so pass it for both to keep the two cases symmetric.
             build_dataset(
                 DatasetConfig(dataset=['d'], dataloader_drop_last=drop_last),
                 make_mock_template(),
                 TrainConfig(),
-                DistributedConfig(backend=backend, mode='local', nproc_per_node=1),
+                DistributedConfig(backend=backend, mode='local', parallel_spec='dp1'),
             )
             train_call, eval_call = mock_dl.call_args_list
             assert train_call.kwargs['drop_last'] is (drop_last or backend == 'megatron')
@@ -553,7 +553,7 @@ class TestDropLast:
                 DatasetConfig(dataset=['d']),
                 make_mock_template(),
                 TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=4),
-                DistributedConfig(backend=backend, mode=mode, nproc_per_node=dp),
+                DistributedConfig(backend=backend, mode=mode, parallel_spec=f'dp{dp}'),
                 encode=False,
             )
             loader.assert_called_once()
@@ -574,7 +574,7 @@ class ShardedBatchSamplerCase:
         from swift.dev.config import DistributedConfig
         monkeypatch.setenv('RANK', str(rank))
         monkeypatch.setenv('WORLD_SIZE', str(world))
-        return build_parallel_mesh(DistributedConfig(backend='megatron', mode='local', nproc_per_node=world))
+        return build_parallel_mesh(DistributedConfig(backend='megatron', mode='local', parallel_spec=f'dp{world}'))
 
     @staticmethod
     def indices(mesh, *, total, global_batch, shuffle=False, **kw):
@@ -721,7 +721,7 @@ class TestDataSharding(ShardedBatchSamplerCase):
                 caplog.at_level(logging.WARNING, logger='swift.dev.builder.dataset'):
             build_dataset(
                 DatasetConfig(dataset=['d'], data_sharding=True, group_by_length=True), make_mock_template(),
-                TrainConfig(), DistributedConfig(backend='megatron', mode='local', nproc_per_node=1))
+                TrainConfig(), DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
         assert mock_dl.call_args.kwargs['data_sharding'] is False
         assert mock_dl.call_args.kwargs['group_by_length'] is True
         assert 'data_sharding=False' in caplog.text
@@ -834,7 +834,7 @@ class TestEpochReshuffle:
         dc = DistributedConfig(
             backend='megatron',
             mode='local',
-            nproc_per_node=world,
+            parallel_spec=f'dp{world // (tp * pp * cp)}tp{tp}pp{pp}cp{cp}',
             tensor_model_parallel_size=tp,
             pipeline_model_parallel_size=pp,
             context_parallel_size=cp)
@@ -1131,11 +1131,11 @@ class TestValidateConfigs:
             elif holder == 'tuner_config':
                 overrides = {'tuner_config': TunerConfig()}
             elif holder == 'distributed_config':
-                overrides = {'distributed_config': DistributedConfig(backend='megatron', nproc_per_node=1)}
+                overrides = {'distributed_config': DistributedConfig(backend='megatron', parallel_spec='dp1')}
             else:
                 continue
             assert getattr(overrides[holder],
                            field_name) == off_value or (not off_value and not getattr(overrides[holder], field_name)), (
                                f'{holder}.{field_name} default drifted from the _HF_ONLY off value {off_value!r}')
-            overrides.setdefault('distributed_config', DistributedConfig(backend='megatron', nproc_per_node=1))
+            overrides.setdefault('distributed_config', DistributedConfig(backend='megatron', parallel_spec='dp1'))
             self._validate(**overrides)

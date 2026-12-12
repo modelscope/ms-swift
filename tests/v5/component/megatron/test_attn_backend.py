@@ -174,7 +174,7 @@ def test_build_model_forwards_the_backend_to_megatron(tmp_path):
     with _capture_megatron_kwargs() as mock_model:
         build_model(
             ModelConfig(model=str(model_dir), attn_impl='fused'),
-            DistributedConfig(backend='megatron', mode='local', nproc_per_node=1))
+            DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
     assert mock_model.call_args is not None, 'MegatronModel was never constructed'
     forwarded = mock_model.call_args.kwargs.get('attention_backend')
     assert forwarded is AttnBackend.fused, f'build_model forwarded {forwarded!r}'
@@ -191,7 +191,7 @@ def test_build_model_forwards_attn_impl_for_the_worker_side_pin(tmp_path):
     with _capture_megatron_kwargs() as mock_model:
         build_model(
             ModelConfig(model=str(model_dir), attn_impl='flash_3'),
-            DistributedConfig(backend='megatron', mode='local', nproc_per_node=1))
+            DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
     kwargs = mock_model.call_args.kwargs
     assert kwargs.get('attention_backend') is AttnBackend.flash, 'the kernel choice'
     assert kwargs.get('attn_impl') == 'flash_3', 'the raw string the worker needs for the pin'
@@ -240,7 +240,7 @@ def test_both_bridge_backends_get_the_same_backend(tmp_path):
         with _capture_megatron_kwargs() as mock_model:
             build_model(
                 ModelConfig(model=str(model_dir)),
-                DistributedConfig(backend='megatron', mode='local', nproc_per_node=1, bridge_backend=bridge))
+                DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1', bridge_backend=bridge))
         seen[bridge] = mock_model.call_args.kwargs.get('attention_backend')
     assert seen['mcore-bridge'] is seen['megatron-bridge'] is AttnBackend.flash, \
         f'bridge backends disagree on the attention kernel: {seen}'

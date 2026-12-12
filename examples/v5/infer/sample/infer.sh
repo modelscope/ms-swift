@@ -1,21 +1,17 @@
 # v5 best-of-n scoring over a math dataset with TWO heterogeneous reward channels.
 export USE_SWIFT_V5=1
 
+# --orm accuracy is a rule (no GPU); --prm names a reward model that keeps its weights on GPU, so it needs
+# its own cards: --parallel_spec dp2 = sampler on [0,1], --prm_parallel_spec dp2 = PRM on [2,3].
+# --num_samples 8 draws a best-of-8 group per prompt and --output_format all stores each candidate's scores.
 #
-#   PRM channel -- a separate process-reward MODEL (Qwen/Qwen2.5-Math-PRM-7B) passed as an item of --prm.
-#                  It keeps its own weights resident on GPU.
-#   ORM channel -- a pure FUNCTION (accuracy = MathAccuracy, backed by math_verify) passed as an item of
-#                  --orm. It scores the sampled text and needs no GPU.
+# Layout (cards taken in order, --orm accuracy is a rule and holds no card):
+#   [0] [1] sampler dp2 (two vLLM replicas) | [2] [3] PRM dp2 (reward model on its own cards)
 #
-# A GPU-resident reward model needs its own Ray DeviceGroup, so mode=ray is REQUIRED (run_infer raises
-# otherwise). plan_sampling_device_groups sizes every role off parallel_spec: with dp2 the
-# sampler gets GPUs [0,1] and the PRM group gets [2,3] -- 4 GPUs total. Inside the sampler's 2 GPUs,
-# tp=pp=cp=1 so dp_size = 2 // 1 = 2: the sampler runs data-parallel across [0,1].
-#
-# --num_samples 8 draws a best-of-8 group per prompt; --output_format all stores every candidate plus
-# each channel's score per row (the ranking-only knobs --reward_threshold/--n_best_to_keep apply to
-# 'dpo', not 'all', so they are left unset here).
-# MEASURED: not run — FAIL: PRM needs dedicated DeviceGroup (2026-11-24)
+# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): at --max_new_tokens
+# 2048 the whole budget goes into reasoning, the final answer stays empty and the row is dropped.
+# Raising the budget is not a reliable pairing (runaway thinking stays open even at 8192), so pair the
+# budget with --enable_thinking false: every candidate then yields a visible answer within 2048.
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \
@@ -25,9 +21,10 @@ swift infer \
     --output_format all \
     --orm accuracy \
     --prm Qwen/Qwen2.5-Math-PRM-7B \
-    --mode ray \
     --parallel_spec dp2 \
+    --prm_parallel_spec dp2 \
     --vllm_gpu_memory_utilization 0.85 \
     --max_new_tokens 2048 \
+    --enable_thinking false \
     --temperature 1.0 \
     --result_path ./output/math_prm_orm.jsonl

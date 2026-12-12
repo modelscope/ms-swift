@@ -96,20 +96,40 @@ def _derive_result_path(configs: Dict[str, Any]) -> None:
             os.path.join('result', model_suffix, 'infer_result', f'{timestamp}.jsonl'))
 
 
-def _interactive_dp_width(distributed_config: Any) -> int:
+def _interactive_dp_width(distributed_config: Any,
+                          sampler_gpus_per_worker: int = 1,
+                          *,
+                          rollout_config: Any = None,
+                          backend: str = 'vllm') -> int:
     """How many data-parallel drivers an interactive run would have.
 
-    Ray mode runs one driver with DP inside the sampler mesh (data world size); local (torchrun) mode
-    runs this recipe on every rank, so the width is the torchrun world size.
+    Ray mode runs one driver with DP inside the sampler mesh (data world size), one rank per sampler
+    worker (a worker spans the engine's tp*pp cards, else ``sampler_gpus_per_worker``); local
+    (torchrun) mode runs this recipe on every rank, so the width is the torchrun world size. The
+    REPL sends one request at a time to one sampler, so a replica count nobody wrote is one worker,
+    not one per visible card.
     """
     if distributed_config is not None and distributed_config.mode == 'ray':
         from swift.dev.builder import build_parallel_mesh
-        mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
+        from swift.dev.config import sampler_engine_parallel
+        from swift.dev.recipe.infer.inferencer import _sampler_gpus_per_worker, _sampler_mesh_config
+
+        layout = sampler_engine_parallel(distributed_config, rollout_config, backend)
+        if layout[2] is None:
+            return 1
+        cards = _sampler_gpus_per_worker(layout, sampler_gpus_per_worker)
+        workers = distributed_config.world_size // cards
+        mesh = build_parallel_mesh(_sampler_mesh_config(distributed_config, workers), none_if_single_rank=True)
         return int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
     return max(1, int(os.getenv('WORLD_SIZE') or 1))
 
 
-def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> None:
+def _guard_interactive(distributed_config: Any,
+                       task_type: Optional[str],
+                       sampler_gpus_per_worker: int = 1,
+                       *,
+                       rollout_config: Any = None,
+                       backend: str = 'vllm') -> None:
     """Reject interactive REPL runs it cannot drive: a non-generative task_type only scores a forward
     pass, and dp>1 would open competing REPLs (torchrun) or shard the batch (DP>1 sampler)."""
     from swift.dev.builder import is_pooling_task
@@ -123,7 +143,8 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
     if is_pooling_task(task_type) or task_type in ('generative_reranker', 'decision'):
         raise ValueError(f'task_type={task_type!r} scores a forward pass, which the interactive REPL cannot drive (it '
                          'only generates text). Run over a dataset (--dataset / --val_dataset) to score it.')
-    dp = _interactive_dp_width(distributed_config)
+    dp = _interactive_dp_width(
+        distributed_config, sampler_gpus_per_worker, rollout_config=rollout_config, backend=backend)
     if dp > 1:
         raise ValueError(f'The interactive REPL needs a single data-parallel driver, but this run has dp={dp}: under '
                          'torchrun every rank would open its own REPL, and a DP>1 sampler shards the batch across '
@@ -172,7 +193,12 @@ def _infer_main(argv: Optional[List[str]] = None):
     has_dataset = bool(configs['dataset_config'].dataset or configs['dataset_config'].val_dataset)
     interactive = cli_config.eval_human or not has_dataset
     if interactive:
-        _guard_interactive(configs['distributed_config'], configs['model_config'].task_type)
+        _guard_interactive(
+            configs['distributed_config'],
+            configs['model_config'].task_type,
+            configs['infer_config'].sampler_gpus_per_worker,
+            rollout_config=configs['rollout_config'],
+            backend=configs['infer_config'].sampler)
     # 'no' and 'openai' load no local weights, so a dataset run skips model resolution (--model is
     # the served name); interactive 'no' still resolves -- the REPL builds its chat template from it.
     resolve_model = infer_config.sampler not in ('no', 'openai') or (interactive and infer_config.sampler == 'no')
@@ -181,7 +207,7 @@ def _infer_main(argv: Optional[List[str]] = None):
     adapters = configs['tuner_config'].adapters if configs['tuner_config'] is not None else None
     # backend is unified on sampler, whose value names the message-only 'no' too.
     backend = infer_config.sampler
-    engine_args = build_engine_args(backend, infer_config, configs['rollout_config'])
+    engine_args = build_engine_args(backend, infer_config, configs['rollout_config'], configs['distributed_config'])
     # engine_kwargs is a generic escape hatch into the engine args, not a synthesis-only knob: a plain
     # inference run tunes its engine the same way, so it is merged regardless of intent.
     if infer_config.engine_kwargs:

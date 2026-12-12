@@ -15,29 +15,24 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
         DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#500']),
         'train_config':
         TrainConfig(
-            num_train_epochs=1,
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=4,
-            learning_rate=1e-4,
-            lr_scheduler='cosine',
-            warmup_ratio=0.05),
-        # THE DP KNOB: 2 ray ranks = 2-way data parallelism.
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, warmup_ratio=0.05),
+        # THE DP KNOB: train.sh exposes two cards (CUDA_VISIBLE_DEVICES=0,1). No parallel_spec is
+        # written, so the trainer takes both, one data-parallel rank per card.
         'distributed_config':
-        DistributedConfig(mode='ray', parallel_spec='dp2'),
+        DistributedConfig(),
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        LoggingConfig(),
         'tuner_config':
-        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        TunerConfig(),
         'quantize_config':
         QuantizeConfig(),
     }

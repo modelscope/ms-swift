@@ -24,7 +24,7 @@ def _force_rl_placement(configs: Dict[str, Any]) -> None:
     """Replicate the CLI's Ray/vLLM placement forcing, which lives in the argv parser and is
     bypassed by programmatic callers of ``run_rl_configs``.
 
-    Online types get a vLLM sampler on their own GPUs (disaggregated by default) and Ray mode; the
+    Online types get a vLLM sampler on their own GPUs (standalone by default) and Ray mode; the
     offline family is Ray with no sampler. Colocate time-sharing must be requested explicitly via
     ``sampler_mode='colocate'`` so the shipped default stays under test.
     """
@@ -33,7 +33,7 @@ def _force_rl_placement(configs: Dict[str, Any]) -> None:
     distributed_config = configs['distributed_config']
     if rl_config.rl_type in ONLINE_TYPES:
         rollout_config.use_vllm = True
-        rollout_config.sampler_mode = rollout_config.sampler_mode or 'disaggregated'
+        rollout_config.sampler_mode = rollout_config.sampler_mode or 'standalone'
         distributed_config.mode = 'ray'
     elif rl_config.rl_type in OFFLINE_TYPES:
         distributed_config.mode = 'ray'
@@ -51,6 +51,36 @@ def run_rl(configs: Dict[str, Any]) -> List[dict]:
     reset_twinkle_runtime()
     _force_rl_placement(configs)
     return run_rl_configs(configs)
+
+
+#: RolloutConfig fields that place or size the sampler; a test naming any of it places the sampler itself.
+_SAMPLER_PLACEMENT_FIELDS = frozenset({
+    'sampler_parallel_spec', 'sampler_mode', 'vllm_tensor_parallel_size', 'vllm_pipeline_parallel_size',
+    'vllm_data_parallel_size', 'sglang_tp_size', 'sglang_pp_size', 'sglang_dp_size'
+})
+
+
+def _trainer_spec(cards: int, dist_over: Optional[Dict[str, Any]]) -> str:
+    """The one layout ``cards`` cards and the bare Megatron knobs in ``dist_over`` describe.
+
+    tensor/pipeline/context parallel spend the cards; the rest is data parallel. Experts, virtual
+    stages and the sequence-parallel flag ride along in the same ``parallel_spec``.
+    """
+    over = dist_over or {}
+
+    def size(name, default=1):
+        return int(over.get(name) or default)
+
+    tp, pp, cp = size('tensor_model_parallel_size'), size('pipeline_model_parallel_size'), size('context_parallel_size')
+    spec = f'dp{cards // (tp * pp * cp)}'
+    for axis, width in (('tp', tp), ('pp', pp), ('cp', cp), ('ep', size('expert_model_parallel_size')),
+                        ('etp', size('expert_tensor_parallel_size')), ('vpp',
+                                                                       size('virtual_pipeline_model_parallel_size'))):
+        if width > 1:
+            spec += f'{axis}{width}'
+    if over.get('sequence_parallel'):
+        spec += 'sp'
+    return spec
 
 
 def rl_configs(
@@ -109,7 +139,8 @@ def rl_configs(
     if backend != 'megatron':
         train_base['optim'] = 'adamw'
     train_config = _merge(TrainConfig, train_over, **train_base)
-    distributed_config = _merge(DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
+    distributed_config = _merge(
+        DistributedConfig, dist_over, backend=backend, mode='ray', parallel_spec=_trainer_spec(nproc, dist_over))
     checkpoint_config = _merge(
         CheckpointConfig, ckpt_over, output_dir=out_dir, save_strategy='steps', save_steps=max_steps)
     tuner_config = None
@@ -118,14 +149,12 @@ def rl_configs(
             TunerConfig, tuner_over, tuner=tuner, lora_rank=8, lora_alpha=32, target_modules=['all-linear'])
     # vLLM at low utilisation + eager (no CUDA-graph capture) so a colocated sampler fits beside the
     # trainer on one card; a short model_len bounds the KV cache. Overridable per dimension.
-    rollout_config = _merge(
-        RolloutConfig,
-        rollout_over,
-        rollout_sampler='vllm',
-        vllm_gpu_memory_utilization=0.4,
-        vllm_enforce_eager=True,
-        vllm_max_model_len=512,
-    )
+    rollout_base = dict(
+        rollout_sampler='vllm', vllm_gpu_memory_utilization=0.4, vllm_enforce_eager=True, vllm_max_model_len=512)
+    # A run without colocation gives the sampler its own card, so its layout has to be named.
+    if not _SAMPLER_PLACEMENT_FIELDS & set(rollout_over or {}):
+        rollout_base['sampler_parallel_spec'] = 'dp1'
+    rollout_config = _merge(RolloutConfig, rollout_over, **rollout_base)
     rl_config = _merge(RLConfig, rlhf_over, rl_type=rl_type, max_completion_length=64)
     # The reward channels (--orm/--prm, their weights and rule hyperparameters) live on their OWN
     # RewardConfig, not on RLConfig -- a test varies them through reward_over.

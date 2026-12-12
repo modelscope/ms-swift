@@ -93,7 +93,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     from swift.dev.builder import dataset as dataset_module
     from swift.dev.config import DistributedConfig
 
-    # no mesh, no nproc_per_node: plain torchrun scales by the env world size, mesh stays None
+    # no mesh, no declared card count: plain torchrun scales by the env world size, mesh stays None
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: 4))
     assert dataset_module._twinkle_loader_layout(DistributedConfig(mode='local'), 2) == (8, None)
 
@@ -102,10 +102,10 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     monkeypatch.setattr(dataset_module, 'build_parallel_mesh', lambda dc: fake_mesh, raising=False)
     import swift.dev.builder.model as model_module
     monkeypatch.setattr(model_module, 'build_parallel_mesh', lambda dc: fake_mesh)
-    dc = DistributedConfig(backend='megatron', nproc_per_node=8, mode='ray')
+    dc = DistributedConfig(backend='megatron', parallel_spec='dp8', mode='ray')
     assert dataset_module._twinkle_loader_layout(dc, 2) == (6, None)
     # non-ray megatron hands the mesh to the loader's sampler
-    dc_local = DistributedConfig(backend='megatron', nproc_per_node=8, mode='local')
+    dc_local = DistributedConfig(backend='megatron', parallel_spec='dp8', mode='local')
     assert dataset_module._twinkle_loader_layout(dc_local, 2) == (6, fake_mesh)
 
     # An HF Ulysses mesh scales by data_world_size; under ray the mesh is deliberately NOT handed
@@ -243,12 +243,12 @@ def test_frozen_auxiliary_config_inherits_identity_only():
     from swift.dev.builder.model import frozen_auxiliary_distributed_config
     from swift.dev.config import DistributedConfig
 
-    trainer = DistributedConfig(backend='megatron', mode='local', nproc_per_node=8, tensor_model_parallel_size=4)
-    aux = frozen_auxiliary_distributed_config(trainer, 2, parallel_spec='tp=2')
+    trainer = DistributedConfig(backend='megatron', mode='local', parallel_spec='dp2tp4', tensor_model_parallel_size=4)
+    aux = frozen_auxiliary_distributed_config(trainer, 2, parallel_spec='tp2')
     # backend identity is inherited; the trainer's parallel layout and process count are NOT
     assert aux.backend == 'megatron' and aux.bridge_backend == trainer.bridge_backend
-    assert aux.nproc_per_node == 2
-    assert aux.parallel_spec == 'tp=2'
+    assert aux.world_size == 2
+    assert aux.parallel_spec == 'tp2'
     assert aux.tensor_model_parallel_size == DistributedConfig().tensor_model_parallel_size
     # RL never runs local: mode is forced to ray
     assert aux.mode == 'ray'
@@ -321,7 +321,7 @@ def test_build_ref_model_three_branches(monkeypatch):
         template_config=TemplateConfig())
     assert isinstance(frozen, _Frozen)
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
-    assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
+    assert calls['dist'].mode == 'ray' and calls['dist'].world_size == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
     # an explicit model_type means cross-family: the policy's train_config must NOT ride along
     assert calls['train_config'] is None
@@ -405,6 +405,29 @@ def test_build_engine_args_prefix_stripping():
     assert 'mem_fraction_static' not in args and not any(k.startswith(('vllm_', 'sglang_')) for k in args)
     # engine_kwargs is merged verbatim and its own key is excluded from the prefix sweep
     assert args['override_me'] == 1 and 'engine_kwargs' not in args
+
+
+@pytest.mark.parametrize('backend,rollout', [
+    ('vllm', dict(vllm_tensor_parallel_size=1, vllm_data_parallel_size=4)),
+    ('sglang', dict(rollout_sampler='sglang', sglang_tp_size=1, sglang_dp_size=4)),
+])
+def test_judge_engine_never_inherits_the_sampler_dp(backend, rollout):
+    """RL runs one judge actor per reward rank, each on its own card(s): the sampler's dp (one
+    replica per trainer card under colocate) would start that many replicas inside every actor."""
+    from swift.dev.builder.reward import _shaped_engine_args
+    from swift.dev.config import RolloutConfig
+
+    shaped = _shaped_engine_args(backend, RolloutConfig(**rollout), None)
+    assert shaped['data_parallel_size'] == 1
+    # an explicit judge engine arg still wins over the default
+    assert _shaped_engine_args(backend, RolloutConfig(**rollout), {'data_parallel_size': 2})['data_parallel_size'] == 2
+
+
+def test_judge_engine_args_of_the_transformers_backend_carry_no_dp():
+    from swift.dev.builder.reward import _shaped_engine_args
+    from swift.dev.config import RolloutConfig
+
+    assert 'data_parallel_size' not in _shaped_engine_args('transformers', RolloutConfig(), None)
 
 
 def test_template_engine_kwargs_fill_only_missing_vllm_keys():
@@ -579,7 +602,7 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     assert kw['engine_args']['enable_sleep_mode'] is True
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
-    # disaggregated: its own DP-sized mesh in the sampler group
+    # standalone: its own DP-sized mesh in the sampler group
     recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=rollout, template=template)
     kw = calls[-1]
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
@@ -635,7 +658,10 @@ def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
     from swift.dev.config import DistributedConfig
 
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: world))
-    config = DistributedConfig(mode=mode, nproc_per_node=world, fsdp='full_shard')
+    # No layout of its own: a ray driver takes its card count from NPROC_PER_NODE, a local run from torchrun.
+    monkeypatch.setenv('NPROC_PER_NODE', str(world))
+    monkeypatch.delenv('WORLD_SIZE', raising=False)
+    config = DistributedConfig(mode=mode, fsdp='full_shard')
     mesh = build_dp_mesh(config, sp)
     assert mesh.ulysses_size == sp
     assert mesh.fsdp_world_size == world
@@ -648,7 +674,7 @@ def test_parallel_spec_rejects_mismatched_sp(spec):
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
-    config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec=spec, fsdp='full_shard')
+    config = DistributedConfig(mode='ray', parallel_spec=spec, fsdp='full_shard')
     with pytest.raises(ValueError, match='ulysses_size'):
         build_dp_mesh(config, 2)
 
@@ -657,7 +683,7 @@ def test_parallel_spec_accepts_matching_sp():
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
-    config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp1fsdp4ul2', fsdp='full_shard')
+    config = DistributedConfig(mode='ray', parallel_spec='dp1fsdp4ul2', fsdp='full_shard')
     mesh = build_dp_mesh(config, 2)
     assert mesh.ulysses_size == 2
     assert mesh.data_world_size == 2
@@ -672,3 +698,35 @@ def test_hf_sp_loader_mesh_ownership(mode):
     batch, loader_mesh = _twinkle_loader_layout(DistributedConfig(mode=mode), 3, mesh)
     assert batch == 6
     assert loader_mesh is (None if mode == 'ray' else mesh)
+
+
+def test_build_engine_args_applies_the_sampler_layout_where_the_sampler_is_the_run():
+    """infer / eval / deploy hand their DistributedConfig in: parallel_spec (else the engine's own
+    size knobs) becomes the engine's tensor/pipeline width, the mesh holds the replicas, and the
+    engine's own kwargs stay the last word. An RL rollout hands none in and is untouched."""
+    from swift.dev.builder.sampler import build_engine_args
+    from swift.dev.config import DistributedConfig, InferConfig, RolloutConfig
+
+    args = build_engine_args('vllm', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
+    assert (args['tensor_parallel_size'], args['pipeline_parallel_size'], args['data_parallel_size']) == (2, 2, 1)
+    # the size knobs alone spell the same layout; the engine's data parallelism gives way to the workers
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_tensor_parallel_size=4, vllm_data_parallel_size=2),
+                             DistributedConfig(parallel_spec='dp2tp4'))
+    assert (args['tensor_parallel_size'], args['data_parallel_size']) == (4, 1)
+    # SGLang keeps its short pipeline name
+    args = build_engine_args('sglang', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
+    assert (args['tensor_parallel_size'], args['pp_size']) == (2, 2) and 'pipeline_parallel_size' not in args
+    # the engine's own kwargs win over the layout, as over the size knobs
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_engine_kwargs={'tensor_parallel_size': 4}),
+                             DistributedConfig(parallel_spec='tp2'))
+    assert args['tensor_parallel_size'] == 4
+    # an in-process run declares no cards: the engine keeps its own data parallelism
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_data_parallel_size=2), DistributedConfig(mode='local'))
+    assert args['data_parallel_size'] == 2
+    # no DistributedConfig (an RL rollout): nothing is derived
+    assert build_engine_args('vllm', None, RolloutConfig())['tensor_parallel_size'] == 1
+    # transformers takes no parallel width at all
+    assert build_engine_args('transformers', InferConfig(max_batch_size=8), RolloutConfig(),
+                             DistributedConfig(parallel_spec='dp2')) == {
+                                 'max_batch_size': 8
+                             }

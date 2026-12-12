@@ -392,8 +392,8 @@ def test_distillation_submits_one_teacher_signal_batch_per_update(topk):
     assert model.calls[0]['apply_sft_loss'] is False
 
 
-@pytest.mark.parametrize('sampler_mode,lmbda,expected', [('colocate', 1.0, 6), ('disaggregated', 0.5, 6),
-                                                         ('disaggregated', 1.0, 6)])
+@pytest.mark.parametrize('sampler_mode,lmbda,expected', [('colocate', 1.0, 6), ('standalone', 0.5, 6),
+                                                         ('standalone', 1.0, 6)])
 def test_distill_entry_budgets_updates_across_prompt_loader_batches(monkeypatch, sampler_mode, lmbda, expected):
     """The budget is the driver's whole-batch delivery (lcm quantum), branching on neither placement
     nor lmbda: 30 samples deliver 24 rows, and floor(24 / 4) = 6 optimizer updates."""

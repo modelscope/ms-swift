@@ -19,13 +19,20 @@ class Ling3Loader(ModelLoader):
     requires = ['transformers>=4.57.1,<6', 'einops', 'flash-linear-attention']
     models = ['inclusionAI/Ling-3.0-tiny', 'inclusionAI/Ling-3.0-flash']
 
-    def process_config(self, config):
-        import transformers.utils.import_utils as import_utils
+    @staticmethod
+    def _ensure_torch_fx_flag():
+        # process_config runs driver-side while the remote module is resolved actor-side, so both
+        # entries need the shim in their own process.
+        ModelLoader.compat_torch_fx_flag()
 
-        if not hasattr(import_utils, 'is_torch_fx_available'):
-            import_utils.is_torch_fx_available = lambda: True
+    def process_config(self, config):
+        self._ensure_torch_fx_flag()
         if getattr(config, 'rope_parameters', None) is None:
             config.rope_parameters = {'rope_type': 'default', 'rope_theta': config.rope_theta}
+        # postprocess_load_config runs after this hook and its 4.x compat step nulls rope_scaling,
+        # which 5.x aliases to rope_parameters -- so the repair above (and the injected default the
+        # tf5 shim needs) is undone before build_model. Keep the pre-null dict to restore there.
+        self._ling3_rope_parameters = getattr(config, 'rope_parameters', None)
         return config
 
     @staticmethod
@@ -70,9 +77,16 @@ class Ling3Loader(ModelLoader):
         from ._ling3_compat import is_ling3_tiny
         from ._ling3_rope import ling3_rope_construction, transformers_compatibility
 
+        self._ensure_torch_fx_flag()
         self._mirror_legacy_flash_attn_flag(model_dir, config)
         tiny = is_ling3_tiny(config)
         path = transformers_compatibility(__version__, warn=True) if tiny else None
+        if tiny and path == 'tf5' and getattr(config, 'rope_parameters', None) is None:
+            # The tf5 shim reads rope_parameters['rope_theta'] and the remote MLA constructor reads
+            # rope_scaling; the 4.x compat step nulled both. Restore the checkpoint's own flat dict.
+            params = getattr(self, '_ling3_rope_parameters', None)
+            if params is not None:
+                config.rope_parameters = dict(params)
         rope = getattr(config, 'rope_scaling', None)
         if isinstance(rope, dict) and 'factor' not in rope:
             if not tiny or (path == 'tf4' and rope.get('rope_type', 'default') == 'default'
@@ -90,7 +104,7 @@ class Ling3Loader(ModelLoader):
     def build_model_from_config(self, config, processor, **kwargs):
         self._apply_trust_remote_code(kwargs)
         with self._construction_context(self.model_info.model_dir, config, kwargs):
-            model = self.resolve_model_cls().from_config(config, **kwargs)
+            model = self._resolve_load_model_cls().from_config(config, **kwargs)
             # Meta peers rebuild RoPE when FSDP materializes their buffers via _apply.
             model._tied_weights_keys = {}
         return model
@@ -117,6 +131,7 @@ class Ling3Loader(ModelLoader):
                 namespace.DynamicCache = MtpDynamicCache
 
     def process_model(self, model):
+        model = super().process_model(model)
         from ._ling3_compat import install_ling3_compat, is_ling3_tiny, patch_ling3_packing
 
         if getattr(model.config, 'num_nextn_predict_layers', 0):

@@ -18,8 +18,8 @@ from swift.dev.config.validate import (  # isort: skip
     _check_megatron_optimizer, _check_megatron_runtime_configs, _check_micro_batch_order, _check_mtp_rollout,
     _check_multi_turn, _check_offload_knobs, _check_online_rl_val_dataset, _check_optimizer_specific_fields,
     _check_policy_only_knobs, _check_policy_recipe, _check_ppo_controls, _check_real_groups, _check_remote_mode,
-    _check_resource_mode, _check_reward_channel, _check_rollout_sampler, _check_score_centering, _check_segments,
-    _check_sp_hf_feasibility, _check_spec_backend, _check_streaming_publication, _check_train_mixing,
+    _check_resource_mode, _check_reward_channel, _check_rollout_sampler, _check_sandbox_rewards, _check_score_centering,
+    _check_segments, _check_sp_hf_feasibility, _check_spec_backend, _check_streaming_publication, _check_train_mixing,
     _check_trainable_tokens_head, _check_wd_qk_layernorm, _check_weight_sync_backend, _check_weight_sync_deepspeed)
 
 VALIDATE_PY = os.path.join(os.path.dirname(inspect.getfile(validate_module)), 'validate.py')
@@ -188,6 +188,53 @@ def test_reward_channel_names_the_gae_consequence():
         _check_reward_channel(_grpo(advantage_estimator='gae'), RewardConfig(), None)
 
 
+def test_sandbox_rewards_passes_the_served_shape_and_narrows_orm_weights():
+    """_check_sandbox_rewards accepts a policy recipe with the sandbox env serving a reward model
+    at weight 1.0, and folds that served entry out of orm_weights (its score is an env reward,
+    weighted by --env_reward_weight); with the flag off nothing is gated or rewritten."""
+    reward = RewardConfig(orm=['accuracy', 'org/reward-model'], orm_weights=[0.5, 1.0])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=True, tools=['sandbox']), RLConfig(rl_type='grpo'))
+    assert reward.orm_weights == [0.5]
+    # Every entry served: the driver keeps no weight of its own.
+    reward = RewardConfig(orm=['org/reward-model'], orm_weights=[1.0])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=True, tools=['sandbox']), RLConfig(rl_type='grpo'))
+    assert reward.orm_weights is None
+    # Flag off (and no rollout at all): an offline recipe with unweighted models is untouched.
+    reward = RewardConfig(orm=['org/reward-model'], orm_weights=[0.5])
+    _check_sandbox_rewards(reward, RolloutConfig(), RLConfig(rl_type='dpo'))
+    _check_sandbox_rewards(reward, None, RLConfig(rl_type='dpo'))
+    assert reward.orm_weights == [0.5]
+
+
+def test_sandbox_rewards_refuses_every_shape_it_cannot_serve():
+    """_check_sandbox_rewards refuses, verbatim: a non-policy recipe, a missing sandbox env,
+    an --orm with no reward-model id, and a served model weighted other than 1.0."""
+    sandbox = RolloutConfig(sandbox_rewards=True, tools=['sandbox'])
+    with pytest.raises(ValueError) as exc:
+        _check_sandbox_rewards(RewardConfig(orm=['org/reward-model']), sandbox, RLConfig(rl_type='dpo'))
+    assert str(exc.value) == (
+        'sandbox_rewards serves the reward models of --orm to a multi-turn sandbox rollout, which only the '
+        "policy recipes ['grpo', 'ppo', 'real'] build, but rl_type='dpo'.")
+    with pytest.raises(ValueError) as exc:
+        _check_sandbox_rewards(
+            RewardConfig(orm=['org/reward-model']), RolloutConfig(sandbox_rewards=True), RLConfig(rl_type='grpo'))
+    assert str(exc.value) == (
+        'sandbox_rewards serves the reward models of --orm to scripts running in the sandbox, so it needs '
+        'the sandbox env: pass --tools sandbox, or leave sandbox_rewards off.')
+    with pytest.raises(ValueError) as exc:
+        _check_sandbox_rewards(RewardConfig(orm=['accuracy']), sandbox, RLConfig(rl_type='grpo'))
+    assert str(
+        exc.value) == ('sandbox_rewards serves the reward models of --orm to the sandbox, but --orm names none: '
+                       'add a reward model id (with --orm_adapters for its adapter), or leave sandbox_rewards off.')
+    with pytest.raises(ValueError) as exc:
+        _check_sandbox_rewards(
+            RewardConfig(orm=['org/reward-model'], orm_weights=[0.5]), sandbox, RLConfig(rl_type='grpo'))
+    assert str(
+        exc.value) == ("--orm_weights gives a weight other than 1.0 to ['org/reward-model'], which sandbox_rewards "
+                       'serves to the sandbox: its scores are env rewards, weighted by --env_reward_weight. Give the '
+                       'served model 1.0 in --orm_weights.')
+
+
 @pytest.mark.parametrize(
     'rollout,rl,needle',
     [
@@ -203,9 +250,9 @@ def test_weight_sync_backend_refuses_shapes_it_cannot_serve(rollout, rl, needle)
 
 
 def test_weight_sync_backend_passes_the_disjoint_online_shape():
-    """An online recipe with a disaggregated sampler on manual resources is the legal shape."""
+    """An online recipe with a standalone sampler on manual resources is the legal shape."""
     _check_weight_sync_backend(
-        RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
+        RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
 
 
 @pytest.mark.parametrize(
@@ -243,7 +290,7 @@ def test_resource_mode_manual_refuses_dead_knobs_and_adaptive_requires_lmbda_one
     with pytest.raises(ValueError, match='does not read'):
         _check_resource_mode(_explicit(RolloutConfig(), 'resource_window_steps'), RLConfig(rl_type='grpo'))
     _check_resource_mode(_explicit(RolloutConfig(), 'sampler_mode'), RLConfig(rl_type='grpo'))
-    adaptive = dict(resource_mode='adaptive', offload_model=True, sampler_mode='disaggregated')
+    adaptive = dict(resource_mode='adaptive', offload_model=True, sampler_mode='standalone')
     _check_resource_mode(RolloutConfig(**adaptive), RLConfig(rl_type='grpo'))
     with pytest.raises(ValueError, match='requires lmbda=1'):
         _check_resource_mode(RolloutConfig(**adaptive), RLConfig(rl_type='gkd'))
@@ -273,7 +320,7 @@ def test_streaming_publication_refuses_unreachable_staleness(rollout, mode, need
 def test_offload_knobs_and_rollout_sampler_are_range_gated():
     """sleep_level must be 0..2 (colocate only); a sampler that cannot take a weight sync is
     refused."""
-    _check_offload_knobs(RolloutConfig(sampler_mode='disaggregated'))
+    _check_offload_knobs(RolloutConfig(sampler_mode='standalone'))
     with pytest.raises(ValueError, match='sleep_level must be 0, 1, or 2'):
         _check_offload_knobs(_force(RolloutConfig(sampler_mode='colocate'), 'sleep_level', 3))
     with pytest.raises(ValueError, match='cannot back an online-RL rollout'):

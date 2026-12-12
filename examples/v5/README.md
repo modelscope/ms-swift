@@ -62,7 +62,7 @@ examples/
   rl/        grpo/ ppo/ dpo/ kto/ orpo/ cpo/ simpo/ rm/ rft/ gkd/ agentic/  data/
              grpo/teacher/{opd_rl,rlsd,sdar,self_teacher,no_reward_only_teacher}.sh
              gkd/{gkd_topk_sampler,gkd_privileged,gkd_multi_teacher,gkd_self_teacher}.sh
-  models/    per-model train.sh + infer.sh (model_type verified against the loader registry)
+  models/    per-family training scripts (model_type verified against the loader registry)
   server/    twinkle server-client multi-LoRA cookbook
   notebook/  Jupyter walkthroughs (kept as-is)
   ascend/    NPU examples — kept outside the v5 tree, blocked on kernel support (see below)
@@ -107,9 +107,9 @@ signature-verified, not run). Start with [train/lora/train.py](train/lora/train.
 - **export** *(12 v5 scripts)*: `awq`, `gptq`, `gptq_v2`, `bnb`, `hqq`, `eetq`, `quanto`, `fp8`, `merge`,
   `push_to_hub`, `convert` (mcore ↔ hf), `cached_dataset`.
 - **eval**: `eval.sh`, `eval_lora.sh`, `eval_url/`, `vlm/`, `train_eval/`.
-- **models** *(6 v5 target families)*: `qwen3_5` *(smoke-verified multimodal SFT)*, `qwen3_next`,
-  `deepseek`, `qwen3_tts`, `gemma4`, `gpt_oss` — each a `train.sh` + `infer.sh` with `model_type`
-  verified against the loader registry. See [models/README.md](models/README.md).
+- **models** *(5 families)*: `hy4_flash`, `inkling2_mini`, `lfm3`, `nanbeige`, `qwen4_moe` — LoRA SFT,
+  DPO / GRPO and Megatron variants, with `model_type` verified against the loader registry.
+  See [models/README.md](models/README.md).
 - **server**: the twinkle server-client multi-LoRA cookbook *(e2e-verified: two named adapters trained and
   sampled off one base)*. See [server/README.md](server/README.md).
 

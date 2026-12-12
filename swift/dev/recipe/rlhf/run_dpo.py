@@ -10,8 +10,8 @@ from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, MegatronConfig,
-                                  ModelConfig, MoEConfig, QuantizeConfig, RewardConfig, RLConfig, TemplateConfig,
-                                  TrainConfig, TunerConfig)
+                                  ModelConfig, MoEConfig, QuantizeConfig, RewardConfig, RLConfig, RolloutConfig,
+                                  TemplateConfig, TrainConfig, TunerConfig)
 
 logger = get_logger()
 
@@ -34,6 +34,7 @@ def run_dpo(
     megatron_config: Optional['MegatronConfig'] = None,
     moe_config: Optional['MoEConfig'] = None,
     *,
+    rollout_config: Optional['RolloutConfig'] = None,
     output_dir: str = 'output',
     _save_final: bool = True,
 ) -> List[dict]:
@@ -66,6 +67,10 @@ def run_dpo(
         quantize=quantize_config,
         megatron=megatron_config,
         moe=moe_config,
+        # The offline family rolls out nothing, but --sampler_mode still decides whether the frozen
+        # reference overlays the trainer's cards (colocate) or plans its own; without it a one-card
+        # full-parameter run is planned as two ranks and refused.
+        rollout=rollout_config,
     )
     cluster, reference = build_preference_objects(configs, recipe='run_dpo', output_dir=output_dir)
     encoder = PreferenceBatchEncoder(
@@ -75,6 +80,7 @@ def run_dpo(
         reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
         data_parallel_size=cluster.model.device_mesh.data_world_size,
+        offload_ref_model=rl_config.offload_ref_model,
     )
     return run_supervised(
         cluster,

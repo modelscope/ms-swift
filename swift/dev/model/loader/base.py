@@ -602,6 +602,10 @@ class ModelLoader:
     ignore_patterns: Optional[List[str]] = None
     mcore_model_type: Optional[str] = None
     is_multimodal: bool = False
+    # The model's construction reads ``config.rope_parameters`` as a dict even when its remote code
+    # runs (native rotary layers inside the remote model), so the 4.x rope-scaling compat step
+    # leaves the injected default in place instead of nulling it.
+    keeps_rope_parameters: bool = False
     # The task a family is inherently built for (a bge reranker, a gte embedding); ``None`` for a
     # generic backbone. The user's ``ModelConfig.task_type`` overrides this pin; ``None`` -> causal_lm.
     task_type: Optional[str] = None
@@ -626,6 +630,16 @@ class ModelLoader:
     # True for remote-code checkpoints (a custom ``modeling_*.py``); makes the build_* hooks pass
     # ``trust_remote_code=True`` via ``setdefault``, so an explicit caller kwarg always wins.
     trust_remote_code: bool = False
+    #: The caller's explicit --trust_remote_code, forwarded by the ray build path. twinkle's actor
+    #: ctor calls build_config(model_id) with no kwargs, so without this the flag resolved on the
+    #: driver never reaches the worker's config load and a remote-code checkpoint hits
+    #: transformers' interactive confirmation (EOF inside the actor). None leaves the family
+    #: declaration in charge.
+    _caller_trust_remote_code: Optional[bool] = None
+    #: Per-load class override, set by the builder for seq_cls/reranker so the head is the
+    #: num_labels-wide SequenceClassification class while every other loader hook still runs.
+    #: A class attribute would be shared by every checkpoint of the family; this rides the instance.
+    _load_model_cls: Optional[str] = None
 
     def __init__(self, model_info, **kwargs):
         # `model_info` describes one concrete checkpoint, so it arrives per instance rather than
@@ -650,15 +664,83 @@ class ModelLoader:
         Trusting executes the checkpoint's own Python inside this process, so the warning is never
         silent. An explicit ``trust_remote_code=False`` from the caller is preserved.
         """
-        if not self.trust_remote_code:
+        if self._caller_trust_remote_code is not None:
+            kwargs.setdefault('trust_remote_code', self._caller_trust_remote_code)
+        elif self.trust_remote_code:
+            kwargs.setdefault('trust_remote_code', True)
+        else:
             return
-        if kwargs.setdefault('trust_remote_code', True) and type(self) not in _TRC_WARNED_FAMILIES:
+        if kwargs.get('trust_remote_code') and type(self) not in _TRC_WARNED_FAMILIES:
             _TRC_WARNED_FAMILIES.add(type(self))
             logger.warning(
                 "%s loads checkpoints with trust_remote_code=True: the checkpoint's own Python "
                 'code will execute inside this process. Only use checkpoints you trust.',
                 type(self).__name__,
             )
+        if kwargs.get('trust_remote_code'):
+            self.compat_torch_fx_flag()
+            self.compat_tied_weights_keys_read()
+            self.compat_rope_init_default()
+
+    @staticmethod
+    def compat_rope_init_default() -> None:
+        # 4.x remote code does ``ROPE_INIT_FUNCTIONS[rope_type]`` with rope_type='default'; 5.x moved
+        # the standard case to a per-model compute_default_rope_parameters and dropped the key, so
+        # the lookup raises KeyError('default'). Restore it with the same math 5.x uses there.
+        import torch
+        from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
+
+        if 'default' in ROPE_INIT_FUNCTIONS:
+            return
+
+        def compute_default_rope_parameters(config, device=None, **kwargs):
+            # The checkpoint's own top-level values win; 5.x copies both into rope_parameters when
+            # it migrates an older config.
+            rope_parameters = getattr(config, 'rope_parameters', None) or {}
+            base = getattr(config, 'rope_theta', None) or rope_parameters.get('rope_theta', 10000.0)
+            partial_rotary_factor = getattr(config, 'partial_rotary_factor', None)
+            partial_rotary_factor = 1.0 if partial_rotary_factor is None else partial_rotary_factor
+            dim = getattr(config, 'head_dim', None) or config.hidden_size // config.num_attention_heads
+            dim = int(dim * partial_rotary_factor)
+            inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float) / dim))
+            return inv_freq.to(device), 1.0
+
+        ROPE_INIT_FUNCTIONS['default'] = compute_default_rope_parameters
+
+    @staticmethod
+    def compat_tied_weights_keys_read() -> None:
+        # 4.x remote code declares ``_tied_weights_keys`` as a LIST of targets tied to the input
+        # embeddings. 5.x reads it as a {target: source} dict inside post_init -- before any loader
+        # hook runs -- so process_model's normalization is too late and construction dies with
+        # ``'list' object has no attribute 'keys'``. Coerce at the read boundary, deriving the source
+        # from the instance's own input embeddings rather than guessing a parameter path.
+        from transformers.modeling_utils import PreTrainedModel
+
+        origin = PreTrainedModel.get_expanded_tied_weights_keys
+        if getattr(origin, '_swift_tied_list_compat', False):
+            return
+
+        def get_expanded_tied_weights_keys(self, all_submodels: bool = False):
+            if isinstance(self._tied_weights_keys, list):
+                embedding = self.get_input_embeddings()
+                weight = getattr(embedding, 'weight', None)
+                source = next(
+                    (name for name, param in self.named_parameters(remove_duplicate=False) if param is weight), None)
+                self._tied_weights_keys = {key: source for key in self._tied_weights_keys} if source else {}
+            return origin(self, all_submodels=all_submodels)
+
+        get_expanded_tied_weights_keys._swift_tied_list_compat = True
+        PreTrainedModel.get_expanded_tied_weights_keys = get_expanded_tied_weights_keys
+
+    @staticmethod
+    def compat_torch_fx_flag() -> None:
+        # 4.x-era remote modeling files import is_torch_fx_available at module scope and transformers
+        # 5.x removed it. Every entry that can resolve a dynamic module needs the shim in its OWN
+        # process: build_config runs driver-side, build_model actor-side.
+        import transformers.utils.import_utils as import_utils
+
+        if not hasattr(import_utils, 'is_torch_fx_available'):
+            import_utils.is_torch_fx_available = lambda: True
 
     def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
         from swift.dev.utils.hf_config import make_remote_code_config_picklable
@@ -702,6 +784,11 @@ class ModelLoader:
         assert cls.model_cls is not None, f'{cls.__name__} must declare `model_cls`.'
         return _import_candidates(cls.model_cls, cls, 'model_cls')
 
+    def _resolve_load_model_cls(self) -> type:
+        if self._load_model_cls is not None:
+            return _import_candidates(self._load_model_cls, type(self), 'model_cls')
+        return self.resolve_model_cls()
+
     @classmethod
     def from_model_dir(cls, model_dir: str):
         """Rebuild a family loader from its class name inside a sampler worker."""
@@ -733,9 +820,14 @@ class ModelLoader:
         from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
 
         kwargs = {} if trust_remote_code is None else {'trust_remote_code': trust_remote_code}
+        self._apply_trust_remote_code(kwargs)
         with apply_context(None, TransformersDynamicModulePatch()):
             config = self.process_config(self.build_config(model_dir, revision=revision, **kwargs))
-            self.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_implementation)
+            self.postprocess_load_config(
+                config,
+                torch_dtype=torch_dtype,
+                attn_impl=attn_implementation,
+                trust_remote_code=bool(kwargs.get('trust_remote_code')))
             # A requested rope override must be written before the model builds so it initializes
             # with the right position encoding; applying it here keeps the sampler config identical.
             if rope_scaling is not None or max_model_len is not None:
@@ -758,17 +850,21 @@ class ModelLoader:
             return 'flash_attention_2'
         return attn_impl
 
-    @staticmethod
-    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None) -> None:
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False) -> None:
         """Raw-load config fixups the family's ``process_config`` does not cover: inference-ignore
-        keys, the resolved dtype (vision sub-configs included), AWQ loading compat, and the
-        attention-implementation write."""
+        keys, the resolved dtype (vision sub-configs included), AWQ loading compat, the 4.x
+        rope-scaling compat and the attention-implementation write.
+
+        ``trust_remote_code`` says whether the checkpoint's own modeling code will build the model;
+        it decides the rope-scaling step (see :meth:`_compat_rope_scaling`).
+        """
         from twinkle.patch.awq import apply_awq_compat
 
         from swift.dev.utils import HfConfigFactory
 
         apply_awq_compat(config)
-        ModelLoader._compat_rope_scaling(config)
+        cls._compat_rope_scaling(config, remote_code=trust_remote_code)
         if getattr(config, 'auto_map', None):
             ModelLoader.compat_dynamic_cache_legacy()
             # Some 4.x remote-code configs never declare pad_token_id but their modeling reads it in
@@ -790,15 +886,19 @@ class ModelLoader:
             for key in ('_flash_attn_2_enabled', 'use_flash_attn', '_use_flash_attention_2'):
                 HfConfigFactory.set_config_attr(config, key, use_flash_attn, include_vit=True, ensure_set=False)
 
-    @staticmethod
-    def _compat_rope_scaling(config) -> None:
+    @classmethod
+    def _compat_rope_scaling(cls, config, remote_code: bool) -> None:
         """Restore the checkpoint's RoPE-scaling intent across the transformers 4.x -> 5.x key rename.
 
         5.x injects ``{'rope_type': 'default', ...}`` even when the checkpoint declared
         ``rope_scaling=None``; remote code written for 4.x reads ``rope_scaling['type']`` and only
         understands ``'linear'``/``'dynamic'``. Revert the injected default to ``None`` and alias
-        ``type`` <-> ``rope_type`` for real scaling. Only remote-code configs (``auto_map`` present)
-        are touched: native models subscript the scaling dict unconditionally and would crash on None.
+        ``type`` <-> ``rope_type`` for real scaling.
+
+        Only remote-code configs (``auto_map`` present) are touched: native models subscript the
+        scaling dict unconditionally and would crash on None. The revert also needs ``remote_code``:
+        a model built without the checkpoint's code, or one whose family declares
+        ``keeps_rope_parameters``, has a native rotary layer that reads the dict during construction.
         """
         from swift.dev.utils import HfConfigFactory
 
@@ -810,10 +910,22 @@ class ModelLoader:
         rope = dict(rope)
         rope_type = rope.get('rope_type', rope.get('type'))
         if rope_type == 'default' and 'factor' not in rope:
+            # A per-layer-type mapping (LFM3's {'full_attention': {...}, 'sliding_attention': {...}}) is
+            # 5.x-style remote code reading ``rope_parameters``, which aliases ``rope_scaling``: nulling
+            # it hands that code None. Only the flat injected 4.x default is reverted.
+            if any(isinstance(v, dict) for v in rope.values()):
+                return
+            # ``mrope_section`` (PaddleOCR-VL / ERNIE-VL) is a layout descriptor, not rope-init math:
+            # the remote attention subscripts it unconditionally, so nulling hands it None. Only the
+            # keys the default initializer itself consumes count as the injected 4.x default.
+            if set(rope) - {'rope_type', 'type', 'rope_theta', 'partial_rotary_factor'}:
+                return
             theta = rope.get('rope_theta')
             if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
                 HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
-            HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
+            # 5.x makes rope_scaling a property ALIAS of rope_parameters, so nulling one nulls both.
+            if remote_code and not cls.keeps_rope_parameters:
+                HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
             return
         if rope_type is not None:
             rope.setdefault('type', rope_type)
@@ -834,7 +946,11 @@ class ModelLoader:
             # decoding does not warn on every generate call.
             if generation_config.temperature == 0:
                 generation_config.do_sample = False
-            if generation_config.do_sample is False:
+            # transformers 5 leaves do_sample None when the checkpoint omits it, and its save-time
+            # validation rejects sampling params unless do_sample is True -- so None needs the same
+            # repair as an explicit False.
+            if not generation_config.do_sample:
+                generation_config.do_sample = False
                 generation_config.temperature = 1.0
                 generation_config.top_p = 1.0
                 generation_config.top_k = 50
@@ -901,6 +1017,40 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
+        if not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
+            origin_get_max_length = DynamicCache.get_max_length
+
+            def get_max_length(self, *args, **kwargs):
+                # Same -1 -> None contract as get_max_cache_shape below, on the accessor 4.x remote
+                # code actually calls: it treats any non-None cap as real and crops the mask with
+                # attention_mask[:, -max_cache_length:], so -1 slices off the FIRST token and the
+                # mask ends up one narrower than input_ids. Only DynamicCache is overridden; the
+                # native callers that do arithmetic on the result are all StaticCache-guarded.
+                length = origin_get_max_length(self, *args, **kwargs)
+                return None if length == -1 else length
+
+            get_max_length._swift_unbounded_none = True
+            DynamicCache.get_max_length = get_max_length
+
+        if not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False):
+            origin_get_max_cache_shape = DynamicCache.get_max_cache_shape
+
+            def get_max_cache_shape(self, *args, **kwargs):
+                # 5.x reports "unbounded" as -1 where 4.x returned None. 4.x remote code treats any
+                # non-None value as a real cap: torch.tensor(-1) is 0-dim, so torch.min(that, past_len)
+                # binds past_len to the `dim` overload and returns a namedtuple, which then fails
+                # `cache_length + input_ids.shape[1]`. Restore the None contract.
+                shape = origin_get_max_cache_shape(self, *args, **kwargs)
+                return None if shape == -1 else shape
+
+            get_max_cache_shape._swift_unbounded_none = True
+            DynamicCache.get_max_cache_shape = get_max_cache_shape
+
+        if not hasattr(DynamicCache, 'seen_tokens'):
+            # 4.x remote code reads cache.seen_tokens for the past length; 5.x dropped the attribute
+            # in favour of get_seq_length().
+            DynamicCache.seen_tokens = property(lambda self: self.get_seq_length())
+
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from twinkle.patch.awq import apply_awq_compat
 
@@ -925,7 +1075,7 @@ class ModelLoader:
         if experts_impl is not None:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
-        model_cls = self.resolve_model_cls()
+        model_cls = self._resolve_load_model_cls()
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -942,9 +1092,9 @@ class ModelLoader:
                 and type(self).build_model_from_config is ModelLoader.build_model_from_config):
             raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
                              'with the same construction adaptations before enabling memory_efficient_init.')
-        model_cls = self.resolve_model_cls()
+        model_cls = self._resolve_load_model_cls()
+        self._apply_trust_remote_code(kwargs)
         if hasattr(model_cls, 'from_config'):
-            self._apply_trust_remote_code(kwargs)
             model = model_cls.from_config(config, **kwargs)
         else:
             model = model_cls._from_config(config, **kwargs)
@@ -956,10 +1106,159 @@ class ModelLoader:
         return config
 
     def process_tokenizer(self, tokenizer):
+        self.compat_forced_metaspace(tokenizer, getattr(self.model_info, 'model_dir', '') or '')
         return tokenizer
 
+    @staticmethod
+    def compat_forced_metaspace(tokenizer, model_dir: str) -> None:
+        """Restore a checkpoint's own pre-tokenizer when the tokenizer class forced Metaspace.
+
+        transformers 5.x merged the slow/fast Llama tokenizers into one ``LlamaTokenizer`` whose
+        ``__init__`` unconditionally rebuilds the backend with a Metaspace pre-tokenizer and a
+        ``Replace('▁', ' ')`` decoder. A checkpoint that ships only ``tokenizer.json`` with a
+        byte-level split (deepseek-moe-16b-chat) then encodes every non-ASCII character to nothing:
+        the prompt collapses to its ASCII skeleton, so generation no longer depends on the prompt.
+        Genuine sentencepiece checkpoints declare Metaspace in their own file, so this is a no-op
+        for them. The tokenizer is reclassed as the generic fast tokenizer so a reload does not
+        re-enter LlamaTokenizer's forced rebuild.
+        """
+        path = os.path.join(model_dir, 'tokenizer.json')
+        backend = getattr(tokenizer, 'backend_tokenizer', None)
+        if backend is None or not os.path.isfile(path):
+            return
+        if type(backend.pre_tokenizer).__name__ != 'Metaspace':
+            return
+        from tokenizers import Tokenizer
+
+        reference = Tokenizer.from_file(path)
+        if reference.pre_tokenizer is None or type(reference.pre_tokenizer).__name__ == 'Metaspace':
+            return
+        for part in ('normalizer', 'pre_tokenizer', 'decoder'):
+            setattr(backend, part, getattr(reference, part))
+        # Reload must not re-enter LlamaTokenizer's forced Metaspace rebuild.
+        from transformers import PreTrainedTokenizerFast
+
+        tokenizer.__class__ = PreTrainedTokenizerFast
+
     def process_model(self, model):
+        # twinkle's TransformersModel owns the actor-side load and calls process_model, not
+        # finalize_load, so the generation-config repair has to ride here too: a checkpoint shipping
+        # temperature/top_p without do_sample otherwise fails save-time validation after training
+        # has already succeeded.
+        self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
+        self.compat_tied_weights_keys(model)
+        self.compat_non_persistent_buffers(model)
+        self.compat_remote_prepare_position_ids(model)
         return model
+
+    @staticmethod
+    def compat_remote_prepare_position_ids(model) -> None:
+        """Let 4.x remote code own ``position_ids`` during generation, as it did before 5.x.
+
+        5.x ``generate`` pre-computes a full-width ``position_ids`` and relies on
+        ``prepare_inputs_for_generation`` to slice it to the unprocessed tokens (the default
+        implementation does). Remote code written for 4.x only slices the ``position_ids`` it
+        computes itself, so the injected tensor reaches the rotary embedding at full width and
+        broadcasts the query/key states back up to the whole sequence. InternLM2 additionally
+        derives ``cache_position`` from ``position_ids.shape[-1]``, so one stale width corrupts both.
+
+        Only a 2D tensor wider than the unprocessed tokens is dropped -- that is exactly the broken
+        case. 3D (mrope) positions carry layout the remote code cannot recompute, and prefill already
+        matches, so both are left alone. Native models use the default prepare, which slices.
+        """
+        from transformers.generation.utils import GenerationMixin
+
+        config = getattr(model, 'config', None)
+        if not getattr(config, 'auto_map', None) or getattr(config, 'is_encoder_decoder', False):
+            return
+        prepare = getattr(model, 'prepare_inputs_for_generation', None)
+        if prepare is None or getattr(prepare, '_swift_pos_ids_restored', False):
+            return
+        if getattr(prepare, '__func__', None) is GenerationMixin.prepare_inputs_for_generation:
+            return
+
+        def wrapper(*args, **kwargs):
+            pos = kwargs.get('position_ids')
+            ids = kwargs.get('input_ids', args[0] if args else None)
+            cache = kwargs.get('past_key_values')
+            get_seq_length = getattr(cache, 'get_seq_length', None)
+            if pos is not None and pos.dim() == 2 and ids is not None and get_seq_length is not None:
+                unprocessed = ids.shape[-1] - get_seq_length()
+                if 0 < unprocessed < pos.shape[-1]:
+                    kwargs = {k: v for k, v in kwargs.items() if k != 'position_ids'}
+            return prepare(*args, **kwargs)
+
+        wrapper._swift_pos_ids_restored = True
+        model.prepare_inputs_for_generation = wrapper
+
+    @staticmethod
+    def compat_non_persistent_buffers(model) -> None:
+        """Recompute rotary ``inv_freq`` buffers that 5.x meta loading left uninitialized.
+
+        ``modeling_utils._load_state_dict_into_meta_model`` refills every non-persistent buffer with
+        ``torch.empty_like`` and relies on ``_initialize_missing_keys`` -> ``_init_weights`` to give
+        it a real value. Remote code written for 4.x only initializes Linear/Embedding there, so the
+        rotary ``inv_freq`` keeps whatever was in that memory: sometimes NaN (loss goes NaN while the
+        run still exits 0), sometimes finite garbage (silently wrong positions). Native 5.x models
+        recompute it themselves, so only ``auto_map`` checkpoints are touched.
+
+        The formula is the one these remote rotary classes use in ``__init__``; the linear/dynamic
+        subclasses inherit it and only override ``forward``, so recomputing is exact for them.
+        """
+        import torch
+
+        if not getattr(getattr(model, 'config', None), 'auto_map', None):
+            return
+        for module in model.modules():
+            if 'inv_freq' not in getattr(module, '_non_persistent_buffers_set', set()):
+                continue
+            buf = getattr(module, 'inv_freq', None)
+            if buf is None or buf.device.type == 'meta':
+                continue
+            rope_init_fn = getattr(module, 'rope_init_fn', None)
+            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
+            if rope_init_fn is not None and getattr(module, 'config', None) is not None:
+                # The module's own initializer carries the scaling semantics (a linear/dynamic
+                # subclass overrides forward only); the dim/base formula below is the unscaled one.
+                inv_freq, _ = rope_init_fn(module.config, buf.device)
+            elif dim is not None and base is not None:
+                inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
+            else:
+                continue
+            module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)
+            # 4.x-style rotary classes cache cos/sin from inv_freq. Rebuild through the module's own
+            # setter so the scaling subclass's formula is used, not a re-derivation here.
+            cached = getattr(module, 'cos_cached', None)
+            setter = getattr(module, '_set_cos_sin_cache', None)
+            if cached is None or setter is None or cached.device.type == 'meta':
+                continue
+            seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
+                                                                             None) or cached.shape[0]
+            setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
+        left = [
+            name for name, buf in model.named_buffers()
+            if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()
+        ]
+        if left:
+            raise ValueError(
+                f'Non-finite buffers remain after load: {left[:8]} ({len(left)} total). The checkpoint\'s remote '
+                'code does not initialize them and training would silently produce NaN losses.')
+
+    @staticmethod
+    def compat_tied_weights_keys(model) -> None:
+        """Normalize the 4.x list form of ``_tied_weights_keys`` to the dict 5.x save walks.
+
+        Remote code written for 4.x declares e.g. ``["output.weight"]``; transformers 5.x
+        ``_get_tied_weight_keys`` calls ``.keys()`` on it and save dies with
+        ``'list' object has no attribute 'keys'``. With tying disabled the list names nothing that
+        is actually tied, so the empty dict is the faithful 5.x form. An instance attribute shadows
+        the class declaration without mutating remote code shared by other checkpoints.
+        """
+        if getattr(getattr(model, 'config', None), 'tie_word_embeddings', False):
+            return
+        for module in model.modules():
+            if isinstance(getattr(module, '_tied_weights_keys', None), list):
+                module._tied_weights_keys = {}
 
     @staticmethod
     def finalize_load(model, processor, info, model_dir, *, new_special_tokens=None, pad_token_id=None):

@@ -18,28 +18,25 @@ def build_configs() -> dict:
         # attn_impl pinned to flash_attention_2: the default SDPA path lands on a cuDNN attention
         # kernel whose bf16 backward returns NaN on longer rows (measured on this box).
         'model_config':
-        ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         'template_config':
         TemplateConfig(max_length=2048),
         # A preference dataset: each row carries a prompt plus chosen/rejected responses.
         'dataset_config':
         DatasetConfig(dataset=['hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000']),
         'train_config':
-        TrainConfig(
-            num_train_epochs=1,
-            per_device_train_batch_size=1,
-            gradient_accumulation_steps=8,
-            learning_rate=1e-4,
-            warmup_ratio=0.05,
-            gradient_checkpointing=True),
+        TrainConfig(num_train_epochs=1, gradient_accumulation_steps=8, learning_rate=1e-4, warmup_ratio=0.05),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
         'distributed_config':
-        DistributedConfig(mode='ray', parallel_spec='dp2'),
+        DistributedConfig(parallel_spec='dp1'),
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        LoggingConfig(),
         'tuner_config':
-        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        TunerConfig(),
         # THE ALGORITHM KNOBS: beta scales the length-normalized margin (larger than DPO's because
         # per-token margins are small); simpo_gamma is the target margin the loss pushes toward.
         'rl_config':

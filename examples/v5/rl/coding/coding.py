@@ -40,11 +40,11 @@ RM_ADAPTER = os.environ.get('RM_ADAPTER', 'output/rm/checkpoint-final')
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as coding.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
             max_length=8192,
+            enable_thinking=False,
             system='You are a front-end engineer. Write the page the user asks for to index.html with your '
             'file tools, then open it in a browser to check it.',
         ),
@@ -58,30 +58,29 @@ def build_configs() -> RecipeConfigs:
             learning_rate=1e-4,
             warmup_ratio=0.05,
             max_steps=20,
-            gradient_checkpointing=True,
         ),
         # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        # Algorithm knobs: one group = num_generations samples per prompt; beta is the KL weight
-        # against the reference model; epsilon is the PPO-style clip range of the GRPO loss.
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
+        # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
+        # epsilon (0.2) keep their defaults. 8192 completion tokens are needed for an episode to reach
+        # score_page: at 1024 every trajectory is cut off and no row gets a score (see coding.sh).
         rl=RLConfig(
             rl_type='grpo',
-            num_generations=8,
-            advantage_estimator='grpo',
-            epsilon=0.2,
-            beta=0.04,
-            max_completion_length=1024,
+            max_completion_length=8192,
             log_completions=True,
         ),
         # A reward model (not a rule): sandbox_rewards below hands it to the rollout, which serves it to
         # the sandbox over its endpoint; the driver then scores nothing itself. Its score is an env
         # reward (weighted by env_reward_weight), so it gets no orm weight.
         reward=RewardConfig(orm=[RM_MODEL], orm_adapters=[RM_ADAPTER], orm_task_type=['seq_cls']),
-        # colocate shares GPUs by phase; disaggregated separates them (mode='remote' requires it).
+        # colocate shares GPUs by phase; standalone gives each its own GPUs (mode='remote' requires it).
         # tools/max_turns/max_trajectory_tokens/sandbox_* bound the multi-turn sandbox rollout. When an
         # episode ends, the 'score_page' plugin (score_page.py: a screenshot of the page, scored by the
         # reward model through the rollout's endpoint) runs in the sandbox. Chromium needs more address
@@ -91,13 +90,14 @@ def build_configs() -> RecipeConfigs:
             vllm_gpu_memory_utilization=0.5,
             tools=['sandbox'],
             max_turns=8,
-            max_trajectory_tokens=6144,
+            # The trajectory cap must leave room for the tool output on top of a full completion.
+            max_trajectory_tokens=16384,
             sandbox_rewards=True,
             episode_end='score_page',
             sandbox_num_envs=2,
             sandbox_command_timeout=120,
             sandbox_memory_limit_gb=None),
-        generation=GenerationConfig(temperature=1.0),
+        generation=GenerationConfig(),
     )
 
 

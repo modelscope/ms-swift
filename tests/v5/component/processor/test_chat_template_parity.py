@@ -855,8 +855,13 @@ def _matrix_report(templates, case_specs):
                 continue
 
             dev_messages = _to_parts(messages) if used_parts else _to_plain(messages)
+            sample = {'messages': dev_messages}
+            if intent == 'TRAIN' and dev_template.task_type == 'seq_cls':
+                # A seq_cls training row must carry a label, so the generic dialogue spec is not a legal
+                # one on its own. The label never reaches input_ids, which is all this matrix compares.
+                sample['label'] = 0
             try:
-                rendered = list(dev_template.encode({'messages': dev_messages}, intent=intents[intent])['input_ids'])
+                rendered = list(dev_template.encode(sample, intent=intents[intent])['input_ids'])
             except NotImplementedError as exc:  # noqa: BLE001 -- unsupported input shape, not a mismatch
                 skips.append(f'{template} / {case}: template capability gap ({exc})'[:200])
                 continue

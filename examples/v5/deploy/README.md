@@ -3,15 +3,14 @@
 For legacy deployment, refer to [examples/infer](../infer/), change `swift infer` to `swift deploy`, and remove `--val_dataset`.
 
 `swift deploy` serves a model as an OpenAI-compatible endpoint. It no longer hand-rolls a FastAPI app: it
-builds a twinkle-server `ServerConfig` (a gateway app + a sampler app, plus a data-plane app for
-token-in-token-out) and launches it on Ray Serve. With no cluster running, dev starts an in-process local
+builds a twinkle-server `ServerConfig` (a gateway app + a sampler app) and launches it on Ray Serve. With no cluster running, dev starts an in-process local
 Ray head, so a single command serves. Set `USE_SWIFT_V5=1` to select the v5 CLI (the v4 examples live under `examples/v4/`).
 
 Each server directory ships a `deploy.sh` (start the service) and a `client.py` (drive it):
 
 | dir | what it serves | client |
 | --- | --- | --- |
-| `vllm/` | causal LM on vLLM: OpenAI chat + token-in-token-out data plane | `client.py`, `token_in_token_out_client.py` |
+| `vllm/` | causal LM on vLLM: OpenAI chat | `client.py` |
 | `sglang/` | causal LM on the SGLang engine (reference-only: SGLang not installed here) | `client.py` |
 | `embedding/` | an embedding model over OpenAI `/embeddings` | `client.py` |
 | `reranker/` | a cross-encoder reranker (classify) — direct-to-sampler `/twinkle/encode` | `client.py` |
@@ -23,8 +22,7 @@ Each server directory ships a `deploy.sh` (start the service) and a `client.py` 
 Notes that apply across the tree:
 
 - The gateway is mounted at `--route_prefix`. Point an OpenAI SDK at `{route_prefix}` and pass
-  `--served_model_name` as `model`. `route_prefix` is `/api/v1` (not `/v1`) in these examples so the
-  token-in-token-out `twinkle_client` — which appends `/api/v1` to its base_url — resolves too.
+  `--served_model_name` as `model`.
 - **Pooling tasks (embedding / reranker / seq_cls / reward) must pass `--vllm_enable_prefix_caching false`.**
   vLLM's hybrid KV-cache coordinator asserts on a single-attention-group pooling model when prefix caching
   is on, so the engine crashes at startup otherwise.

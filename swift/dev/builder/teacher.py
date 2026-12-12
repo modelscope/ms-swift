@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.sampler import build_engine_args, build_sampler
 from swift.dev.config.process import effective_temperature
-from swift.dev.config.validate import _effective_model_axes
 from swift.dev.utils import safe_snapshot_download
 
 
@@ -46,25 +45,7 @@ def _validate_teacher_tokenizer(template: Any, model_config: Any, model_id: str,
 def _model_parallel_spec(configs: Any) -> str:
     if configs.rl.teacher_model_parallel_spec is not None:
         return configs.rl.teacher_model_parallel_spec
-    distributed = configs.distributed
-    if distributed.parallel_spec:
-        return distributed.parallel_spec
-    axes = _effective_model_axes(distributed)
-    names = {
-        'tp_size': 'tp',
-        'pp_size': 'pp',
-        'cp_size': 'cp',
-        'ep_size': 'ep',
-        'etp_size': 'etp',
-        'vpp_size': 'vpp',
-        'dp_size': 'dp',
-    }
-    parts = [f'{names[key]}{axes[key]}' for key in names if key in axes]
-    if axes.get('sequence_parallel'):
-        parts.append('sp')
-    if not parts:
-        return f'dp{distributed.nproc_per_node or 1}'
-    return ''.join(parts)
+    return configs.distributed.layout_spec
 
 
 def teacher_sampler_layout(rollout_config: Any, spec: Optional[str]) -> Tuple[Any, int, int]:

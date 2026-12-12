@@ -12,7 +12,11 @@ class RolloutConfig(Config):
     """Rollout/inference engine configuration, scheduling, and weight synchronization."""
 
     # === vLLM Engine Parameters ===
-    vllm_gpu_memory_utilization: float = 0.9
+    # 0.8 rather than vLLM's own 0.9: under standalone placement with sampler tp>1 the sampler
+    # actor shares its first card with the engine's TP0 worker and needs its own CUDA context
+    # plus NCCL/IPC buffers (~7 GiB measured). vLLM reserves total*utilization without accounting
+    # for a co-resident process, so 0.9 left too little to establish the checkpoint communicator.
+    vllm_gpu_memory_utilization: float = 0.8
     vllm_tensor_parallel_size: int = 1
     vllm_pipeline_parallel_size: int = 1
     vllm_enable_expert_parallel: bool = False
@@ -52,12 +56,14 @@ class RolloutConfig(Config):
     sglang_speculative_num_draft_tokens: Optional[int] = None
 
     # === Rollout Mode ===
-    # Trainer/sampler GPU placement: 'colocate' shares one DeviceGroup (CUDA-IPC); 'disaggregated'
-    # uses disjoint GPUs (NCCL). None disaggregates.
-    sampler_mode: Optional[Literal['disaggregated', 'colocate']] = None
+    # Trainer/sampler GPU placement: 'colocate' shares one DeviceGroup (CUDA-IPC); 'standalone'
+    # uses disjoint GPUs (NCCL). None selects standalone placement.
+    sampler_mode: Optional[Literal['standalone', 'colocate']] = None
     # Which engine backs the independent-process samplers; 'vllm' and 'sglang' are both wired
     # (weight-sync via CheckpointEngineManager). 'transformers' cannot be weight-synced.
     rollout_sampler: Literal['vllm', 'sglang'] = 'vllm'
+    # The sampler's own layout (tp/pp/dp). None = under colocate every trainer card holds one
+    # replica; without colocation it must be given (or the engine's own width knobs must be).
     sampler_parallel_spec: Optional[str] = None
 
     # === Async & Scheduling ===
@@ -70,7 +76,7 @@ class RolloutConfig(Config):
     # 1; 'none' pins 0 and refuses a non-default). A sync pauses running requests, then resumes them.
     max_staleness: int = 1
     # Weight-sync transport: 'full' ships the whole weight set; 'delta_sharded' ships bit-exact sparse
-    # patches. Needs disaggregated placement and a vllm rollout sampler.
+    # patches. Needs standalone placement and a vllm rollout sampler.
     weight_sync_backend: Literal['full', 'delta_sharded'] = 'full'
     # Bound in seconds on every weight-sync call; None takes the backend default (full: one hour;
     # delta_sharded: 300 s). Raise it for a multi-terabyte weight set on a slow link.

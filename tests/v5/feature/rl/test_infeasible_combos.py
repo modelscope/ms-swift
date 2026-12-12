@@ -83,7 +83,7 @@ def test_async_grpo_requires_importance_sampling(tiny_qwen2_5, rl_data, tmp_path
     """Async GRPO without ``rollout_importance_sampling_mode`` is refused (off-policy uncorrected).
 
     GRPO trains on raw sampled tokens, so any staleness > 0 needs the IS correction (GRPO-specific;
-    PPO's clipped surrogate already bounds the update). ``sampler_mode='disaggregated'`` and ``orm``
+    PPO's clipped surrogate already bounds the update). ``sampler_mode='standalone'`` and ``orm``
     are set so the colocate and reward-channel guards do not fire first.
     """
     configs = rl_configs(
@@ -97,7 +97,7 @@ def test_async_grpo_requires_importance_sampling(tiny_qwen2_5, rl_data, tmp_path
         reward_over={'orm': ['accuracy']},
         rollout_over={
             'async_mode': 'one_step_off',
-            'sampler_mode': 'disaggregated'
+            'sampler_mode': 'standalone'
         },
     )
     with pytest.raises(ValueError, match='requires off-policy correction'):

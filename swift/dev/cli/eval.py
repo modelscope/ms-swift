@@ -8,19 +8,21 @@ from typing import Any, Dict, List, Optional
 def parse_eval_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import normalize_sampler, parse_configs_strict, resolve_argv, select_tuner
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, EvalConfig, InferConfig, ModelConfig, PluginConfig,
-                                  QuantizeConfig, RolloutConfig, RuntimeConfig, TemplateConfig, TunerConfig)
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, EvalConfig, InferConfig,
+                                  ModelConfig, PluginConfig, QuantizeConfig, RolloutConfig, RuntimeConfig,
+                                  TemplateConfig, TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags('eval', effective_argv)
     classes = [
-        ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, CheckpointConfig, TunerConfig, RolloutConfig,
-        InferConfig, EvalConfig, QuantizeConfig, RuntimeConfig
+        ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig, TunerConfig,
+        RolloutConfig, InferConfig, EvalConfig, QuantizeConfig, RuntimeConfig
     ]
     # ``strict`` is unique to DatasetConfig (the column-mapping gate), so no owner pinning is needed.
     configs = parse_configs_strict(classes, effective_argv, command='swift eval', load_args_default=True)
-    names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'checkpoint_config', 'tuner_config',
-             'rollout_config', 'infer_config', 'eval_config', 'quantize_config', 'runtime_config')
+    names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'distributed_config',
+             'checkpoint_config', 'tuner_config', 'rollout_config', 'infer_config', 'eval_config', 'quantize_config',
+             'runtime_config')
     result = dict(zip(names, configs))
     result['tuner_config'] = select_tuner(result['tuner_config'])
     eval_config = result['eval_config']
@@ -40,7 +42,7 @@ def parse_eval_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
 
 def eval_main(argv: Optional[List[str]] = None):
     from swift.dev.builder import build_engine_args
-    from swift.dev.config import process_and_validate_configs
+    from swift.dev.config import process_and_validate_configs, sampler_engine_parallel
     from swift.dev.recipe.infer import run_eval
 
     configs = parse_eval_configs(argv)
@@ -49,10 +51,17 @@ def eval_main(argv: Optional[List[str]] = None):
         # and building local engine args are both wrong -- ``--model`` is a served model name.
         process_and_validate_configs(configs, add_version=False, create_output_dir=False, resolve_model=False)
         return run_eval(configs['model_config'], configs['template_config'], configs['eval_config'])
+    backend = configs['infer_config'].sampler
+    # eval scores with ONE local engine: the layout's tp/pp widen it, but its dp names replicas, which
+    # would be silently dropped here.
+    if sampler_engine_parallel(configs['distributed_config'], configs['rollout_config'], backend)[2] is not None:
+        raise ValueError('swift eval scores with one local engine and cannot spread sampler replicas: drop the dp '
+                         'axis of --parallel_spec (and the engine\'s data-parallel size), keeping tp/pp only, or '
+                         'score a served deployment through --eval_url.')
     process_and_validate_configs(configs, add_version=False, create_output_dir=False, resolve_model=True)
     adapters = configs['tuner_config'].adapters if configs['tuner_config'] is not None else None
-    backend = configs['infer_config'].sampler
-    engine_args = build_engine_args(backend, configs['infer_config'], configs['rollout_config'])
+    engine_args = build_engine_args(backend, configs['infer_config'], configs['rollout_config'],
+                                    configs['distributed_config'])
     # engine_kwargs is the generic escape hatch into the engine args, merged exactly like the infer
     # command: without it the field is silently dead under eval.
     if configs['infer_config'].engine_kwargs:

@@ -67,7 +67,7 @@ def test_r2_record_megatron_moe_grpo(tiny_qwen3_moe, rl_data, tmp_path, assert_r
         # optim left UNNAMED: naming it (even at the default) is an explicit opt-in that the megatron
         # _HF_ONLY backend guard rejects.
         train_over={'per_device_train_batch_size': 2},
-        # Request colocate explicitly: the fixture default 'disaggregated' needs a dedicated sampler
+        # Request colocate explicitly: the fixture default 'standalone' needs a dedicated sampler
         # rank (3 GPUs), infeasible on the 2 cards this accel(2) test is gated for.
         rollout_over={'sampler_mode': 'colocate'},
         reward_over={'orm': [_varied_content_reward]},

@@ -2157,7 +2157,8 @@ USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model <model> \
     --dataset '<dataset>' \
-    --sampler_mode disaggregated \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --vllm_gpu_memory_utilization 0.8 \
     --vllm_max_model_len 4096 \
     --generation_batch_size 8 \

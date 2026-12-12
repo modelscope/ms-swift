@@ -78,7 +78,8 @@ flag; do not worry about names.
 --tuner lora|full|trainable_tokens
 --backend hf|megatron                 # training backend; Megatron-only knobs live in MegatronConfig
 --mode local|ray|remote               # local=torchrun (default); ray: ray-infra.md; remote: server-client.md
---nproc_per_node N                    # processes/GPUs; REQUIRED under ray/remote (the driver holds no GPU)
+--parallel_spec LAYOUT               # trainer layout, e.g. dp4 / dp2tp2; a bare card count (4) means dp4.
+                                    # Default: every visible device, data parallel only
 --sampler transformers|vllm|sglang|twinkle   # engine for infer/eval/deploy; 'pt' aliases transformers
 --adapters <path or name=path>        # attach LoRA for inference/resume; base model + template restored from the adapter's args.json
 --orm accuracy format                 # RL reward channels (registered plugin name or model id); weight via --orm_weights
@@ -104,7 +105,7 @@ USE_SWIFT_V5=1 swift infer --model Qwen/Qwen2.5-0.5B-Instruct --sampler vllm \
 # GRPO: online RL with verifiable rewards (Ray + colocated vLLM are forced; do not pass --mode)
 USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1 swift rl --rlhf_type grpo \
     --model Qwen/Qwen3-1.7B --dataset 'AI-MO/NuminaMath-TIR#5000' \
-    --orm accuracy --num_generations 8 --nproc_per_node 2 \
+    --orm accuracy --num_generations 8 --parallel_spec dp2 --sampler_parallel_spec dp1 \
     --tuner lora --learning_rate 1e-5 --output_dir output
 #   Judge convergence by the REWARD, not the loss (a policy-gradient loss oscillates around
 #   zero by construction): console `step N loss= reward=` and tensorboard train/total_reward.
@@ -123,7 +124,7 @@ USE_SWIFT_V5=1 swift eval --model ... --eval_dataset live_code_bench \
 
 # Megatron-backend SFT: same command, swap backend + parallel spec
 USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B --backend megatron \
-    --tensor_model_parallel_size 2 --nproc_per_node 4 ...
+    --parallel_spec dp2tp2 ...
 
 # Offline preference family (dpo etc.): same command shape as sft
 USE_SWIFT_V5=1 swift rl --rlhf_type dpo --model ... --dataset <preference dataset> ...
@@ -140,7 +141,12 @@ The online family (`grpo / ppo / rft / gkd`) uses a sampler engine (vLLM or SGLa
 - **Generation params are not deploy flags**: temperature/top_p/max_new_tokens ride on each
   request; a server-side default would be silently ignored (setting one triggers a warning).
   Only engine args (`--vllm_gpu_memory_utilization`) belong to deploy.
-- **Multi-GPU local training** uses torchrun semantics: `--nproc_per_node N`
-  (or the NPROC_PER_NODE env var).
+- **Multi-GPU local training** is launched by torchrun (`torchrun --nproc_per_node N`); the
+  trainer's cards are declared with `--parallel_spec`.
 - **Tools require multi-turn**: `--tools` demands `--max_turns` — a single-turn rollout has no
   turn to inject tools into, and validation rejects the combination up front.
+- **Infer / deploy / eval have no trainer**: there `--parallel_spec` is the sampler's layout
+  (`tp`/`pp` = engine width, `dp` = engine replicas; eval takes `tp`/`pp` only). It is the same
+  layout as `--vllm_tensor_parallel_size 2 --vllm_pipeline_parallel_size 2
+  --vllm_data_parallel_size 2` (SGLang: `--sglang_tp_size` / `--sglang_pp_size` /
+  `--sglang_dp_size`); pick one spelling.

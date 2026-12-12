@@ -164,10 +164,9 @@ def configure_optimizer(model: TrainableModel,
                         plugin_config: Optional[PluginConfig] = None) -> None:
     """Set optimizer + lr_scheduler on ``model`` from a ``TrainConfig`` (backend per distributed_config)."""
     lr = cfg.learning_rate
-    # Backend identity comes from the CONFIG (the model may be a Ray proxy); DistributedConfig is
-    # the single source every other layer reads (is_megatron_backend). None keeps transformers.
-    from swift.dev.builder.model import is_megatron_backend
-    is_megatron = distributed_config is not None and is_megatron_backend(distributed_config)
+    # Backend identity comes from the CONFIG (the model may be a Ray proxy), the single source every
+    # layer reads. None keeps transformers.
+    is_megatron = distributed_config is not None and distributed_config.is_megatron
     # One backend-neutral spec feeds both branches; None leaves the default grouping untouched.
     param_groups_spec = build_param_groups_spec(cfg, tuner_config, plugin_config)
 

@@ -161,9 +161,13 @@ def test_deploy_merge_lora_and_logging(fake_model):
 # --- distributed / engine args --------------------------------------------------------
 
 
-def test_distributed_mode_and_nproc(fake_model):
-    dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])['distributed_config']
-    assert dist.mode == 'ray' and dist.nproc_per_node == 4
+def test_distributed_mode_takes_a_bare_card_count(fake_model):
+    """--parallel_spec takes a bare card count, which the Config normalizes to its pure data-parallel
+    layout; the retired --nproc_per_node flag is refused rather than folded."""
+    dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--parallel_spec', '4'])['distributed_config']
+    assert dist.mode == 'ray' and dist.parallel_spec == 'dp4' and dist.world_size == 4
+    with pytest.raises(ValueError, match='nproc_per_node'):
+        parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])
 
 
 def test_rollout_vllm_engine_args(fake_model):
@@ -287,3 +291,44 @@ def test_deploy_main_without_adapters_passes_empty_mapping(fake_model, monkeypat
     assert captured['kwargs']['adapter_mapping'] == {}
     # a full-parameter run carries no TunerConfig at all
     assert os.path.isdir(fake_model)
+
+
+def test_deploy_main_hands_the_sampler_layout_to_the_engine_args(fake_model, monkeypatch):
+    """deploy has no trainer: --parallel_spec is the sampler's layout, so its tp/pp reach the
+    engine args the sampler is built with."""
+    import swift.dev.config as config_mod
+    import swift.dev.recipe.infer as recipe_mod
+
+    captured = {}
+    monkeypatch.setattr(config_mod, 'process_and_validate_configs', lambda *a, **k: None)
+    monkeypatch.setattr(recipe_mod, 'run_deploy', lambda *a, **k: captured.update(k))
+    deploy_main(['--model', fake_model, '--infer_backend', 'vllm', '--parallel_spec', 'dp2tp2'])
+    assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['data_parallel_size']) == (2, 1)
+    assert captured['distributed_config'].parallel_spec == 'dp2tp2'
+
+
+def test_bare_deploy_is_one_engine_on_a_multi_card_box(fake_model, monkeypatch):
+    """``swift deploy --model m`` on an 8-card machine names no layout: ONE engine replica, not eight
+    copies on every visible card. A width knob widens that one replica; a replica count the user
+    wrote is kept."""
+    import swift.dev.config as config_mod
+    import swift.dev.recipe.infer as recipe_mod
+    import swift.dev.utils.torch_utils as torch_utils
+
+    monkeypatch.setattr(torch_utils, 'visible_device_count', lambda: 8)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    captured = {}
+    monkeypatch.setattr(config_mod, 'process_and_validate_configs', lambda *a, **k: None)
+    monkeypatch.setattr(recipe_mod, 'run_deploy', lambda *a, **k: captured.update(k))
+
+    def layout(*extra):
+        captured.clear()
+        deploy_main(['--model', fake_model, '--infer_backend', 'vllm', *extra])
+        dist = captured['distributed_config']
+        return dist.parallel_spec, dist.world_size, captured['engine_args'].get('tensor_parallel_size')
+
+    assert layout() == ('dp1', 1, 1)
+    assert layout('--vllm_tensor_parallel_size', '2') == ('tp2', 2, 2)
+    assert layout('--parallel_spec', 'dp8') == ('dp8', 8, 1)
+    assert layout('--parallel_spec', 'tp4') == ('tp4', 4, 4)

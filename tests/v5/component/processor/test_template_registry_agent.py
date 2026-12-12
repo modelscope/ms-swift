@@ -55,6 +55,7 @@ class TestAgentTemplateMap:
         'minimax_m2',
         'minimax_m3',
         'mistral',
+        'nanbeige',
         'nemotron3_5',
         'qwen3',
         'qwen3_5',

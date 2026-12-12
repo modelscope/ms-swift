@@ -9,7 +9,7 @@ Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务—�
 
 ![Agentic 训练的组件与数据流：Ray 与训练服务](../../assets/agentic-rollout-flow.zh.gif)
 
-上方 1–5 标出准入、多轮交互、评分与就绪、策略更新和权重同步五个逻辑阶段，不代表串行执行。动画以 `async_mode=fully_async`、`sampler_mode=disaggregated` 示意异步：多个样本独立推进，完整组进入就绪队列，上一批训练与新样本采样重叠；连续行进的虚线表示数据流向，权重周期发布，策略版本差由 `max_staleness` 约束。
+上方 1–5 标出准入、多轮交互、评分与就绪、策略更新和权重同步五个逻辑阶段，不代表串行执行。动画以 `async_mode=fully_async`、`sampler_mode=standalone` 示意异步：多个样本独立推进，完整组进入就绪队列，上一批训练与新样本采样重叠；连续行进的虚线表示数据流向，权重周期发布，策略版本差由 `max_staleness` 约束。
 
 动画先展示 Ray，再展示远端训练服务（`--mode remote`），节点标签标明执行位置。Ray 下 `StreamingDriver` 在 `control` CPU actor 中运行；训练服务下调度、rollout、工具与优势估计在本地 driver，模型与采样引擎在远端 twinkle-server，紫色虚线框标出服务端节点。`ClusterAdapter` 的副本调整与 GPU 借还是 Ray adaptive 模式的可选能力，不是图中异步执行的必经步骤。
 
@@ -96,7 +96,7 @@ RL 把训练器和采样器建成两类独立的 actor，各自有独立的并�
 
 | `sampler_mode` | GPU | 权重同步 | 阶段切换 | 适用 |
 |---|---|---|---|---|
-| `disaggregated`（默认） | 训练器与采样器占不相交的 GPU | NCCL / 分片 patch | 无 | GPU 充足；可与 `one_step_off` / `fully_async` 叠用 |
+| `standalone`（默认） | 训练器与采样器占不相交的 GPU | NCCL / 分片 patch | 无 | GPU 充足；可与 `one_step_off` / `fully_async` 叠用 |
 | `colocate` | 采样器共享训练器的 DeviceGroup | CUDA-IPC | rollout 时 sampler 驻留，trainer 卸载；训练时 sampler sleep，trainer 重载 | GPU 不足；必须 `async_mode none`，`parameter_sync_step 1` |
 
 colocate 的切换参数：`--sleep_level`（0 不释放，1 卸载权重并丢 KV cache，2 二者都丢）控制 sampler；`--offload_model` / `--offload_optimizer` 控制 trainer，二者独立。`resource_mode estimate|adaptive` 会按显存预算覆盖放置请求：预算不够时即使请求了 colocate 也会放到不相交的卡上，代码里通过 `effective_colocate(rollout_config, resource_plan)` 读实际放置，而不是读请求。

@@ -34,11 +34,11 @@ OUTPUT_DIR = 'output/agentic'
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as agentic.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
-            max_length=4096,
+            max_length=8192,
+            enable_thinking=False,
             system='You are a helpful math assistant. You may run Python in a sandbox to verify '
             'computations. Put your final answer within \\boxed{}.',
         ),
@@ -52,39 +52,39 @@ def build_configs() -> RecipeConfigs:
             learning_rate=1e-4,
             warmup_ratio=0.05,
             max_steps=20,
-            gradient_checkpointing=True,
         ),
         # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
-        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        # Algorithm knobs: one group = num_generations samples per prompt; beta is the KL weight
-        # against the reference model; epsilon is the PPO-style clip range of the GRPO loss.
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
+        # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
+        # epsilon (0.2) keep their defaults. The caps and enable_thinking match agentic.sh: at 1024/3072 with
+        # thinking on, reward stays near 0.05-0.09 and about 75% of rows get a zero advantage, so a step can
+        # train an all-zero window and report grad_norm 0; see that file for the measured numbers.
         rl=RLConfig(
             rl_type='grpo',
-            num_generations=8,
-            advantage_estimator='grpo',
-            epsilon=0.2,
-            beta=0.04,
-            max_completion_length=1024,
+            max_completion_length=4096,
             log_completions=True,
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate shares GPUs by phase; disaggregated separates them (mode='remote' requires it).
+        # colocate shares GPUs by phase; standalone gives each its own GPUs (mode='remote' requires it).
         # tools/max_turns/max_trajectory_tokens/sandbox_* bound the multi-turn sandbox rollout.
         rollout=RolloutConfig(
             sampler_mode='colocate',
             vllm_gpu_memory_utilization=0.5,
             tools=['sandbox'],
             max_turns=3,
-            max_trajectory_tokens=3072,
+            max_trajectory_tokens=8192,
             sandbox_num_envs=2,
             sandbox_command_timeout=60,
             sandbox_memory_limit_gb=2.0),
-        generation=GenerationConfig(temperature=1.0),
+        generation=GenerationConfig(),
     )
 
 

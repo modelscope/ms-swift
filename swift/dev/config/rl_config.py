@@ -37,11 +37,18 @@ class RLConfig(Config):
     ref_adapters: List[str] = field(default_factory=list)
     ref_model_type: Optional[str] = None
     ref_model_revision: Optional[str] = None
-    # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
-    # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
+    # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...). None takes the
+    # trainer's layout under colocate and must be written without it. A LoRA/disable_adapter
+    # reference ignores it. With --sync_ref_model the reference is kept in step with the policy
+    # weight for weight, so its sharding has to be the policy's: None then always inherits the
+    # policy layout, and a written layout has to equal it.
     ref_parallel_spec: Optional[str] = None
-    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
-    # always plans its own group, whatever this is.
+    # dpo/kto only: move the separately built frozen reference (full tuning, or --ref_adapters) to
+    # the CPU between its logps forwards. It shares the trainer's cards under --sampler_mode
+    # colocate, so one card then holds the trainer plus one set of weights at a time.
+    offload_ref_model: bool = False
+    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...). None takes the trainer's layout
+    # under colocate and must be written without it. The critic always plans its own group.
     critic_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
@@ -131,9 +138,6 @@ class RLConfig(Config):
     sync_ref_model: bool = False
     ref_model_sync_steps: int = 512
     ref_model_mixup_alpha: float = 0.6
-    # Parallel layout for the reference model; None inherits the policy's parallel_spec -- the
-    # paired EMA sync needs identical sharding, so same-spec is the correct default.
-    reference_parallel_spec: Optional[str] = None
     log_entropy: bool = False
     top_entropy_quantile: float = 1.0
     tau_pos: float = 1.0

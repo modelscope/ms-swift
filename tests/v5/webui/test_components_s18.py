@@ -131,10 +131,46 @@ def test_checkpoint_default_location_is_one_spelling_shared_with_the_presets(tmp
     # the frontend presets spell no path for the merge: it reads the wired checkpoint artifact
     presets = Path(__file__).resolve().parents[4] / 'ms-webui' / 'webui' / 'src' / 'pages' / 'workflow' / 'presets.ts'
     if presets.is_file():  # not a skip: a sibling checkout is not something this test may stay silent about
+        import re
+
         text = presets.read_text()
         assert 'output/checkpoints' not in text, 'presets.ts spells the checkpoint path by hand again'
         assert "'merge_config'" not in text, 'presets.ts spells the merge inputs by hand again'
-        assert text.count("', 'merge', X[") == 7, 'a preset lost or gained its merge node'
+        # ms-webui 3c00b4e folded the inline merge nodes into one shared helper
+        # (`const merge = (id) => ({ id, type: 'merge' })`, no params); check the merge nodes
+        # semantically: one helper spells them all, and every preset reaches it exactly once.
+        helper = re.search(r'const merge\s*=\s*\([^)]*\)\s*(?::\s*Spec\s*)?=>\s*\(\{(.*?)\}\)', text, re.S)
+        assert helper, 'presets.ts lost the shared merge helper'
+        assert re.search(r"type:\s*'merge'", helper.group(1)), 'the merge helper no longer builds merge nodes'
+        assert 'params' not in helper.group(1), 'the merge helper spells node params by hand again'
+        assert len(re.findall(r"type:\s*'merge'", text)) == 1, 'a preset spells its own merge node again'
+
+        # top-level declaration chunks (indented inner declarations do not start a chunk)
+        starts = [(m.start(), m.group(1))
+                  for m in re.finditer(r'^(?:export\s+)?(?:const|function)\s+(\w+)', text, re.M)]
+        chunks = {
+            name: text[pos:(starts[i + 1][0] if i + 1 < len(starts) else len(text))]
+            for i, (pos, name) in enumerate(starts)
+        }
+        merge_calls = lambda chunk: len(re.findall(r'(?<![\w.])merge\(', chunk))  # noqa: E731
+        tail = chunks['offlineTail']
+        assert merge_calls(tail) == 1 and re.search(r"'lora'\s*\?[^\n]*merge\(", tail), \
+            'offlineTail lost its lora-branch merge node'
+        defs = re.search(r'PRESET_DEFS:\s*PresetDef\[\]\s*=\s*\[([^\]]*)\]', text)
+        assert defs, 'presets.ts lost PRESET_DEFS'
+        names = [n.strip() for n in defs.group(1).split(',') if n.strip()]
+        assert names, 'PRESET_DEFS is empty'
+        for name in names:
+            assert name in chunks, f'preset {name} has no declaration'
+            chunk = chunks[name]
+            if re.search(r'=\s*supervised\(', chunk):  # factory-built presets share supervised's tail
+                chunk = chunks['supervised']
+            reached = merge_calls(chunk) + len(re.findall(r'(?<![\w.])offlineTail\(', chunk))
+            assert reached == 1, f'preset {name} lost or gained its merge node'
+        # every merge node reads the WIRED checkpoint artifact (ckpt.artifact -> merge.artifact)
+        for arg in re.findall(r"(?<![\w.])merge\((`[^`]+`|'[^']+')\)", text):
+            edge = f"E({arg.replace('_merge', '_ckpt')}, 'artifact', {arg}, 'artifact')"
+            assert edge in text, f'merge node {arg} no longer reads the wired checkpoint artifact'
 
 
 def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, tmp_path):

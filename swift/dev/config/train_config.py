@@ -117,6 +117,9 @@ class TrainConfig(Config):
     # Hold optimizer state on the host, move per step: device memory at PCIe-traffic cost.
     optimizer_cpu_offload: bool = False
     optimizer_offload_fraction: float = 1.  # fraction offloaded; read only when offload is on
+    # Native-FSDP meta init: rank0 loads the checkpoint and broadcasts shards, other ranks build on
+    # meta. Cuts host RAM from world_size full copies to one (large MoE colocate otherwise OOMs the host).
+    memory_efficient_init: bool = False
     # Capture the optimizer step in a CUDA graph; needs shapes that never change.
     optimizer_cuda_graph: bool = False
 
