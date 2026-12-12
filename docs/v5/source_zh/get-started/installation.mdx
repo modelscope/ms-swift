@@ -8,15 +8,15 @@ description: 按训练，服务端和客户端场景安装 ms-swift，查看镜�
 ### 本地训练
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 
 # 可选依赖
-pip install 'ms-swift[megatron]'  # Megatron 后端：会安装 mcore-bridge，megatron-core；需匹配本机 CUDA 环境，所以不包含在 all 中
-pip install 'ms-swift[eval]'  # 可用于评测，会安装 evalscope 及 opencompass / vlmeval 后端
+pip install 'ms-swift[megatron]>5.0.0-dev'  # Megatron 后端：会安装 mcore-bridge，megatron-core；需匹配本机 CUDA 环境，所以不包含在 all 中
+pip install 'ms-swift[eval]>5.0.0-dev'  # 可用于评测，会安装 evalscope 及 opencompass / vlmeval 后端
 
 # 使用 uv 安装，并自动选择匹配当前设备的 PyTorch
 pip install uv
-uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
+uv pip install 'ms-swift>5.0.0-dev' --torch-backend=auto
 ```
 
 ### 部署SaaS化训练服务
@@ -26,7 +26,7 @@ uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 在提供 GPU 算力的机器上安装。服务端负责模型，采样器与资源配置，客户端通过它提交训练操作；使用 `swift deploy` 启动服务时需要同机安装 `ms-swift`：
 
 ```bash
-pip install twinkle-server ms-swift>=5.0.0
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 完整部署步骤见 [训练服务（twinkle-server）](../interfaces/server-client.mdx)。
@@ -39,7 +39,7 @@ pip install twinkle-server ms-swift>=5.0.0
 pip install twinkle-client
 
 # swift的`--mode remote`参数可以将训练平滑切换到训练服务上运行，如需使用：
-pip install ms-swift>=5.0.0
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 ## 源码安装
@@ -73,7 +73,7 @@ uv pip install -e . --torch-backend=auto  # 使用 uv
 
 | 能力 | transformers | megatron | unsloth | sentence_transformers |
 |---|---|---|---|---|
-| 安装 | — | `pip install 'ms-swift[megatron]'` | `pip install unsloth` | `pip install sentence-transformers` |
+| 安装 | — | `pip install 'ms-swift[megatron]>5.0.0-dev'` | `pip install unsloth` | `pip install sentence-transformers` |
 | 任务类型 | 全部 | 全部 | `causal_lm` | `embedding` |
 | 训练方式 | 全参 / LoRA | 全参 / LoRA | 全参 / LoRA | 全参 / LoRA |
 | TP / PP / CP / EP | 部分支持 | 支持 | 不支持 | 不支持 |

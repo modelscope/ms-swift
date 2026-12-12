@@ -8,12 +8,12 @@ ms-swift 5 builds on what v4 already had and adds stronger agentic RL and traini
 ## Installation
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 Notes:
 
-1. After installing ms-swift >= 5.0.0, the CLI remains on v4 by default. Set `USE_SWIFT_V5=1` to opt into v5; `USE_SWIFT_V5=0` explicitly selects v4.
+1. After installing ms-swift > 5.0.0-dev, the CLI remains on v4 by default. Set `USE_SWIFT_V5=1` to opt into v5; `USE_SWIFT_V5=0` explicitly selects v4.
 2. New features are developed primarily on v5, while v4 moves to maintenance mode. New model examples may appear in both trees; follow the release notes for the recommended entry point. After a few iterations the v4 code may be removed. Since v5 is an overall improvement over v4, we recommend that users use v5.
 3. If your production environment uses v4, the default routing preserves the current behavior. You can also set `USE_SWIFT_V5=0` explicitly, or install `pip install 'ms-swift<5.0'` directly.
 

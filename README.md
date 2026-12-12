@@ -56,7 +56,7 @@ Hardware support includes NVIDIA GPU, AMD GPU, Ascend NPU, Kunlunxin XPU, MetaX 
 First install PyTorch for your hardware; see [Installation](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/installation/) for environment setup. The CLI example below uses one NVIDIA GPU.
 
 ```shell
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 ### Which CLI should I use?

@@ -164,7 +164,7 @@ DOCKER_REGISTRY=ms-swift python docker/build_image.py \
 export IMAGE_NAME=ms-swift:main-A2-py311-arm
 ```
 
-镜像内已含 ms-swift、twinkle 与 twinkle-server，无需在容器内另行安装；容器内通过 `pip install -U ms-swift` 升级到新版本。
+镜像内已含 ms-swift、twinkle 与 twinkle-server，无需在容器内另行安装；容器内通过 `pip install -U 'ms-swift>5.0.0-dev'` 升级到新版本。
 
 启动容器前建议先确认宿主机暴露的 NPU 设备：
 
@@ -218,7 +218,7 @@ pip config set global.index-url https://mirrors.aliyun.com/pypi/simple/
 **方式 A：安装 PyPI 发布版（普通使用推荐）**
 
 ```shell
-pip install ms-swift -U
+pip install -U 'ms-swift>5.0.0-dev'
 ```
 
 **方式 B：安装源码版**

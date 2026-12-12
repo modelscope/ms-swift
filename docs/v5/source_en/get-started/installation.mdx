@@ -8,15 +8,15 @@ description: Install ms-swift for training, server, and client scenarios. Images
 ### Local training
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 
 # Optional dependencies
-pip install 'ms-swift[megatron]'  # Megatron backend: installs mcore-bridge and megatron-core; must match the local CUDA environment, so it is not included in all
-pip install 'ms-swift[eval]'  # For evaluation; installs evalscope and the opencompass / vlmeval backends
+pip install 'ms-swift[megatron]>5.0.0-dev'  # Megatron backend: installs mcore-bridge and megatron-core; must match the local CUDA environment, so it is not included in all
+pip install 'ms-swift[eval]>5.0.0-dev'  # For evaluation; installs evalscope and the opencompass / vlmeval backends
 
 # Install with uv, which selects the PyTorch build matching the current device automatically
 pip install uv
-uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
+uv pip install 'ms-swift>5.0.0-dev' --torch-backend=auto
 ```
 
 ### Deploying the SaaS training service
@@ -26,7 +26,7 @@ uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 Install on a machine that provides GPU compute. The server is in charge of the model, the sampler, and resource configuration, and the client submits training operations through it. When starting the service with `swift deploy`, `ms-swift` needs to be installed on the same machine:
 
 ```bash
-pip install twinkle-server ms-swift>=5.0.0
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 For the full deployment steps see [Training service (twinkle-server)](../interfaces/server-client.mdx).
@@ -39,7 +39,7 @@ Install on the machine that submits training jobs. The client does not need a lo
 pip install twinkle-client
 
 # The `--mode remote` argument of swift switches training smoothly to the training service; install ms-swift to use it:
-pip install ms-swift>=5.0.0
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 ## Source installation
@@ -73,7 +73,7 @@ The first three are selected by `--backend`, which defaults to transformers when
 
 | Capability | transformers | megatron | unsloth | sentence_transformers |
 |---|---|---|---|---|
-| Install | — | `pip install 'ms-swift[megatron]'` | `pip install unsloth` | `pip install sentence-transformers` |
+| Install | — | `pip install 'ms-swift[megatron]>5.0.0-dev'` | `pip install unsloth` | `pip install sentence-transformers` |
 | Task types | All | All | `causal_lm` | `embedding` |
 | Training method | Full-parameter / LoRA | Full-parameter / LoRA | Full-parameter / LoRA | Full-parameter / LoRA |
 | TP / PP / CP / EP | Partially supported | Supported | Not supported | Not supported |

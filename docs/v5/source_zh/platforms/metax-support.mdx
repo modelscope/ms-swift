@@ -151,7 +151,7 @@ Train: 100%|██████████████████████�
 若希望使用 Megatron-LM 作为 ms-swift 的后端，安装 Megatron 依赖后以 `--backend megatron` 运行：
 
 ```bash
-pip install 'ms-swift[megatron]'  # 安装 mcore-bridge 与 megatron-core
+pip install 'ms-swift[megatron]>5.0.0-dev'  # 安装 mcore-bridge 与 megatron-core
 cd /workspace/ms-swift
 bash examples/v5/train/megatron/tp_pp/train.sh
 ```

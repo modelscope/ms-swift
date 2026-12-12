@@ -42,7 +42,7 @@ SaaS 功能：
 在训练机器上安装 ms-swift：
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 使用开发分支时，按 [源码安装](./installation.mdx#源码安装) 说明从各自仓库进行安装。
@@ -337,7 +337,7 @@ if __name__ == '__main__':
 ### 部署训练服务
 
 ```bash
-pip install twinkle-server ms-swift
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 注意 twinkle-server 是专用的训练服务化基础设施，和 `swift deploy` 不同，该命令是 ms-swift 提供的采样服务命令。
@@ -408,7 +408,7 @@ TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-serve
 客户端需要 `twinkle-client` 连接服务，以及 `ms-swift` 提供的数据集，模板配置和奖励函数：
 
 ```bash
-pip install twinkle-client ms-swift
+pip install twinkle-client 'ms-swift>5.0.0-dev'
 ```
 
 将以下代码保存为 `client_grpo.py`。数据集，模板和奖励都来自 ms-swift：`prompt_rows_from_dataset` 读取 GSM8K 的 `grpo` 视图（答案保留在 `solution` 列）并把它打包进 `user_data`，`configure_remote_processor` 把 ms-swift 的 `TemplateSpec` 发给模型服务，`set_template` 把同一份 spec 钉到 sampler，训练和采样编码一致，`MathAccuracy` 按 `solution` 打分。每一轮先把当前权重发布给 sampler，再采样，打分，按组归一化得到 advantage，最后更新：

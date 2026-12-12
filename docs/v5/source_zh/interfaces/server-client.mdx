@@ -40,7 +40,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 服务端：
 
 ```bash
-pip install twinkle-server 'ms-swift>=5.0.0'
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 `ms-swift` 在服务端用于 ms-swift 模型家族加载器与模板；部署 vLLM sampler 时单独安装 `vllm`。只有训练 model application 和 gateway 的服务不需要独立 sampler。
@@ -48,7 +48,7 @@ pip install twinkle-server 'ms-swift>=5.0.0'
 客户端：
 
 ```bash
-pip install twinkle-client 'ms-swift>=5.0.0'
+pip install twinkle-client 'ms-swift>5.0.0-dev'
 ```
 
 使用 `swift sft --mode remote` 的客户端需要 `ms-swift`；直接使用组件客户端时按数据编码需要安装 `transformers`，`peft` 等依赖。两端的 `twinkle` / `twinkle-client` / `twinkle-server` 须装在同一 Python 环境内并使用匹配版本。

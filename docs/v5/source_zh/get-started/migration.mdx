@@ -9,12 +9,12 @@ ms-swift 5 在 v4 已有功能的基础上，增加了更强的 Agentic RL 和�
 ## 安装
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 注意：
 
-1. 安装 ms-swift >= 5.0.0 后，CLI 默认仍使用 v4。设置 `USE_SWIFT_V5=1` 才会切换到 v5；`USE_SWIFT_V5=0` 可显式选择 v4。
+1. 安装 ms-swift > 5.0.0-dev 后，CLI 默认仍使用 v4。设置 `USE_SWIFT_V5=1` 才会切换到 v5；`USE_SWIFT_V5=0` 可显式选择 v4。
 2. 新特性以 v5 为主要开发线，v4 的代码会转为维护态。新模型示例可能同时出现在两套目录中，建议入口以后续发布说明为准。在几个迭代后，v4 的代码可能会被移除，由于 v5 对比 v4 的功能是整体增强的，因此我们建议用户使用 v5。
 3. 如果您的线上环境使用 v4，默认路由会保持现有行为；也可以显式设置 `USE_SWIFT_V5=0`，或直接安装 `pip install 'ms-swift<5.0'`。
 

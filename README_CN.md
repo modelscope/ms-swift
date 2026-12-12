@@ -56,7 +56,7 @@
 先安装与硬件匹配的 PyTorch，环境配置见[安装文档](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/installation/)。下面的命令行示例使用一张 NVIDIA GPU。
 
 ```shell
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 ### 我该用哪套 CLI？

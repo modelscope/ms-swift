@@ -40,7 +40,7 @@ The same server accepts two client modes at the same time:
 Server:
 
 ```bash
-pip install twinkle-server 'ms-swift>=5.0.0'
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 `ms-swift` is used on the server for the ms-swift model family loaders and templates. Install `vllm` separately when deploying a vLLM sampler. A service that only runs the training model application and the gateway does not need a separate sampler.
@@ -48,7 +48,7 @@ pip install twinkle-server 'ms-swift>=5.0.0'
 Client:
 
 ```bash
-pip install twinkle-client 'ms-swift>=5.0.0'
+pip install twinkle-client 'ms-swift>5.0.0-dev'
 ```
 
 Clients using `swift sft --mode remote` need `ms-swift`. When using the component client directly, install dependencies such as `transformers` and `peft` as required for data encoding. `twinkle` / `twinkle-client` / `twinkle-server` on both ends must be installed in the same Python environment and use matching versions.

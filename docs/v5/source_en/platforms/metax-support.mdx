@@ -151,7 +151,7 @@ Train: 100%|██████████████████████�
 To use Megatron-LM as the ms-swift backend, install the Megatron dependencies and run with `--backend megatron`:
 
 ```bash
-pip install 'ms-swift[megatron]'  # install mcore-bridge and megatron-core
+pip install 'ms-swift[megatron]>5.0.0-dev'  # install mcore-bridge and megatron-core
 cd /workspace/ms-swift
 bash examples/v5/train/megatron/tp_pp/train.sh
 ```

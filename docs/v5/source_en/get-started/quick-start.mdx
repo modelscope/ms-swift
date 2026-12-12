@@ -42,7 +42,7 @@ SaaS features:
 Install ms-swift on the training machine:
 
 ```bash
-pip install 'ms-swift>=5.0.0'
+pip install 'ms-swift>5.0.0-dev'
 ```
 
 When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#source-installation).
@@ -337,7 +337,7 @@ if __name__ == '__main__':
 ### Deploying the training service
 
 ```bash
-pip install twinkle-server ms-swift
+pip install twinkle-server 'ms-swift>5.0.0-dev'
 ```
 
 Note that twinkle-server is dedicated infrastructure for serving training. It is different from `swift deploy`, which is the sampling service command provided by ms-swift.
@@ -408,7 +408,7 @@ TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-serve
 The client needs `twinkle-client` to connect to the service, and `ms-swift` for its dataset, template configuration, and reward functions:
 
 ```bash
-pip install twinkle-client ms-swift
+pip install twinkle-client 'ms-swift>5.0.0-dev'
 ```
 
 Save the following code as `client_grpo.py`. The dataset, template, and reward all come from ms-swift: `prompt_rows_from_dataset` reads the `grpo` view of GSM8K (answers kept in the `solution` column) and packs it into `user_data`. `configure_remote_processor` sends the `TemplateSpec` of ms-swift to the model service. `set_template` pins the same spec to the sampler, so training and sampling encode identically. `MathAccuracy` scores against `solution`. On every turn, the current weights are first published to the sampler, then sampling and scoring run, the advantage is obtained by group normalization, and finally the update runs:
