@@ -14,7 +14,8 @@ from swift.hub import get_hub
 from swift.utils import get_logger, get_seed, safe_ddp_context, use_hf_hub
 from .dataset_meta import DATASET_TYPE, BaseDatasetLoader
 from .dataset_syntax import DatasetSyntax
-from .preprocessor import RowPreprocessor
+from .preprocessor import AutoPreprocessor, RowPreprocessor
+from .preprocessor.core import MessageTreePreprocessor
 from .register import DATASET_MAPPING, DatasetMeta, SubsetDataset
 
 logger = get_logger()
@@ -33,6 +34,7 @@ class DatasetLoader(BaseDatasetLoader):
         columns: Optional[Dict[str, str]] = None,
         remove_unused_columns: bool = True,
         disable_auto_column_mapping: bool = False,
+        message_tree: bool = False,
     ):
         self.num_proc = num_proc
         self.load_from_cache_file = load_from_cache_file
@@ -43,6 +45,25 @@ class DatasetLoader(BaseDatasetLoader):
         self.columns = columns
         self.remove_unused_columns = remove_unused_columns
         self.disable_auto_column_mapping = disable_auto_column_mapping
+        self.message_tree = message_tree
+
+    def _preprocess_dataset(self, dataset: DATASET_TYPE, preprocess_func) -> DATASET_TYPE:
+        if self.columns:
+            dataset = RowPreprocessor.safe_rename_columns(dataset, self.columns)
+        kwargs = {}
+        if self.message_tree and isinstance(preprocess_func, AutoPreprocessor):
+            kwargs['message_tree'] = True
+        dataset = preprocess_func(
+            dataset,
+            num_proc=self.num_proc,
+            load_from_cache_file=self.load_from_cache_file,
+            strict=self.strict,
+            enable_auto_mapping=not self.disable_auto_column_mapping,
+            **kwargs)
+        if self.remove_unused_columns:
+            preprocessor = MessageTreePreprocessor if self.message_tree else RowPreprocessor
+            dataset = preprocessor.remove_useless_columns(dataset)
+        return dataset
 
     def _load_dataset_path(
         self,
@@ -57,17 +78,7 @@ class DatasetLoader(BaseDatasetLoader):
         with safe_ddp_context(None, True):
             kwargs['cache_dir'] = os.path.join(get_cache_dir(), 'datasets')
             dataset = hf_load_dataset(file_type, data_files=dataset_path, **kwargs)
-        if self.columns:
-            dataset = RowPreprocessor.safe_rename_columns(dataset, self.columns)
-        dataset = dataset_meta.preprocess_func(
-            dataset,
-            num_proc=self.num_proc,
-            load_from_cache_file=self.load_from_cache_file,
-            strict=self.strict,
-            enable_auto_mapping=not self.disable_auto_column_mapping)
-        if self.remove_unused_columns:
-            dataset = RowPreprocessor.remove_useless_columns(dataset)
-        return dataset
+        return self._preprocess_dataset(dataset, dataset_meta.preprocess_func)
 
     def _load_repo_dataset(
         self,
@@ -127,17 +138,7 @@ class DatasetLoader(BaseDatasetLoader):
                 dataset = dataset._hf_ds
                 if self.streaming and isinstance(dataset, HfDataset):
                     dataset = dataset.to_iterable_dataset()
-            if self.columns:
-                dataset = RowPreprocessor.safe_rename_columns(dataset, self.columns)
-            dataset = subset.preprocess_func(
-                dataset,
-                num_proc=self.num_proc,
-                load_from_cache_file=self.load_from_cache_file,
-                strict=self.strict,
-                enable_auto_mapping=not self.disable_auto_column_mapping)
-            if self.remove_unused_columns:
-                dataset = RowPreprocessor.remove_useless_columns(dataset)
-            datasets.append(dataset)
+            datasets.append(self._preprocess_dataset(dataset, subset.preprocess_func))
         return self.concat_datasets(datasets)
 
     @staticmethod
@@ -274,6 +275,7 @@ def load_dataset(
     model_author: Optional[Union[Tuple[str, str], List[str]]] = None,
     # decision augmentation
     decision_augment_config=None,
+    message_tree: bool = False,
 ) -> Tuple[DATASET_TYPE, Optional[DATASET_TYPE]]:
     """Load and preprocess datasets.
 
@@ -320,6 +322,7 @@ def load_dataset(
         disable_auto_column_mapping: By default, column names in the dataset are automatically
             mapped. This parameter disables that behavior
             (the `columns` parameter remains effective), defaulting to `False`.
+        message_tree: Enable grouped `message_lists` preprocessing for the message-tree SFT template.
         model_name: Model name for self-cognition task preprocessing. Can be a tuple of
             (Chinese_name, English_name) or list of names. Default: None.
         model_author: Model author for self-cognition task preprocessing. Can be a tuple of
@@ -370,6 +373,7 @@ def load_dataset(
                 dataset_syntax.dataset = dataset_meta.hf_dataset_id if use_hf else dataset_meta.ms_dataset_id
         else:
             dataset_meta = dataset_syntax.get_dataset_meta(use_hf)
+        loader_kwargs = {'message_tree': True} if message_tree else {}
         loader = dataset_meta.loader(
             num_proc=num_proc,
             load_from_cache_file=load_from_cache_file,
@@ -380,6 +384,7 @@ def load_dataset(
             columns=columns,  # columns_mapping
             remove_unused_columns=remove_unused_columns,
             disable_auto_column_mapping=disable_auto_column_mapping,
+            **loader_kwargs,
         )
         init_decision_augment(dataset_meta, decision_augment_config, get_seed(seed))
         train_dataset = loader.load(dataset_syntax, dataset_meta, use_hf=use_hf)
