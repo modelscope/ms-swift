@@ -913,6 +913,11 @@ class ModelLoader:
             # it hands that code None. Only the flat injected 4.x default is reverted.
             if any(isinstance(v, dict) for v in rope.values()):
                 return
+            # ``mrope_section`` (PaddleOCR-VL / ERNIE-VL) is a layout descriptor, not rope-init math:
+            # the remote attention subscripts it unconditionally, so nulling hands it None. Only the
+            # keys the default initializer itself consumes count as the injected 4.x default.
+            if set(rope) - {'rope_type', 'type', 'rope_theta', 'partial_rotary_factor'}:
+                return
             theta = rope.get('rope_theta')
             if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
                 HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
@@ -1010,6 +1015,39 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
+        if not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
+            origin_get_max_length = DynamicCache.get_max_length
+
+            def get_max_length(self, *args, **kwargs):
+                # Same -1 -> None contract as get_max_cache_shape below, on the accessor 4.x remote
+                # code actually calls: it treats any non-None cap as real and crops the mask with
+                # attention_mask[:, -max_cache_length:], so -1 slices off the FIRST token and the
+                # mask ends up one narrower than input_ids. Only DynamicCache is overridden; the
+                # native callers that do arithmetic on the result are all StaticCache-guarded.
+                length = origin_get_max_length(self, *args, **kwargs)
+                return None if length == -1 else length
+
+            get_max_length._swift_unbounded_none = True
+            DynamicCache.get_max_length = get_max_length
+
+        if not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False):
+            origin_get_max_cache_shape = DynamicCache.get_max_cache_shape
+
+            def get_max_cache_shape(self, *args, **kwargs):
+                # 5.x reports "unbounded" as -1 where 4.x returned None. 4.x remote code treats any
+                # non-None value as a real cap: torch.tensor(-1) is 0-dim, so torch.min(that, past_len)
+                # binds past_len to the `dim` overload and returns a namedtuple, which then fails
+                # `cache_length + input_ids.shape[1]`. Restore the None contract.
+                shape = origin_get_max_cache_shape(self, *args, **kwargs)
+                return None if shape == -1 else shape
+
+            get_max_cache_shape._swift_unbounded_none = True
+            DynamicCache.get_max_cache_shape = get_max_cache_shape
+
+        if not hasattr(DynamicCache, 'seen_tokens'):
+            # 4.x remote code reads cache.seen_tokens for the past length; 5.x dropped the attribute
+            # in favour of get_seq_length().
+            DynamicCache.seen_tokens = property(lambda self: self.get_seq_length())
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from swift.dev.builder.model import _patch_tp_plan
@@ -1075,7 +1113,48 @@ class ModelLoader:
         self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
         self.compat_tied_weights_keys(model)
         self.compat_non_persistent_buffers(model)
+        self.compat_remote_prepare_position_ids(model)
         return model
+
+    @staticmethod
+    def compat_remote_prepare_position_ids(model) -> None:
+        """Let 4.x remote code own ``position_ids`` during generation, as it did before 5.x.
+
+        5.x ``generate`` pre-computes a full-width ``position_ids`` and relies on
+        ``prepare_inputs_for_generation`` to slice it to the unprocessed tokens (the default
+        implementation does). Remote code written for 4.x only slices the ``position_ids`` it
+        computes itself, so the injected tensor reaches the rotary embedding at full width and
+        broadcasts the query/key states back up to the whole sequence. InternLM2 additionally
+        derives ``cache_position`` from ``position_ids.shape[-1]``, so one stale width corrupts both.
+
+        Only a 2D tensor wider than the unprocessed tokens is dropped -- that is exactly the broken
+        case. 3D (mrope) positions carry layout the remote code cannot recompute, and prefill already
+        matches, so both are left alone. Native models use the default prepare, which slices.
+        """
+        from transformers.generation.utils import GenerationMixin
+
+        config = getattr(model, 'config', None)
+        if not getattr(config, 'auto_map', None) or getattr(config, 'is_encoder_decoder', False):
+            return
+        prepare = getattr(model, 'prepare_inputs_for_generation', None)
+        if prepare is None or getattr(prepare, '_swift_pos_ids_restored', False):
+            return
+        if getattr(prepare, '__func__', None) is GenerationMixin.prepare_inputs_for_generation:
+            return
+
+        def wrapper(*args, **kwargs):
+            pos = kwargs.get('position_ids')
+            ids = kwargs.get('input_ids', args[0] if args else None)
+            cache = kwargs.get('past_key_values')
+            get_seq_length = getattr(cache, 'get_seq_length', None)
+            if pos is not None and pos.dim() == 2 and ids is not None and get_seq_length is not None:
+                unprocessed = ids.shape[-1] - get_seq_length()
+                if 0 < unprocessed < pos.shape[-1]:
+                    kwargs = {k: v for k, v in kwargs.items() if k != 'position_ids'}
+            return prepare(*args, **kwargs)
+
+        wrapper._swift_pos_ids_restored = True
+        model.prepare_inputs_for_generation = wrapper
 
     @staticmethod
     def compat_non_persistent_buffers(model) -> None:

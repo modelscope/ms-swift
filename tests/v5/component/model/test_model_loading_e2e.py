@@ -220,7 +220,11 @@ def test_qwen2_5_family_loads_and_runs_a_forward(tmp_path):
     assert model._default_tokenizer is not None
     with torch.no_grad():
         outputs = model.model(input_ids=torch.tensor([[1, 2, 3, 4]]))
-    assert outputs.logits.shape == (1, 4, 64)
+    # The loader gives Qwen2 its default eos '<|endoftext|>', absent from this fixture's 64-token
+    # tokenizer, so it lands as added id 64 and the embedding is widened to cover it. The width
+    # follows the tokenizer, not the checkpoint's declared vocab_size.
+    from twinkle.utils.transformers_utils import unwrap_tokenizer
+    assert outputs.logits.shape == (1, 4, len(unwrap_tokenizer(model._default_tokenizer)))
     assert torch.isfinite(outputs.logits).all()
 
 

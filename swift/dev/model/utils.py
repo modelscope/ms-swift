@@ -61,3 +61,13 @@ def save_checkpoint(model: Optional[Any],
             elif os.path.isdir(src_path):
                 shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
                 break
+
+    if model is None:
+        # The streaming merge writes the weights itself, so no save_pretrained copies the model's
+        # remote-code files. config.auto_map still points at them (modeling_*.py), which would make
+        # the merged directory unloadable. Files the config/processor already wrote are left alone.
+        for model_dir in model_dirs:
+            for src_path in glob.glob(os.path.join(model_dir, '*.py')):
+                tgt_path = os.path.join(output_dir, os.path.basename(src_path))
+                if not os.path.exists(tgt_path):
+                    shutil.copy(src_path, tgt_path)

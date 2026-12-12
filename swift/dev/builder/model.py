@@ -185,7 +185,13 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 origin_dtype = torch.get_default_dtype()
                 torch.set_default_dtype(getattr(config, 'torch_dtype', None) or torch.float32)
                 if hasattr(model_cls, 'from_config'):
-                    model = model_cls.from_config(copy.deepcopy(config))
+                    # from_config re-resolves the class from config.auto_map, so a remote-code
+                    # checkpoint needs the flag here too even though build_config already had it.
+                    trust = {}
+                    if getattr(config, 'auto_map', None):
+                        trust['trust_remote_code'] = (True if model_config.trust_remote_code is None else
+                                                      model_config.trust_remote_code)
+                    model = model_cls.from_config(copy.deepcopy(config), **trust)
                 else:
                     model = model_cls(copy.deepcopy(config))
                 torch.set_default_dtype(origin_dtype)
