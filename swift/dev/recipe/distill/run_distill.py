@@ -270,8 +270,9 @@ def run_distill(
             global_step=state.global_step,
             batch_size=batch_size),
     )
-    from swift.dev.recipe.utils import filter_perf_actors
     from twinkle.perf import Perf
+
+    from swift.dev.recipe.utils import filter_perf_actors
 
     if not remote_run and Perf.initialize(filter_perf_actors({
             'model': cluster.model,

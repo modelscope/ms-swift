@@ -2,10 +2,10 @@
 """Model reward channels resolve to api / scalar / generative_reuse / generative_independent;
 GPU-resident kinds (scalar, independent judge) require ``mode='ray'``."""
 import pytest
+from twinkle.data_format.sampling import SampledSequence, SampleResponse
 
 from swift.dev.reward.scorer import judge_query, parse_judge_score, render_conversation
 from swift.dev.reward.scorer import resolve_reward_model as _resolve_reward_model
-from twinkle.data_format.sampling import SampledSequence, SampleResponse
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 #: The judge template's candidate marker -- only a judge query carries it, so the reused sampler tells a

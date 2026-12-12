@@ -7,6 +7,7 @@ import pytest
 def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
     """A shared auxiliary group takes the trainer's own ranks; the default stays a disjoint card."""
     import twinkle
+
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 

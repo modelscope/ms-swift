@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import ast
 import json
-from typing import Any, Dict, Iterable, List, Optional, Tuple
-
 from twinkle.template.contract import DecodeContext, DecodedResponse
 from twinkle.template.contract.output import ToolParser, decode_output
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 def _arguments(value: Any) -> Any:

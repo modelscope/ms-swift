@@ -32,10 +32,12 @@ def register() -> None:
     Importing swift.dev.loss.decision runs the register_loss export so the decision loss CLASS
     NAMES the remote training path sets resolve server-side.
     """
-    import swift.dev.loss.decision  # noqa: F401 -- register_loss exports the classes into twinkle.loss
     import twinkle.processor
+
+    import swift.dev.loss.decision  # noqa: F401 -- register_loss exports the classes into twinkle.loss
 
     twinkle.processor.DevInputProcessor = DevInputProcessor
     import twinkle.template
+
     from swift.dev.template import Template
     twinkle.template.SwiftTemplate = Template

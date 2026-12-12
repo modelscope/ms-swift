@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
@@ -8,7 +9,6 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.supervised import run_supervised
 from swift.dev.utils.logger import get_logger
-from twinkle.processor.tasks import get_task_spec
 
 if TYPE_CHECKING:
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, MegatronConfig,

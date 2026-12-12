@@ -5,7 +5,6 @@ independent oracles; single-point data/parameter reverse controls, no product so
 import math
 import numpy as np
 import torch
-
 from twinkle.loss.grpo import REALLoss
 
 TOL = 1e-6

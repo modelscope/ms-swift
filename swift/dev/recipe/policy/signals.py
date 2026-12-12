@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from twinkle import remote_class
 from twinkle.advantage import GAEAdvantage
 from twinkle.advantage.base import _absmean, _mean, _zero_row_fraction
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from swift.dev.config import RLConfig

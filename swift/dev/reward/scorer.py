@@ -6,10 +6,10 @@ import os
 import re
 import torch
 from dataclasses import dataclass
+from twinkle.template.contract import INFER
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
-from twinkle.template.contract import INFER
 
 if TYPE_CHECKING:
     from swift.dev.config import ModelConfig, QuantizeConfig, TemplateConfig
@@ -241,8 +241,9 @@ class RewardModel:
         task='seq_cls' routes both backends through the score head; a row is re-encoded with this
         model's template from its conversation alone.
         """
-        from swift.dev.utils.scoring import collect
         from twinkle.data_format import conversation
+
+        from swift.dev.utils.scoring import collect
 
         # Scoring is an inference-side encode: a training intent asks seq_cls for a label no scoring
         # row carries.

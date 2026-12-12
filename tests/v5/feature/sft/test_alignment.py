@@ -205,9 +205,10 @@ def test_configure_loss_enables_channel_and_dft():
 def test_resolve_loss_returns_twinkle_type():
     """resolve_loss reuses twinkle torch_loss_mapping and returns the SAME class
     that swift.dev.loss re-exports (so configure_loss semantics are unchanged)."""
+    from twinkle.loss import CrossEntropyLoss as TwinkleCE
+
     from swift.dev.loss import CrossEntropyLoss
     from swift.dev.utils.naming import resolve_loss
-    from twinkle.loss import CrossEntropyLoss as TwinkleCE
 
     cls = resolve_loss('cross_entropy')
     assert cls is TwinkleCE
@@ -327,8 +328,9 @@ def test_resolve_rejects_unknown_names():
 
 
 def test_resolve_unified_entry_dispatch():
-    from swift.dev.utils.naming import resolve
     from twinkle.loss import CrossEntropyLoss as TwinkleCE
+
+    from swift.dev.utils.naming import resolve
     assert resolve('loss', 'cross_entropy') is TwinkleCE
     assert resolve('optim', 'adamw') == 'AdamW'
     assert resolve('scheduler', 'cosine') == 'CosineWarmupScheduler'
@@ -399,6 +401,7 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_pat
         pytest.skip('CUDA not available')
 
     from datasets import Dataset as HfDataset
+    from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
     from swift.dev.builder.dataset import _encode, _identity_collate
     from swift.dev.builder.optimizer import configure_optimizer
@@ -408,7 +411,6 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_pat
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
-    from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
     _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
@@ -546,6 +548,7 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, t
         pytest.skip('CUDA not available')
 
     from datasets import Dataset as HfDataset
+    from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
     from swift.dev.builder.adapter import apply_tuner
     from swift.dev.builder.dataset import _encode, _identity_collate
@@ -555,7 +558,6 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, t
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
-    from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
     _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
@@ -647,9 +649,9 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal(text_model_path):
         pytest.skip('CUDA not available')
 
     from transformers import AutoModelForCausalLM
+    from twinkle.data_format import InputFeature, ModelOutput
 
     from swift.dev.loss import GRPOLoss
-    from twinkle.data_format import InputFeature, ModelOutput
 
     torch.manual_seed(0)
     device = 'cuda'

@@ -14,17 +14,19 @@ from swift.dev.utils.logger import get_logger
 from swift.dev.utils.naming import mixed_precision_for
 
 if TYPE_CHECKING:
+    from twinkle import DeviceMesh
+
     from swift.dev.config import (DistributedConfig, MegatronConfig, ModelConfig, MoEConfig, QuantizeConfig,
                                   TemplateConfig, TrainConfig, TunerConfig)
     from swift.dev.model import TrainableModel
-    from twinkle import DeviceMesh
 
 logger = get_logger()
 
-from swift.dev.patch.torch_conv3d import TorchConv3dPatch  # noqa: E402
 # Global, version-gated: torch 2.9.x ships a broken nn.Conv3d for video/3D ViT patch embeds; the
 # patch is a no-op on every other torch. Mirrors legacy swift/model/utils.py's import-time apply.
 from twinkle.patch import apply_patch  # noqa: E402
+
+from swift.dev.patch.torch_conv3d import TorchConv3dPatch  # noqa: E402
 
 apply_patch(None, TorchConv3dPatch())
 
@@ -93,9 +95,10 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
     loader_cls = resolve_loader_cls(model_config.model_type or info.model_type, model_ref)
     loader = loader_cls(info) if loader_cls is not None else None
 
+    from twinkle.patch import apply_context
+
     from swift.dev.model.loader.base import ModelLoader
     from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
-    from twinkle.patch import apply_context
 
     with apply_context(None, TransformersDynamicModulePatch()):
         # A copy of ModelConfig pointed at the resolved local directory keeps the config reads off

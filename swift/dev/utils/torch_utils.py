@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from contextlib import nullcontext
-from typing import List, Tuple
-
 from twinkle.utils import to_device  # noqa: F401
+from typing import List, Tuple
 
 
 def visible_device_count() -> int:

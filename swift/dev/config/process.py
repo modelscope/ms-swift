@@ -724,6 +724,7 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     if spec is None:
         return
     from twinkle import DeviceMesh
+
     from .validate import _changed_fields
 
     axes = DeviceMesh.parse_spec(spec)
@@ -760,6 +761,7 @@ def sampler_engine_parallel(distributed_config: 'DistributedConfig', rollout_con
     transformers sampler has no tensor parallelism, so only ``dp`` applies.
     """
     from twinkle import DeviceMesh
+
     from .validate import _changed_fields
 
     if backend == 'pt':

@@ -4,12 +4,12 @@ rebuild the dataloader position from the counter (skip_consumed_samples) when fu
 
 import pytest
 import torch
-from torch.utils.data import Dataset as TorchDataset
-
 import twinkle
-from swift.dev.recipe.utils import _seed_counters
+from torch.utils.data import Dataset as TorchDataset
 from twinkle.dataloader import DataLoader
 from twinkle.utils.platforms import Platform
+
+from swift.dev.recipe.utils import _seed_counters
 
 
 class _Rows(TorchDataset):

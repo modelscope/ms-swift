@@ -22,7 +22,6 @@ def _snapshot_kernel_targets():
     """
     import importlib
     import inspect
-
     from twinkle.kernel.config import DEFAULT_KERNEL_CONFIG
 
     saved = []

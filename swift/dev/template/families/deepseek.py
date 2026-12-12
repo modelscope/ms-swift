@@ -7,9 +7,9 @@ import torch.nn.functional as F
 from dataclasses import dataclass, field
 from PIL import Image, ImageOps
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
+from twinkle.template.contract import unshift_values
 from typing import Any, Dict, List, Literal, Optional
 
-from twinkle.template.contract import unshift_values
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
 from ..inputs import StdTemplateInputs

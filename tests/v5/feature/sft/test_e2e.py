@@ -90,6 +90,7 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
     left to the slow tests: asserting it here would boot a Ray cluster.
     """
     import twinkle.infra as infra
+
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -118,6 +119,7 @@ def test_initialize_twinkle_forwards_seed_and_full_determinism(monkeypatch):
     later test in the session.
     """
     import twinkle
+
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 

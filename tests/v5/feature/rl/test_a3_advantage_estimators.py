@@ -6,10 +6,10 @@ controls."""
 import numpy as np
 import pytest
 import torch
+from twinkle.advantage import GAEAdvantage, GRPOAdvantage
 
 from swift.dev.config import RewardConfig, RLConfig
 from swift.dev.recipe.policy.assembly import build_advantage, needs_critic
-from twinkle.advantage import GAEAdvantage, GRPOAdvantage
 
 TOL = 1e-6
 

@@ -145,8 +145,9 @@ def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
 
 
 def test_build_prompt_dataloader_guards_and_iterates():
-    from swift.dev.builder.dataset import build_prompt_dataloader
     from twinkle.data_format import user_data_get
+
+    from swift.dev.builder.dataset import build_prompt_dataloader
 
     with pytest.raises(ValueError, match='at least one prompt'):
         build_prompt_dataloader([], seed=0)
@@ -345,10 +346,11 @@ def test_build_ref_model_three_branches(monkeypatch):
 
 
 def test_build_reward_model_dispatches_by_kind(monkeypatch):
+    from twinkle.reward import FunctionWorker, GenerativeWorker
+
     from swift.dev.builder import reward as reward_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.reward.scorer import ApiJudgeReward, RewardModel, RewardSpec
-    from twinkle.reward import FunctionWorker, GenerativeWorker
 
     common = dict(
         model_config=ModelConfig(model='policy'),

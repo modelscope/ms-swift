@@ -19,10 +19,11 @@ class _StubModel:
 
 def _grpo_loss(**overrides):
     import twinkle.loss
-    from swift.dev.config import RLConfig
-    from swift.dev.loss import configure_rl_loss
     from twinkle.loss import Loss
     from twinkle.utils import construct_class
+
+    from swift.dev.config import RLConfig
+    from swift.dev.loss import configure_rl_loss
 
     model = _StubModel()
     configure_rl_loss(model, RLConfig(rl_type='grpo', **overrides))

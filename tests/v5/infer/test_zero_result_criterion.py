@@ -103,7 +103,6 @@ def test_partial_shortfall_warning_stays_silent_on_a_sharded_rank(tmp_path, patc
     """Under torchrun each rank writes only its shard, so the shortfall warning is gated on
     ``world_size == 1``: a healthy sharded run says nothing."""
     import logging
-
     from twinkle.utils import Platform
 
     monkeypatch.setattr(Platform, 'get_world_size', staticmethod(lambda: 2))

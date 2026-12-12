@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import sys
+from twinkle.processor.tasks import TASKS
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
@@ -11,14 +12,14 @@ from swift.dev.recipe.utils import (StepState, build_generative_eval, build_save
                                     evaluate_loss, load_best_model, resume_training, save_final_checkpoint,
                                     save_training_step, snapshot_initial_adapter, track_best, write_ckpt_args_json)
 from swift.dev.utils.logger import get_logger
-from twinkle.processor.tasks import TASKS
 
 if TYPE_CHECKING:
+    from twinkle.dataloader import DataLoader
+
     from swift.dev.config import DistributedConfig, TrainConfig
     from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.recipe.resources import OfflineResources
-    from twinkle.dataloader import DataLoader
 
 logger = get_logger()
 
@@ -299,8 +300,9 @@ def run_supervised(
     ``micro_step_fn`` turns a batch into forward kwargs; ``wire_callbacks`` runs once with the
     assembled ``CallbackHandler`` for task-specific wiring the generic loop must not know about.
     """
-    from swift.dev.builder.optimizer import resolve_max_grad_norm
     from twinkle.perf import Perf
+
+    from swift.dev.builder.optimizer import resolve_max_grad_norm
 
     model_config, template_config, dataset_config = configs.model, configs.template, configs.dataset
     train_config, distributed_config = configs.train, configs.distributed

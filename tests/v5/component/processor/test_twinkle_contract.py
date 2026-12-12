@@ -100,8 +100,9 @@ def test_twinkle_surface_exists():
 
 def test_processor_contract_members_match_twinkle():
     """The members dev's InputProcessor overrides must still exist upstream, or the override is dead code."""
-    from swift.dev.processor import InputProcessor
     from twinkle.processor import InputProcessor as TwinkleIP
+
+    from swift.dev.processor import InputProcessor
 
     overridden = {'prepare_inputs', 'collate_fn', 'to_transformers_dict', 'split_cp'}
     for name in overridden:
@@ -124,9 +125,9 @@ def test_processor_contract_members_match_twinkle():
 )
 def test_phase3_role_method_signatures_match(method):
     import inspect
+    from twinkle.template import Template as TwinkleTemplate
 
     from swift.dev.template import Template as SwiftTemplate
-    from twinkle.template import Template as TwinkleTemplate
 
     swift_params = list(inspect.signature(getattr(SwiftTemplate, method)).parameters)
     twinkle_params = list(inspect.signature(getattr(TwinkleTemplate, method)).parameters)
@@ -134,9 +135,10 @@ def test_phase3_role_method_signatures_match(method):
 
 
 def test_templates_satisfy_shared_runtime_protocol():
-    from swift.dev.template import Template as SwiftTemplate
     from twinkle.template import Template as TwinkleTemplate
     from twinkle.template.contract import TemplateProtocol
+
+    from swift.dev.template import Template as SwiftTemplate
 
     assert isinstance(object.__new__(SwiftTemplate), TemplateProtocol)
     assert isinstance(object.__new__(TwinkleTemplate), TemplateProtocol)
@@ -146,7 +148,6 @@ def test_twinkle_template_encoder_hook_signature():
     """Pin twinkle's _encode_messages signature: dev's batch_encode feeds it via
     (trajectory, add_generation_prompt, with_labels), so any drift must be caught."""
     import inspect
-
     from twinkle.template import Template as TwinkleTemplate
 
     params = list(inspect.signature(TwinkleTemplate._encode_messages).parameters)

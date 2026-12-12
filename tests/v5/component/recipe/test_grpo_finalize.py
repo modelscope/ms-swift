@@ -3,11 +3,11 @@
 cleanup step runs; on the success path all teardown failures aggregate into one BaseExceptionGroup."""
 
 import pytest
+from twinkle.perf import Perf
 from types import SimpleNamespace as NS
 from typing import Any, NamedTuple
 
 from swift.dev.recipe.utils import finalize_rl_resources
-from twinkle.perf import Perf
 
 
 class OrigError(Exception):

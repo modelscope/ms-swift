@@ -32,7 +32,6 @@ def _projector_device(opt):
 
 def test_move_to_device_gate_both_optimizers():
     import torch
-
     from twinkle.module.optimizer.galore.galore_adamw import GaLoreAdamW
     from twinkle.module.optimizer.galore.galore_adamw8bit import GaLoreAdamW8bit
 
@@ -60,7 +59,6 @@ def test_move_to_device_gate_both_optimizers():
 def test_reverse_unconditional_move_violates_false(monkeypatch):
     """Reverse control: an unconditional-move load_state_dict must violate move_to_device=False."""
     import torch
-
     from twinkle.module.optimizer.galore import galore_projector as gp
     from twinkle.module.optimizer.galore.galore_adamw8bit import GaLoreAdamW8bit
 

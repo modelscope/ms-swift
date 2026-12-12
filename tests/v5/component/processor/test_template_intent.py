@@ -206,9 +206,9 @@ def test_scoring_tasks_accept_user_queries_without_emitting_labels(task_type):
 @pytest.mark.parametrize('long_first', [False, True])
 def test_split_batch_encode_mixes_long_and_short_rows(long_first, monkeypatch):
     import torch
+    from twinkle import Platform
 
     from swift.dev.processor import InputProcessor
-    from twinkle import Platform
 
     monkeypatch.setattr(Platform, 'get_local_device', lambda: torch.device('cpu'))
     template = _template(max_length=256, split=True)

@@ -13,12 +13,12 @@ from swift.dev.recipe.utils import build_rl_sampler, resolve_reward_scorers
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from twinkle.dataloader import DataLoader
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
     from swift.dev.config import RewardConfig
     from swift.dev.template import Template
-    from twinkle.dataloader import DataLoader
 
 logger = get_logger()
 

@@ -13,9 +13,10 @@ from .base import BaseWeightTransform
 from .mcore_ckpt import load_mcore_dist_checkpoint, load_source_args, save_mcore_dist_checkpoint
 
 if TYPE_CHECKING:
+    from twinkle.model.megatron import MegatronStrategy
+
     from swift.dev.config import (CheckpointConfig, ConvertConfig, DistributedConfig, MegatronConfig, ModelConfig,
                                   MoEConfig, TemplateConfig)
-    from twinkle.model.megatron import MegatronStrategy
 
 logger = get_logger()
 
@@ -84,8 +85,9 @@ class CheckpointConverter(BaseWeightTransform):
 
     def _convert_hf2mcore(self, output_dir: str) -> str:
         """HF -> mcore: load the HF weights, hand them to the bridge, write a dist checkpoint."""
-        from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
         from twinkle.patch import apply_patch
+
+        from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
 
         hf_model, template, processor = self._load_hf_model_template(
             load_model=True, patch_offload=True, cpu_load=self.convert_config.test_convert_precision)
@@ -115,8 +117,9 @@ class CheckpointConverter(BaseWeightTransform):
 
         With no ``mcore_model`` the base is the HF ``model``: an mcore LoRA adapter alone is enough.
         """
-        from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
         from twinkle.patch import apply_patch
+
+        from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
 
         # No HF weights are needed to READ an mcore checkpoint -- only the processor/config for the
         # target architecture -- so the model is not loaded here.
@@ -192,9 +195,9 @@ class CheckpointConverter(BaseWeightTransform):
         writes no optimizer/RNG state, so no training defaults are forwarded.
         """
         import torch
+        from twinkle.model.megatron import MegatronStrategy
 
         from swift.dev.utils.naming import resolve_megatron_attn_backend
-        from twinkle.model.megatron import MegatronStrategy
 
         self._init_conversion_parallel()
         device_mesh = self._conversion_mesh()
@@ -359,7 +362,6 @@ class CheckpointConverter(BaseWeightTransform):
         adapter hyper-parameters come from the source args.json.
         """
         from peft import get_peft_model
-
         from twinkle.patch.megatron_peft import MegatronPeft
 
         # peft-on-mcore compatibility (tied-module detection, merge guard); idempotent.
@@ -376,7 +378,6 @@ class CheckpointConverter(BaseWeightTransform):
     def _lora_config_from_source(self, models: List[Any], source_args: Dict[str, Any]):
         """Source args.json tuner fields -> a peft ``LoraConfig``."""
         from peft import LoraConfig
-
         from twinkle.model.megatron import MegatronModel
 
         target_modules = source_args.get('target_modules', ['all-linear'])
@@ -471,9 +472,9 @@ class CheckpointConverter(BaseWeightTransform):
         import torch.distributed as dist
         from megatron.core.tensor_parallel.mappings import (gather_from_sequence_parallel_region,
                                                             gather_from_tensor_model_parallel_region)
+        from twinkle import Platform
 
         from swift.dev.utils import HfConfigFactory, to_device
-        from twinkle import Platform
 
         # One platform-resolved device per rank (GPU/NPU/MPS); the raw load has no device_map
         # default, so the move is stated explicitly on both the HF and mcore sides below.
@@ -632,8 +633,9 @@ class CheckpointConverter(BaseWeightTransform):
         # patch_offload no-ops accelerate's align-device hook: the bridge-read path never forwards,
         # and the precision test needs the JIT move to be the only placement owner.
         if load_model and patch_offload:
-            from swift.dev.patch.accelerate_offload_hook import AccelerateSkipOffloadHookPatch
             from twinkle.patch import apply_context
+
+            from swift.dev.patch.accelerate_offload_hook import AccelerateSkipOffloadHookPatch
 
             with apply_context(None, AccelerateSkipOffloadHookPatch()):
                 hf_model, processor = load_model_processor(load_config, load_model=load_model, **kwargs)
@@ -849,7 +851,6 @@ def _test_params_sum(model) -> None:
     """Sanity-sum every parameter: zero / NaN / inf rows are logged before any diff is trusted."""
     import torch
     from megatron.core import mpu
-
     from twinkle import Platform
 
     compute_device = Platform.get_local_device()
@@ -876,7 +877,6 @@ def _broadcast_mg_logits(mg_logits=None, src_rank=None):
     """Bring the last pipeline stage's logits to every rank."""
     import torch
     import torch.distributed as dist
-
     from twinkle import Platform
 
     if not dist.is_initialized():

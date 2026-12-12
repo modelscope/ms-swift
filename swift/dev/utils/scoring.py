@@ -4,12 +4,11 @@ from __future__ import annotations
 import copy
 import numpy as np
 import torch
-from typing import Any, Dict, List, Optional, Sequence
-
 from twinkle.processor import PrivilegedView, encode_privileged_feature, encode_privileged_view
 from twinkle.processor.trajectory import response_positions
 from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
 from twinkle.utils.rl_tensor_utils import flatten_row_groups
+from typing import Any, Dict, List, Optional, Sequence
 
 
 def copy_inputs(features: Sequence[Any]) -> List[Any]:

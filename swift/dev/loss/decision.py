@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import torch
+from twinkle.data_format import InputFeature, LossOutput, ModelOutput
+from twinkle.loss import Loss
 from typing import Optional
 
 from swift.dev.model.decision_head import QUESTION_TYPES, masked_softmax
 from swift.dev.utils.naming import register_loss
-from twinkle.data_format import InputFeature, LossOutput, ModelOutput
-from twinkle.loss import Loss
 
 __all__ = ['ScoringLoss', 'DistillRPSLoss', 'SmoothBrierLoss', 'CERPSLoss']
 

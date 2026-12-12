@@ -22,8 +22,6 @@ from PIL import Image
 from torch.nn.utils.rnn import pad_sequence
 from transformers import StoppingCriteriaList
 from transformers.utils import strtobool
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple, Union
-
 from twinkle.data_format import Trajectory, copy_trajectory
 from twinkle.template.base import Template as TwinkleTemplate
 from twinkle.template.contract import (INFER, TRAIN, DecodeContext, DecodedResponse, EncodedRow, EncodeIntent,
@@ -40,6 +38,8 @@ from twinkle.template.contract.encoding import truncate_rows
 from twinkle.template.contract.encoding import unshift as unshift_row
 from twinkle.template.contract.output import _reasoning_is_open, split_reasoning
 from twinkle.utils import to_device
+from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple, Union
+
 from .constant import TemplateCapability
 from .conventions import NO_SHIFT_TASK_TYPES
 from .inputs import (SampleInput, StdTemplateInputs, TemplateInputs, kto_sample_from_row, normalize_sample,
@@ -2051,7 +2051,6 @@ class Template(ProcessorMixin, TwinkleTemplate):
             # Training weighs the assistant turns (minus message-level ``loss`` masks) like the swift
             # backend; a template the range pass cannot read falls back to the whole render at weight 1.
             from jinja2 import TemplateError
-
             from twinkle.template.utils import jinja_assistant_ranges
 
             selected = {

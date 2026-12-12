@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import os
 from transformers import PreTrainedModel
-from typing import Any, Dict, List, Optional, Union
-
 from twinkle import DeviceMesh, Platform, remote_class, remote_function
 from twinkle.data_format import InputFeature, Trajectory
 from twinkle.hub import HubOperation
@@ -13,6 +11,7 @@ from twinkle.model.transformers.transformers import TransformersModel as Twinkle
 from twinkle.model.transformers.transformers import _default_adapter_name
 from twinkle.processor import InputProcessor
 from twinkle.utils import get_logger
+from typing import Any, Dict, List, Optional, Union
 
 logger = get_logger()
 

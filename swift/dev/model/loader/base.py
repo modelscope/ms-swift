@@ -815,8 +815,9 @@ class ModelLoader:
         ``torch_dtype`` / ``attn_implementation`` are the caller's resolved choices; ``None`` leaves
         what the checkpoint declares.
         """
-        from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
         from twinkle.patch import apply_context
+
+        from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
 
         kwargs = {} if trust_remote_code is None else {'trust_remote_code': trust_remote_code}
         self._apply_trust_remote_code(kwargs)
@@ -858,8 +859,9 @@ class ModelLoader:
         ``trust_remote_code`` says whether the checkpoint's own modeling code will build the model;
         it decides the rope-scaling step (see :meth:`_compat_rope_scaling`).
         """
-        from swift.dev.utils import HfConfigFactory
         from twinkle.patch.awq import apply_awq_compat
+
+        from swift.dev.utils import HfConfigFactory
 
         apply_awq_compat(config)
         cls._compat_rope_scaling(config, remote_code=trust_remote_code)
@@ -1050,8 +1052,9 @@ class ModelLoader:
             DynamicCache.seen_tokens = property(lambda self: self.get_seq_length())
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        from swift.dev.builder.model import _patch_tp_plan
         from twinkle.patch.awq import apply_awq_compat
+
+        from swift.dev.builder.model import _patch_tp_plan
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)

@@ -274,7 +274,6 @@ def test_the_loss_mask_is_unrolled_into_input_order():
     """The mask must arrive unrolled: completion_mask shares the labels' index and megatron rolls
     it again to align with the derived targets."""
     import torch
-
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
 
     state = MtpTrainingState()

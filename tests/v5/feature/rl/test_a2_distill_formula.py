@@ -6,7 +6,6 @@ import math
 import numpy as np
 import pytest
 import torch
-
 from twinkle.loss import GKDLoss, OPSDLoss
 
 TOL_ZERO = 1e-6

@@ -3,10 +3,10 @@
 a wider mesh over one worker passes slice_dp's tiling check but silently drops half the batch."""
 
 import pytest
-
-from swift.dev.recipe.utils import auxiliary_mesh
 from twinkle import DeviceMesh
 from twinkle.infra.dispatch import _dispatch_args
+
+from swift.dev.recipe.utils import auxiliary_mesh
 
 
 @pytest.mark.parametrize('spec,meshes,expected', [

@@ -65,7 +65,6 @@ def test_megatron_weight_decay_survives_a_scheduler_step():
     """OptimizerParamScheduler.step() rewrites param_group['weight_decay'] every step, so forwarding
     weight_decay to set_optimizer alone holds for zero steps."""
     import torch
-
     from twinkle.model.megatron import MegatronModel
 
     calls = _configure(learning_rate=3e-5, weight_decay=0.123, lr_scheduler='cosine')
@@ -271,11 +270,11 @@ def test_twinkle_can_construct_the_adapter_classes():
     (set_lr_scheduler is a @remote_function), because a module-level class pickles by reference.
     """
     import torch
-    from torch.optim.lr_scheduler import LRScheduler
-
     import twinkle.module.scheduler
-    from swift.dev.utils.naming import resolve_scheduler
+    from torch.optim.lr_scheduler import LRScheduler
     from twinkle.utils.loader import construct_class
+
+    from swift.dev.utils.naming import resolve_scheduler
 
     param = torch.nn.Parameter(torch.zeros(2))
     optimizer = torch.optim.AdamW([param], lr=1e-4)

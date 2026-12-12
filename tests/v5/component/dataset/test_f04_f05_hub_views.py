@@ -24,9 +24,9 @@ def test_gsm8k_grpo_view_still_explicitly_selectable():
 
 def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer(tmp_path):
     from datasets import Dataset
+    from twinkle.data_format.trajectory import user_data_get
 
     from swift.dev.dataset.loader.llm import Gsm8kGRPOPreprocessor
-    from twinkle.data_format.trajectory import user_data_get
 
     rows = [
         {

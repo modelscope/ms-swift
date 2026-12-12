@@ -9,9 +9,10 @@ from unittest.mock import patch
 class PrecisionAndShuffleTests(unittest.TestCase):
 
     def test_fp32_storage_preserves_configured_compute_precision(self):
+        from twinkle.model.transformers.strategy.native_fsdp import _build_mp_policy
+
         from swift.dev.builder import model as builder
         from swift.dev.config import DistributedConfig, ModelConfig
-        from twinkle.model.transformers.strategy.native_fsdp import _build_mp_policy
 
         for dtype, mode, compute in (('bfloat16', 'bf16', torch.bfloat16), ('float16', 'fp16', torch.float16),
                                      ('float32', 'no', None)):
@@ -37,8 +38,9 @@ class PrecisionAndShuffleTests(unittest.TestCase):
                     self.assertEqual(config.torch_dtype, dtype)
 
     def test_prompt_order_and_tail_batch(self):
-        from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
+
+        from swift.dev.builder.dataset import build_prompt_dataloader
 
         prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]
@@ -72,8 +74,9 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         self.assertEqual(second, read(replay))
 
     def test_prompt_shuffle_seed_controls_order(self):
-        from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
+
+        from swift.dev.builder.dataset import build_prompt_dataloader
 
         prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]

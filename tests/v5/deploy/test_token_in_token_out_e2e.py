@@ -6,9 +6,9 @@ from __future__ import annotations
 import asyncio
 import pytest
 import time
+from twinkle.data_format import InputFeature
 
 from tests.v5.deploy.conftest import SERVED_NAME, encode_prompt_ids
-from twinkle.data_format import InputFeature
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 

@@ -444,9 +444,8 @@ def test_covered_family_overrides_are_removed():
 
 def test_template_contract_is_a_lightweight_leaf_package():
     import ast
-    from pathlib import Path
-
     import twinkle.template.contract as contract
+    from pathlib import Path
 
     root = Path(contract.__file__).parent
     violations = []

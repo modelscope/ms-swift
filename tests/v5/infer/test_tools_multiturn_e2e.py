@@ -5,7 +5,6 @@ import json
 import os
 import pytest
 from pathlib import Path
-
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 from twinkle.template.tools import HermesQwenParser
 

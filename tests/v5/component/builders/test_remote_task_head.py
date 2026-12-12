@@ -80,10 +80,11 @@ def test_head_kwargs_without_num_labels_fail_loudly():
 def test_register_loss_exports_dev_classes_into_the_twinkle_namespace():
     # The decision losses live in swift.dev; set_loss resolves a class NAME through
     # twinkle.loss (construct_class), so register_loss must have exported them there.
-    import swift.dev.loss.decision  # noqa: F401 -- register_loss side effect
     import twinkle.loss
     from twinkle.loss import Loss
     from twinkle.utils import construct_class
+
+    import swift.dev.loss.decision  # noqa: F401 -- register_loss side effect
 
     for cls_name in ('ScoringLoss', 'DistillRPSLoss', 'SmoothBrierLoss', 'CERPSLoss'):
         instance = construct_class(cls_name, Loss, twinkle.loss)
