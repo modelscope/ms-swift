@@ -81,7 +81,7 @@ Swift supports using both synchronous and asynchronous reward functions simultan
 The [plugin](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py) file provides an example of a generative reward model (async_genrm) that calls the `swift deploy` service.
 
 ## Built-in Reward Functions
-Swift includes five rule-based reward functions (code can be found in swift/rewards/orm.py).
+Swift includes the following rule-based reward functions (code can be found in swift/rewards/orm.py).
 
 | Reward Function | Paper |
 |----------------|----------------------------------------------------------------------------|
@@ -90,6 +90,7 @@ Swift includes five rule-based reward functions (code can be found in swift/rewa
 | cosine         | [Demystifying Long Chain-of-Thought Reasoning in LLMs](https://arxiv.org/abs/2502.03373) |
 | repetition     | Same as above |
 | soft_overlong  | [Decoupled Clip and Dynamic sAmpling Policy Optimization (DAPO)](https://arxiv.org/abs/2503.14476) |
+| grounding_iou  | — |
 
 ### 1. **accuracy**
 
@@ -142,6 +143,30 @@ Length is counted in generated tokens across all rollout turns. When the total e
 Parameters:
 - soft_max_length: L_max in the paper, the model's maximum generation length, defaulting to max_completion_length.
 - soft_cache_length: L_cache in the paper, controlling the length penalty interval, which is [soft_max_length - soft_cache_length, soft_max_length].
+
+### 6. **grounding_iou**
+
+Scores object grounding by IoU between the predicted boxes and the ground-truth boxes.
+
+Predicted boxes are read from the completion in any of these forms:
+- `[{"bbox_2d": [x1, y1, x2, y2], "label": "cat"}]`, the native Qwen2.5-VL / Qwen3-VL output
+- `{"bbox_2d": [x1, y1, x2, y2]}`
+- `[x1, y1, x2, y2]`, including inside surrounding prose or a ```json fence
+
+Ground truth comes from a `solution` column holding numeric boxes, either as a JSON string (`'[[x1, y1, x2, y2], ...]'`) or as an already-parsed list.
+
+Predicted and ground-truth boxes are matched one-to-one by optimal assignment (`scipy.optimize.linear_sum_assignment`), and the reward is `sum(matched IoU) / max(#pred, #gt)`. The denominator charges extra predictions and missed objects alike, so emitting more boxes cannot raise the reward.
+
+**Coordinate system.** The reward does not convert units, so `solution` must use the coordinate system the model answers in. That is set by the template's `norm_bbox`:
+
+| Model | norm_bbox | Box coordinates |
+|-------|-----------|-----------------|
+| Qwen2.5-VL | none | pixels of the resized image, i.e. after `qwen_vl_utils.fetch_image` |
+| Qwen3-VL / Qwen3.5 | norm1000 | integers in 0-1000 |
+
+For Qwen2.5-VL, original-image pixel annotations do not line up: `fetch_image` resizes the image before the model sees it, and the model answers in that resized space. Mixing the two coordinate systems lowers the reward instead of raising an error. See the [multimodal GRPO best practice](../../../BestPractices/GRPO-Multi-Modal-Training.md) for a dataset example.
+
+**Empty and invalid values.** `[]` means "no object": it scores 1.0 against an empty prediction and 0.0 against any box. A `solution` that is not a box list at all scores 0.0 rather than being parsed as a prediction. That covers invalid JSON, a box without four finite numbers, and text such as `<bbox><bbox>` copied from the response, so a `solution` column that mirrors the response cannot reward itself.
 
 ## Notes
 

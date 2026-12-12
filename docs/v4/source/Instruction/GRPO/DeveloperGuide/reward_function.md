@@ -82,7 +82,7 @@ swift 支持同时使用同步和异步奖励函数。训练器会自动检测�
 [plugin](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py)文件中提供了一个调用`swift deploy`服务的生成式奖励模型的例子(async_genrm)
 
 ## 内置奖励函数
-swift内置了五种基于规则的奖励函数(代码见swift/rewards/orm.py)
+swift内置了以下基于规则的奖励函数(代码见swift/rewards/orm.py)
 
 | 奖励函数       | 论文                                                                 |
 |----------------|----------------------------------------------------------------------------|
@@ -91,6 +91,7 @@ swift内置了五种基于规则的奖励函数(代码见swift/rewards/orm.py)
 | cosine         | [Demystifying Long Chain-of-Thought Reasoning in LLMs](https://arxiv.org/abs/2502.03373) |
 | repetition     | 同上                                                                        |
 | soft_overlong  | [Decoupled Clip and Dynamic sAmpling Policy Optimization (DAPO)](https://arxiv.org/abs/2503.14476)    |
+| grounding_iou  | —                                                                        |
 
 ### 1. **accuracy**
 
@@ -144,6 +145,30 @@ A conversation between User and Assistant. The user asks a question, and the Ass
 参数
 - soft_max_length: 论文中的L_max，模型的最大生成长度，默认等于max_completion_length
 - soft_cache_length: 论文中的L_cache，控制长度惩罚区间，区间为[soft_max_length-soft_cache_length, soft_max_length]
+
+### 6. **grounding_iou**
+
+用预测框与真实框的 IoU 给目标定位（grounding）任务打分。
+
+预测框从生成结果中解析，支持以下写法：
+- `[{"bbox_2d": [x1, y1, x2, y2], "label": "cat"}]`，即 Qwen2.5-VL / Qwen3-VL 的原生输出
+- `{"bbox_2d": [x1, y1, x2, y2]}`
+- `[x1, y1, x2, y2]`，允许前后带有说明文字或包在 ```json 代码块里
+
+真实框来自数据集的 `solution` 列，内容为数值框，可以是 JSON 字符串（`'[[x1, y1, x2, y2], ...]'`），也可以是已经解析好的 list。
+
+预测框与真实框按最优一对一匹配（`scipy.optimize.linear_sum_assignment`），奖励为 `sum(匹配上的 IoU) / max(预测框数, 真实框数)`。分母对多预测和漏预测同样扣分，因此多输出框不会提高奖励。
+
+**坐标系。** 该函数不做单位换算，`solution` 必须与模型回答所用的坐标系一致，这由 template 的 `norm_bbox` 决定：
+
+| 模型 | norm_bbox | 框坐标 |
+|------|-----------|--------|
+| Qwen2.5-VL | none | 缩放后图像的像素坐标，即经过 `qwen_vl_utils.fetch_image` 之后 |
+| Qwen3-VL / Qwen3.5 | norm1000 | 0-1000 的整数 |
+
+对 Qwen2.5-VL 来说，不能把原图像素标注直接填进 `solution`：`fetch_image` 会先缩放图像，模型是在缩放后的尺寸上回答的。两种坐标系混用只会让奖励变低，不会报错。数据集示例见[多模态 GRPO 最佳实践](../../../BestPractices/GRPO-Multi-Modal-Training.md)。
+
+**空值与非法值。** `[]` 表示"没有目标"：预测为空时得 1.0，预测出任何框时得 0.0。`solution` 根本不是框列表时记 0.0，不会被当成预测解析，包括 JSON 非法、框不是四个有限数值、以及从回答里抄来的 `<bbox><bbox>` 这类文本。因此 `solution` 照抄回答无法给自己刷分。
 
 ## 注意事项
 
