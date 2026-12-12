@@ -42,7 +42,7 @@ Caching and downloads are managed by the corresponding hub. The ModelScope cache
 {/* BEGIN AUTO-GENERATED: models */}
 ### Model list
 
-263 model families and 1000 models in total, 307 of which support Megatron training.
+283 model families and 1036 models in total, 314 of which support Megatron training.
 
 The table below lists the models supported by ms-swift:
 - Model ID: the ModelScope model id (linked)
@@ -54,7 +54,7 @@ The table below lists the models supported by ms-swift:
 - Tags: the tags of the model (values are explained in Tags at the end of this page)
 - HF Model ID: the HuggingFace model id (linked)
 
-#### Large language models (594)
+#### Large language models (609)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -152,6 +152,8 @@ The table below lists the models supported by ms-swift:
 |[deepseek-ai/DeepSeek-V4-Flash-Base](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Flash-Base)|deepseek_v4|deepseek_v4|causal_lm|-|&#x2714;|-|[deepseek-ai/DeepSeek-V4-Flash-Base](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Base)|
 |[deepseek-ai/DeepSeek-V4-Pro](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Pro)|deepseek_v4|deepseek_v4|causal_lm|-|&#x2714;|-|[deepseek-ai/DeepSeek-V4-Pro](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro)|
 |[deepseek-ai/DeepSeek-V4-Pro-Base](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Pro-Base)|deepseek_v4|deepseek_v4|causal_lm|-|&#x2714;|-|[deepseek-ai/DeepSeek-V4-Pro-Base](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-Base)|
+|[deepseek-ai/DeepSeek-V4-Flash-0731](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Flash-0731)|deepseek_v4_flash|deepseek_v4_flash|causal_lm|-|&#x2718;|-|[deepseek-ai/DeepSeek-V4-Flash-0731](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731)|
+|[deepseek-ai/DeepSeek-V4-Pro-0813](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Pro-0813)|deepseek_v4_flash|deepseek_v4_flash|causal_lm|-|&#x2718;|-|[deepseek-ai/DeepSeek-V4-Pro-0813](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813)|
 |[mistralai/Devstral-Small-2505](https://modelscope.cn/models/mistralai/Devstral-Small-2505)|devstral|devstral|causal_lm|`transformers>=4.43`, `mistral-common>=1.5.5`|&#x2718;|-|[mistralai/Devstral-Small-2505](https://huggingface.co/mistralai/Devstral-Small-2505)|
 |[rednote-hilab/dots.llm1.base](https://modelscope.cn/models/rednote-hilab/dots.llm1.base)|dots1|dots1|causal_lm|`transformers>=4.53`|&#x2714;|-|[rednote-hilab/dots.llm1.base](https://huggingface.co/rednote-hilab/dots.llm1.base)|
 |[rednote-hilab/dots.llm1.inst](https://modelscope.cn/models/rednote-hilab/dots.llm1.inst)|dots1|dots1|causal_lm|`transformers>=4.53`|&#x2714;|-|[rednote-hilab/dots.llm1.inst](https://huggingface.co/rednote-hilab/dots.llm1.inst)|
@@ -162,6 +164,7 @@ The table below lists the models supported by ms-swift:
 |[PaddlePaddle/ERNIE-4.5-300B-A47B-Base-PT](https://modelscope.cn/models/PaddlePaddle/ERNIE-4.5-300B-A47B-Base-PT)|ernie4_5_moe|ernie|causal_lm|-|&#x2714;|-|[baidu/ERNIE-4.5-300B-A47B-Base-PT](https://huggingface.co/baidu/ERNIE-4.5-300B-A47B-Base-PT)|
 |[PaddlePaddle/ERNIE-4.5-300B-A47B-PT](https://modelscope.cn/models/PaddlePaddle/ERNIE-4.5-300B-A47B-PT)|ernie4_5_moe|ernie|causal_lm|-|&#x2714;|-|[baidu/ERNIE-4.5-300B-A47B-PT](https://huggingface.co/baidu/ERNIE-4.5-300B-A47B-PT)|
 |[PaddlePaddle/ERNIE-4.5-21B-A3B-Thinking](https://modelscope.cn/models/PaddlePaddle/ERNIE-4.5-21B-A3B-Thinking)|ernie4_5_moe_thinking|ernie_thinking|causal_lm|-|&#x2718;|-|[baidu/ERNIE-4.5-21B-A3B-Thinking](https://huggingface.co/baidu/ERNIE-4.5-21B-A3B-Thinking)|
+|[RecursiveSI/flint](https://modelscope.cn/models/RecursiveSI/flint)|flint|flint|causal_lm|`transformers>=5.21`|&#x2718;|-|[RecursiveSI/flint](https://huggingface.co/RecursiveSI/flint)|
 |[AI-ModelScope/gemma-2b-it](https://modelscope.cn/models/AI-ModelScope/gemma-2b-it)|gemma|gemma|causal_lm|`transformers>=4.38`|&#x2718;|-|[google/gemma-2b-it](https://huggingface.co/google/gemma-2b-it)|
 |[AI-ModelScope/gemma-2b](https://modelscope.cn/models/AI-ModelScope/gemma-2b)|gemma|gemma|causal_lm|`transformers>=4.38`|&#x2718;|-|[google/gemma-2b](https://huggingface.co/google/gemma-2b)|
 |[AI-ModelScope/gemma-7b](https://modelscope.cn/models/AI-ModelScope/gemma-7b)|gemma|gemma|causal_lm|`transformers>=4.38`|&#x2718;|-|[google/gemma-7b](https://huggingface.co/google/gemma-7b)|
@@ -201,6 +204,8 @@ The table below lists the models supported by ms-swift:
 |[ZhipuAI/GLM-5.1-FP8](https://modelscope.cn/models/ZhipuAI/GLM-5.1-FP8)|glm5_1|glm5_1|causal_lm|`transformers>=5.2.0`|&#x2718;|-|[ZhipuAI/GLM-5.1-FP8](https://huggingface.co/ZhipuAI/GLM-5.1-FP8)|
 |[ZhipuAI/GLM-5.2](https://modelscope.cn/models/ZhipuAI/GLM-5.2)|glm5_2|glm5_2|causal_lm|`transformers>=5.2.0`|&#x2718;|-|[ZhipuAI/GLM-5.2](https://huggingface.co/ZhipuAI/GLM-5.2)|
 |[ZhipuAI/GLM-5.2-FP8](https://modelscope.cn/models/ZhipuAI/GLM-5.2-FP8)|glm5_2|glm5_2|causal_lm|`transformers>=5.2.0`|&#x2718;|-|[ZhipuAI/GLM-5.2-FP8](https://huggingface.co/ZhipuAI/GLM-5.2-FP8)|
+|[ZhipuAI/GLM-5.3](https://modelscope.cn/models/ZhipuAI/GLM-5.3)|glm5_3|glm5_3|causal_lm|`transformers>=5.2.0`|&#x2718;|-|[zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3)|
+|[ZhipuAI/GLM-5.3-BF16](https://modelscope.cn/models/ZhipuAI/GLM-5.3-BF16)|glm5_3|glm5_3|causal_lm|`transformers>=5.2.0`|&#x2718;|-|[zai-org/GLM-5.3-BF16](https://huggingface.co/zai-org/GLM-5.3-BF16)|
 |[ZhipuAI/glm-edge-1.5b-chat](https://modelscope.cn/models/ZhipuAI/glm-edge-1.5b-chat)|glm_edge|chatglm4|causal_lm|`transformers>=4.46`|&#x2718;|-|[ZhipuAI/glm-edge-1.5b-chat](https://huggingface.co/ZhipuAI/glm-edge-1.5b-chat)|
 |[ZhipuAI/glm-edge-4b-chat](https://modelscope.cn/models/ZhipuAI/glm-edge-4b-chat)|glm_edge|chatglm4|causal_lm|`transformers>=4.46`|&#x2718;|-|[ZhipuAI/glm-edge-4b-chat](https://huggingface.co/ZhipuAI/glm-edge-4b-chat)|
 |[ZhipuAI/GLM-5](https://modelscope.cn/models/ZhipuAI/GLM-5)|glm_moe_dsa|glm4_7|causal_lm|`transformers>=5.2.0`|&#x2714;|-|[ZhipuAI/GLM-5](https://huggingface.co/ZhipuAI/GLM-5)|
@@ -362,6 +367,9 @@ The table below lists the models supported by ms-swift:
 |[OpenBMB/MiniCPM5-1B](https://modelscope.cn/models/OpenBMB/MiniCPM5-1B)|minicpm5|minicpm5|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-1B](https://huggingface.co/openbmb/MiniCPM5-1B)|
 |[OpenBMB/MiniCPM5-1B-Base](https://modelscope.cn/models/OpenBMB/MiniCPM5-1B-Base)|minicpm5|minicpm5|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-1B-Base](https://huggingface.co/openbmb/MiniCPM5-1B-Base)|
 |[OpenBMB/MiniCPM5-1B-SFT](https://modelscope.cn/models/OpenBMB/MiniCPM5-1B-SFT)|minicpm5|minicpm5|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-1B-SFT](https://huggingface.co/openbmb/MiniCPM5-1B-SFT)|
+|[OpenBMB/MiniCPM5-2B](https://modelscope.cn/models/OpenBMB/MiniCPM5-2B)|minicpm5_2b|minicpm5_2b|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B)|
+|[OpenBMB/MiniCPM5-2B-Base](https://modelscope.cn/models/OpenBMB/MiniCPM5-2B-Base)|minicpm5_2b|minicpm5_2b|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-2B-Base](https://huggingface.co/openbmb/MiniCPM5-2B-Base)|
+|[OpenBMB/MiniCPM5-2B-SFT](https://modelscope.cn/models/OpenBMB/MiniCPM5-2B-SFT)|minicpm5_2b|minicpm5_2b|causal_lm|`transformers>=5.6`|&#x2718;|-|[openbmb/MiniCPM5-2B-SFT](https://huggingface.co/openbmb/MiniCPM5-2B-SFT)|
 |[OpenBMB/MiniCPM-2B-128k](https://modelscope.cn/models/OpenBMB/MiniCPM-2B-128k)|minicpm_chatml|chatml|causal_lm|`transformers>=4.36`|&#x2718;|-|[openbmb/MiniCPM-2B-128k](https://huggingface.co/openbmb/MiniCPM-2B-128k)|
 |[OpenBMB/MiniCPM4-0.5B](https://modelscope.cn/models/OpenBMB/MiniCPM4-0.5B)|minicpm_chatml|chatml|causal_lm|`transformers>=4.36`|&#x2718;|-|[openbmb/MiniCPM4-0.5B](https://huggingface.co/openbmb/MiniCPM4-0.5B)|
 |[OpenBMB/MiniCPM4-8B](https://modelscope.cn/models/OpenBMB/MiniCPM4-8B)|minicpm_chatml|chatml|causal_lm|`transformers>=4.36`|&#x2718;|-|[openbmb/MiniCPM4-8B](https://huggingface.co/openbmb/MiniCPM4-8B)|
@@ -392,9 +400,11 @@ The table below lists the models supported by ms-swift:
 |[answerdotai/ModernBERT-large](https://modelscope.cn/models/answerdotai/ModernBERT-large)|modern_bert|dummy|seq_cls / embedding|`transformers>=4.48`|&#x2718;|bert|[answerdotai/ModernBERT-large](https://huggingface.co/answerdotai/ModernBERT-large)|
 |[iic/gte-modernbert-base](https://modelscope.cn/models/iic/gte-modernbert-base)|modern_bert_gte|dummy|embedding|`transformers>=4.48`|&#x2718;|bert, embedding|[Alibaba-NLP/gte-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-modernbert-base)|
 |[iic/gte-reranker-modernbert-base](https://modelscope.cn/models/iic/gte-reranker-modernbert-base)|modern_bert_gte_reranker|bert|reranker|`transformers>=4.48`|&#x2718;|bert, reranker|[Alibaba-NLP/gte-reranker-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base)|
+|[nanbeige/Nanbeige4.3-3B](https://modelscope.cn/models/nanbeige/Nanbeige4.3-3B)|nanbeige|nanbeige|causal_lm|-|&#x2718;|text-generation|[nanbeige/Nanbeige4.3-3B](https://huggingface.co/nanbeige/Nanbeige4.3-3B)|
 |[nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16)|nemotron_h|nemotron_h|causal_lm|`transformers>=5.0`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|-|[nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16)|
 |[nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4)|nemotron_h|nemotron_h|causal_lm|`transformers>=5.0`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|-|[nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4)|
 |[AI-ModelScope/NuminaMath-7B-TIR](https://modelscope.cn/models/AI-ModelScope/NuminaMath-7B-TIR)|numina|numina|causal_lm|-|&#x2718;|math|[AI-MO/NuminaMath-7B-TIR](https://huggingface.co/AI-MO/NuminaMath-7B-TIR)|
+|[allenai/Olmo-3-7B-Think](https://modelscope.cn/models/allenai/Olmo-3-7B-Think)|olmo3|olmo3|causal_lm|`transformers>=4.57`|&#x2718;|-|[allenai/Olmo-3-7B-Think](https://huggingface.co/allenai/Olmo-3-7B-Think)|
 |[allenai/OLMoE-1B-7B-0125](https://modelscope.cn/models/allenai/OLMoE-1B-7B-0125)|olmoe|olmoe|causal_lm|-|&#x2714;|-|[allenai/OLMoE-1B-7B-0125](https://huggingface.co/allenai/OLMoE-1B-7B-0125)|
 |[allenai/OLMoE-1B-7B-0125-Instruct](https://modelscope.cn/models/allenai/OLMoE-1B-7B-0125-Instruct)|olmoe|olmoe|causal_lm|-|&#x2714;|-|[allenai/OLMoE-1B-7B-0125-Instruct](https://huggingface.co/allenai/OLMoE-1B-7B-0125-Instruct)|
 |[allenai/OLMoE-1B-7B-0924](https://modelscope.cn/models/allenai/OLMoE-1B-7B-0924)|olmoe_0924|olmoe_0924|causal_lm|-|&#x2718;|-|[allenai/OLMoE-1B-7B-0924](https://huggingface.co/allenai/OLMoE-1B-7B-0924)|
@@ -587,6 +597,10 @@ The table below lists the models supported by ms-swift:
 |[skywork/Skywork-13B-base](https://modelscope.cn/models/skywork/Skywork-13B-base)|skywork|skywork|causal_lm|-|&#x2718;|-|[skywork/Skywork-13B-base](https://huggingface.co/skywork/Skywork-13B-base)|
 |[skywork/Skywork-13B-chat](https://modelscope.cn/models/skywork/Skywork-13B-chat)|skywork|skywork|causal_lm|-|&#x2718;|-|[skywork/Skywork-13B-chat](https://huggingface.co/skywork/Skywork-13B-chat)|
 |[AI-ModelScope/Skywork-o1-Open-Llama-3.1-8B](https://modelscope.cn/models/AI-ModelScope/Skywork-o1-Open-Llama-3.1-8B)|skywork_o1|skywork_o1|causal_lm|`transformers>=4.43`|&#x2718;|-|[Skywork/Skywork-o1-Open-Llama-3.1-8B](https://huggingface.co/Skywork/Skywork-o1-Open-Llama-3.1-8B)|
+|[XHToken/Spark-X2.5-1.7B-Base](https://modelscope.cn/models/XHToken/Spark-X2.5-1.7B-Base)|spark2_5|spark2_5|causal_lm|`transformers>=4.57`|&#x2718;|-|[XHToken/Spark-X2.5-1.7B-Base](https://huggingface.co/XHToken/Spark-X2.5-1.7B-Base)|
+|[XHToken/Spark-X2.5-1.7B](https://modelscope.cn/models/XHToken/Spark-X2.5-1.7B)|spark2_5|spark2_5|causal_lm|`transformers>=4.57`|&#x2718;|-|[XHToken/Spark-X2.5-1.7B](https://huggingface.co/XHToken/Spark-X2.5-1.7B)|
+|[XHToken/Spark-X2.5-4B-Base](https://modelscope.cn/models/XHToken/Spark-X2.5-4B-Base)|spark2_5|spark2_5|causal_lm|`transformers>=4.57`|&#x2718;|-|[XHToken/Spark-X2.5-4B-Base](https://huggingface.co/XHToken/Spark-X2.5-4B-Base)|
+|[XHToken/Spark-X2.5-4B](https://modelscope.cn/models/XHToken/Spark-X2.5-4B)|spark2_5|spark2_5|causal_lm|`transformers>=4.57`|&#x2718;|-|[XHToken/Spark-X2.5-4B](https://huggingface.co/XHToken/Spark-X2.5-4B)|
 |[SUSTC/SUS-Chat-34B](https://modelscope.cn/models/SUSTC/SUS-Chat-34B)|sus_chat|sus|causal_lm|-|&#x2714;|-|[SUSTech/SUS-Chat-34B](https://huggingface.co/SUSTech/SUS-Chat-34B)|
 |[TeleAI/TeleChat-7B](https://modelscope.cn/models/TeleAI/TeleChat-7B)|telechat|telechat|causal_lm|-|&#x2718;|-|[Tele-AI/telechat-7B](https://huggingface.co/Tele-AI/telechat-7B)|
 |[TeleAI/TeleChat-12B](https://modelscope.cn/models/TeleAI/TeleChat-12B)|telechat|telechat|causal_lm|-|&#x2718;|-|[Tele-AI/TeleChat-12B](https://huggingface.co/Tele-AI/TeleChat-12B)|
@@ -601,6 +615,7 @@ The table below lists the models supported by ms-swift:
 |[TeleAI/TeleChat2-35B-Nov](https://modelscope.cn/models/TeleAI/TeleChat2-35B-Nov)|telechat2|telechat2|causal_lm|-|&#x2718;|-|[Tele-AI/TeleChat2-35B-Nov](https://huggingface.co/Tele-AI/TeleChat2-35B-Nov)|
 |[AI-ModelScope/WizardLM-2-7B-AWQ](https://modelscope.cn/models/AI-ModelScope/WizardLM-2-7B-AWQ)|wizardlm2|wizardlm2|causal_lm|`transformers>=4.34`|&#x2718;|-|[MaziyarPanahi/WizardLM-2-7B-AWQ](https://huggingface.co/MaziyarPanahi/WizardLM-2-7B-AWQ)|
 |[AI-ModelScope/WizardLM-2-8x22B](https://modelscope.cn/models/AI-ModelScope/WizardLM-2-8x22B)|wizardlm2_moe|wizardlm2_moe|causal_lm|`transformers>=4.36`|&#x2718;|-|[alpindale/WizardLM-2-8x22B](https://huggingface.co/alpindale/WizardLM-2-8x22B)|
+|[XingChen-AGI/Xing4.0-29B-A4B](https://modelscope.cn/models/XingChen-AGI/Xing4.0-29B-A4B)|xing4_0|xing4_0|causal_lm|`transformers>=5.14`|&#x2718;|-|[XingChen-AGI/Xing4.0-29B-A4B](https://huggingface.co/XingChen-AGI/Xing4.0-29B-A4B)|
 |[xverse/XVERSE-7B-Chat](https://modelscope.cn/models/xverse/XVERSE-7B-Chat)|xverse|xverse|causal_lm|-|&#x2718;|-|[xverse/XVERSE-7B-Chat](https://huggingface.co/xverse/XVERSE-7B-Chat)|
 |[xverse/XVERSE-7B](https://modelscope.cn/models/xverse/XVERSE-7B)|xverse|xverse|causal_lm|-|&#x2718;|-|[xverse/XVERSE-7B](https://huggingface.co/xverse/XVERSE-7B)|
 |[xverse/XVERSE-13B](https://modelscope.cn/models/xverse/XVERSE-13B)|xverse|xverse|causal_lm|-|&#x2718;|-|[xverse/XVERSE-13B](https://huggingface.co/xverse/XVERSE-13B)|
@@ -653,7 +668,7 @@ The table below lists the models supported by ms-swift:
 |[Fengshenbang/Ziya2-13B-Base](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Base)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Base](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Base)|
 |[Fengshenbang/Ziya2-13B-Chat](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Chat)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Chat](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Chat)|
 
-#### Multimodal large models (406)
+#### Multimodal large models (427)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -662,6 +677,7 @@ The table below lists the models supported by ms-swift:
 |[Cloudflare/clef](https://modelscope.cn/models/Cloudflare/clef)|clef|clef|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[Cloudflare/clef](https://huggingface.co/Cloudflare/clef)|
 |[ZhipuAI/cogvlm2-video-llama3-chat](https://modelscope.cn/models/ZhipuAI/cogvlm2-video-llama3-chat)|cogvlm2_video|cogvlm2_video|causal_lm|`decord`, `pytorchvideo`, `transformers>=4.42`|&#x2718;|video|[zai-org/cogvlm2-video-llama3-chat](https://huggingface.co/zai-org/cogvlm2-video-llama3-chat)|
 |[deepseek-ai/DeepSeek-OCR-2](https://modelscope.cn/models/deepseek-ai/DeepSeek-OCR-2)|deepseek_ocr2|deepseek_ocr2|causal_lm|`transformers==4.46.3`, `easydict`|&#x2718;|vision|[deepseek-ai/DeepSeek-OCR-2](https://huggingface.co/deepseek-ai/DeepSeek-OCR-2)|
+|[deepseek-ai/DeepSeek-V4.1-Flash](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash)|deepseek_v41|deepseek_v41|causal_lm|-|&#x2714;|vision|[deepseek-ai/DeepSeek-V4.1-Flash](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash)|
 |[google/diffusiongemma-26B-A4B-it](https://modelscope.cn/models/google/diffusiongemma-26B-A4B-it)|diffusion_gemma|diffusion_gemma|causal_lm|`transformers>=5.11`|&#x2718;|vision|[google/diffusiongemma-26B-A4B-it](https://huggingface.co/google/diffusiongemma-26B-A4B-it)|
 |[rednote-hilab/dots.ocr](https://modelscope.cn/models/rednote-hilab/dots.ocr)|dots_ocr|dots_ocr|causal_lm|`transformers>=4.51.0`|&#x2718;|vision|[rednote-hilab/dots.ocr](https://huggingface.co/rednote-hilab/dots.ocr)|
 |[PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT](https://modelscope.cn/models/PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT)|ernie_vl|ernie_vl|causal_lm|`transformers>=4.52`, `moviepy`|&#x2718;|vision|[baidu/ERNIE-4.5-VL-28B-A3B-PT](https://huggingface.co/baidu/ERNIE-4.5-VL-28B-A3B-PT)|
@@ -705,6 +721,8 @@ The table below lists the models supported by ms-swift:
 |[ZhipuAI/GLM-4.5V-FP8](https://modelscope.cn/models/ZhipuAI/GLM-4.5V-FP8)|glm4v_moe|glm4_5v|causal_lm|`transformers>=5.0.0.dev`|&#x2714;|vision, video|[ZhipuAI/GLM-4.5V-FP8](https://huggingface.co/ZhipuAI/GLM-4.5V-FP8)|
 |[ZhipuAI/GLM-4.6V](https://modelscope.cn/models/ZhipuAI/GLM-4.6V)|glm4v_moe|glm4_5v|causal_lm|`transformers>=5.0.0.dev`|&#x2714;|vision, video|[ZhipuAI/GLM-4.6V](https://huggingface.co/ZhipuAI/GLM-4.6V)|
 |[ZhipuAI/GLM-4.6V-FP8](https://modelscope.cn/models/ZhipuAI/GLM-4.6V-FP8)|glm4v_moe|glm4_5v|causal_lm|`transformers>=5.0.0.dev`|&#x2714;|vision, video|[ZhipuAI/GLM-4.6V-FP8](https://huggingface.co/ZhipuAI/GLM-4.6V-FP8)|
+|[ZhipuAI/GLM-5.3-Flash](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash)|glm5_next|glm5_next|causal_lm|`transformers>=5.16.0`|&#x2714;|vision, video|[zai-org/GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash)|
+|[ZhipuAI/GLM-5.3-Flash-BF16](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash-BF16)|glm5_next|glm5_next|causal_lm|`transformers>=5.16.0`|&#x2714;|vision, video|[zai-org/GLM-5.3-Flash-BF16](https://huggingface.co/zai-org/GLM-5.3-Flash-BF16)|
 |[ZhipuAI/glm-edge-v-2b](https://modelscope.cn/models/ZhipuAI/glm-edge-v-2b)|glm_edge_v|glm_edge_v|causal_lm|`transformers>=4.46`|&#x2718;|vision|[ZhipuAI/glm-edge-v-2b](https://huggingface.co/ZhipuAI/glm-edge-v-2b)|
 |[ZhipuAI/glm-edge-4b-chat](https://modelscope.cn/models/ZhipuAI/glm-edge-4b-chat)|glm_edge_v|glm_edge_v|causal_lm|`transformers>=4.46`|&#x2718;|vision|[ZhipuAI/glm-edge-4b-chat](https://huggingface.co/ZhipuAI/glm-edge-4b-chat)|
 |[ZhipuAI/GLM-OCR](https://modelscope.cn/models/ZhipuAI/GLM-OCR)|glm_ocr|glm_ocr|causal_lm|`transformers>=5.0.1dev0`|&#x2718;|vision|[ZhipuAI/GLM-OCR](https://huggingface.co/ZhipuAI/GLM-OCR)|
@@ -843,6 +861,8 @@ The table below lists the models supported by ms-swift:
 |[JinaAI/jina-reranker-m0](https://modelscope.cn/models/JinaAI/jina-reranker-m0)|jina_reranker_m0|jina_reranker_m0|reranker|-|&#x2718;|vision, reranker|[jinaai/jina-reranker-m0](https://huggingface.co/jinaai/jina-reranker-m0)|
 |[Kwai-Keye/Keye-VL-8B-Preview](https://modelscope.cn/models/Kwai-Keye/Keye-VL-8B-Preview)|keye_vl|keye_vl|causal_lm|`keye_vl_utils`|&#x2718;|vision|[Kwai-Keye/Keye-VL-8B-Preview](https://huggingface.co/Kwai-Keye/Keye-VL-8B-Preview)|
 |[moonshotai/Kimi-K2.5](https://modelscope.cn/models/moonshotai/Kimi-K2.5)|kimi_k25|kimi_k25|causal_lm|`transformers>=5.16`, `tiktoken`|&#x2714;|vision|[moonshotai/Kimi-K2.5](https://huggingface.co/moonshotai/Kimi-K2.5)|
+|[moonshotai/Kimi-K2.6](https://modelscope.cn/models/moonshotai/Kimi-K2.6)|kimi_k25|kimi_k25|causal_lm|`transformers>=5.16`, `tiktoken`|&#x2714;|vision|[moonshotai/Kimi-K2.6](https://huggingface.co/moonshotai/Kimi-K2.6)|
+|[moonshotai/Kimi-K2.7-Code](https://modelscope.cn/models/moonshotai/Kimi-K2.7-Code)|kimi_k25|kimi_k25|causal_lm|`transformers>=5.16`, `tiktoken`|&#x2714;|vision|[moonshotai/Kimi-K2.7-Code](https://huggingface.co/moonshotai/Kimi-K2.7-Code)|
 |[moonshotai/Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3)|kimi_k3|kimi_k3|causal_lm|`transformers>=5`, `tiktoken`|&#x2718;|vision|[moonshotai/Kimi-K3](https://huggingface.co/moonshotai/Kimi-K3)|
 |[LiquidAI/LFM3-VL-2B](https://modelscope.cn/models/LiquidAI/LFM3-VL-2B)|lfm3_vl|lfm3_vl|causal_lm|`transformers>=5.16`|&#x2718;|vision|[LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B)|
 |[LLM-Research/Llama-3.2-11B-Vision-Instruct](https://modelscope.cn/models/LLM-Research/Llama-3.2-11B-Vision-Instruct)|llama3_2_vision|llama3_2_vision|causal_lm|`transformers>=4.45`|&#x2718;|vision|[meta-llama/Llama-3.2-11B-Vision-Instruct](https://huggingface.co/meta-llama/Llama-3.2-11B-Vision-Instruct)|
@@ -873,6 +893,7 @@ The table below lists the models supported by ms-swift:
 |[lmms-lab/LLaVA-OneVision-1.5-8B-Instruct](https://modelscope.cn/models/lmms-lab/LLaVA-OneVision-1.5-8B-Instruct)|llava_onevision1_5|llava_onevision1_5|causal_lm|`transformers>=4.53.0`, `qwen_vl_utils`|&#x2714;|vision|[lmms-lab/LLaVA-OneVision-1.5-8B-Instruct](https://huggingface.co/lmms-lab/LLaVA-OneVision-1.5-8B-Instruct)|
 |[lmms-lab/LLaVA-OneVision-1.5-4B-Base](https://modelscope.cn/models/lmms-lab/LLaVA-OneVision-1.5-4B-Base)|llava_onevision1_5|llava_onevision1_5|causal_lm|`transformers>=4.53.0`, `qwen_vl_utils`|&#x2714;|vision|[lmms-lab/LLaVA-OneVision-1.5-4B-Base](https://huggingface.co/lmms-lab/LLaVA-OneVision-1.5-4B-Base)|
 |[lmms-lab/LLaVA-OneVision-1.5-8B-Base](https://modelscope.cn/models/lmms-lab/LLaVA-OneVision-1.5-8B-Base)|llava_onevision1_5|llava_onevision1_5|causal_lm|`transformers>=4.53.0`, `qwen_vl_utils`|&#x2714;|vision|[lmms-lab/LLaVA-OneVision-1.5-8B-Base](https://huggingface.co/lmms-lab/LLaVA-OneVision-1.5-8B-Base)|
+|[lmms-lab/LLaVA-OneVision-2-8B-Instruct](https://modelscope.cn/models/lmms-lab/LLaVA-OneVision-2-8B-Instruct)|llava_onevision2|llava_onevision2|causal_lm|`transformers>=5.0`, `qwen_vl_utils`|&#x2718;|vision, video|[lmms-lab/LLaVA-OneVision-2-8B-Instruct](https://huggingface.co/lmms-lab/LLaVA-OneVision-2-8B-Instruct)|
 |[llava-hf/llava-onevision-qwen2-0.5b-ov-hf](https://modelscope.cn/models/llava-hf/llava-onevision-qwen2-0.5b-ov-hf)|llava_onevision_hf|llava_onevision_hf|causal_lm|`transformers>=4.45`|&#x2718;|vision, video|[llava-hf/llava-onevision-qwen2-0.5b-ov-hf](https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf)|
 |[llava-hf/llava-onevision-qwen2-7b-ov-hf](https://modelscope.cn/models/llava-hf/llava-onevision-qwen2-7b-ov-hf)|llava_onevision_hf|llava_onevision_hf|causal_lm|`transformers>=4.45`|&#x2718;|vision, video|[llava-hf/llava-onevision-qwen2-7b-ov-hf](https://huggingface.co/llava-hf/llava-onevision-qwen2-7b-ov-hf)|
 |[llava-hf/llava-onevision-qwen2-72b-ov-hf](https://modelscope.cn/models/llava-hf/llava-onevision-qwen2-72b-ov-hf)|llava_onevision_hf|llava_onevision_hf|causal_lm|`transformers>=4.45`|&#x2718;|vision, video|[llava-hf/llava-onevision-qwen2-72b-ov-hf](https://huggingface.co/llava-hf/llava-onevision-qwen2-72b-ov-hf)|
@@ -883,6 +904,7 @@ The table below lists the models supported by ms-swift:
 |[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Pro-RL)|mimo_v2_6|mimo_v2_6|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL)|
 |[XiaomiMiMo/MiMo-VL-7B-SFT](https://modelscope.cn/models/XiaomiMiMo/MiMo-VL-7B-SFT)|mimo_vl|mimo_vl|causal_lm|`transformers>=4.49`, `qwen_vl_utils>=0.0.6`, `decord`|&#x2718;|vision, video|[XiaomiMiMo/MiMo-VL-7B-SFT](https://huggingface.co/XiaomiMiMo/MiMo-VL-7B-SFT)|
 |[XiaomiMiMo/MiMo-VL-7B-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-VL-7B-RL)|mimo_vl|mimo_vl|causal_lm|`transformers>=4.49`, `qwen_vl_utils>=0.0.6`, `decord`|&#x2718;|vision, video|[XiaomiMiMo/MiMo-VL-7B-RL](https://huggingface.co/XiaomiMiMo/MiMo-VL-7B-RL)|
+|[OpenBMB/MiniCPM-OCR-1.0](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0)|minicpm_ocr|minicpm_ocr|causal_lm|`transformers>=5.21.0`|&#x2718;|vision, video|[openbmb/MiniCPM-OCR-1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0)|
 |[OpenBMB/MiniCPM-o-2_6](https://modelscope.cn/models/OpenBMB/MiniCPM-o-2_6)|minicpmo|minicpmo|causal_lm|`timm`, `transformers>=4.36`, `decord`, `soundfile`|&#x2718;|vision, video, omni, audio|[openbmb/MiniCPM-o-2_6](https://huggingface.co/openbmb/MiniCPM-o-2_6)|
 |[OpenBMB/MiniCPM-o-4_5](https://modelscope.cn/models/OpenBMB/MiniCPM-o-4_5)|minicpmo4_5|minicpmo4_5|causal_lm|`timm`, `transformers==4.51.3`, `decord`, `soundfile`, `minicpmo-utils==1.0.6`|&#x2718;|vision, video, omni, audio|[openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5)|
 |[OpenBMB/MiniCPM-V](https://modelscope.cn/models/OpenBMB/MiniCPM-V)|minicpmv|minicpmv|causal_lm|`timm`, `transformers<4.42`|&#x2718;|vision|[openbmb/MiniCPM-V](https://huggingface.co/openbmb/MiniCPM-V)|
@@ -892,6 +914,8 @@ The table below lists the models supported by ms-swift:
 |[OpenBMB/MiniCPM-V-4](https://modelscope.cn/models/OpenBMB/MiniCPM-V-4)|minicpmv4|minicpmv4|causal_lm|`timm`, `transformers>=4.36`, `decord`|&#x2718;|vision, video|[openbmb/MiniCPM-V-4](https://huggingface.co/openbmb/MiniCPM-V-4)|
 |[OpenBMB/MiniCPM-V-4_5](https://modelscope.cn/models/OpenBMB/MiniCPM-V-4_5)|minicpmv4_5|minicpmv4_5|causal_lm|`timm`, `transformers>=4.36`, `decord`|&#x2718;|vision, video|[openbmb/MiniCPM-V-4_5](https://huggingface.co/openbmb/MiniCPM-V-4_5)|
 |[OpenBMB/MiniCPM-V-4.6](https://modelscope.cn/models/OpenBMB/MiniCPM-V-4.6)|minicpmv4_6|minicpmv4_6|causal_lm|`transformers>=5.7.0`|&#x2714;|vision, video|[openbmb/MiniCPM-V-4.6](https://huggingface.co/openbmb/MiniCPM-V-4.6)|
+|[OpenBMB/MiniCPM-V-4.7-1B](https://modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-1B)|minicpmv4_7|minicpmv4_7|causal_lm|`transformers>=5.18.0`|&#x2718;|vision, video|[openbmb/MiniCPM-V-4.7-1B](https://huggingface.co/openbmb/MiniCPM-V-4.7-1B)|
+|[OpenBMB/MiniCPM-V-4.7-35B-A3B](https://modelscope.cn/models/OpenBMB/MiniCPM-V-4.7-35B-A3B)|minicpmv4_7|minicpmv4_7|causal_lm|`transformers>=5.18.0`|&#x2718;|vision, video|[openbmb/MiniCPM-V-4.7-35B-A3B](https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B)|
 |[MiniMax/MiniMax-M3](https://modelscope.cn/models/MiniMax/MiniMax-M3)|minimax_m3_vl|minimax_m3_vl|causal_lm|-|&#x2718;|vision, video|[MiniMaxAI/MiniMax-M3](https://huggingface.co/MiniMaxAI/MiniMax-M3)|
 |[MiniMax/MiniMax-VL-01](https://modelscope.cn/models/MiniMax/MiniMax-VL-01)|minimax_vl|minimax_vl|causal_lm|-|&#x2718;|vision|[MiniMaxAI/MiniMax-VL-01](https://huggingface.co/MiniMaxAI/MiniMax-VL-01)|
 |[mistralai/Ministral-3-3B-Base-2512](https://modelscope.cn/models/mistralai/Ministral-3-3B-Base-2512)|ministral3|mistral_2512|causal_lm|`transformers>=5.0.0.dev0`, `mistral-common>=1.8.6`|&#x2718;|vision|[mistralai/Ministral-3-3B-Base-2512](https://huggingface.co/mistralai/Ministral-3-3B-Base-2512)|
@@ -916,6 +940,11 @@ The table below lists the models supported by ms-swift:
 |[allenai/Molmo2-8B](https://modelscope.cn/models/allenai/Molmo2-8B)|molmo2|molmo2|causal_lm|`transformers>=4.57.1,<5`, `decord`|&#x2718;|vision, video|[allenai/Molmo2-8B](https://huggingface.co/allenai/Molmo2-8B)|
 |[allenai/Molmo2-O-7B](https://modelscope.cn/models/allenai/Molmo2-O-7B)|molmo2|molmo2|causal_lm|`transformers>=4.57.1,<5`, `decord`|&#x2718;|vision, video|[allenai/Molmo2-O-7B](https://huggingface.co/allenai/Molmo2-O-7B)|
 |[LLM-Research/MolmoE-1B-0924](https://modelscope.cn/models/LLM-Research/MolmoE-1B-0924)|molmoe|molmo|causal_lm|`transformers>=4.45`|&#x2718;|vision|[allenai/MolmoE-1B-0924](https://huggingface.co/allenai/MolmoE-1B-0924)|
+|[zenosai/MonkeyOCRv2-S](https://modelscope.cn/models/zenosai/MonkeyOCRv2-S)|monkeyocrv2|monkeyocrv2|embedding|`transformers>=4.45`, `qwen_vl_utils`|&#x2718;|vision, embedding, ocr|[zenosai/MonkeyOCRv2-S](https://huggingface.co/zenosai/MonkeyOCRv2-S)|
+|[zenosai/MonkeyOCRv2-B](https://modelscope.cn/models/zenosai/MonkeyOCRv2-B)|monkeyocrv2|monkeyocrv2|embedding|`transformers>=4.45`, `qwen_vl_utils`|&#x2718;|vision, embedding, ocr|[zenosai/MonkeyOCRv2-B](https://huggingface.co/zenosai/MonkeyOCRv2-B)|
+|[openmoss/MOSS-VL-Instruct-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Instruct-0708)|moss_vl|moss_vl|causal_lm|`transformers>=4.57.1,<5`, `torchcodec`, `joblib`|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Instruct-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Instruct-0708)|
+|[openmoss/MOSS-VL-Base-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Base-0708)|moss_vl|moss_vl|causal_lm|`transformers>=4.57.1,<5`, `torchcodec`, `joblib`|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Base-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Base-0708)|
+|[meta-models/Muse-Glimmer-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-30B)|muse_glimmer|muse_glimmer|causal_lm|`transformers>=5.15`|&#x2714;|vision, video|[meta-models/Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B)|
 |[nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|nemo_speechlm|nemo_speechlm|causal_lm|`transformers>5.21`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|audio|[nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|nemotron_h_omni|nemotron_h_omni|causal_lm|`transformers>=5.16.1`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|nemotron_h_omni|nemotron_h_omni|causal_lm|`transformers>=5.16.1`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|
@@ -1004,6 +1033,7 @@ The table below lists the models supported by ms-swift:
 |[Qwen/Qwen3.5-9B-Base](https://modelscope.cn/models/Qwen/Qwen3.5-9B-Base)|qwen3_5|qwen3_5|causal_lm|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.5-9B-Base](https://huggingface.co/Qwen/Qwen3.5-9B-Base)|
 |[Qwen/Qwen3.6-27B](https://modelscope.cn/models/Qwen/Qwen3.6-27B)|qwen3_5|qwen3_5|causal_lm|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B)|
 |[Qwen/Qwen3.6-27B-FP8](https://modelscope.cn/models/Qwen/Qwen3.6-27B-FP8)|qwen3_5|qwen3_5|causal_lm|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.6-27B-FP8](https://huggingface.co/Qwen/Qwen3.6-27B-FP8)|
+|[iic/UEmbed-2B](https://modelscope.cn/models/iic/UEmbed-2B)|qwen3_5_emb|qwen3_5_emb|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video|[iic/UEmbed-2B](https://huggingface.co/iic/UEmbed-2B)|
 |[Qwen/Qwen3.5-35B-A3B-Base](https://modelscope.cn/models/Qwen/Qwen3.5-35B-A3B-Base)|qwen3_5_moe|qwen3_5|causal_lm|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.5-35B-A3B-Base](https://huggingface.co/Qwen/Qwen3.5-35B-A3B-Base)|
 |[Qwen/Qwen3.5-35B-A3B](https://modelscope.cn/models/Qwen/Qwen3.5-35B-A3B)|qwen3_5_moe|qwen3_5|causal_lm|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.5-35B-A3B](https://huggingface.co/Qwen/Qwen3.5-35B-A3B)|
 |[Qwen/Qwen3.5-122B-A10B](https://modelscope.cn/models/Qwen/Qwen3.5-122B-A10B)|qwen3_5_moe|qwen3_5|causal_lm|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.5-122B-A10B](https://huggingface.co/Qwen/Qwen3.5-122B-A10B)|
@@ -1056,13 +1086,19 @@ The table below lists the models supported by ms-swift:
 |[Qwen/Qwen3-VL-32B-Thinking-FP8](https://modelscope.cn/models/Qwen/Qwen3-VL-32B-Thinking-FP8)|qwen3_vl_thinking|qwen3_vl_thinking|causal_lm|`transformers>=4.57`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video|[Qwen/Qwen3-VL-32B-Thinking-FP8](https://huggingface.co/Qwen/Qwen3-VL-32B-Thinking-FP8)|
 |[Qwen/Qwen3.8-Flash-Next](https://modelscope.cn/models/Qwen/Qwen3.8-Flash-Next)|qwen4_exp|qwen3_8|causal_lm|`transformers>=5.16.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)|
 |[Qwen/Qwen3.8-Flash-Next-FP8](https://modelscope.cn/models/Qwen/Qwen3.8-Flash-Next-FP8)|qwen4_exp|qwen3_8|causal_lm|`transformers>=5.16.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.8-Flash-Next-FP8](https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8)|
-|[Qwen/Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)|qwen4_moe|qwen4_moe|causal_lm|`transformers>=5.26.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)|
+|[Qwen/Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)|qwen4_moe|qwen4_moe|causal_lm|`transformers>=5.26.0`, `qwen_vl_utils>=0.0.14`, `decord`, `tiktoken`, `xgrammar`|&#x2714;|vision, video|[Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)|
+|[Qwen/Qwen4-35B-A3B-FP8](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B-FP8)|qwen4_moe|qwen4_moe|causal_lm|`transformers>=5.26.0`, `qwen_vl_utils>=0.0.14`, `decord`, `tiktoken`, `xgrammar`|&#x2714;|vision, video|[Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8)|
 |[StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-4B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-4B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-9B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-9B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-27B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-27B-AutoThink)|
 |[stepfun-ai/Step3-VL-10B-Base](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B-Base)|step3_vl|step3_vl|causal_lm|`transformers>=4.57.0`|&#x2718;|vision|[stepfun-ai/Step3-VL-10B-Base](https://huggingface.co/stepfun-ai/Step3-VL-10B-Base)|
 |[stepfun-ai/Step3-VL-10B](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B)|step3_vl|step3_vl|causal_lm|`transformers>=4.57.0`|&#x2718;|vision|[stepfun-ai/Step3-VL-10B](https://huggingface.co/stepfun-ai/Step3-VL-10B)|
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
+|[PaddlePaddle/Unlimited-OCR-2](https://modelscope.cn/models/PaddlePaddle/Unlimited-OCR-2)|unlimited-ocr|unlimited_ocr|causal_lm|`transformers>=4.46.3,<5`, `easydict`, `addict`|&#x2718;|vision|[baidu/Unlimited-OCR-2](https://huggingface.co/baidu/Unlimited-OCR-2)|
+|[PaddlePaddle/Unlimited-OCR](https://modelscope.cn/models/PaddlePaddle/Unlimited-OCR)|unlimited_ocr|unlimited_ocr|causal_lm|`transformers==4.46.3`, `easydict`|&#x2718;|vision|[PaddlePaddle/Unlimited-OCR](https://huggingface.co/PaddlePaddle/Unlimited-OCR)|
+|[Tencent-Hunyuan/WeMM-Embedding-2B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-2B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-2B](https://huggingface.co/tencent/WeMM-Embedding-2B)|
+|[Tencent-Hunyuan/WeMM-Embedding-4B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-4B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-4B](https://huggingface.co/tencent/WeMM-Embedding-4B)|
+|[Tencent-Hunyuan/WeMM-Embedding-9B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-9B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-9B](https://huggingface.co/tencent/WeMM-Embedding-9B)|
 {/* END AUTO-GENERATED: models */}
 
 ## Datasets
@@ -1098,10 +1134,10 @@ ms-swift ships with pretraining, instruction fine-tuning, preference alignment, 
 
 The table below lists the datasets supported by ms-swift:
 - Dataset ID: the ModelScope dataset id (linked)
-- Subset Name: the subset name
-- Dataset Size: the dataset size
-- Statistic (token): the size of the dataset measured in tokens, which helps when tuning `max_length`. Tokenized with the qwen2.5 tokenizer, so the statistics differ across tokenizers
-- Tags: the tags of the dataset (values are explained in Tags at the end of this page)
+- Subset Name: the subset names
+- Dataset Size: the number of rows
+- Statistic (token): token-count statistics, useful for tuning `max_length`; tokenized with the qwen2.5 tokenizer, so the numbers differ across tokenizers
+- Tags: the dataset tags (see the Tags Legend at the end of this page)
 - HF Dataset ID: the HuggingFace dataset id (linked)
 
 | Dataset ID | Subset Name | Dataset Size | Statistic (token) | Tags | HF Dataset ID |
@@ -1325,9 +1361,9 @@ The table below lists the datasets supported by ms-swift:
 {/* END AUTO-GENERATED: datasets */}
 
 {/* BEGIN AUTO-GENERATED: tags */}
-### Tags
+### Tags Legend
 
-`tags` come from a controlled vocabulary (the single source of truth: `swift/dev/utils/tags.py`). Registering a model or dataset with a tag outside the vocabulary raises an error directly, so the table below is the complete set of tags currently allowed:
+`tags` come from a controlled vocabulary (single source of truth: `swift/dev/utils/tags.py`). Registering a model or dataset with a tag outside it raises, so the list below is the complete set of allowed tags:
 
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
