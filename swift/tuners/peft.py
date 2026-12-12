@@ -401,6 +401,10 @@ def hot_patch_peft_module():
     AdaLoraModel.forward = adalora_forward
     RankAllocator.mask_to_budget = adalora_mask_to_budget
 
+    # Activation-side Split-LoRA for 3D MoE ParamWrapper under `--experts_impl grouped_mm`
+    from .grouped_mm_lora import patch_grouped_mm_param_wrapper
+    patch_grouped_mm_param_wrapper()
+
 
 def get_wrapped_class(module_class):
     """Get a custom wrapper class for peft classes to download the models from the ModelScope hub
