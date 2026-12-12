@@ -36,6 +36,95 @@ def _get_hidden_size(module, hidden_states: torch.Tensor) -> int:
     return getattr(module, 'hidden_size', getattr(module, 'hidden_dim', hidden_states.shape[-1]))
 
 
+_SILU_ACT_NAMES = frozenset({'SiLUActivation', 'SiLU'})
+# CANN `npu_geglu` approximate modes verified against PyTorch F.gelu:
+#   approximate=0 -> exact erf GELU (F.gelu(..., approximate='none'))
+#   approximate=1 -> tanh GELU approximation (F.gelu(..., approximate='tanh'))
+_TANH_GELU_ACT_NAMES = frozenset({'GELUTanh', 'PytorchGELUTanh', 'NewGELUActivation'})
+_ERF_GELU_ACT_NAMES = frozenset({'GELUActivation'})
+
+
+def _is_silu_activation(module) -> bool:
+    act_fn = getattr(module, 'act_fn', None) or getattr(module, 'activation_fn', None)
+    return act_fn is None or act_fn.__class__.__name__ in _SILU_ACT_NAMES
+
+
+def _resolve_geglu_approximate(module) -> int | None:
+    """Resolve CANN ``npu_geglu`` ``approximate`` mode from an MLP/Experts activation."""
+    act_fn = getattr(module, 'act_fn', None) or getattr(module, 'activation_fn', None)
+    if act_fn is None:
+        return 1
+    cls_name = act_fn.__class__.__name__
+    if cls_name in _TANH_GELU_ACT_NAMES:
+        return 1
+    if cls_name in _ERF_GELU_ACT_NAMES:
+        return 0
+    if cls_name == 'GELU':
+        return 1 if getattr(act_fn, 'approximate', 'none') == 'tanh' else 0
+    return None
+
+
+def npu_rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Standard RMSNorm forward via ``npu_rms_norm`` with optional ``with_scale=False`` (Gemma4)."""
+    input_dtype = hidden_states.dtype
+    eps = getattr(self, 'variance_epsilon', getattr(self, 'eps', 1e-6))
+    weight = getattr(self, 'weight', None)
+    use_scale = weight is not None and getattr(self, 'with_scale', True)
+    if hidden_states.device.type != 'npu':
+        x_f = hidden_states.to(torch.float32)
+        normed = x_f * torch.rsqrt(x_f.pow(2).mean(-1, keepdim=True) + eps)
+        if use_scale:
+            return (normed * weight.to(torch.float32)).to(input_dtype)
+        return normed.to(input_dtype)
+
+    scale = weight.to(input_dtype) if use_scale else hidden_states.new_ones(hidden_states.shape[-1])
+    return torch_npu.npu_rms_norm(hidden_states, scale, epsilon=eps)[0]
+
+
+def npu_zero_centered_rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Zero-centered RMSNorm (``scale = 1.0 + weight``) via ``npu_rms_norm``.
+
+    Supports optional ``group_size`` (Qwen4-MoE / Qwen4-Exp) and avoids
+    ``torch_npu.npu_gemma_rms_norm`` which lacks autograd backward on CANN 9.2.1.
+    """
+    eps = getattr(self, 'eps', getattr(self, 'variance_epsilon', 1e-6))
+    group_size = getattr(self, 'group_size', None)
+    if hidden_states.device.type != 'npu':
+        x_f = hidden_states.float()
+        if group_size is not None:
+            x_f = x_f.reshape(*x_f.shape[:-1], -1, group_size)
+        normed = x_f * torch.rsqrt(x_f.pow(2).mean(-1, keepdim=True) + eps)
+        if group_size is not None:
+            normed = normed.flatten(-2)
+        return (normed * (1.0 + self.weight.float())).type_as(hidden_states)
+
+    scale = (1.0 + self.weight.float()).to(hidden_states.dtype)
+    if group_size is not None:
+        grouped = hidden_states.reshape(*hidden_states.shape[:-1], -1, group_size)
+        ones = hidden_states.new_ones(group_size)
+        return torch_npu.npu_rms_norm(grouped, ones, epsilon=eps)[0].flatten(-2) * scale
+    return torch_npu.npu_rms_norm(hidden_states, scale, epsilon=eps)[0]
+
+
+def npu_gated_rms_norm_forward(self, hidden_states: torch.Tensor, gate: torch.Tensor | None = None) -> torch.Tensor:
+    """Gated RMSNorm forward (Qwen3.5 / Qwen4-MoE / Qwen4-Exp) with configurable activation."""
+    input_dtype = hidden_states.dtype
+    eps = getattr(self, 'variance_epsilon', getattr(self, 'eps', 1e-6))
+    if hidden_states.device.type == 'npu':
+        hidden_states = torch_npu.npu_rms_norm(hidden_states, self.weight.to(input_dtype), epsilon=eps)[0]
+    else:
+        x_f = hidden_states.to(torch.float32)
+        hidden_states = self.weight * (x_f * torch.rsqrt(x_f.pow(2).mean(-1, keepdim=True) + eps)).to(input_dtype)
+    if gate is not None:
+        activation = getattr(self, 'activation', 'silu')
+        if activation == 'silu':
+            hidden_states = hidden_states * F.silu(gate.to(torch.float32))
+        else:
+            from transformers.activations import ACT2FN
+            hidden_states = hidden_states * ACT2FN[activation](gate.to(torch.float32))
+    return hidden_states.to(input_dtype)
+
+
 class NpuRMSNorm(nn.Module):
 
     def __init__(self, hidden_size, eps=1e-6):
@@ -141,6 +230,12 @@ def npu_xing4_0_experts_forward(self, hidden_states: torch.Tensor, top_k_index: 
 def _normalize_packed_expert_weights(module, input_dtype: torch.dtype, hidden_dim: int):
     gate_up_proj = module.gate_up_proj.to(input_dtype)
     down_proj = module.down_proj.to(input_dtype)
+    is_transposed = getattr(module, 'is_transposed', None)
+
+    if is_transposed is False:
+        return gate_up_proj.transpose(1, 2), down_proj.transpose(1, 2)
+    if is_transposed is True:
+        return gate_up_proj, down_proj
 
     if gate_up_proj.shape[1] == hidden_dim:
         gate_up_weight = gate_up_proj
@@ -182,12 +277,21 @@ def npu_packed_moe_experts_forward(
     router_indices = router_indices.to(torch.int32)
 
     permuted_hidden_states, row_ids_map = torch_npu.npu_moe_token_permute(hidden_states, router_indices)
-    tokens_per_expert = torch.histc(
-        router_indices.to(torch.float), bins=self.num_experts, min=0, max=self.num_experts).to(torch.int64)
+    tokens_per_expert = torch.bincount(router_indices.reshape(-1), minlength=self.num_experts).to(torch.int64)
     gate_up_weight, down_weight = _normalize_packed_expert_weights(self, hidden_states.dtype, hidden_dim)
 
     intermediate_hidden_states = GmmFunction.apply(permuted_hidden_states, gate_up_weight, tokens_per_expert)
-    intermediate_activations = torch_npu.npu_swiglu(intermediate_hidden_states, dim=-1)
+    if _is_silu_activation(self):
+        intermediate_activations = torch_npu.npu_swiglu(intermediate_hidden_states, dim=-1)
+    else:
+        geglu_approx = _resolve_geglu_approximate(self)
+        if geglu_approx is not None:
+            intermediate_activations = torch_npu.npu_geglu(
+                intermediate_hidden_states, dim=-1, approximate=geglu_approx, activate_left=True)[0]
+        else:
+            act_fn = getattr(self, 'act_fn', None) or getattr(self, 'activation_fn', F.silu)
+            gate, up = intermediate_hidden_states.chunk(2, dim=-1)
+            intermediate_activations = act_fn(gate) * up
     output = GmmFunction.apply(intermediate_activations, down_weight, tokens_per_expert)
     next_states = torch_npu.npu_moe_token_unpermute(output, row_ids_map, probs=routing_weights)
     return next_states.view(*output_shape)
@@ -207,19 +311,86 @@ def _topk_from_router_logits(module, hidden_states: torch.Tensor, router_logits:
 # ---------------------------------------------------------------------------
 
 
-def npu_apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
-    """Applies Rotary Position Embedding to the query and key tensors."""
+def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+    x1 = x[..., :x.shape[-1] // 2]
+    x2 = x[..., x.shape[-1] // 2:]
+    return torch.cat((-x2, x1), dim=-1)
+
+
+def _apply_npu_rotary_single(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    rotary_dim = cos.shape[-1]
+    is_partial = rotary_dim < x.shape[-1]
+    x_rot = x[..., :rotary_dim] if is_partial else x
+    if x.device.type == 'npu':
+        if cos.dtype != x_rot.dtype:
+            cos = cos.to(x_rot.dtype)
+        if sin.dtype != x_rot.dtype:
+            sin = sin.to(x_rot.dtype)
+        # CANN DoRotateHalfTiling fails (EZ1008/561103) when broadcasting batch=1 cos/sin
+        # onto B>1 inputs whose half-head width is not 32B-aligned (D * elem_size % 64 != 0).
+        if cos.shape[0] == 1 and x_rot.shape[0] > 1 and (rotary_dim * x_rot.element_size()) % 64 != 0:
+            cos = cos.expand(x_rot.shape[0], *cos.shape[1:]).contiguous()
+            sin = sin.expand(x_rot.shape[0], *sin.shape[1:]).contiguous()
+        x_embed = torch_npu.npu_rotary_mul(x_rot, cos, sin).to(x.dtype)
+    else:
+        x_embed = ((x_rot * cos) + (_rotate_half(x_rot) * sin)).to(x.dtype)
+    if is_partial:
+        return torch.cat((x_embed, x[..., rotary_dim:]), dim=-1)
+    return x_embed
+
+
+def npu_apply_rotary_pos_emb(q, k=None, cos=None, sin=None, position_ids=None, unsqueeze_dim=1):
+    """Applies Rotary Position Embedding via ``npu_rotary_mul`` (full, partial, or single-tensor ``k=None``)."""
     unsqueeze_dim = _resolve_unsqueeze_dim(position_ids, unsqueeze_dim)
     cos = cos.unsqueeze(unsqueeze_dim)
     sin = sin.unsqueeze(unsqueeze_dim)
-    q_embed = torch_npu.npu_rotary_mul(q, cos, sin)
-    k_embed = torch_npu.npu_rotary_mul(k, cos, sin)
-    return q_embed, k_embed
+    q_embed = _apply_npu_rotary_single(q, cos, sin)
+    if k is None:
+        return q_embed
+    return q_embed, _apply_npu_rotary_single(k, cos, sin)
+
+
+def npu_apply_rotary_pos_emb_single(x, cos, sin, unsqueeze_dim=1):
+    """Single-tensor RoPE for models with signature ``apply_rotary_pos_emb(x, cos, sin, unsqueeze_dim=1)``."""
+    cos = cos.unsqueeze(unsqueeze_dim)
+    sin = sin.unsqueeze(unsqueeze_dim)
+    return _apply_npu_rotary_single(x, cos, sin)
 
 
 def npu_swiglu_forward(self, hidden_state):
-    return self.down_proj(
-        torch_npu.npu_swiglu(torch.cat((self.gate_proj(hidden_state), self.up_proj(hidden_state)), dim=-1), dim=-1))
+    """Fused SwiGLU for separate (``gate_proj``/``up_proj``) or fused (``gate_up_proj``) MLPs."""
+    if hidden_state.device.type != 'npu' or not _is_silu_activation(self):
+        act_fn = getattr(self, 'act_fn', None) or getattr(self, 'activation_fn', F.silu)
+        if hasattr(self, 'gate_up_proj'):
+            gate, up = self.gate_up_proj(hidden_state).chunk(2, dim=-1)
+        else:
+            gate, up = self.gate_proj(hidden_state), self.up_proj(hidden_state)
+        return self.down_proj(act_fn(gate) * up)
+    if hasattr(self, 'gate_up_proj'):
+        gate_up = self.gate_up_proj(hidden_state)
+    else:
+        gate_up = torch.cat((self.gate_proj(hidden_state), self.up_proj(hidden_state)), dim=-1)
+    return self.down_proj(torch_npu.npu_swiglu(gate_up, dim=-1))
+
+
+def npu_geglu_forward(self, hidden_state):
+    """Fused GeGLU via ``torch_npu.npu_geglu`` (with ``activate_left=True``) and safe eager fallback."""
+    approx = _resolve_geglu_approximate(self)
+    if hidden_state.device.type != 'npu' or approx is None:
+        act_fn = getattr(self, 'act_fn', None) or getattr(self, 'activation_fn', None)
+        if hasattr(self, 'gate_up_proj'):
+            gate, up = self.gate_up_proj(hidden_state).chunk(2, dim=-1)
+        else:
+            gate, up = self.gate_proj(hidden_state), self.up_proj(hidden_state)
+        activated = F.gelu(gate, approximate='tanh') * up if act_fn is None else act_fn(gate) * up
+        return self.down_proj(activated)
+    if hasattr(self, 'gate_up_proj'):
+        gate_up = self.gate_up_proj(hidden_state)
+    else:
+        gate_up = torch.cat((self.gate_proj(hidden_state), self.up_proj(hidden_state)), dim=-1)
+    # activate_left=True applies GELU to the left half (gate) and multiplies by the right half (up).
+    activated = torch_npu.npu_geglu(gate_up, dim=-1, approximate=approx, activate_left=True)[0]
+    return self.down_proj(activated)
 
 
 QWEN2_PATCHES = {
@@ -295,22 +466,7 @@ class NpuQwen3_5RMSNorm(nn.Module):
         return f'{tuple(self.weight.shape)}, eps={self.eps}'
 
 
-def npu_apply_rotary_pos_emb_qwen3_5(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
-    unsqueeze_dim = _resolve_unsqueeze_dim(position_ids, unsqueeze_dim)
-    cos = cos.unsqueeze(unsqueeze_dim)
-    sin = sin.unsqueeze(unsqueeze_dim)
-
-    rotary_dim = cos.shape[-1]
-    q_rot, q_pass = q[..., :rotary_dim], q[..., rotary_dim:]
-    k_rot, k_pass = k[..., :rotary_dim], k[..., rotary_dim:]
-
-    q_rot = torch_npu.npu_rotary_mul(q_rot, cos, sin)
-    k_rot = torch_npu.npu_rotary_mul(k_rot, cos, sin)
-
-    q_embed = torch.cat([q_rot, q_pass], dim=-1)
-    k_embed = torch.cat([k_rot, k_pass], dim=-1)
-    return q_embed, k_embed
-
+npu_apply_rotary_pos_emb_qwen3_5 = npu_apply_rotary_pos_emb
 
 _TRANSFORMERS_FLA_PROBE_MODULES = ('transformers.utils', 'transformers.utils.import_utils')
 
@@ -353,6 +509,10 @@ QWEN3_5_PATCHES = {
     'Qwen3_5RMSNorm': NpuQwen3_5RMSNorm,
     'apply_rotary_pos_emb': npu_apply_rotary_pos_emb_qwen3_5,
     'Qwen3_5MLP.forward': npu_swiglu_forward,
+}
+
+QWEN3_5_OPTIONAL_PATCHES = {
+    'Qwen3_5RMSNormGated.forward': npu_gated_rms_norm_forward,
 }
 
 # ---------------------------------------------------------------------------
@@ -543,7 +703,100 @@ QWEN3_5_MOE_PATCHES = {
     'Qwen3_5MoeSparseMoeBlock.forward': npu_qwen3_5_moe_sparse_block_forward,
 }
 
-QWEN3_5_MOE_OPTIONAL_PATCHES = {}
+QWEN3_5_MOE_OPTIONAL_PATCHES = {
+    'Qwen3_5MoeRMSNormGated.forward': npu_gated_rms_norm_forward,
+}
+
+# ---------------------------------------------------------------------------
+# Expanded optional family patches (Qwen4, Gemma1-4, Llama-style families)
+# ---------------------------------------------------------------------------
+
+# Each entry: (group_name, module_path, optional_patches, wrapped_experts_classes).
+# All entries are applied optionally so older/newer transformers releases never fail on import.
+# GLM4 interleaved RoPE fails CANN tiling (EZ1008) and is intentionally excluded from NPU RoPE.
+_OPTIONAL_MODEL_PATCH_SPECS = (
+    ('qwen4_exp', 'transformers.models.qwen4_exp.modeling_qwen4_exp', {
+        'Qwen4ExpTextRMSNorm.forward': npu_zero_centered_rms_norm_forward,
+        'Qwen4ExpTextRMSNormGated.forward': npu_gated_rms_norm_forward,
+        'Qwen4ExpTextMLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ('Qwen4ExpTextExperts', )),
+    ('qwen4_moe', 'transformers.models.qwen4_moe.modeling_qwen4_moe', {
+        'Qwen4MoeTextRMSNorm.forward': npu_zero_centered_rms_norm_forward,
+        'Qwen4MoeTextRMSNormGated.forward': npu_gated_rms_norm_forward,
+        'Qwen4MoeTextMLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ('Qwen4MoeTextExperts', )),
+    ('gemma', 'transformers.models.gemma.modeling_gemma', {
+        'GemmaRMSNorm.forward': npu_zero_centered_rms_norm_forward,
+        'GemmaMLP.forward': npu_geglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('gemma2', 'transformers.models.gemma2.modeling_gemma2', {
+        'Gemma2RMSNorm.forward': npu_zero_centered_rms_norm_forward,
+        'Gemma2MLP.forward': npu_geglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('gemma3', 'transformers.models.gemma3.modeling_gemma3', {
+        'Gemma3RMSNorm.forward': npu_zero_centered_rms_norm_forward,
+        'Gemma3MLP.forward': npu_geglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('gemma4', 'transformers.models.gemma4.modeling_gemma4', {
+        'Gemma4RMSNorm.forward': npu_rms_norm_forward,
+        'Gemma4TextMLP.forward': npu_geglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb_single,
+    }, ('Gemma4TextExperts', )),
+    ('llama', 'transformers.models.llama.modeling_llama', {
+        'LlamaRMSNorm.forward': npu_rms_norm_forward,
+        'LlamaMLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('mistral', 'transformers.models.mistral.modeling_mistral', {
+        'MistralRMSNorm.forward': npu_rms_norm_forward,
+        'MistralMLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('mixtral', 'transformers.models.mixtral.modeling_mixtral', {
+        'MixtralRMSNorm.forward': npu_rms_norm_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ('MixtralExperts', )),
+    ('phi3', 'transformers.models.phi3.modeling_phi3', {
+        'Phi3RMSNorm.forward': npu_rms_norm_forward,
+        'Phi3MLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('glm4', 'transformers.models.glm4.modeling_glm4', {
+        'Glm4RMSNorm.forward': npu_rms_norm_forward,
+        'Glm4MLP.forward': npu_swiglu_forward,
+    }, ()),
+    ('olmo2', 'transformers.models.olmo2.modeling_olmo2', {
+        'Olmo2RMSNorm.forward': npu_rms_norm_forward,
+        'Olmo2MLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+    ('granite', 'transformers.models.granite.modeling_granite', {
+        'GraniteRMSNorm.forward': npu_rms_norm_forward,
+        'GraniteMLP.forward': npu_swiglu_forward,
+        'apply_rotary_pos_emb': npu_apply_rotary_pos_emb,
+    }, ()),
+)
+
+
+def _wrap_packed_moe_experts(experts_cls) -> None:
+    original_forward = experts_cls.forward
+    if getattr(original_forward, '_ms_swift_npu_patched', False):
+        return
+
+    @wraps(original_forward)
+    def patched_forward(self, hidden_states, *args, **kwargs):
+        if hidden_states.device.type == 'npu' and not getattr(self, '_is_expert_parallel', False):
+            return npu_packed_moe_experts_forward(self, hidden_states, *args, **kwargs)
+        return original_forward(self, hidden_states, *args, **kwargs)
+
+    patched_forward._ms_swift_npu_patched = True
+    apply_patch_map(experts_cls, {'forward': patched_forward})
+
 
 # ---------------------------------------------------------------------------
 # GLM-5.3-Flash mHC patch
@@ -692,7 +945,7 @@ def apply_patch() -> None:
             setattr(module, 'FusedRMSNormGated', None)
 
     if modeling_qwen3_5 is not None:
-        patch_groups.append(('qwen3_5', modeling_qwen3_5, QWEN3_5_PATCHES, {}))
+        patch_groups.append(('qwen3_5', modeling_qwen3_5, QWEN3_5_PATCHES, QWEN3_5_OPTIONAL_PATCHES))
 
     if modeling_qwen3_5_moe is not None:
         patch_groups.append(('qwen3_5_moe', modeling_qwen3_5_moe, QWEN3_5_MOE_PATCHES, QWEN3_5_MOE_OPTIONAL_PATCHES))
@@ -700,6 +953,16 @@ def apply_patch() -> None:
     modeling_glm5_next = import_optional_module('transformers.models.glm5_next.modeling_glm5_next')
     if modeling_glm5_next is not None:
         patch_groups.append(('glm5_next', modeling_glm5_next, _get_glm5_next_mhc_patches(modeling_glm5_next), {}))
+
+    for group_name, module_path, optional_patches, wrapped_experts in _OPTIONAL_MODEL_PATCH_SPECS:
+        module = import_optional_module(module_path)
+        if module is None:
+            continue
+        patch_groups.append((group_name, module, {}, optional_patches))
+        for experts_name in wrapped_experts:
+            experts_cls = getattr(module, experts_name, None)
+            if experts_cls is not None:
+                _wrap_packed_moe_experts(experts_cls)
 
     for _group_name, module, patches, optional_patches in patch_groups:
         apply_patch_map(module, _build_patch_map(module, patches, optional_patches))
