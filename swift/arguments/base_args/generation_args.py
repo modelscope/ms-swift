@@ -30,8 +30,9 @@ class GenerationArguments:
         stop_words (List[str]): A list of extra stop words, in addition to the end-of-sequence token. Note: The
             `eos_token` is removed from the output, while these stop words are preserved. Defaults to an empty list.
         logprobs (bool): Whether to output log probabilities of the generated tokens. Defaults to False.
-        top_logprobs (Optional[int]): The number of top log probabilities to return for each token position. Requires
-            `logprobs` to be True. Defaults to None.
+        top_logprobs (Optional[int]): The number of top log probabilities to return for each token position
+            (requires `logprobs` to be True for `causal_lm`), or the number of top class log probabilities to return
+            for `seq_cls` (defaults to 20 when None). Defaults to None.
         structured_outputs_regex (Optional[str]): A regular expression pattern for structured outputs (guided decoding).
             When set, the model's generation is constrained to match the specified regex pattern. This is useful for
             tasks requiring structured outputs like reasoning chains. Only effective when `infer_backend` is 'vllm'.
@@ -59,7 +60,12 @@ class GenerationArguments:
             self.stream = False
 
     def get_request_config(self):
-        if getattr(self, 'task_type') != 'causal_lm':
+        task_type = getattr(self, 'task_type', None)
+        if task_type == 'seq_cls':
+            if self.top_logprobs is None:
+                return
+            return RequestConfig(top_logprobs=self.top_logprobs)
+        if task_type != 'causal_lm':
             return
 
         return RequestConfig(
