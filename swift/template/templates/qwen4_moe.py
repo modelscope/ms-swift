@@ -263,8 +263,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
                 reasoning_text = ''
             body = []
             if reasoning_text:
-                body.append(self._data_ids(reasoning_text))
-            if thinking_off and not reasoning_text:
+                # Attach `</think>` as a token id so `ignore_empty_think` (`^</think>\s*`)
+                # does not match it as an independent segment when thinking is non-empty.
+                body.append(self._data_ids(reasoning_text) + [self._think_c_id])
+            elif thinking_off:
                 head.append(THINK_C)
             else:
                 body.append(THINK_C)
