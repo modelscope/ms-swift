@@ -876,26 +876,32 @@ def replace_assistant_response_with_ids(messages: 'Messages',
     if loss_mask and isinstance(loss_mask[0], int):
         loss_mask = [loss_mask]
 
+    if loss_mask:
+        assert (
+            len(completion_ids) == len(loss_mask)
+            and all(len(ids) == len(mask) for ids, mask in zip(completion_ids, loss_mask))
+        ), f'completion_ids and loss_mask must have the same length, but got {len(completion_ids)} and {len(loss_mask)}'
+
     # The prefix was prompt context during rollout, not part of the sampled IDs.
     # Copy the outer lists so repeated encoding does not mutate the stored rollout.
     if non_thinking_prefix_ids:
         completion_ids = list(completion_ids)
         loss_mask = list(loss_mask) if loss_mask is not None else [[1] * len(ids) for ids in completion_ids]
         n_prefix = len(non_thinking_prefix_ids)
-        last_ids = list(completion_ids[-1])
-        # Multi-turn schedulers may already have inserted and masked the prefix.
-        # Matching token values alone cannot distinguish that from a sampled repetition.
-        prefix_is_masked = (
-            last_ids[:n_prefix] == list(non_thinking_prefix_ids) and loss_mask[-1][:n_prefix] == [0] * n_prefix)
-        if not prefix_is_masked:
-            completion_ids[-1] = list(non_thinking_prefix_ids) + last_ids
-            loss_mask[-1] = [0] * n_prefix + list(loss_mask[-1])
-
-    if loss_mask:
-        assert (
-            len(completion_ids) == len(loss_mask)
-            and all(len(ids) == len(mask) for ids, mask in zip(completion_ids, loss_mask))
-        ), f'completion_ids and loss_mask must have the same length, but got {len(completion_ids)} and {len(loss_mask)}'
+        prefix = list(non_thinking_prefix_ids)
+        prefix_mask = [0] * n_prefix
+        for i, ids in enumerate(completion_ids):
+            ids = list(ids)
+            mask = list(loss_mask[i])
+            # Multi-turn schedulers may already have inserted and masked the
+            # prefix. Matching token values alone cannot distinguish that from
+            # a sampled repetition.
+            prefix_is_masked = ids[:n_prefix] == prefix and mask[:n_prefix] == prefix_mask
+            if not prefix_is_masked:
+                ids = prefix + ids
+                mask = prefix_mask + mask
+            completion_ids[i] = ids
+            loss_mask[i] = mask
 
     remaining_completions = len(completion_ids)
     completion_index = 0
