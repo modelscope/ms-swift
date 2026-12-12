@@ -576,6 +576,8 @@ The example runs four optimizer steps, evaluating and saving every two steps. Yo
 
 To load a merged LoRA export or a full fine-tuning checkpoint, set `--model` to its directory and pass `--model_type d3 --task_type decision`. The loader reads the decision configuration from `scoring_head.json` and restores the trained readout and calibration. For an unmerged LoRA checkpoint, use the release model with `--adapters /path/to/checkpoint`.
 
+**Left-padding parity check (original release weights)**: The official and Swift scoring paths were compared on the training cluster with `d3_position_parity.py`. The three single-request sequence widths were 111, 150, and 176. In the two mixed batches, the short `noul` request had 39 and 65 left-padding tokens. Top-1 matched for all 7 results. The maximum absolute logit error was 0.0650291, and the maximum absolute probability error was 0.0026893.
+
 ### StartLux
 
 StartLux-Decision v1.1 AutoThink ships a merged backbone, so a fresh LoRA is trained on top and the letter

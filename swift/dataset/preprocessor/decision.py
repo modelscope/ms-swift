@@ -410,6 +410,8 @@ class D3Preprocessor(ScoringPreprocessor):
                 raise ValueError('D3 options must be a nonempty list.')
             texts = [self._option_text(option) for option in options]
             if kind == 'noul':
+                if options != ['false', 'true']:
+                    raise ValueError('D3 noul options must be omitted or exactly ["false", "true"].')
                 return ['false', 'true'], texts
             if kind == 'score':
                 return [str(i) for i in range(len(texts))], texts

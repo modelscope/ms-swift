@@ -1,5 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Opt-in tests: run manually on the validation host, never during local development."""
+"""D3 CPU and release integration tests.
+
+Set SWIFT_TEST_D3=1 and D3_MODEL_DIR to enable tests that use the release directory.
+"""
 import json
 import os
 import pytest
@@ -8,12 +11,6 @@ import sys
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-
-if os.environ.get('SWIFT_TEST_D3') != '1':
-    pytest.skip('Set SWIFT_TEST_D3=1 on the validation host to run D3 tests.', allow_module_level=True)
-
-from swift.dataset import load_dataset
-from swift.model.decision_head import D3ReadoutHead, load_d3_config, validate_d3_config
 
 
 @pytest.mark.parametrize('installed,allowed', [
@@ -59,18 +56,20 @@ def test_d3_forward_rejects_return_dict_false():
     from swift.model.models.decision import D3ModelLoader
 
     with pytest.raises(ValueError, match='return_dict=False'):
-        D3ModelLoader._d3_forward(object(), decision_meta={}, return_dict=False)
+        D3ModelLoader._d3_forward(object(), head=None, origin_forward=None, decision_meta={}, return_dict=False)
 
 
 @pytest.fixture(scope='module')
 def release():
+    if os.environ.get('SWIFT_TEST_D3') != '1':
+        pytest.skip('Set SWIFT_TEST_D3=1 to run D3 release tests.')
     path = Path(os.environ['D3_MODEL_DIR'])
     assert path.is_dir(), 'D3_MODEL_DIR must be an existing local release; tests never download weights.'
     return path
 
 
 @pytest.fixture(scope='module')
-def device():
+def device(release):
     value = os.environ.get('D3_TEST_DEVICE', 'npu:0')
     if value.startswith('npu'):
         import torch_npu  # noqa: F401
@@ -222,6 +221,8 @@ def test_generation_wrapper_preserves_release_weights(tiny_dir, device, dtype, m
 
 @pytest.mark.parametrize('streaming', [False, True])
 def test_standard_dataset_loading(tmp_path, streaming):
+    from swift.dataset import load_dataset
+
     rows = tiny_rows()
     rows[0]['messages'][0]['content'] = json.dumps({'消息': '你好', 'image': 'business field'}, ensure_ascii=False)
     rows[1]['messages'][0]['content'] = ''
@@ -248,9 +249,9 @@ def test_d3_registered_dataset(tmp_path, monkeypatch, streaming):
     import runpy
     from unittest.mock import patch
 
-    from swift.dataset import DATASET_MAPPING, dataset_syntax
+    from swift.dataset import DATASET_MAPPING, dataset_syntax, load_dataset
 
-    example = Path(__file__).resolve().parents[1] / 'examples/v4/train/decision'
+    example = Path(__file__).resolve().parents[2] / 'examples/v4/train/decision'
     data = tmp_path / 'custom_d3.jsonl'
     data.write_bytes((example / 'data/d3flash.jsonl').read_bytes())
     monkeypatch.setenv('D3_TRAIN_FILE', str(data))
@@ -319,8 +320,47 @@ def test_d3_preprocessor_native_and_standard_rows():
     assert preprocessor.preprocess(standard) == [standard]
 
 
+def test_d3_noul_options_require_canonical_order():
+    from swift.dataset.preprocessor import D3Preprocessor
+
+    preprocessor = D3Preprocessor()
+    canonical = preprocessor.preprocess({
+        'state': 'A state.',
+        'questions': [{
+            'kind': 'noul',
+            'options': ['false', 'true'],
+            'gold': 'true',
+        }],
+    })[0]
+    assert canonical['options'] == [['false', 'true']]
+    assert canonical['target_probs'] == [[0., 1.]]
+
+    default = preprocessor.preprocess({
+        'state': 'A state.',
+        'questions': [{
+            'kind': 'noul',
+            'gold': 'false',
+        }],
+    })[0]
+    assert default['options'] == [['No / false', 'Yes / true']]
+    assert default['target_probs'] == [[1., 0.]]
+
+    for options in (['true', 'false'], ['Yes', 'No'], [{'key': 'false', 'text': 'No'}, {'key': 'true', 'text': 'Yes'}]):
+        with pytest.raises(ValueError, match='exactly'):
+            preprocessor.preprocess({
+                'state': 'A state.',
+                'questions': [{
+                    'kind': 'noul',
+                    'options': options,
+                    'gold': 'false',
+                }],
+            })
+
+
 def test_head_autocast_and_calibration(release, device, tmp_path):
     import torch
+
+    from swift.model.decision_head import D3ReadoutHead, load_d3_config
     head = D3ReadoutHead(8, load_d3_config(str(release))).to(device=device)
     head.head_temperature.fill_(1.5)
     head.temperatures.copy_(head.temperatures.new_tensor([.8, 1.2, 1.4]))
@@ -355,6 +395,8 @@ def test_head_autocast_and_calibration(release, device, tmp_path):
     ('readout_dtype', 'bfloat16'),
 ])
 def test_reject_release_config(release, key, value):
+    from swift.model.decision_head import load_d3_config, validate_d3_config
+
     config = load_d3_config(str(release))
     config[key] = value
     with pytest.raises(ValueError):
@@ -605,7 +647,7 @@ def test_sft_training_start(tiny_dir, device, tmp_path, monkeypatch, with_valida
     from safetensors.torch import load_file
 
     from swift import SftArguments, sft_main
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     example = root / 'examples/v4/train/decision'
     monkeypatch.delenv('D3_TRAIN_FILE', raising=False)
     monkeypatch.delenv('D3_VAL_FILE', raising=False)
@@ -624,6 +666,8 @@ def test_sft_training_start(tiny_dir, device, tmp_path, monkeypatch, with_valida
         padding_side='left',
         loss_type='scoring',
         torch_dtype='float32',
+        fp16=False,
+        bf16=False,
         attn_impl='sdpa',
         learning_rate=1e-3,
         lora_dropout=0.,
