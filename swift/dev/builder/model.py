@@ -130,6 +130,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 from transformers import AutoTokenizer
 
                 processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=generic_trust)
+        # The generic Auto* path bypasses process_tokenizer; apply the same tokenizer.json restore.
+        ModelLoader.compat_forced_metaspace(getattr(processor, 'tokenizer', processor), model_dir)
         info.config = config
         # The template/dataset tokenizer comes from HERE, so new tokens must be added here too or
         # rows encode into subword ids; finalize_load with model=None finalizes the processor alone
@@ -894,7 +896,9 @@ def _build_hf_config(model_config: ModelConfig, model_loader=None):
     _apply_rope_scaling(config, model_config)
     from swift.dev.model.loader.base import ModelLoader
 
-    ModelLoader._compat_rope_scaling(config, remote_code=effective_trust_remote_code(model_config))
+    # keeps_rope_parameters is a family declaration: the base class does not carry it.
+    compat_cls = type(model_loader) if model_loader is not None else ModelLoader
+    compat_cls._compat_rope_scaling(config, remote_code=effective_trust_remote_code(model_config))
     return config
 
 

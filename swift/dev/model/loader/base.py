@@ -1103,7 +1103,39 @@ class ModelLoader:
         return config
 
     def process_tokenizer(self, tokenizer):
+        self.compat_forced_metaspace(tokenizer, getattr(self.model_info, 'model_dir', '') or '')
         return tokenizer
+
+    @staticmethod
+    def compat_forced_metaspace(tokenizer, model_dir: str) -> None:
+        """Restore a checkpoint's own pre-tokenizer when the tokenizer class forced Metaspace.
+
+        transformers 5.x merged the slow/fast Llama tokenizers into one ``LlamaTokenizer`` whose
+        ``__init__`` unconditionally rebuilds the backend with a Metaspace pre-tokenizer and a
+        ``Replace('▁', ' ')`` decoder. A checkpoint that ships only ``tokenizer.json`` with a
+        byte-level split (deepseek-moe-16b-chat) then encodes every non-ASCII character to nothing:
+        the prompt collapses to its ASCII skeleton, so generation no longer depends on the prompt.
+        Genuine sentencepiece checkpoints declare Metaspace in their own file, so this is a no-op
+        for them. The tokenizer is reclassed as the generic fast tokenizer so a reload does not
+        re-enter LlamaTokenizer's forced rebuild.
+        """
+        path = os.path.join(model_dir, 'tokenizer.json')
+        backend = getattr(tokenizer, 'backend_tokenizer', None)
+        if backend is None or not os.path.isfile(path):
+            return
+        if type(backend.pre_tokenizer).__name__ != 'Metaspace':
+            return
+        from tokenizers import Tokenizer
+
+        reference = Tokenizer.from_file(path)
+        if reference.pre_tokenizer is None or type(reference.pre_tokenizer).__name__ == 'Metaspace':
+            return
+        for part in ('normalizer', 'pre_tokenizer', 'decoder'):
+            setattr(backend, part, getattr(reference, part))
+        # Reload must not re-enter LlamaTokenizer's forced Metaspace rebuild.
+        from transformers import PreTrainedTokenizerFast
+
+        tokenizer.__class__ = PreTrainedTokenizerFast
 
     def process_model(self, model):
         # twinkle's TransformersModel owns the actor-side load and calls process_model, not
