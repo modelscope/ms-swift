@@ -83,9 +83,30 @@ def _parse_xml_value(content: str) -> Any:
 
 
 def _iter_tagged(content: str, tag: str):
-    pattern = re.compile(rf'{_NS}<{re.escape(tag)}>(.*?){_NS}</{re.escape(tag)}>', re.DOTALL)
-    for m in pattern.finditer(content):
-        yield m.group(1)
+    open_marker = f'{NS_TOKEN}<{tag}>'
+    end_marker = f'{NS_TOKEN}</{tag}>'
+    cursor = 0
+    n = len(content)
+    while cursor < n:
+        start = content.find(open_marker, cursor)
+        if start == -1:
+            return
+        body_start = start + len(open_marker)
+        depth = 1
+        scan = body_start
+        while depth > 0 and scan < n:
+            next_open = content.find(open_marker, scan)
+            next_close = content.find(end_marker, scan)
+            if next_close == -1:
+                return
+            if next_open != -1 and next_open < next_close:
+                depth += 1
+                scan = next_open + len(open_marker)
+            else:
+                depth -= 1
+                scan = next_close + len(end_marker)
+        yield content[body_start:scan - len(end_marker)]
+        cursor = scan
 
 
 def _iter_keyed(content: str):
