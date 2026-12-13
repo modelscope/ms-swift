@@ -1,0 +1,4 @@
+{"messages": [{"role": "user", "content": "Solve 12 * 8."}], "dataset": "math"}
+{"messages": [{"role": "user", "content": "Write a Python function that adds two numbers."}], "dataset": "code"}
+{"messages": [{"role": "user", "content": "Solve 15 + 27."}], "dataset": "math"}
+{"messages": [{"role": "user", "content": "Write a Python function that reverses a list."}], "dataset": "code"}

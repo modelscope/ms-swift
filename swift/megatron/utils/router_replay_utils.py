@@ -36,7 +36,7 @@ def get_moe_num_layers_to_build(tf_config, vp_stage=None, pp_rank=None):
     layer, so the count equals the total layer count. Otherwise only layers
     whose global index satisfies the frequency predicate are counted.
     Args:
-        config: Megatron TransformerConfig providing layer layout information.
+        tf_config: Megatron TransformerConfig providing layer layout information.
         vp_stage: Virtual-pipeline stage index (None defaults to current).
         pp_rank: Pipeline-parallel rank (None defaults to current).
     Returns:

@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="446" viewBox="0 0 1160 446" font-family="system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC','Microsoft YaHei',sans-serif" role="img">
+<title>122B LoRA GRPO · 训练稳定性</title>
+<rect width="1160" height="446" rx="16" fill="#fafcfe"/>
+<text x="24.0" y="33.0" font-size="22" fill="#243448" text-anchor="start" font-weight="700">122B LoRA GRPO · 训练稳定性</text>
+<text x="24.0" y="57.0" font-size="14" fill="#67778b" text-anchor="start" font-weight="400">32 × PPU 96 GiB · 16 卡训练 + 16 卡 rollout · 50 次更新</text>
+<line x1="578" x2="578" y1="80" y2="424" stroke="#e2e8f0"/>
+<text x="24.0" y="98.0" font-size="18" fill="#243448" text-anchor="start" font-weight="600">梯度范数</text>
+<line x1="70" x2="522" y1="340.00" y2="340.00" stroke="#e2e8f0"/>
+<text x="58.0" y="345.0" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0</text>
+<line x1="70" x2="522" y1="296.40" y2="296.40" stroke="#e2e8f0"/>
+<text x="58.0" y="301.4" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0.005</text>
+<line x1="70" x2="522" y1="252.80" y2="252.80" stroke="#e2e8f0"/>
+<text x="58.0" y="257.8" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0.01</text>
+<line x1="70" x2="522" y1="209.20" y2="209.20" stroke="#e2e8f0"/>
+<text x="58.0" y="214.2" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0.015</text>
+<line x1="70" x2="522" y1="165.60" y2="165.60" stroke="#e2e8f0"/>
+<text x="58.0" y="170.6" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0.02</text>
+<line x1="70" x2="522" y1="122.00" y2="122.00" stroke="#e2e8f0"/>
+<text x="58.0" y="127.0" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0.025</text>
+<text x="70.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">1</text>
+<text x="153.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">10</text>
+<text x="245.3" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">20</text>
+<text x="337.5" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">30</text>
+<text x="429.8" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">40</text>
+<text x="522.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">50</text>
+<line x1="70" x2="522" y1="226.86" y2="226.86" stroke="#386ac4" stroke-dasharray="4 4" opacity=".45"/>
+<polyline points="70.00,265.32 79.22,272.08 88.45,256.65 97.67,208.79 106.90,235.78 116.12,190.66 125.35,230.97 134.57,255.13 143.80,235.52 153.02,238.37 162.24,227.07 171.47,257.71 180.69,218.32 189.92,232.57 199.14,257.53 208.37,237.06 217.59,243.20 226.82,177.43 236.04,265.51 245.27,216.18 254.49,232.25 263.71,229.47 272.94,248.72 282.16,218.81 291.39,222.57 300.61,340.00 309.84,235.19 319.06,205.79 328.29,252.49 337.51,188.19 346.73,251.54 355.96,231.24 365.18,264.04 374.41,207.24 383.63,251.20 392.86,233.34 402.08,225.70 411.31,219.26 420.53,171.90 429.76,210.07 438.98,211.59 448.20,204.78 457.43,192.97 466.65,205.72 475.88,233.70 485.10,153.10 494.33,179.46 503.55,171.83 512.78,212.75 522.00,216.28" fill="none" stroke="#386ac4" stroke-width="2.4"/>
+<circle cx="70.00" cy="265.32" r="2.8" fill="#386ac4"/>
+<circle cx="79.22" cy="272.08" r="2.8" fill="#386ac4"/>
+<circle cx="88.45" cy="256.65" r="2.8" fill="#386ac4"/>
+<circle cx="97.67" cy="208.79" r="2.8" fill="#386ac4"/>
+<circle cx="106.90" cy="235.78" r="2.8" fill="#386ac4"/>
+<circle cx="116.12" cy="190.66" r="2.8" fill="#386ac4"/>
+<circle cx="125.35" cy="230.97" r="2.8" fill="#386ac4"/>
+<circle cx="134.57" cy="255.13" r="2.8" fill="#386ac4"/>
+<circle cx="143.80" cy="235.52" r="2.8" fill="#386ac4"/>
+<circle cx="153.02" cy="238.37" r="2.8" fill="#386ac4"/>
+<circle cx="162.24" cy="227.07" r="2.8" fill="#386ac4"/>
+<circle cx="171.47" cy="257.71" r="2.8" fill="#386ac4"/>
+<circle cx="180.69" cy="218.32" r="2.8" fill="#386ac4"/>
+<circle cx="189.92" cy="232.57" r="2.8" fill="#386ac4"/>
+<circle cx="199.14" cy="257.53" r="2.8" fill="#386ac4"/>
+<circle cx="208.37" cy="237.06" r="2.8" fill="#386ac4"/>
+<circle cx="217.59" cy="243.20" r="2.8" fill="#386ac4"/>
+<circle cx="226.82" cy="177.43" r="2.8" fill="#386ac4"/>
+<circle cx="236.04" cy="265.51" r="2.8" fill="#386ac4"/>
+<circle cx="245.27" cy="216.18" r="2.8" fill="#386ac4"/>
+<circle cx="254.49" cy="232.25" r="2.8" fill="#386ac4"/>
+<circle cx="263.71" cy="229.47" r="2.8" fill="#386ac4"/>
+<circle cx="272.94" cy="248.72" r="2.8" fill="#386ac4"/>
+<circle cx="282.16" cy="218.81" r="2.8" fill="#386ac4"/>
+<circle cx="291.39" cy="222.57" r="2.8" fill="#386ac4"/>
+<circle cx="300.61" cy="340.00" r="2.8" fill="#386ac4"/>
+<circle cx="309.84" cy="235.19" r="2.8" fill="#386ac4"/>
+<circle cx="319.06" cy="205.79" r="2.8" fill="#386ac4"/>
+<circle cx="328.29" cy="252.49" r="2.8" fill="#386ac4"/>
+<circle cx="337.51" cy="188.19" r="2.8" fill="#386ac4"/>
+<circle cx="346.73" cy="251.54" r="2.8" fill="#386ac4"/>
+<circle cx="355.96" cy="231.24" r="2.8" fill="#386ac4"/>
+<circle cx="365.18" cy="264.04" r="2.8" fill="#386ac4"/>
+<circle cx="374.41" cy="207.24" r="2.8" fill="#386ac4"/>
+<circle cx="383.63" cy="251.20" r="2.8" fill="#386ac4"/>
+<circle cx="392.86" cy="233.34" r="2.8" fill="#386ac4"/>
+<circle cx="402.08" cy="225.70" r="2.8" fill="#386ac4"/>
+<circle cx="411.31" cy="219.26" r="2.8" fill="#386ac4"/>
+<circle cx="420.53" cy="171.90" r="2.8" fill="#386ac4"/>
+<circle cx="429.76" cy="210.07" r="2.8" fill="#386ac4"/>
+<circle cx="438.98" cy="211.59" r="2.8" fill="#386ac4"/>
+<circle cx="448.20" cy="204.78" r="2.8" fill="#386ac4"/>
+<circle cx="457.43" cy="192.97" r="2.8" fill="#386ac4"/>
+<circle cx="466.65" cy="205.72" r="2.8" fill="#386ac4"/>
+<circle cx="475.88" cy="233.70" r="2.8" fill="#386ac4"/>
+<circle cx="485.10" cy="153.10" r="2.8" fill="#386ac4"/>
+<circle cx="494.33" cy="179.46" r="2.8" fill="#386ac4"/>
+<circle cx="503.55" cy="171.83" r="2.8" fill="#386ac4"/>
+<circle cx="512.78" cy="212.75" r="2.8" fill="#386ac4"/>
+<circle cx="522.00" cy="216.28" r="2.8" fill="#386ac4"/>
+<text x="296.0" y="389.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">optimizer step</text>
+<text x="24.0" y="418.0" font-size="13" fill="#67778b" text-anchor="start" font-weight="400">均值 0.013；第 26 步零优势，梯度为 0</text>
+<text x="604.0" y="98.0" font-size="18" fill="#243448" text-anchor="start" font-weight="600">GRPO 代理损失（×10⁻⁵）</text>
+<line x1="650" x2="1102" y1="340.00" y2="340.00" stroke="#e2e8f0"/>
+<text x="638.0" y="345.0" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">-4</text>
+<line x1="650" x2="1102" y1="296.40" y2="296.40" stroke="#e2e8f0"/>
+<text x="638.0" y="301.4" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">-2</text>
+<line x1="650" x2="1102" y1="252.80" y2="252.80" stroke="#e2e8f0"/>
+<text x="638.0" y="257.8" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">0</text>
+<line x1="650" x2="1102" y1="209.20" y2="209.20" stroke="#e2e8f0"/>
+<text x="638.0" y="214.2" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">2</text>
+<line x1="650" x2="1102" y1="165.60" y2="165.60" stroke="#e2e8f0"/>
+<text x="638.0" y="170.6" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">4</text>
+<line x1="650" x2="1102" y1="122.00" y2="122.00" stroke="#e2e8f0"/>
+<text x="638.0" y="127.0" font-size="13" fill="#67778b" text-anchor="end" font-weight="400">6</text>
+<text x="650.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">1</text>
+<text x="733.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">10</text>
+<text x="825.3" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">20</text>
+<text x="917.5" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">30</text>
+<text x="1009.8" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">40</text>
+<text x="1102.0" y="365.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">50</text>
+<line x1="650" x2="1102" y1="252.80" y2="252.80" stroke="#67778b" stroke-dasharray="4 4"/>
+<polyline points="650.00,231.00 659.22,252.80 668.45,231.00 677.67,231.00 686.90,274.60 696.12,187.40 705.35,231.00 714.57,165.60 723.80,231.00 733.02,274.60 742.24,187.40 751.47,231.00 760.69,231.00 769.92,252.80 779.14,252.80 788.37,296.40 797.59,187.40 806.82,187.40 816.04,252.80 825.27,252.80 834.49,252.80 843.71,187.40 852.94,165.60 862.16,231.00 871.39,187.40 880.61,252.80 889.84,209.20 899.06,187.40 908.29,252.80 917.51,143.80 926.73,165.60 935.96,187.40 945.18,252.80 954.41,231.00 963.63,252.80 972.86,231.00 982.08,318.20 991.31,231.00 1000.53,209.20 1009.76,187.40 1018.98,231.00 1028.20,187.40 1037.43,231.00 1046.65,252.80 1055.88,252.80 1065.10,274.60 1074.33,187.40 1083.55,187.40 1092.78,231.00 1102.00,209.20" fill="none" stroke="#188c88" stroke-width="2.4"/>
+<circle cx="650.00" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="659.22" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="668.45" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="677.67" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="686.90" cy="274.60" r="2.8" fill="#188c88"/>
+<circle cx="696.12" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="705.35" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="714.57" cy="165.60" r="2.8" fill="#188c88"/>
+<circle cx="723.80" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="733.02" cy="274.60" r="2.8" fill="#188c88"/>
+<circle cx="742.24" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="751.47" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="760.69" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="769.92" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="779.14" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="788.37" cy="296.40" r="2.8" fill="#188c88"/>
+<circle cx="797.59" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="806.82" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="816.04" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="825.27" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="834.49" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="843.71" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="852.94" cy="165.60" r="2.8" fill="#188c88"/>
+<circle cx="862.16" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="871.39" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="880.61" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="889.84" cy="209.20" r="2.8" fill="#188c88"/>
+<circle cx="899.06" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="908.29" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="917.51" cy="143.80" r="2.8" fill="#188c88"/>
+<circle cx="926.73" cy="165.60" r="2.8" fill="#188c88"/>
+<circle cx="935.96" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="945.18" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="954.41" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="963.63" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="972.86" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="982.08" cy="318.20" r="2.8" fill="#188c88"/>
+<circle cx="991.31" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="1000.53" cy="209.20" r="2.8" fill="#188c88"/>
+<circle cx="1009.76" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="1018.98" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="1028.20" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="1037.43" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="1046.65" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="1055.88" cy="252.80" r="2.8" fill="#188c88"/>
+<circle cx="1065.10" cy="274.60" r="2.8" fill="#188c88"/>
+<circle cx="1074.33" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="1083.55" cy="187.40" r="2.8" fill="#188c88"/>
+<circle cx="1092.78" cy="231.00" r="2.8" fill="#188c88"/>
+<circle cx="1102.00" cy="209.20" r="2.8" fill="#188c88"/>
+<text x="876.0" y="389.0" font-size="13" fill="#67778b" text-anchor="middle" font-weight="400">optimizer step</text>
+<text x="604.0" y="418.0" font-size="13" fill="#67778b" text-anchor="start" font-weight="400">损失在 0 附近；学习效果应结合 reward 判断</text>
+</svg>

@@ -1,0 +1,39 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
+from __future__ import annotations
+
+from twinkle.template.contract import (ENGINE, INFER, SCORE, TRAIN, DecodeContext, DecodedResponse, EncodedRow,
+                                       EncodeIntent, KTOSample, MediaBundle, PreferenceSample)
+
+from .base import MaxLengthError, Template
+from .constant import TemplateCapability
+from .conventions import NO_SHIFT_TASK_TYPES, is_bookkeeping_key
+from .inputs import SampleInput, StdTemplateInputs, TemplateInputs
+from .media import load_file
+from .meta import TemplateMeta
+from .register import register_template
+
+__all__ = [
+    'Template',
+    'EncodeIntent',
+    'TRAIN',
+    'INFER',
+    'ENGINE',
+    'SCORE',
+    'MaxLengthError',
+    'load_file',
+    'NO_SHIFT_TASK_TYPES',
+    'is_bookkeeping_key',
+    'MediaBundle',
+    'DecodedResponse',
+    'DecodeContext',
+    'SampleInput',
+    'StdTemplateInputs',
+    'TemplateInputs',
+    'EncodedRow',
+    'PreferenceSample',
+    'KTOSample',
+    'TemplateCapability',
+    'TemplateMeta',
+    'register_template',
+]

@@ -100,8 +100,11 @@ def _patch_awq_compat(model_info):
         return
 
     try:
-        # compat transformers>=4.50 (autoawq)
-        from transformers.integrations import get_keys_to_not_convert
+        # compat transformers>=4.50 (autoawq); get_keys_to_not_convert moved to quantizers.base in transformers>=5.23
+        try:
+            from transformers.quantizers.base import get_keys_to_not_convert
+        except ImportError:
+            from transformers.integrations import get_keys_to_not_convert
         from transformers.quantizers.quantizer_awq import AwqQuantizer
         _process_model_before_weight_loading = AwqQuantizer._process_model_before_weight_loading
 
@@ -211,6 +214,15 @@ class ModelLoader(BaseModelLoader):
             model_kwargs['dtype'] = self.torch_dtype
         else:
             model_kwargs['torch_dtype'] = self.torch_dtype
+        if version.parse(transformers.__version__) >= version.parse('5.25'):
+            try:
+                from modelscope_hub.kernels import patch_kernels_hub
+                patch_kernels_hub()
+                import kernels._internals.hf_hub as kernels_hf_hub
+                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+                    model_kwargs['use_kernels'] = False
+            except (ImportError, AttributeError):
+                model_kwargs['use_kernels'] = False
         _patch_awq_compat(model_info)
 
     def _postprocess_config(self, config):

@@ -68,7 +68,7 @@ register_model(
                 Model('OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k', 'OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k'),
             ], ),
         ],
-        template=TemplateType.openbuddy,
+        template=TemplateType.openbuddy_v18,
         architectures=['MixtralForCausalLM'],
         requires=['transformers>=4.36'],
     ))

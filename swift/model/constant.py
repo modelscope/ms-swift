@@ -129,6 +129,9 @@ class LLMModelType:
     generic_decision = 'generic_decision'
     laya = 'laya'
 
+    lfm3 = 'lfm3'
+    nanbeige = 'nanbeige'
+
 
 class BertModelType:
     modern_bert = 'modern_bert'
@@ -145,6 +148,7 @@ class RMModelType:
 
 
 class MLLMModelType:
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
@@ -164,6 +168,7 @@ class MLLMModelType:
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
     qwen4_exp = 'qwen4_exp'
+    qwen4_moe = 'qwen4_moe'
 
     # typed-decision (System-1 scoring) task_type models
     jev = 'jev'
@@ -172,6 +177,7 @@ class MLLMModelType:
     kev = 'kev'
     thx02 = 'thx02'
     startlux = 'startlux'
+    h2o = 'h2o'
 
     qwen2_gme = 'qwen2_gme'
     ovis1_6 = 'ovis1_6'
@@ -300,6 +306,8 @@ class MLLMModelType:
 
     nemotron_h_omni = 'nemotron_h_omni'
     nemo_speechlm = 'nemo_speechlm'
+
+    lfm3_vl = 'lfm3_vl'
 
 
 class ModelType(LLMModelType, MLLMModelType, BertModelType, RMModelType):

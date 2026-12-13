@@ -1,0 +1,28 @@
+---
+title: ms-swift v5 Documentation
+description: Train, infer, run Agentic workflows and use remote compute with ms-swift and twinkle.
+---
+
+ms-swift trains, serves and deploys language and multimodal models. v5 moves common capabilities into [twinkle](https://github.com/modelscope/twinkle): ms-swift owns model / data adaptation, configuration and algorithm recipes; twinkle supplies models, data, sampling, distributed execution and server / client capabilities.
+
+The design principle is “write single-machine code, train at any scale.” Ray manages distributed execution; CLI and Python APIs share configuration and components. Harnesses integrate with Agentic RL, while Transformers, Megatron and remote training reuse the same interface. ModelScope services provide remote model compute, and TrainBench combines tasks, automated research and workflow orchestration.
+
+## Get started
+
+- [Quick Start](./get-started/quick-start.mdx): SFT, GRPO and server / client training.
+- [Installation](./get-started/installation.mdx) and [Docker](./get-started/docker.mdx): environment setup by use case.
+- [Models and Datasets](./get-started/models-and-datasets.mdx): registries, downloads and data selection.
+- [v4 to v5 Migration](./get-started/migration.mdx): CLI, configuration, Python and plugins.
+
+## Interfaces and components
+
+- [CLI](./interfaces/cli.mdx): commands and parameter groups.
+- [Custom Dataset](./interfaces/custom-dataset.mdx), [Templates](./interfaces/template.mdx) and [Plugins](./interfaces/plugins.mdx): data integration and extensions.
+- [Mechanism / Policy Separation](./interfaces/mp-separation.mdx): architecture, recipes and code-level training.
+- [Server and Client](./interfaces/server-client.mdx): remote services, tenants and checkpoints.
+- [Agentic Training](./algorithms/agentic.mdx): tools, environments, multi-turn rollouts and rewards.
+- [Performance and Regression](./get-started/performance.mdx): timing, training curves and reproduction.
+
+## Articles, TrainBench and services
+
+[Offline Distillation](./algorithms/offline-distillation.mdx) and [Online RL](./algorithms/online-rl.mdx) explain algorithms and implementation flows. [TrainBench](/en/webui/quick-start) covers setup and tasks; [Benchmarks](/en/webui/benchmarks) describes research evaluation. [Tinker](/en/services/tinker) and [ModelScope](/en/services/modelscope) cover remote service access.

@@ -87,7 +87,14 @@ def compute_advantages(
                 r_i = rewards_per_func[:, i].view(-1, K)
                 g_mean = torch.nanmean(r_i, dim=1, keepdim=True)
                 g_std = nanstd(r_i, dim=1, keepdim=True) + 1e-8
-                norm_i = torch.nan_to_num((r_i - g_mean) / g_std, nan=0.0)
+                # A reward that is constant within a group carries no signal. Its float32
+                # mean can still differ from the reward by ~1e-8, which the ~1e-8 std
+                # would turn into an advantage of order one, so such groups are zeroed.
+                is_nan = torch.isnan(r_i)
+                g_max = r_i.masked_fill(is_nan, float('-inf')).amax(dim=1, keepdim=True)
+                g_min = r_i.masked_fill(is_nan, float('inf')).amin(dim=1, keepdim=True)
+                centered = torch.where(g_max > g_min, r_i - g_mean, torch.zeros_like(r_i))
+                norm_i = torch.nan_to_num(centered / g_std, nan=0.0)
                 normalized_list.append(reward_weights[i] * norm_i.view(-1))
             summed = sum(normalized_list)
             advantages = (summed - summed.mean()) / (summed.std() + 1e-8)

@@ -4,5 +4,6 @@ isort>=4.3.21
 modelscope
 pre-commit
 pytest
+pytest-timeout  # @pytest.mark.timeout in tests/v5; --strict-markers rejects the mark without it
 scikit-learn
 yapf==0.30.0 # use fix version to ensure consistent auto-styling
