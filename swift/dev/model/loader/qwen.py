@@ -380,9 +380,10 @@ class Qwen4ExpLoader(Qwen3VLLoader):
 
     def process_model(self, model):
         model = super().process_model(model)
-        from ._qwen4_exp import _patch_qwen4_exp_ple_input_ids
+        from ._qwen4_exp import _patch_qwen4_exp_fast_qsa_attention, _patch_qwen4_exp_ple_input_ids
 
         _disable_cudnn_sdpa_for_head_dim_256(model.config)
+        _patch_qwen4_exp_fast_qsa_attention()
         _patch_qwen4_exp_ple_input_ids(model)
         return model
 
@@ -411,6 +412,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         if table is None:
             return
         offload = _parse_qwen4_exp_ple_cpu_offload()
+        model_dir = getattr(getattr(self, 'model_info', None), 'model_dir', None)
         if offload and isinstance(strategy, DeepSpeedStrategy) and strategy.is_zero_stage(3):
             logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
                            'before it can be moved to host memory. Use FSDP2 to train this model with '
@@ -421,7 +423,8 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         # Only FSDP's non-source ranks hold meta placeholders; other strategies load real
         # weights on every rank, and with offload disabled FSDP shards the table itself.
         if offload and isinstance(strategy, NativeFSDPStrategy):
-            model_dir = self.model_info.model_dir
+            if _pin_qwen4_exp_ple_ngram_on_host(model, model_dir=model_dir, allow_meta=True):
+                return
             cache_path = _qwen4_exp_ple_ngram_cache_path(model_dir)
             distributed = dist.is_available() and dist.is_initialized()
             is_source = not distributed or strategy.is_pretrained_loading_source()
@@ -442,7 +445,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
                 raise RuntimeError(f'Qwen4Exp PLE cache preparation failed: {error}')
             if table.weight.is_meta:
                 _load_qwen4_exp_ple_ngram_from_cache(model, cache_path, model_dir)
-        _pin_qwen4_exp_ple_ngram_on_host(model)
+        _pin_qwen4_exp_ple_ngram_on_host(model, model_dir=model_dir)
 
 
 @register_model
