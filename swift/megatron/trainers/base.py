@@ -26,6 +26,7 @@ from pathlib import Path
 from peft.tuners.lora import LoraLayer
 from typing import Any, Callable, Dict, List, Optional
 
+from swift.dataloader.dispatcher import compute_streaming_skip_batches
 from swift.dataset import RowPreprocessor
 from swift.megatron.callbacks import megatron_callbacks_map
 from swift.megatron.model import get_mcore_model
@@ -41,7 +42,6 @@ from swift.trainers import dynamic_gradient_checkpointing
 from swift.trainers.utils import patch_modelscope_hub_timeout
 from swift.utils import (deep_getattr, gc_collect, get_current_device, get_last_valid_indices, get_logger, is_last_rank,
                          is_master, ms_logger_context, update_last_checkpoint_symlink)
-from swift.dataloader.dispatcher import compute_streaming_skip_batches
 from .batch_sampler import MegatronPretrainingRandomSampler, MegatronPretrainingSampler
 from .utils import TrainerState, build_streaming_dataloader, prepare_batch
 
@@ -1051,9 +1051,8 @@ class BaseMegatronTrainer(ABC):
                         f'consumed_train_samples ({consumed_samples}) maps to {prompt_samples} prompt samples, '
                         f'not divisible by micro_batch_size * dp_world_size ({samples_per_step}); '
                         f'the remainder will be replayed.')
-                logger.info(
-                    f'Streaming resume: skipping {skip_batches} dispatcher batches '
-                    f'({consumed_samples} samples consumed before the checkpoint).')
+                logger.info(f'Streaming resume: skipping {skip_batches} dispatcher batches '
+                            f'({consumed_samples} samples consumed before the checkpoint).')
             train_dataloader = build_streaming_dataloader(
                 args, train_dataset, self.data_collator, skip_batches=skip_batches)
             if val_dataset is not None:
