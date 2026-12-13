@@ -1,0 +1,4 @@
+{"messages":[{"role":"user","content":"A compass labels north as amber, south as jade, east as coral and west as pearl. Which direction is amber? Answer in one word."}],"solution":"north"}
+{"messages":[{"role":"user","content":"A compass labels north as amber, south as jade, east as coral and west as pearl. Which direction is jade? Answer in one word."}],"solution":"south"}
+{"messages":[{"role":"user","content":"A compass labels north as amber, south as jade, east as coral and west as pearl. Which direction is coral? Answer in one word."}],"solution":"east"}
+{"messages":[{"role":"user","content":"A compass labels north as amber, south as jade, east as coral and west as pearl. Which direction is pearl? Answer in one word."}],"solution":"west"}

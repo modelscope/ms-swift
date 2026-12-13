@@ -1,0 +1,4 @@
+{"messages":[{"role":"user","content":"Return only the direction associated with amber."},{"role":"assistant","content":"north"}]}
+{"messages":[{"role":"user","content":"Return only the direction associated with jade."},{"role":"assistant","content":"south"}]}
+{"messages":[{"role":"user","content":"Return only the direction associated with coral."},{"role":"assistant","content":"east"}]}
+{"messages":[{"role":"user","content":"Return only the direction associated with pearl."},{"role":"assistant","content":"west"}]}
