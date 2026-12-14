@@ -717,10 +717,7 @@ class StartLuxLetterHead(JevVerbalizerHead):
             with open(config_file, 'r') as f:
                 prompt_attention = json.load(f).get('jev_prompt_attention')
         if prompt_attention == 'bidirectional':
-            raise ValueError(f'{model_dir!r} is an Instant (prompt-bidirectional) StartLux-Decision folder: its '
-                             'prompt is read with bidirectional attention in the full-attention layers, which this '
-                             'loader does not implement. Use an AutoThink checkpoint (causal) or the official '
-                             'startlux-decide package for Instant models.')
+            raise ValueError(f'{model_dir!r} uses bidirectional attention. Use --model_type startlux_instant.')
 
     @classmethod
     def _from_factory(  # noqa: C901
@@ -737,7 +734,7 @@ class StartLuxLetterHead(JevVerbalizerHead):
             raise FileNotFoundError(
                 f'StartLux decision_config.json not found under {model_dir!r}. The letter token ids and the '
                 'per-kind read-out temperatures ship in the model folder beside the weights; point --model at a '
-                'StartLuxAI/StartLux-Decision-v1.1-*-AutoThink checkpoint (or set STARTLUX_DECISION_CONFIG).')
+                'StartLux-Decision checkpoint (or set STARTLUX_DECISION_CONFIG).')
         with open(head_file, 'r') as f:
             head = json.load(f)
         cls._check_prompt_attention(model_dir, os.path.join(os.path.dirname(head_file), 'config.json'), head)
@@ -789,6 +786,21 @@ class StartLuxLetterHead(JevVerbalizerHead):
         }
         with open(os.path.join(export_dir, 'decision_config.json'), 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
+
+
+class StartLuxInstantHead(StartLuxLetterHead):
+    head_type = 'startlux_instant'
+
+    @staticmethod
+    def _check_prompt_attention(model_dir: str, config_file: str, head: Dict[str, Any]) -> None:
+        # Exported letter weights can live under scoring_head/, but the backbone config stays at the root.
+        backbone_config = os.path.join(model_dir, 'config.json')
+        if not os.path.isfile(backbone_config):
+            raise ValueError(f'StartLux Instant needs {backbone_config!r} to verify bidirectional prompt attention.')
+        with open(backbone_config, encoding='utf-8') as f:
+            attention = json.load(f).get('jev_prompt_attention')
+        if attention != 'bidirectional' or head.get('prompt_attention', attention) != attention:
+            raise ValueError(f'{model_dir!r}: StartLux Instant requires bidirectional prompt attention.')
 
 
 class EvidenceRoutingLayer(nn.Module):
