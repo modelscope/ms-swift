@@ -2,6 +2,7 @@
 # Outcome Reward Model (ORM) implementations for GRPO training.
 
 import json
+import math
 import os
 import re
 from typing import TYPE_CHECKING, Dict, List, Optional, Union
@@ -459,6 +460,119 @@ class MathORM(ORM):
         return rewards
 
 
+class GroundingIoU(ORM):
+    """IoU reward for grounding GRPO.
+
+    Boxes are parsed from the completion and from a JSON ``solution`` column, matched one-to-one,
+    and scored as ``sum(matched IoU) / max(#pred, #gt)``. That denominator charges for extra boxes
+    and for missing boxes alike, so emitting many boxes does not pay.
+
+    ``solution`` must hold numeric boxes in the model's own coordinate system rather than mirror the
+    response: Qwen2.5-VL answers in pixels of the resized image (``norm_bbox='none'``), while
+    Qwen3-VL / Qwen3.5 answer in 0-1000 (``norm_bbox='norm1000'``). An unparseable ``solution``
+    scores 0.0, so a ``solution`` that copies the response cannot reward itself. Only an explicit
+    ``[]`` means "no object", which scores 1.0 against an empty prediction.
+    """
+
+    _BBOX_KEY = re.compile(r'bbox_2d[^[]*\[([^\[\]]*)\]')
+    _BRACKET_GROUP = re.compile(r'\[([^\[\]]*)\]')
+
+    @staticmethod
+    def _as_box(values) -> Optional[List[float]]:
+        if not isinstance(values, (list, tuple)) or len(values) != 4:
+            return None
+        try:
+            box = [float(value) for value in values]
+        except (TypeError, ValueError):
+            return None
+        return box if all(math.isfinite(value) for value in box) else None
+
+    @classmethod
+    def _parse_completion(cls, text) -> List[List[float]]:
+        """Read ``bbox_2d`` objects first, then bare ``[x1, y1, x2, y2]`` groups in the leftover text."""
+        if not isinstance(text, str):
+            return []
+        boxes, spans = [], []
+        for match in cls._BBOX_KEY.finditer(text):
+            box = cls._as_box(match.group(1).split(','))
+            if box is not None:
+                boxes.append(box)
+            spans.append(match.span())
+        remainder = text
+        for start, end in reversed(spans):
+            remainder = remainder[:start] + ' ' * (end - start) + remainder[end:]
+        for match in cls._BRACKET_GROUP.finditer(remainder):
+            box = cls._as_box(match.group(1).split(','))
+            if box is not None:
+                boxes.append(box)
+        return boxes
+
+    @classmethod
+    def _normalize(cls, value) -> Optional[List[List[float]]]:
+        """Structured boxes to a box list, or None when the structure is not a box list at all."""
+        if isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
+            return None
+        if not value:
+            return []
+        if all(isinstance(item, (int, float)) for item in value):
+            box = cls._as_box(value)
+            return [box] if box is not None else None
+        boxes = []
+        for item in value:
+            if isinstance(item, dict):
+                item = item.get('bbox_2d')
+            box = cls._as_box(item)
+            if box is None:
+                return None
+            boxes.append(box)
+        return boxes
+
+    @classmethod
+    def _parse_solution(cls, solution) -> Optional[List[List[float]]]:
+        if isinstance(solution, str):
+            try:
+                solution = json.loads(solution)
+            except ValueError:
+                return None
+        return cls._normalize(solution)
+
+    @staticmethod
+    def _iou(box_a: List[float], box_b: List[float]) -> float:
+        x1, y1 = max(box_a[0], box_b[0]), max(box_a[1], box_b[1])
+        x2, y2 = min(box_a[2], box_b[2]), min(box_a[3], box_b[3])
+        intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        if intersection <= 0.0:
+            return 0.0
+        area_a = max(0.0, box_a[2] - box_a[0]) * max(0.0, box_a[3] - box_a[1])
+        area_b = max(0.0, box_b[2] - box_b[0]) * max(0.0, box_b[3] - box_b[1])
+        union = area_a + area_b - intersection
+        return intersection / union if union > 0.0 else 0.0
+
+    @classmethod
+    def _score(cls, pred_boxes: List[List[float]], gt_boxes: List[List[float]]) -> float:
+        if not gt_boxes:
+            return 1.0 if not pred_boxes else 0.0
+        if not pred_boxes:
+            return 0.0
+        from scipy.optimize import linear_sum_assignment
+        cost = [[-cls._iou(pred, gt) for gt in gt_boxes] for pred in pred_boxes]
+        rows, cols = linear_sum_assignment(cost)
+        matched = sum(-cost[row][col] for row, col in zip(rows, cols))
+        return matched / max(len(pred_boxes), len(gt_boxes))
+
+    def __call__(self, completions, solution, **kwargs) -> List[float]:
+        rewards = []
+        for completion, sol in zip(completions, solution):
+            gt_boxes = self._parse_solution(sol)
+            if gt_boxes is None:
+                rewards.append(0.0)
+                continue
+            rewards.append(self._score(self._parse_completion(completion), gt_boxes))
+        return rewards
+
+
 orms = {
     'toolbench': ReactORM,
     'math': MathORM,
@@ -468,4 +582,5 @@ orms = {
     'cosine': CosineReward,
     'repetition': RepetitionPenalty,
     'soft_overlong': SoftOverlong,
+    'grounding_iou': GroundingIoU,
 }
