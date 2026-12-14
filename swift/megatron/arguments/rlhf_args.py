@@ -21,6 +21,9 @@ class MegatronRLHFArguments(MegatronSftArguments):
         super().__post_init__()
 
     def _init_truncation_strategy(self):
+        if self.truncation_strategy == 'message_right':
+            raise ValueError(
+                "truncation_strategy='message_right' is only supported for SFT training, not Megatron RLHF.")
         if self.truncation_strategy is not None:
             return
         if self.rlhf_type == 'grpo':
