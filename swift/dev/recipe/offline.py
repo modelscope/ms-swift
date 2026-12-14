@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 import copy
+from functools import partial
+from twinkle.processor import PrecollatedBatch
+from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
+from swift.dev.builder import build_dataset, build_dp_mesh
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.processor import InputProcessor, input_processor_kwargs
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.preparation import prepare_template, prepare_training_model
 from swift.dev.recipe.resources import OfflineResources
@@ -15,23 +20,117 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
 
 
+def _collate_in_worker(processor: InputProcessor,
+                       inputs: list,
+                       data_world_size: int = 1,
+                       row_transform: Optional[Callable[[list], list]] = None,
+                       precollate_kwargs: Optional[dict] = None) -> list:
+    if data_world_size < 1:
+        raise ValueError(f'data_world_size must be >= 1, got {data_world_size}')
+    # Preference row transforms expand each record into a chosen/rejected pair. Packed items are
+    # groups of whole records, so only flat batches need the original DP divisibility check.
+    flat_preference_rows = row_transform is not None and all(isinstance(row, dict) for row in inputs)
+    if flat_preference_rows and len(inputs) % data_world_size:
+        raise ValueError(f'Preference updates need a record count divisible by DP={data_world_size}; '
+                         f'got {len(inputs)} records. Each rank must receive whole chosen/rejected pairs.')
+
+    def collate(rows):
+        if not rows:
+            raise ValueError('worker collate received an empty batch')
+        if row_transform is not None:
+            rows = row_transform(rows)
+        first = rows[0]
+        while isinstance(first, (list, tuple)) and first:
+            first = first[0]
+        encoded = any(
+            key in ('input_ids', 'input_embedding') or key.endswith(('_input_ids', '_input_embedding'))
+            for key in first)
+        if not encoded:
+            rows = processor.template.batch_encode(rows)
+        batches = processor.precollate_rows(rows, **(precollate_kwargs or {}))
+        if len(batches) != 1:
+            raise ValueError('worker collate expects one micro-batch per data rank')
+        batch = PrecollatedBatch(batches[0])
+        # Ray may downgrade a dict subclass to a plain dict; keep scalar metadata that survives.
+        batch[PrecollatedBatch.marker] = True
+        batch[PrecollatedBatch.sample_count_key] = len(rows)
+        return batch
+
+    if data_world_size == 1:
+        return [collate(inputs)]
+    batches = []
+    count, remainder = divmod(len(inputs), data_world_size)
+    for rank in range(data_world_size):
+        start = rank * count + min(rank, remainder)
+        end = (rank + 1) * count + min(rank + 1, remainder)
+        batches.append(collate(inputs[start:end]))
+    return batches
+
+
+def _build_worker_collate(template, template_config, distributed_config, model_config, sp_mesh, data_world_size,
+                          row_transform):
+    if not get_task_spec(template.task_type).micro_batchable:
+        return None
+    options = input_processor_kwargs(template, template_config, distributed_config, model_config)
+    options['device_mesh'] = sp_mesh
+    options['framework'] = 'megatron' if distributed_config.backend == 'megatron' else 'transformers'
+    precollate_kwargs = ({
+        'attention_mask_type': 'causal'
+    } if distributed_config.backend == 'megatron' and template.task_type == 'causal_lm' else None)
+    return partial(
+        _collate_in_worker,
+        InputProcessor(**options),
+        data_world_size=data_world_size,
+        row_transform=row_transform,
+        precollate_kwargs=precollate_kwargs)
+
+
+def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, encode: bool, validate_raw: bool,
+                              row_transform, force_encode_mode):
+    model_config, template_config, train_config = configs.model, configs.template, configs.train
+    distributed_config = configs.distributed
+    collate_fn = None
+    if encode and distributed_config.mode != 'remote':
+        data_world_size = 1
+        if distributed_config.mode == 'ray':
+            data_mesh = build_dp_mesh(distributed_config, template_config.sequence_parallel_size)
+            data_world_size = data_mesh.data_world_size if data_mesh is not None else 1
+        collate_fn = _build_worker_collate(template, template_config, distributed_config, model_config, sp_mesh,
+                                           data_world_size, row_transform)
+    return build_dataset(
+        configs.dataset,
+        template,
+        train_config,
+        distributed_config,
+        template_config=template_config,
+        device_mesh=sp_mesh,
+        **({
+            'encode': False
+        } if not encode else {}),
+        force_encode_mode=force_encode_mode,
+        validate_raw=validate_raw,
+        collate_fn=collate_fn,
+    )
+
+
 def build_offline_objects(
-        configs: RecipeConfigs,
-        *,
-        recipe: str,
-        configure_loss: Callable[[TrainingModel], None],
-        configure_metric: Optional[Callable[[TrainingModel], None]] = None,
-        output_dir: str = 'output',
-        encode: bool = True,
-        validate_raw: bool = False,
-        template_mode: Optional[str] = None,
-        auxiliary_groups: Sequence[tuple[str, int]] = (),
-        forward_task: Optional[str] = None,
+    configs: RecipeConfigs,
+    *,
+    recipe: str,
+    configure_loss: Callable[[TrainingModel], None],
+    configure_metric: Optional[Callable[[TrainingModel], None]] = None,
+    output_dir: str = 'output',
+    encode: bool = True,
+    validate_raw: bool = False,
+    template_mode: Optional[str] = None,
+    auxiliary_groups: Sequence[tuple] = (),
+    forward_task: Optional[str] = None,
+    row_transform: Optional[Callable[[list], list]] = None,
+    force_encode_mode: Optional[str] = None,
 ) -> OfflineResources:
     """Resolve data and budget before configuring the trainable model."""
     from twinkle.perf import Perf
 
-    from swift.dev.builder import build_dataset, build_dp_mesh
     from swift.dev.builder.remote import configure_remote_loss, configure_remote_metric, remote_data_world_size
 
     model_config, template_config, train_config = configs.model, configs.template, configs.train
@@ -84,17 +183,14 @@ def build_offline_objects(
         output_dir=output_dir,
         mode=template_mode,
     )
-    dataloader, eval_dataloader = build_dataset(
-        configs.dataset,
+    dataloader, eval_dataloader = _build_offline_dataloader(
+        configs,
         template,
-        train_config,
-        distributed_config,
-        template_config=template_config,
-        device_mesh=sp_mesh,
-        **({
-            'encode': False
-        } if not encode else {}),
+        sp_mesh,
+        encode=encode,
         validate_raw=validate_raw,
+        row_transform=row_transform,
+        force_encode_mode=force_encode_mode,
     )
     steps = plan_supervised_steps(recipe, train_config, dataloader)
     resolve_step_intervals(train_config, configs.checkpoint, steps)

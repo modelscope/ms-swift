@@ -22,11 +22,14 @@ def build_dataset(dataset_config: DatasetConfig,
                   encode: bool = True,
                   template_config: Optional[TemplateConfig] = None,
                   device_mesh: Optional['DeviceMesh'] = None,
-                  validate_raw: bool = False) -> Any:
+                  validate_raw: bool = False,
+                  collate_fn: Optional[Callable] = None,
+                  force_encode_mode: Optional[Literal['stream', 'eager', 'lazy']] = None) -> Any:
     """Load train (+val) once and return ``(train_loader, val_loader)`` (either may be None).
 
     ``encode`` pre-tokenizes now (SFT) or defers to train/rollout time (GRPO/GKD: False);
     ``cached_dataset`` splits join after encoding and are never re-encoded (legacy SwiftSft).
+    ``collate_fn`` is installed only when the loader has worker processes.
     """
     from swift.dev.dataset import load_dataset, register_dataset_info
 
@@ -61,7 +64,7 @@ def build_dataset(dataset_config: DatasetConfig,
             **load_kwargs)
 
     cached_train, cached_val = _load_cached_datasets(dataset_config, template_config)
-    encode_mode = _encode_mode(dataset_config, template) if encode else None
+    encode_mode = (force_encode_mode or _encode_mode(dataset_config, template)) if encode else None
     train_loader = _build_split_loader(
         train_raw,
         template,
@@ -73,7 +76,8 @@ def build_dataset(dataset_config: DatasetConfig,
         is_val=False,
         cached=cached_train,
         device_mesh=device_mesh,
-        validate_raw=validate_raw)
+        validate_raw=validate_raw,
+        collate_fn=collate_fn)
     val_loader = _build_split_loader(
         val_raw,
         template,
@@ -85,7 +89,8 @@ def build_dataset(dataset_config: DatasetConfig,
         is_val=True,
         cached=cached_val,
         device_mesh=device_mesh,
-        validate_raw=validate_raw)
+        validate_raw=validate_raw,
+        collate_fn=collate_fn)
     return train_loader, val_loader
 
 
@@ -187,7 +192,8 @@ def _build_split_loader(raw: Any,
                         is_val: bool,
                         cached: Optional[list] = None,
                         device_mesh: Optional['DeviceMesh'] = None,
-                        validate_raw: bool = False) -> Any:
+                        validate_raw: bool = False,
+                        collate_fn: Optional[Callable] = None) -> Any:
     """Encode -> merge cached -> optional pack -> dataloader for one split (None+no cache -> None)."""
     if raw is None and not cached:
         return None
@@ -282,7 +288,7 @@ def _build_split_loader(raw: Any,
         # same replacement; strict (max_retries=0) stops the run on the first failure instead
         retry_seed=dataset_config.data_seed,
         max_retries=0 if dataset_config.strict else 20,
-        collate_fn=_identity_collate,
+        collate_fn=collate_fn if collate_fn is not None and num_workers > 0 else _identity_collate,
         shuffle=dl_shuffle and not dataset_config.streaming,
         drop_last=dataset_config.dataloader_drop_last or _drop_last(distributed_config),
         num_workers=num_workers,
@@ -292,7 +298,7 @@ def _build_split_loader(raw: Any,
 
 
 def _identity_collate(batch):
-    """Return the batch as a ``list[InputFeature]`` unchanged; dev collates inside the model forward."""
+    """Return rows unchanged when no worker collator is installed."""
     return list(batch)
 
 

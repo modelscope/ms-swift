@@ -2,6 +2,7 @@
 # The offline RLHF family's batch encoder + console line: raw rows -> forward kwargs.
 from __future__ import annotations
 
+from twinkle.processor import PrecollatedBatch, is_precollated_batch
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -10,6 +11,28 @@ if TYPE_CHECKING:
     from swift.dev.model import TrainableModel
 
 logger = get_logger()
+
+
+def _strip_preference_side(encoded: dict, prefix: str) -> dict:
+    """Extract one ``<prefix>_*`` side of an encoded preference row."""
+    feature = {key[len(prefix) + 1:]: value for key, value in encoded.items() if key.startswith(prefix + '_')}
+    feature.pop('length', None)
+    return feature
+
+
+def preference_row_transform(rows: List[dict]) -> List[dict]:
+    """Flatten already-encoded preference rows into the interleaved DPO layout."""
+    features: List[dict] = []
+    for row in rows:
+        for encoded in row if isinstance(row, (list, tuple)) else [row]:
+            for prefix in ('chosen', 'rejected'):
+                feature = _strip_preference_side(encoded, prefix)
+                # The processor re-derives the model-specific position layout from media/input ids.
+                feature.pop('position_ids', None)
+                if 'input_ids' not in feature:
+                    raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids).')
+                features.append(feature)
+    return features
 
 
 class PreferenceBatchEncoder:
@@ -43,17 +66,6 @@ class PreferenceBatchEncoder:
         #: RM scores a num_labels=1 seq_cls head (no labels, no logps); the rest read per-token labels.
         self._is_reward = rl_type == 'rm'
 
-    @staticmethod
-    def _strip_side(encoded: dict, prefix: str) -> dict:
-        """Extract one ``<prefix>_*`` side of an encoded preference row into a standalone InputFeature.
-
-        ``length`` is per-side bookkeeping the collator does not consume; drop it so the feature is
-        just the model inputs (input_ids [+ labels/loss_scale]).
-        """
-        feature = {k[len(prefix) + 1:]: v for k, v in encoded.items() if k.startswith(prefix + '_')}
-        feature.pop('length', None)
-        return feature
-
     def _encode_pair(self, row: dict) -> List[dict]:
         """Encode one raw preference row into ``[chosen_feature, rejected_feature]``.
 
@@ -61,10 +73,12 @@ class PreferenceBatchEncoder:
         strip the prefixes back into two standalone InputFeatures. RM (seq_cls) has no labels, so
         only input_ids survive -- RewardLoss scores the head's logits, not logps.
         """
+        if 'chosen_input_ids' in row and 'rejected_input_ids' in row:
+            return preference_row_transform([row])
         encoded = self.template.encode(row)
         pair = []
         for prefix in ('chosen', 'rejected'):
-            feature = self._strip_side(encoded, prefix)
+            feature = _strip_preference_side(encoded, prefix)
             if 'input_ids' not in feature:
                 raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids). '
                                  f'rl_type={self.rl_type} needs paired chosen/rejected data.')
@@ -94,11 +108,11 @@ class PreferenceBatchEncoder:
         labels: List[bool] = []
         for row, kl_completion in zip(rows, mismatched_completions(completions)):
             encoded = self._encode_kto_pair(row, kl_completion)
-            completion = self._strip_side(encoded, 'chosen')
+            completion = _strip_preference_side(encoded, 'chosen')
             if 'input_ids' not in completion:
                 raise ValueError('KTO row did not encode a completion (no chosen_input_ids).')
             completion_features.append(completion)
-            kl_features.append(self._strip_side(encoded, 'rejected'))
+            kl_features.append(_strip_preference_side(encoded, 'rejected'))
             labels.append(bool(encoded['label']))
         return completion_features, kl_features, labels
 
@@ -149,7 +163,15 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    def _ref_logps(self, features: List[dict], *, micro_batch_size: int) -> Optional[Any]:
+    @staticmethod
+    def _same_device_mesh(reference, model) -> bool:
+        ref_mesh, model_mesh = reference.device_mesh, model.device_mesh
+        return (ref_mesh.world_size == model_mesh.world_size and ref_mesh.data_world_size == model_mesh.data_world_size
+                and ref_mesh.tp_world_size == model_mesh.tp_world_size
+                and ref_mesh.pp_world_size == model_mesh.pp_world_size
+                and ref_mesh.cp_world_size == model_mesh.cp_world_size)
+
+    def _ref_logps(self, features: List[dict], *, micro_batch_size: int, shard: bool = False) -> Optional[Any]:
         """Per-token reference logps for this batch, or None when the type is reference-free.
 
         The shared-weights LoRA view IS the policy with its adapter disabled (no second model); the
@@ -166,11 +188,13 @@ class PreferenceBatchEncoder:
                 micro_batch_size=micro_batch_size,
             )
         else:
+            use_shards = shard and self._same_device_mesh(self.reference, self.model)
+            forward = self.reference.forward_only_logps if use_shards else self.reference.forward_only
             if self.offload_ref_model:
                 # A no-op until the first offload below has moved something.
                 self.reference.reload_to_gpu()
             try:
-                outputs = self.reference.forward_only(
+                outputs = forward(
                     inputs=features,
                     compute_loss=False,
                     micro_batch_size=micro_batch_size,
@@ -178,6 +202,8 @@ class PreferenceBatchEncoder:
             finally:
                 if self.offload_ref_model:
                     self.reference.offload_to_cpu()
+            if use_shards:
+                return outputs.uncollected() if hasattr(outputs, 'uncollected') else outputs
         return outputs.get('logps')
 
     def __call__(self, unit: Any, *, micro_batch_size: int) -> Dict[str, Any]:
@@ -189,6 +215,33 @@ class PreferenceBatchEncoder:
         Their micro-batch size of B original records becomes 2B sequences, preserving pairs.
         """
         rows = list(unit)
+        if rows and all(is_precollated_batch(item) for item in rows):
+            kwargs: Dict[str, Any] = {}
+            if not self._is_reward and self.reference is self.model:
+                # Let the Megatron actor run the shared reference forward in the same dispatch.
+                kwargs['compute_reference'] = True
+            elif not self._is_reward:
+                ref_inputs = [PrecollatedBatch(dict(item)) for item in rows]
+                ref_logps = self._ref_logps(ref_inputs, micro_batch_size=None, shard=True)
+                if ref_logps is not None:
+                    if not self._same_device_mesh(self.reference, self.model):
+                        parts = []
+                        offset = 0
+                        for item in rows:
+                            count = item[PrecollatedBatch.sample_count_key]
+                            parts.append(slice(offset, offset + count))
+                            offset += count
+                        # Preserve reference boundaries for indivisible pre-collated inputs.
+                        ref_logps = (
+                            ref_logps.split(parts)
+                            if hasattr(ref_logps, 'uncollected') else [ref_logps[part] for part in parts])
+                    kwargs['ref_logps'] = ref_logps
+            kwargs['inputs'] = [PrecollatedBatch(dict(item)) for item in rows]
+            if self._is_reward:
+                kwargs['task'] = 'seq_cls'
+            kwargs['gradient_accumulation_steps'] = 1
+            kwargs['micro_batch_size'] = None
+            return kwargs
         if self.rl_type != 'kto' and len(rows) % self.data_parallel_size:
             raise ValueError(f'Preference updates need a record count divisible by DP={self.data_parallel_size}; '
                              f'got {len(rows)} records. Each rank must receive whole chosen/rejected pairs.')

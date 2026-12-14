@@ -79,7 +79,7 @@ def run_dpo(
         rl_type=rl_type,
         reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
-        data_parallel_size=cluster.model.device_mesh.data_world_size,
+        data_parallel_size=(1 if configs.distributed.mode == 'local' else cluster.model.device_mesh.data_world_size),
         offload_ref_model=rl_config.offload_ref_model,
     )
     return run_supervised(

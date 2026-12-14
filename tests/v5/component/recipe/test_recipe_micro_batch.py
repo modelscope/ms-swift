@@ -2,13 +2,17 @@
 
 import pytest
 from importlib import import_module
+from twinkle import DeviceMesh
+from twinkle.infra.dispatch import _dispatch_args
+from twinkle.processor import PrecollatedBatch
 from types import SimpleNamespace
 
 from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RolloutConfig,
                               TemplateConfig, TrainConfig)
 from swift.dev.config.process import policy_replay_count
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.offline import _collate_in_worker
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder, preference_row_transform
 from swift.dev.recipe.sft.run_sft import _supervised_micro_kwargs
 from swift.dev.recipe.supervised import fit_supervised, run_supervised
 from swift.dev.recipe.utils import plan_supervised_steps, resume_training, rollout_step_budget, training_progress
@@ -20,6 +24,7 @@ class Model:
         self.device_mesh = SimpleNamespace(data_world_size=dp)
         self.calls, self.steps = [], 0
         self.saved = []
+        self.metric_calls = 0
 
     def forward_backward(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
@@ -28,8 +33,11 @@ class Model:
     def clip_grad_and_step(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
         self.steps += 1
+        if kwargs.get('return_metrics'):
+            return {'loss': 0.0}
 
     def calculate_metric(self, **kwargs):
+        self.metric_calls += 1
         return {'loss': 0.0}
 
     def save(self, name, **kwargs):
@@ -108,6 +116,7 @@ def test_offline_entry_submits_full_and_short_updates(tmp_path, preference, mode
     assert [len(call['inputs']) for call in model.calls] == [update_batch_size * factor, train_batch_size * factor]
     assert [call['micro_batch_size'] for call in model.calls] == [2 * factor] * 2
     assert model.steps == len(history) == 2
+    assert model.metric_calls == 0
     assert [training_progress(checkpoint) for checkpoint in model.saved] == [(1, 4), (2, 5)]
     if preference:
         assert [row['input_ids'][0] for row in model.calls[0]['inputs']
@@ -212,6 +221,172 @@ def test_preference_dispatch_rejects_a_tail_that_would_split_pairs():
     encoder = PreferenceBatchEncoder(Model(2), None, rl_type='dpo', data_parallel_size=2)
     with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
         encoder([{}, {}, {}], micro_batch_size=2)
+
+
+def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
+    model = Model()
+    encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=model)
+    batch = {'input_ids': [1], 'labels': [-100], PrecollatedBatch.marker: True}
+
+    kwargs = encoder([batch], micro_batch_size=1)
+
+    assert kwargs['compute_reference'] is True
+    assert kwargs['micro_batch_size'] is None
+    assert kwargs['inputs'][0][PrecollatedBatch.marker] is True
+
+
+@pytest.mark.parametrize('same_mesh', [True, False])
+def test_preference_encoder_passes_all_rank_batches_to_independent_reference(same_mesh):
+    ref_logps = list(range(6))
+    shards = [object(), object()]
+    calls = []
+
+    class Handle:
+
+        def uncollected(self):
+            return shards
+
+    class Reference:
+
+        def __init__(self, mesh):
+            self.device_mesh = mesh
+
+        def forward_only_logps(self, *, inputs, micro_batch_size, **kwargs):
+            calls.append(('logps', inputs, micro_batch_size))
+            return Handle()
+
+        def forward_only(self, *, inputs, micro_batch_size, **kwargs):
+            calls.append(('forward_only', inputs, micro_batch_size))
+            return {'logps': ref_logps}
+
+    mesh = DeviceMesh.from_spec('dp2')
+    model = Model(2)
+    model.device_mesh = mesh
+    ref_mesh = mesh if same_mesh else DeviceMesh.from_spec('dp1')
+    encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=Reference(ref_mesh))
+    batches = [{
+        'input_ids': [index],
+        PrecollatedBatch.marker: True,
+        '__sample_count__': count,
+    } for index, count in enumerate((4, 2))]
+
+    kwargs = encoder(batches, micro_batch_size=1)
+    dispatched = _dispatch_args(['p0', 'p1'], 'slice_dp', 'all', mesh, (), kwargs)
+
+    assert len(calls) == 1
+    assert calls[0][0] == ('logps' if same_mesh else 'forward_only')
+    assert calls[0][1] == batches
+    assert calls[0][2] is None
+    assert [item[2]['inputs'] for item in dispatched] == [[batches[0]], [batches[1]]]
+    expected = [[shards[0]], [shards[1]]] if same_mesh else [[[0, 1, 2, 3]], [[4, 5]]]
+    assert [item[2]['ref_logps'] for item in dispatched] == expected
+    assert 'compute_reference' not in kwargs
+
+
+def test_preference_encoder_consumes_encoded_rows_without_worker():
+
+    class NoEncodeTemplate:
+
+        def encode(self, row):
+            raise AssertionError('encoded preference rows must not be encoded again')
+
+    encoder = PreferenceBatchEncoder(None, NoEncodeTemplate(), rl_type='dpo')
+    rows = [{
+        'chosen_input_ids': [1],
+        'chosen_labels': [1],
+        'rejected_input_ids': [2],
+        'rejected_labels': [2],
+    }]
+
+    kwargs = encoder(rows, micro_batch_size=1)
+
+    assert [row['input_ids'] for row in kwargs['inputs']] == [[1], [2]]
+    assert kwargs['micro_batch_size'] == 2
+
+
+def test_worker_preference_collate_rejects_a_tail_that_would_split_pairs():
+
+    class Processor:
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{'features': rows}]
+
+    rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
+    with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
+        _collate_in_worker(Processor(), rows, data_world_size=2, row_transform=preference_row_transform)
+
+
+def test_worker_preference_collate_preserves_packed_pairs():
+
+    class Processor:
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{'features': rows}]
+
+    rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
+    batches = _collate_in_worker(
+        Processor(), [rows[:2], rows[2:]], data_world_size=2, row_transform=preference_row_transform)
+
+    assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
+    assert [batch[PrecollatedBatch.sample_count_key] for batch in batches] == [4, 2]
+
+
+def test_packed_dpo_uses_eager_dataset_encode(monkeypatch):
+    assembly = import_module('swift.dev.recipe.rlhf.assembly')
+    offline = import_module('swift.dev.recipe.offline')
+    captured = {}
+
+    def build_offline_objects(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(template=None, model=None)
+
+    monkeypatch.setattr(assembly, '_reference_needs_group', lambda *args: False)
+    monkeypatch.setattr(assembly, '_build_reference', lambda *args, **kwargs: None)
+    monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        distributed=None,
+        rl=SimpleNamespace(rl_type='dpo'),
+        tuner=None,
+        dataset=SimpleNamespace(packing=True),
+        rollout=None,
+        megatron=None,
+        moe=None,
+        train=None,
+    )
+
+    assembly.build_preference_objects(configs, recipe='run_dpo')
+
+    assert captured['encode'] is True
+    assert captured['force_encode_mode'] is None
+
+
+@pytest.mark.parametrize(('mode', 'expected_dp'), [('local', 1), ('ray', 2)])
+def test_preference_encoder_uses_sharded_width_in_local_mode(monkeypatch, mode, expected_dp):
+    run_dpo_module = import_module('swift.dev.recipe.rlhf.run_dpo')
+    assembly = import_module('swift.dev.recipe.rlhf.assembly')
+    captured = {}
+    model = SimpleNamespace(device_mesh=SimpleNamespace(data_world_size=2))
+    cluster = SimpleNamespace(model=model, template=None)
+
+    def run_supervised(*args, **kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(assembly, 'build_preference_objects', lambda *args, **kwargs: (cluster, None))
+    monkeypatch.setattr(run_dpo_module, 'run_supervised', run_supervised)
+    run_dpo_module.run_dpo(
+        ModelConfig(model='unused'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(mode=mode),
+        CheckpointConfig(),
+        RLConfig(rl_type='dpo'),
+    )
+
+    assert captured['micro_step_fn'].data_parallel_size == expected_dp
 
 
 @pytest.mark.accel(1)

@@ -151,3 +151,42 @@ def test_cli_flags_land_on_the_configs(monkeypatch):
     ])
     assert configs['rollout_config'].sampler_mode == 'colocate'
     assert configs['rl_config'].offload_ref_model is True
+
+
+@pytest.mark.parametrize(('sampler_mode', 'expected_group'), [
+    (None, (('ref', 1, False), )),
+    ('colocate', (('ref', 2, True), )),
+])
+def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_mode, expected_group):
+    from types import SimpleNamespace
+
+    import swift.dev.recipe.offline as offline
+    from swift.dev.config import DistributedConfig, RLConfig, RolloutConfig
+    from swift.dev.recipe.rlhf import assembly
+
+    captured = {}
+
+    def build_offline_objects(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(template=None, model=None)
+
+    monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
+    monkeypatch.setattr(assembly, '_build_reference', lambda *args, **kwargs: None)
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        rl=RLConfig(rl_type='dpo', ref_model='m'),
+        tuner=None,
+        dataset=SimpleNamespace(packing=False),
+        rollout=None if sampler_mode is None else RolloutConfig(sampler_mode=sampler_mode),
+        megatron=None,
+        moe=None,
+        train=None,
+    )
+
+    assembly.build_preference_objects(configs, recipe='run_dpo')
+
+    assert captured['encode'] is True
+    assert captured['auxiliary_groups'] == expected_group
+    assert 'shared_auxiliary_groups' not in captured

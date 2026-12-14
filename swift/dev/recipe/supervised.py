@@ -404,9 +404,12 @@ def run_supervised(
         # the model handle (twinkle's unread-result check), failing THIS step.
         model.forward_backward(**micro_step_fn(samples, micro_batch_size=train_config.per_device_train_batch_size))
         handler.on_pre_optimizer_step()
-        model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+        metrics = model.clip_grad_and_step(
+            max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
+        if hasattr(metrics, 'result'):
+            metrics = metrics.result()
         handler.on_optimizer_step()
-        state.record()
+        state.record(metrics=metrics)
         state.step_tail(save=save, evaluate=evaluate)
 
     # Assemble the resume state, then run.

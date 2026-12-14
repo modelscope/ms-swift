@@ -145,19 +145,19 @@ def build_preference_objects(
     recipe: str,
     output_dir: str = 'output',
 ) -> tuple[OfflineResources, Optional[TrainingModel]]:
-    """Run the preference config -> object stages in the locked order, up to (not including) the loop.
+    """Build preference data/model objects in the supervised stage order.
 
-    Same stage order as the supervised family, with the preference differences inline: the full-
-    parameter reference gets its own DeviceGroup at twinkle init, the template rides the preference
-    encode mode, the dataset stays RAW (``encode=False``; the encoder encodes each batch), and the
-    loss / metric are the rlhf ones. The reference build shares the group-planning predicate.
+    DPO encodes and collates in DataLoader workers; other preference types keep raw rows and encode
+    per update. The full-parameter reference gets its own DeviceGroup unless it is colocated.
     """
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.recipe.offline import build_offline_objects
+    from swift.dev.recipe.rlhf.encoder import preference_row_transform
 
     model_config, template_config, distributed_config = configs.model, configs.template, configs.distributed
     rl_config, tuner_config = configs.rl, configs.tuner
     assert rl_config is not None
+    worker_dpo_collate = rl_config.rl_type == 'dpo'
     ref_remote_group = REF_GROUP if _reference_needs_group(rl_config, tuner_config) else None
     # --sampler_mode colocate shares the trainer's cards with the frozen reference, as it does with
     # the online recipes' auxiliaries: one card then holds a full-parameter run.
@@ -166,10 +166,13 @@ def build_preference_objects(
         configs,
         recipe=recipe,
         output_dir=output_dir,
-        encode=False,
-        # 'delete' truncation is realised dataset-side, but a raw read never raises -- so validate at
-        # read time and let MapRetryDataset substitute the over-length row (see builder/dataset.py).
-        validate_raw=True,
+        # DPO encodes in the worker so the actor receives a pre-collated interleaved pair batch;
+        # the other preference types still encode per update in their own recipe.
+        encode=worker_dpo_collate,
+        # A lazy encoder raises inside MapRetryDataset, which substitutes the over-length row.
+        validate_raw=not worker_dpo_collate,
+        force_encode_mode=None if configs.dataset.packing else ('lazy' if worker_dpo_collate else None),
+        row_transform=preference_row_transform if worker_dpo_collate else None,
         template_mode=('kto' if rl_config.rl_type == 'kto' else 'rlhf'),
         auxiliary_groups=(() if ref_remote_group is None else
                           ((ref_remote_group, reference_group_size(rl_config, distributed_config, colocate=colocate),

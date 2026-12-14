@@ -5,8 +5,11 @@ import pytest
 import torch
 from twinkle import DeviceMesh, Platform
 from twinkle.processor import InputProcessor as TwinkleInputProcessor
+from twinkle.processor import PrecollatedBatch
+from types import SimpleNamespace
 
 from swift.dev.processor import InputProcessor
+from swift.dev.recipe.offline import _collate_in_worker
 from swift.dev.template.conventions import model_payload_keys
 from swift.dev.template.families.gemma import Gemma3VisionTemplate
 from swift.dev.template.families.minicpm import (MiniCPMO4_5Template, MiniCPMV2_5Template, MiniCPMV2_6Template,
@@ -106,6 +109,79 @@ def test_minicpm_nested_pixels_keep_sample_and_slice_axes(family_cls, single, fr
         _same(output[key], value)
     assert '_media' not in output
     _same(rows[0]['pixel_values'], [pixels[0]])
+
+
+def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(monkeypatch):
+    processor = InputProcessor(template=_template(Gemma3VisionTemplate))
+    rows = _gemma_rows()
+
+    def no_device():
+        raise AssertionError('worker collate must not resolve the accelerator')
+
+    with monkeypatch.context() as context:
+        context.setattr(Platform, 'get_local_device', no_device)
+        worker_batches = _collate_in_worker(processor, copy.deepcopy(rows))
+    assert isinstance(worker_batches, list) and len(worker_batches) == 1
+    worker_batch = worker_batches[0]
+    assert worker_batch.pop(PrecollatedBatch.marker) is True
+    assert worker_batch.pop(PrecollatedBatch.sample_count_key) == len(rows)
+    assert worker_batch['pixel_values'].device.type == 'cpu'
+
+    def no_pipeline(*args, **kwargs):
+        raise AssertionError('pre-collated actor input must skip the CPU processor pipeline')
+
+    with monkeypatch.context() as context:
+        context.setattr(processor, 'process_pipeline', [no_pipeline])
+        ray_batches = [{**worker_batch, PrecollatedBatch.marker: True}]
+        actor_batch = processor(copy.deepcopy(ray_batches))
+    for key, value in worker_batch.items():
+        if isinstance(value, torch.Tensor):
+            torch.testing.assert_close(actor_batch[key], value, rtol=0, atol=0)
+        else:
+            assert actor_batch[key] == value
+
+
+def test_worker_collate_encodes_raw_text_rows():
+    encoded = []
+
+    def batch_encode(rows):
+        encoded.extend(rows)
+        return [{
+            'input_ids': [row['id'], row['id'] + 1],
+            'labels': [-100, row['id'] + 1],
+        } for row in rows]
+
+    class Processor:
+        framework = 'transformers'
+        template = SimpleNamespace(batch_encode=batch_encode)
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{
+                'input_ids': torch.tensor([row['input_ids'] for row in rows]),
+                'labels': torch.tensor([row['labels'] for row in rows]),
+            }]
+
+    rows = [{'id': 1}, {'id': 2}]
+    batches = _collate_in_worker(Processor(), rows)
+
+    assert encoded == rows
+    assert isinstance(batches[0], PrecollatedBatch)
+    assert batches[0]['input_ids'].tolist() == [[1, 2], [2, 3]]
+
+
+def test_worker_collate_splits_dp_batches_contiguously():
+
+    class Processor:
+        framework = 'transformers'
+        template = None
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{'input_ids': torch.tensor([[row['id']] for row in rows])}]
+
+    rows = [{'id': index, 'input_ids': [index]} for index in range(5)]
+    batches = _collate_in_worker(Processor(), rows, data_world_size=2)
+
+    assert [batch['input_ids'].tolist() for batch in batches] == [[[0], [1], [2]], [[3], [4]]]
 
 
 def _gemma_rows():
