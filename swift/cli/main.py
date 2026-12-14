@@ -173,6 +173,12 @@ def _requests_remote_mode(argv: List[str]) -> bool:
 def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool = False) -> None:
     route_mapping = dict(route_mapping or ROUTE_MAPPING)
     argv = sys.argv[1:]
+    if not argv or argv[0] in ('-h', '--help'):
+        print('Usage: swift <command> [options]')
+        print('Available commands:')
+        for command in sorted(route_mapping):
+            print(f'  {command}')
+        return
     method_name = argv[0].replace('_', '-')
     argv = argv[1:]
     route = resolve_route(method_name, route_mapping, is_megatron)
