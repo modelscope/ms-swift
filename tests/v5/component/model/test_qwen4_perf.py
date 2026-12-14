@@ -5,8 +5,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors.torch import save_file
+from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from types import SimpleNamespace
 
+import swift.dev.model.loader._qwen4_exp as qwen4_exp_mod
 from swift.dev.model.loader._qwen4_exp import (_HostEmbeddingProxy, _open_qwen4_exp_ple_shards_from_checkpoint,
                                                _patch_qwen4_attn_cls, _pin_qwen4_exp_ple_ngram_on_host,
                                                _ShardedHostEmbeddingProxy)
@@ -42,7 +44,9 @@ def test_zero_copy_sharded_ple_mmap_and_state_dict(monkeypatch, tmp_path, shard_
     proxy = layer.ple.ple_embedding.ngram_embedding
     assert isinstance(proxy, _HostEmbeddingProxy) and isinstance(proxy, _ShardedHostEmbeddingProxy)
     assert f'{prefix}.weight' in model._swift_host_offloaded_params
-    assert not list(proxy.parameters()) and proxy.weight.shape == (1, dim)
+    assert not list(proxy.parameters()) and proxy._embedding.weight.shape == (1, dim)
+    assert proxy.weight.shape == (total_rows, dim)
+    torch.testing.assert_close(proxy.weight, full_table)
 
     ids = torch.tensor([[0, 3, 4, 8, 12, 15], [15, 11, 5, 1, 0, 9]], dtype=torch.long)
     expected = F.embedding(ids, full_table)
@@ -55,6 +59,10 @@ def test_zero_copy_sharded_ple_mmap_and_state_dict(monkeypatch, tmp_path, shard_
     sd = proxy.state_dict()
     torch.testing.assert_close(sd['weight'], full_table)
     restored = _ShardedHostEmbeddingProxy([torch.zeros_like(s) for s in splits])
+    with pytest.raises(RuntimeError, match='shape or dtype does not match'):
+        restored.load_state_dict({'weight': torch.zeros(3, dim, dtype=torch.bfloat16)}, strict=True)
+    with pytest.raises(RuntimeError, match='shape or dtype does not match'):
+        restored.load_state_dict({'weight': torch.zeros(total_rows, dim, dtype=torch.float32)}, strict=True)
     restored.load_state_dict(sd, strict=True)
     torch.testing.assert_close(restored(ids), expected)
 
@@ -78,7 +86,7 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
             super().__init__()
             self.config = SimpleNamespace(_attn_implementation='sdpa')
             self.head_dim, self.num_key_value_groups = 8, 2
-            self.scaling, self.attention_dropout = 8**-0.5, 0.0
+            self.scaling, self.attention_dropout, self.is_causal = 8**-0.5, 0.0, True
             self.q_proj = nn.Linear(32, 4 * 8 * 2, bias=False)
             self.k_proj = nn.Linear(32, 2 * 8, bias=False)
             self.v_proj = nn.Linear(32, 2 * 8, bias=False)
@@ -112,11 +120,20 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
     pe = (torch.ones(1, 1, 5, 8), torch.zeros(1, 1, 5, 8))
     unpadded_cm = torch.arange(6).unsqueeze(0).expand(2, -1)
 
+    # Fast path must dispatch via ALL_ATTENTION_FUNCTIONS (honoring SP / custom attention wrappers)
+    orig_sdpa = ALL_ATTENTION_FUNCTIONS['sdpa']
+    sp_calls = []
+
+    def _spy_sdpa(module, query, key, value, attention_mask, **kw):
+        sp_calls.append((module, query.shape, attention_mask))
+        return orig_sdpa(module, query, key, value, attention_mask, **kw)
+
+    monkeypatch.setitem(ALL_ATTENTION_FUNCTIONS._global_mapping, 'sdpa', _spy_sdpa)
     monkeypatch.setenv('SWIFT_QWEN4_FAST_QSA', '1')
     xf = x0.clone().requires_grad_(True)
     yf, wf = attn(xf, position_embeddings=pe, attention_mask=unpadded_cm)
     (yf * dy).sum().backward()
-    assert attn.indexer_calls == 0 and wf is None
+    assert attn.indexer_calls == 0 and wf is None and len(sp_calls) == 1
     fast_grads = {n: p.grad.clone() for n, p in attn.named_parameters()}
 
     monkeypatch.setenv('SWIFT_QWEN4_FAST_QSA', '0')
@@ -147,4 +164,40 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
         before = attn.indexer_calls
         pe_cur = (torch.ones(1, 1, slen, 8), torch.zeros(1, 1, slen, 8))
         _ = attn(torch.randn(2, slen, 32), position_embeddings=pe_cur, attention_mask=bad_cm, **extra)
+        assert attn.indexer_calls == before + 1
+
+    # Sequence-parallel awareness: global sequence length and global SP mask/packing govern fast-path eligibility
+    sp_ok = SimpleNamespace(
+        seq_world_size=2,
+        extra_kwargs={'attention_mask': torch.ones(2, 6, dtype=torch.long)},
+        real_position_ids=torch.arange(6).unsqueeze(0).expand(2, -1),
+    )
+    monkeypatch.setattr(qwen4_exp_mod, '_resolve_sp_context', lambda _m: sp_ok)
+    before_sp_calls, before_idx = len(sp_calls), attn.indexer_calls
+    pe3 = (torch.ones(1, 1, 3, 8), torch.zeros(1, 1, 3, 8))
+    _ = attn(torch.randn(2, 3, 32), position_embeddings=pe3, attention_mask=None)
+    assert len(sp_calls) == before_sp_calls + 1 and attn.indexer_calls == before_idx
+
+    # Local len=4 <= budget=6, but global len=4*2=8 > budget=6 -> must fall back to indexer
+    pe4 = (torch.ones(1, 1, 4, 8), torch.zeros(1, 1, 4, 8))
+    _ = attn(torch.randn(2, 4, 32), position_embeddings=pe4, attention_mask=None)
+    assert attn.indexer_calls == before_idx + 1
+
+    # Packed or padded global SP batch within budget must also fall back
+    for bad_sp in (
+            SimpleNamespace(seq_world_size=2, extra_kwargs={'padding_free': True}, real_position_ids=None),
+            SimpleNamespace(
+                seq_world_size=2,
+                extra_kwargs={'attention_mask': torch.tensor([[1, 1, 1, 1, 1, 0], [1, 1, 1, 1, 1, 1]])},
+                real_position_ids=None,
+            ),
+            SimpleNamespace(
+                seq_world_size=2,
+                extra_kwargs={},
+                real_position_ids=torch.tensor([[0, 1, 2, 0, 1, 2], [0, 1, 2, 3, 4, 5]]),
+            ),
+    ):
+        monkeypatch.setattr(qwen4_exp_mod, '_resolve_sp_context', lambda _m, _sp=bad_sp: _sp)
+        before = attn.indexer_calls
+        _ = attn(torch.randn(2, 3, 32), position_embeddings=pe3, attention_mask=None)
         assert attn.indexer_calls == before + 1

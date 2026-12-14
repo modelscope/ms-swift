@@ -4,12 +4,12 @@ import json
 import os
 import re
 import torch
-import torch.nn.functional as F
 from contextvars import ContextVar
 from functools import wraps
 from importlib import import_module
 from torch import nn
 from transformers import PreTrainedModel
+from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from twinkle.model.host_embedding import HostEmbedding as _HostEmbeddingProxy
 from types import MethodType
 from typing import Dict, List, Optional, Tuple
@@ -34,12 +34,17 @@ class _ShardedHostEmbeddingProxy(_HostEmbeddingProxy):
         for r in rows:
             cum.append(cum[-1] + r)
         object.__setattr__(self, '_shards', tuple(shards))
+        object.__setattr__(self, '_num_embeddings', cum[-1])
         object.__setattr__(self, '_embed_dim', embed_dim)
         object.__setattr__(self, '_dtype', dtype)
         object.__setattr__(self, '_uniform_rows', rows[0] if all(r == rows[0] for r in rows) else None)
         object.__setattr__(self, '_cum_rows_t', torch.tensor(cum, dtype=torch.long, device='cpu'))
         object.__setattr__(self, '_cum_rows', tuple(cum))
         object.__setattr__(self, '_sharded_staging', None)
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.materialize_full_weight()
 
     def materialize_full_weight(self) -> torch.Tensor:
         return self._shards[0] if len(self._shards) == 1 else torch.cat(self._shards, dim=0)
@@ -95,13 +100,19 @@ class _ShardedHostEmbeddingProxy(_HostEmbeddingProxy):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys,
                               error_msgs):
-        if prefix + 'weight' in state_dict:
-            full_w = state_dict.pop(prefix + 'weight').detach().cpu().contiguous()
-            n_rows = int(full_w.shape[0])
-            object.__setattr__(self, '_shards', (full_w, ))
-            object.__setattr__(self, '_uniform_rows', n_rows)
-            object.__setattr__(self, '_cum_rows_t', torch.tensor([0, n_rows], dtype=torch.long, device='cpu'))
-            object.__setattr__(self, '_cum_rows', (0, n_rows))
+        key = prefix + 'weight'
+        if key in state_dict:
+            weight = state_dict.pop(key)
+            if tuple(weight.shape) != (self._num_embeddings, self._embed_dim) or weight.dtype != self._dtype:
+                error_msgs.append(f'{key}: host embedding checkpoint shape or dtype does not match.')
+            else:
+                full_w = weight.detach().to('cpu').contiguous()
+                n_rows = int(full_w.shape[0])
+                object.__setattr__(self, '_shards', (full_w, ))
+                object.__setattr__(self, '_num_embeddings', n_rows)
+                object.__setattr__(self, '_uniform_rows', n_rows)
+                object.__setattr__(self, '_cum_rows_t', torch.tensor([0, n_rows], dtype=torch.long, device='cpu'))
+                object.__setattr__(self, '_cum_rows', (0, n_rows))
         nn.Module._load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys,
                                         error_msgs)
 
@@ -381,6 +392,35 @@ def _is_unpadded_qsa_cumulative_mask(attention_mask: Optional[torch.Tensor], seq
                 and (attention_mask.diff(dim=1) == 1).all())
 
 
+def _resolve_sp_context(module: nn.Module):
+    try:
+        from twinkle.model.transformers.strategy.sequence_parallel import _attention_context
+    except ImportError:
+        return None
+    return _attention_context(module)
+
+
+def _is_unpadded_sp_sequence(sp, global_seq_len: int) -> bool:
+    extra = getattr(sp, 'extra_kwargs', None) or {}
+    if extra.get('padding_free', False):
+        return False
+    sp_mask = extra.get('attention_mask')
+    if sp_mask is not None:
+        if not torch.is_tensor(sp_mask) or sp_mask.ndim != 2 or sp_mask.shape[1] != global_seq_len:
+            return False
+        if not bool((sp_mask != 0).all()):
+            return False
+    pos_ids = getattr(sp, 'real_position_ids', None)
+    if torch.is_tensor(pos_ids):
+        if pos_ids.ndim == 3:
+            pos_ids = pos_ids[0]
+        if pos_ids.ndim != 2 or pos_ids.shape[1] != global_seq_len:
+            return False
+        if bool((pos_ids < 0).any()) or (global_seq_len > 1 and bool((pos_ids[:, 1:] == 0).any())):
+            return False
+    return True
+
+
 def _patch_qwen4_attn_cls(attn_cls: type, rotary_fn) -> None:
     if getattr(attn_cls, '_swift_fast_qsa_patched', False):
         return
@@ -393,12 +433,20 @@ def _patch_qwen4_attn_cls(attn_cls: type, rotary_fn) -> None:
                           attention_mask=None,
                           cache=None,
                           **kwargs):
-        if (get_env_args('SWIFT_QWEN4_FAST_QSA', bool, True) and cache is None and kwargs.get('past_key_values') is None
-                and hidden_states.ndim == 3 and 1 <= hidden_states.shape[1] <= self.indexer.token_budget and getattr(
-                    self.config, '_attn_implementation', None) in ('sdpa', 'flash_attention_2', 'flash_attention_3')
-                and not kwargs.get('output_attentions', False) and kwargs.get('cu_seq_lens_q') is None
-                and kwargs.get('cu_seq_lens_k') is None and kwargs.get('seq_idx') is None
-                and _is_unpadded_qsa_cumulative_mask(attention_mask, hidden_states.shape[1])):
+        attn_impl = getattr(self.config, '_attn_implementation', None)
+        can_check_fast = (
+            get_env_args('SWIFT_QWEN4_FAST_QSA', bool, True)
+            and attn_impl in ('sdpa', 'flash_attention_2', 'flash_attention_3') and cache is None
+            and kwargs.get('past_key_values') is None and hidden_states.ndim == 3
+            and not kwargs.get('output_attentions', False) and kwargs.get('cu_seq_lens_q') is None
+            and kwargs.get('cu_seq_lens_k') is None and kwargs.get('seq_idx') is None)
+        attn_fn = ALL_ATTENTION_FUNCTIONS.get(attn_impl) if can_check_fast else None
+        sp = _resolve_sp_context(self) if attn_fn is not None else None
+        sp_size = int(getattr(sp, 'seq_world_size', None) or getattr(sp, 'world_size', 1) or 1) if sp is not None else 1
+        global_seq_len = hidden_states.shape[1] * sp_size if can_check_fast else 0
+        if (attn_fn is not None and 1 <= global_seq_len <= self.indexer.token_budget
+                and (_is_unpadded_sp_sequence(sp, global_seq_len) if sp_size > 1 else _is_unpadded_qsa_cumulative_mask(
+                    attention_mask, hidden_states.shape[1]))):
             input_shape = hidden_states.shape[:-1]
             hidden_shape = (*input_shape, -1, self.head_dim)
             q_states, gate = torch.chunk(
@@ -407,18 +455,18 @@ def _patch_qwen4_attn_cls(attn_cls: type, rotary_fn) -> None:
             k_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
             v_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
             q_states, k_states = rotary_fn(q_states, k_states, *position_embeddings)
-            attn_out = F.scaled_dot_product_attention(
+            attn_out, attn_weights = attn_fn(
+                self,
                 q_states,
                 k_states,
                 v_states,
-                attn_mask=None,
-                dropout_p=0.0 if not self.training else self.attention_dropout,
-                is_causal=True,
-                scale=self.scaling,
-                enable_gqa=(getattr(self, 'num_key_value_groups', 1) > 1),
+                None,
+                dropout=0.0 if not self.training else self.attention_dropout,
+                scaling=self.scaling,
+                **kwargs,
             )
-            attn_out = attn_out.transpose(1, 2).reshape(*input_shape, -1).contiguous()
-            return self.o_proj(attn_out * torch.sigmoid(gate.reshape(*input_shape, -1))), None
+            attn_out = attn_out.reshape(*input_shape, -1).contiguous()
+            return self.o_proj(attn_out * torch.sigmoid(gate.reshape(*input_shape, -1))), attn_weights
         return orig_forward(
             self,
             hidden_states,
