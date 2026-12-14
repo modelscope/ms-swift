@@ -4,8 +4,22 @@ import pytest
 import torch
 from collections import defaultdict
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from swift.rlhf_trainers.grpo_trainer import GRPOTrainer
+
+
+@pytest.mark.parametrize('use_gym_env, expected', [(True, ['gym_reward']), (False, []), (None, [])])
+def test_transformers_rollout_gym_reward(use_gym_env, expected):
+    trainer = object.__new__(GRPOTrainer)
+    trainer.args = SimpleNamespace(use_vllm=False, use_gym_env=use_gym_env, reward_weights=None)
+    trainer.accelerator = SimpleNamespace(device=torch.device('cpu'))
+    trainer.model = object()
+    trainer.template = SimpleNamespace()
+    with patch('swift.rlhf_trainers.rollout_mixin.TransformersEngine'):
+        trainer._prepare_vllm()
+    trainer._prepare_rewards([])
+    assert trainer.reward_func_names == expected
 
 
 @pytest.mark.parametrize('dynamic', [False, True])
