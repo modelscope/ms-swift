@@ -122,6 +122,13 @@ class LossScale:
         if isinstance(context, dict) and 'loss_scale' in context:
             new_context = [[token] for token in context['token_ids']]
             loss_scale = context['loss_scale']
+        elif isinstance(context, dict) and 'masked_prefix_length' in context:
+            ids = context['token_ids']
+            prefix_len = context['masked_prefix_length']
+            if prefix_len == len(ids):
+                return [ids], [0.]
+            parts, weights = self._inner_call(ids[prefix_len:], context_type, query, loss, loss_scale, is_last_round)
+            return [ids[:prefix_len], *parts], [0., *weights]
         else:
             if isinstance(context, dict) and 'token_ids' in context:
                 context = context['token_ids']
