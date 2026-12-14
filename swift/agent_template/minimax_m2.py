@@ -22,6 +22,12 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
 
     supports_tool_schema = True
 
+    def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
+        # The official jinja renders `{{- '\n' ~ toolcall_begin_token ~ '\n' }}` right after the
+        # assistant content, so the separator before <minimax:tool_call> is unconditional —
+        # present even when the content is empty.
+        return '\n' + tool_content
+
     def get_toolcall(self, response: str, tools: Optional[List[Union[str, dict]]] = None) -> List[Function]:
         """
         Extract tool calls from MiniMax response format.
@@ -158,7 +164,10 @@ When making tool calls, use XML format to invoke tools and pass parameters:
                 params.append(f'<parameter name="{key}">{value}</parameter>')
 
             # Build invoke block
-            invoke_block = f'<invoke name="{name}">\n' + '\n'.join(params) + '\n</invoke>'
+            invoke_block = f'<invoke name="{name}">\n'
+            if params:
+                invoke_block += '\n'.join(params) + '\n'
+            invoke_block += '</invoke>'
             tool_calls.append(invoke_block)
 
         # Wrap all invocations in tool_call tags
