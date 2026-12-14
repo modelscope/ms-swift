@@ -572,7 +572,9 @@ swift sft \
 
 加载已合并的 LoRA 导出模型或全量微调 checkpoint 时，将 `--model` 指向对应目录，并传入 `--model_type d3 --task_type decision`。加载器从 `scoring_head.json` 读取决策配置，并恢复训练后的读出头和校准参数。加载未合并的 LoRA checkpoint 时，将 `--model` 指向发布模型，并传入 `--adapters /path/to/checkpoint`。
 
-**左 padding 对齐验证（原始发布权重）**：在训练集群用 `d3_position_parity.py` 对照官方与 Swift 打分路径。三条单独请求的序列宽度为 111、150、176；两组混批中，短 `noul` 请求分别有 39 和 65 个左 padding token。7 条结果的 Top-1 全部一致，最大 logits 绝对误差为 0.0650291，最大概率绝对误差为 0.0026893。
+**左 padding 对齐验证（原始发布权重）**：在训练集群用 `d3_position_parity.py` 对照官方与 Swift 打分路径。三条单独请求的序列宽度为 111、150、176；两组混批中 ，短 `noul` 请求分别有 39 和 65 个左 padding token。7 条结果的 Top-1 全部一致， 最大 logits 绝对误差为 0.0650291，最大概率绝对误差为 0.0026893。
+
+**v5 引擎**：同一家族在 v5 dev 引擎中提供（`export USE_SWIFT_V5=1`），沿用相同的 `--model_type d3 --task_type decision` 契约。差异：监督损失参数为 `--loss scoring`（v4 的 `--loss_type` 仍可作为别名解析）、LoRA 为 `--tuner lora`（无 `--tuner_backend`）、`d3_decision` mini 语料已内置于 dev 数据集注册表，示例位于 `examples/v5/train/decision/d3.sh`，其验证集通过 `examples/v5/train/decision/dataset.py` 注册。
 
 ### StartLux
 

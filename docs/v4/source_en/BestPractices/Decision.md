@@ -578,6 +578,8 @@ To load a merged LoRA export or a full fine-tuning checkpoint, set `--model` to 
 
 **Left-padding parity check (original release weights)**: The official and Swift scoring paths were compared on the training cluster with `d3_position_parity.py`. The three single-request sequence widths were 111, 150, and 176. In the two mixed batches, the short `noul` request had 39 and 65 left-padding tokens. Top-1 matched for all 7 results. The maximum absolute logit error was 0.0650291, and the maximum absolute probability error was 0.0026893.
 
+**v5 engine**: the same family ships in the v5 dev engine (`export USE_SWIFT_V5=1`) with the same `--model_type d3 --task_type decision` contract. Differences: the supervised-loss flag is `--loss scoring` (v4's `--loss_type` still resolves as an alias), LoRA is `--tuner lora` (no `--tuner_backend`), the `d3_decision` mini corpus is built into the dev dataset registry, and the example lives at `examples/v5/train/decision/d3.sh` with its validation split registered through `examples/v5/train/decision/dataset.py`.
+
 ### StartLux
 
 StartLux-Decision v1.1 AutoThink ships a merged backbone, so a fresh LoRA is trained on top and the letter
