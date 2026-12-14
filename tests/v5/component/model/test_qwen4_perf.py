@@ -56,14 +56,15 @@ def test_zero_copy_sharded_ple_mmap_and_state_dict(monkeypatch, tmp_path, shard_
         cuda_ids = torch.randint(0, total_rows, (2, 129), device='cuda')
         torch.testing.assert_close(proxy(cuda_ids), F.embedding(cuda_ids.cpu(), full_table).cuda())
 
-    sd = proxy.state_dict()
-    torch.testing.assert_close(sd['weight'], full_table)
+    # Match twinkle HostEmbedding contract: state_dict() stays empty (zero-copy), while .weight
+    # materializes the full table for collect_local_state(..., include_buffers=True).
+    assert proxy.state_dict() == {}
     restored = _ShardedHostEmbeddingProxy([torch.zeros_like(s) for s in splits])
     with pytest.raises(RuntimeError, match='shape or dtype does not match'):
         restored.load_state_dict({'weight': torch.zeros(3, dim, dtype=torch.bfloat16)}, strict=True)
     with pytest.raises(RuntimeError, match='shape or dtype does not match'):
         restored.load_state_dict({'weight': torch.zeros(total_rows, dim, dtype=torch.float32)}, strict=True)
-    restored.load_state_dict(sd, strict=True)
+    restored.load_state_dict({'weight': proxy.weight}, strict=True)
     torch.testing.assert_close(restored(ids), expected)
 
     bad = tmp_path / 'sub'
@@ -156,6 +157,9 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
         (unpadded_cm, {
             'cu_seq_lens_q': torch.tensor([0, 2, 5])
         }, 5),
+        (None, {
+            'position_ids': torch.tensor([[0, 1, 2, 0, 1], [0, 1, 2, 3, 4]])
+        }, 5),
         (unpadded_cm, {
             'output_attentions': True
         }, 5),
@@ -183,8 +187,9 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
     _ = attn(torch.randn(2, 4, 32), position_embeddings=pe4, attention_mask=None)
     assert attn.indexer_calls == before_idx + 1
 
-    # Packed or padded global SP batch within budget must also fall back
+    # Packed, padded, or unverified global SP batch within budget must also fall back
     for bad_sp in (
+            SimpleNamespace(seq_world_size=2, extra_kwargs={}, real_position_ids=None),
             SimpleNamespace(seq_world_size=2, extra_kwargs={'padding_free': True}, real_position_ids=None),
             SimpleNamespace(
                 seq_world_size=2,
@@ -195,6 +200,11 @@ def test_fast_flash_qsa_within_budget_parity_and_fallbacks(monkeypatch):
                 seq_world_size=2,
                 extra_kwargs={},
                 real_position_ids=torch.tensor([[0, 1, 2, 0, 1, 2], [0, 1, 2, 3, 4, 5]]),
+            ),
+            SimpleNamespace(
+                seq_world_size=2,
+                extra_kwargs={},
+                real_position_ids=torch.tensor([[0, 1, 2, 3, 4, -1], [0, 1, 2, 3, 4, 5]]),
             ),
     ):
         monkeypatch.setattr(qwen4_exp_mod, '_resolve_sp_context', lambda _m, _sp=bad_sp: _sp)

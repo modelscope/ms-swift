@@ -27,7 +27,11 @@ class _ShardedHostEmbeddingProxy(_HostEmbeddingProxy):
     def __init__(self, shards: List[torch.Tensor]):
         if not shards:
             raise ValueError('shards must be non-empty.')
+        if any(s.ndim != 2 or s.is_meta for s in shards):
+            raise ValueError('shards must be materialized 2D tensors.')
         embed_dim, dtype = int(shards[0].shape[1]), shards[0].dtype
+        if any(int(s.shape[1]) != embed_dim or s.dtype != dtype for s in shards):
+            raise ValueError('all shards must share the same embedding dim and dtype.')
         super().__init__(nn.Embedding(1, embed_dim, dtype=dtype, device='cpu').requires_grad_(False))
         rows = [int(s.shape[0]) for s in shards]
         cum = [0]
@@ -93,10 +97,6 @@ class _ShardedHostEmbeddingProxy(_HostEmbeddingProxy):
                 ev.record()
             return rows.view(*input_ids.shape, self._embed_dim)
         return out_buf.view(*input_ids.shape, self._embed_dim)
-
-    def _save_to_state_dict(self, destination, prefix, keep_vars):
-        nn.Module._save_to_state_dict(self, destination, prefix, keep_vars)
-        destination[prefix + 'weight'] = self.materialize_full_weight().detach()
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys,
                               error_msgs):
@@ -319,6 +319,7 @@ def _pin_qwen4_exp_ple_ngram_on_host(
     model: PreTrainedModel,
     model_dir: Optional[str] = None,
     allow_meta: bool = False,
+    distributed: bool = False,
 ) -> bool:
     """Move PLE tables to host memory so no sharder splits or all-gathers them.
 
@@ -328,9 +329,8 @@ def _pin_qwen4_exp_ple_ngram_on_host(
 
     weight_to_name = {id(p): n for n, p in model.named_parameters()}
     module_to_prefix = {id(m): n for n, m in model.named_modules()}
-    offloaded_names = set()
-    pinned = kept = 0
-    used_direct_shards = False
+    candidates = []
+    kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
         weight = ngram_mod.weight
         if not offload:
@@ -345,6 +345,25 @@ def _pin_qwen4_exp_ple_ngram_on_host(
             continue
         direct = _open_qwen4_exp_ple_shards_from_checkpoint(model_dir, module_to_prefix.get(id(ngram_mod), ''),
                                                             tuple(weight.shape), weight.dtype)
+        candidates.append((ple, ngram_mod, direct))
+
+    if allow_meta:
+        local_ok = bool(candidates) and all(direct is not None for _, _, direct in candidates)
+        if distributed:
+            from twinkle.utils import framework_util
+
+            all_ok = all(framework_util.all_gather_object(local_ok))
+        else:
+            all_ok = local_ok
+        if not all_ok:
+            # Keep every rank's original nn.Embedding untouched so distributed cache fallback stays in lockstep.
+            return False
+
+    offloaded_names = set()
+    pinned = 0
+    pinned_direct = 0
+    for ple, ngram_mod, direct in candidates:
+        weight = ngram_mod.weight
         if weight.device.type == 'meta' and direct is None:
             continue
         name = weight_to_name.get(id(weight))
@@ -356,17 +375,18 @@ def _pin_qwen4_exp_ple_ngram_on_host(
                            'and frozen, so it will not be trained.')
         if direct is not None and len(direct) > 1:
             ple.ple_embedding.ngram_embedding = _ShardedHostEmbeddingProxy(direct)
-            used_direct_shards = True
+            pinned_direct += 1
         elif direct is not None and len(direct) == 1:
             ngram_mod.weight = nn.Parameter(direct[0], requires_grad=False)
             ple.ple_embedding.ngram_embedding = _HostEmbeddingProxy(ngram_mod)
-            used_direct_shards = True
+            pinned_direct += 1
         else:
             if weight.device.type != 'cpu':
                 ngram_mod.to('cpu')
             ple.ple_embedding.ngram_embedding = _HostEmbeddingProxy(ngram_mod)
         pinned += 1
 
+    used_direct_shards = pinned > 0 and pinned_direct == pinned
     if offloaded_names:
         # Record the exact param names removed from the module tree so a later optimizer rebind
         # (full-param GRPO builds the optimizer before this offload runs) drops them instead of failing.
@@ -400,24 +420,34 @@ def _resolve_sp_context(module: nn.Module):
     return _attention_context(module)
 
 
+def _is_unpadded_contiguous_position_ids(pos_ids: Optional[torch.Tensor], seq_len: int) -> bool:
+    if pos_ids is None:
+        return True
+    if not torch.is_tensor(pos_ids):
+        return False
+    if pos_ids.ndim == 3:
+        pos_ids = pos_ids[0]
+    if pos_ids.ndim != 2 or pos_ids.shape[1] != seq_len:
+        return False
+    expected = torch.arange(seq_len, device=pos_ids.device, dtype=pos_ids.dtype).unsqueeze(0)
+    return bool((pos_ids == expected).all())
+
+
 def _is_unpadded_sp_sequence(sp, global_seq_len: int) -> bool:
     extra = getattr(sp, 'extra_kwargs', None) or {}
     if extra.get('padding_free', False):
         return False
     sp_mask = extra.get('attention_mask')
+    pos_ids = getattr(sp, 'real_position_ids', None)
+    if sp_mask is None and pos_ids is None:
+        return False
     if sp_mask is not None:
         if not torch.is_tensor(sp_mask) or sp_mask.ndim != 2 or sp_mask.shape[1] != global_seq_len:
             return False
         if not bool((sp_mask != 0).all()):
             return False
-    pos_ids = getattr(sp, 'real_position_ids', None)
-    if torch.is_tensor(pos_ids):
-        if pos_ids.ndim == 3:
-            pos_ids = pos_ids[0]
-        if pos_ids.ndim != 2 or pos_ids.shape[1] != global_seq_len:
-            return False
-        if bool((pos_ids < 0).any()) or (global_seq_len > 1 and bool((pos_ids[:, 1:] == 0).any())):
-            return False
+    if pos_ids is not None and not _is_unpadded_contiguous_position_ids(pos_ids, global_seq_len):
+        return False
     return True
 
 
@@ -445,8 +475,9 @@ def _patch_qwen4_attn_cls(attn_cls: type, rotary_fn) -> None:
         sp_size = int(getattr(sp, 'seq_world_size', None) or getattr(sp, 'world_size', 1) or 1) if sp is not None else 1
         global_seq_len = hidden_states.shape[1] * sp_size if can_check_fast else 0
         if (attn_fn is not None and 1 <= global_seq_len <= self.indexer.token_budget
-                and (_is_unpadded_sp_sequence(sp, global_seq_len) if sp_size > 1 else _is_unpadded_qsa_cumulative_mask(
-                    attention_mask, hidden_states.shape[1]))):
+                and (_is_unpadded_sp_sequence(sp, global_seq_len) if sp_size > 1 else
+                     (_is_unpadded_qsa_cumulative_mask(attention_mask, hidden_states.shape[1])
+                      and _is_unpadded_contiguous_position_ids(kwargs.get('position_ids'), hidden_states.shape[1])))):
             input_shape = hidden_states.shape[:-1]
             hidden_shape = (*input_shape, -1, self.head_dim)
             q_states, gate = torch.chunk(

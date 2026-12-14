@@ -423,10 +423,10 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         # Only FSDP's non-source ranks hold meta placeholders; other strategies load real
         # weights on every rank, and with offload disabled FSDP shards the table itself.
         if offload and isinstance(strategy, NativeFSDPStrategy):
-            if _pin_qwen4_exp_ple_ngram_on_host(model, model_dir=model_dir, allow_meta=True):
+            distributed = dist.is_available() and dist.is_initialized()
+            if _pin_qwen4_exp_ple_ngram_on_host(model, model_dir=model_dir, allow_meta=True, distributed=distributed):
                 return
             cache_path = _qwen4_exp_ple_ngram_cache_path(model_dir)
-            distributed = dist.is_available() and dist.is_initialized()
             is_source = not distributed or strategy.is_pretrained_loading_source()
             error = None
             try:
