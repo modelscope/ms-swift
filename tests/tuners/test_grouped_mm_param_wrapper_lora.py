@@ -224,12 +224,16 @@ class TestGroupedMmParamWrapperLora(unittest.TestCase):
                             x_c = x0.clone().requires_grad_(True)
                             w_c = w0.clone().requires_grad_(True)
                             with patch.object(
-                                    ParamWrapper,
-                                    'get_delta_weight',
-                                    autospec=True,
-                                    side_effect=ParamWrapper.get_delta_weight) as spy_dw:
+                                    nn.utils.parametrize,
+                                    'register_parametrization',
+                                    wraps=nn.utils.parametrize.register_parametrization) as spy_reg, patch.object(
+                                        ParamWrapper,
+                                        'get_delta_weight',
+                                        autospec=True,
+                                        side_effect=ParamWrapper.get_delta_weight) as spy_dw:
                                 y_c = cand(x_c, ids, w_c)
                                 (y_c * grad_out).sum().backward()
+                                self.assertEqual(spy_reg.call_count, 0)
                                 self.assertEqual(spy_dw.call_count, 0)
 
                             base_experts = next(m for m in cand.modules()
@@ -305,12 +309,69 @@ class TestGroupedMmParamWrapperLora(unittest.TestCase):
         torch.testing.assert_close(y_ckpt, y_ref, rtol=1e-4, atol=1e-5)
         torch.testing.assert_close(x_ckpt.grad, x_ref.grad, rtol=1e-4, atol=1e-5)
 
-        # Non-grouped_mm (`eager`) must seamlessly fall back to stock ParamWrapper
+        # Non-grouped_mm (`eager`) must seamlessly fall back to stock ParamWrapper across all PEFT versions
         eager_model = _make_peft_moe(impl='eager', rank=4)
         with patch.object(
-                ParamWrapper, 'get_delta_weight', autospec=True, side_effect=ParamWrapper.get_delta_weight) as spy_dw:
-            _ = eager_model(x, ids, w)
-            self.assertGreater(spy_dw.call_count, 0)
+                nn.utils.parametrize, 'register_parametrization',
+                wraps=nn.utils.parametrize.register_parametrization) as spy_reg:
+            y_eager = eager_model(x, ids, w)
+            self.assertGreater(spy_reg.call_count, 0)
+        torch.testing.assert_close(y_eager, _run_dense_reference(eager_model, x, ids, w), rtol=1e-4, atol=1e-5)
+
+    def test_factor_layout_compat_across_peft_swap_conventions(self):
+        # Verify both peft >= 0.19.1 (_did_swap_in_out_features = not is_transposed) and peft <= 0.19.0
+        # (_did_swap_in_out_features = is_transposed / False), including square projections (in_dim == out_dim).
+        for is_transposed in (False, True):
+            for hidden_dim, inter_dim, has_gate in ((16, 8, True), (16, 16, False)):
+                for legacy_swap in (False, True):
+                    with self.subTest(
+                            is_transposed=is_transposed,
+                            dims=(hidden_dim, inter_dim),
+                            has_gate=has_gate,
+                            legacy_swap=legacy_swap):
+                        cand = _make_peft_moe(
+                            num_experts=4,
+                            hidden_dim=hidden_dim,
+                            intermediate_dim=inter_dim,
+                            rank=4,
+                            is_transposed=is_transposed,
+                            has_gate=has_gate,
+                            dtype=torch.float32,
+                            device='cpu',
+                        )
+                        if legacy_swap:
+                            for m in cand.modules():
+                                if isinstance(m, ParamWrapper):
+                                    w_a = m.lora_A['default'].weight
+                                    w_b = m.lora_B['default'].weight
+                                    new_a = nn.Linear(w_b.shape[0], m.num_experts * 4, bias=False)
+                                    new_b = nn.Linear(m.num_experts * 4, w_a.shape[1], bias=False)
+                                    with torch.no_grad():
+                                        new_a.weight.normal_(0.0, 0.05)
+                                        new_b.weight.normal_(0.0, 0.05)
+                                    m.lora_A['default'] = new_a
+                                    m.lora_B['default'] = new_b
+                                    m._did_swap_in_out_features = not bool(
+                                        getattr(m, '_did_swap_in_out_features', False))
+                        ref = copy.deepcopy(cand)
+                        ids = torch.tensor([[0, 2], [1, 3], [2, 1], [3, 0]], dtype=torch.long)
+                        x = torch.randn(4, hidden_dim)
+                        w = torch.softmax(torch.randn(4, 2), dim=-1)
+                        grad_out = torch.randn(4, hidden_dim)
+
+                        x_c = x.clone().requires_grad_(True)
+                        y_c = cand(x_c, ids, w)
+                        (y_c * grad_out).sum().backward()
+
+                        x_r = x.clone().requires_grad_(True)
+                        y_r = _run_dense_reference(ref, x_r, ids, w)
+                        (y_r * grad_out).sum().backward()
+
+                        torch.testing.assert_close(y_c, y_r, rtol=1e-4, atol=1e-5)
+                        torch.testing.assert_close(x_c.grad, x_r.grad, rtol=1e-4, atol=1e-5)
+                        for (_, p1), (_, p2) in zip(cand.named_parameters(), ref.named_parameters()):
+                            if p1.requires_grad:
+                                torch.testing.assert_close(p1.grad, p2.grad, rtol=1e-4, atol=1e-5)
 
     @unittest.skipUnless(torch.cuda.is_available(), 'CUDA required')
     def test_cuda_dtypes_mixed_fp32_lora_and_unaligned_ranks(self):

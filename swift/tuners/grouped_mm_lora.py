@@ -38,6 +38,32 @@ def _is_16byte_aligned(dim: int, dtype: torch.dtype) -> bool:
     return (dim * dtype.itemsize) % 16 == 0
 
 
+def _extract_grouped_lora_factors(
+    wrapper: nn.Module,
+    w_a: torch.Tensor,
+    w_b: torch.Tensor,
+    num_experts: int,
+    is_transposed: bool,
+    dtype: torch.dtype,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Return `(lhs, rhs)` with shapes `(E, in_dim, r)` and `(E, r, out_dim)` matching `ParamWrapper.get_delta_weight`.
+
+    `ParamWrapper` computes `einsum('o r e, e r i -> e o i', B, A)` when `_did_swap_in_out_features` is True and
+    `einsum('o r e, e r i -> e i o', B, A)` otherwise (including `peft < 0.19.1` where the flag was absent or inverted
+    relative to `is_transposed`). Combining `_did_swap_in_out_features` with `is_transposed` via XOR selects the exact
+    factor order for `(x @ lhs) @ rhs` across all PEFT versions, including square `in_dim == out_dim` projections.
+    """
+    a_er_f = w_a.reshape(num_experts, -1, w_a.shape[-1])
+    b_ef_r = w_b.reshape(w_b.shape[0], -1, num_experts).permute(2, 0, 1)
+    if bool(getattr(wrapper, '_did_swap_in_out_features', False)) != bool(is_transposed):
+        lhs = a_er_f.transpose(1, 2)
+        rhs = b_ef_r.transpose(1, 2)
+    else:
+        lhs = b_ef_r
+        rhs = a_er_f
+    return lhs.to(dtype=dtype).contiguous(), rhs.to(dtype=dtype).contiguous()
+
+
 class _WideBmmGroupedLinearFn(torch.autograd.Function):
     """High-arithmetic-intensity CUDA grouped linear + LoRA without persistent 3D weight deltas.
 
@@ -153,7 +179,7 @@ def _try_run_wide_bmm_grouped_linear(
     if threshold <= 0 or inp_g.shape[0] < num_experts * threshold:
         return None
 
-    active_specs: List[Tuple[torch.Tensor, torch.Tensor, float]] = []
+    active_specs: List[Tuple[nn.Module, torch.Tensor, torch.Tensor, float]] = []
     for wrapper in wrappers:
         for active_adapter in wrapper.active_adapters:
             if active_adapter not in wrapper.lora_A:
@@ -162,7 +188,7 @@ def _try_run_wide_bmm_grouped_linear(
             w_b = wrapper.lora_B[active_adapter].weight
             if hasattr(w_a, 'ds_id') or hasattr(w_b, 'ds_id'):
                 return None
-            active_specs.append((w_a, w_b, float(wrapper.scaling[active_adapter])))
+            active_specs.append((wrapper, w_a, w_b, float(wrapper.scaling[active_adapter])))
 
     if not active_specs:
         return None
@@ -170,9 +196,8 @@ def _try_run_wide_bmm_grouped_linear(
     a_list: List[torch.Tensor] = []
     b_list: List[torch.Tensor] = []
     scales: List[float] = []
-    for w_a, w_b, scaling in active_specs:
-        a_3d = w_a.reshape(num_experts, -1, w_a.shape[-1]).transpose(1, 2).to(dtype=dt).contiguous()
-        b_3d = w_b.reshape(w_b.shape[0], -1, num_experts).permute(2, 1, 0).to(dtype=dt).contiguous()
+    for wrapper, w_a, w_b, scaling in active_specs:
+        a_3d, b_3d = _extract_grouped_lora_factors(wrapper, w_a, w_b, num_experts, is_transposed, dt)
         a_list.append(a_3d)
         b_list.append(b_3d)
         scales.append(scaling)
@@ -236,6 +261,7 @@ def _apply_grouped_lora_deltas(
     wrappers: List[nn.Module],
     offsets: torch.Tensor,
     num_experts: int,
+    is_transposed: bool,
     grouped_mm_fn,
     fallback_op,
 ) -> torch.Tensor:
@@ -251,11 +277,7 @@ def _apply_grouped_lora_deltas(
             with _maybe_gather_ds_params([lora_a_mod.weight, lora_b_mod.weight]):
                 w_a = lora_a_mod.weight
                 w_b = lora_b_mod.weight
-                # ParamWrapper swaps (in_features, out_features) when not is_transposed so that
-                # w_a is always (r * E, in_dim) grouped as (E, r, in_dim) and w_b is always
-                # (out_dim, r * E) grouped as (out_dim, r, E), regardless of is_transposed.
-                a_3d = w_a.reshape(num_experts, -1, w_a.shape[-1]).transpose(1, 2).to(dtype=compute_dt).contiguous()
-                b_3d = w_b.reshape(w_b.shape[0], -1, num_experts).permute(2, 1, 0).to(dtype=compute_dt).contiguous()
+                a_3d, b_3d = _extract_grouped_lora_factors(wrapper, w_a, w_b, num_experts, is_transposed, compute_dt)
                 delta = _run_grouped_mm_lowrank(inp_g, a_3d, b_3d, offsets, grouped_mm_fn, fallback_op)
             proj_out = proj_out + (delta * scaling).to(proj_out.dtype)
     return proj_out
@@ -401,7 +423,8 @@ def patch_grouped_mm_param_wrapper() -> bool:
         if wide_out is not None:
             return wide_out
         out = orig_grouped_linear(input, weight, offs, bias=bias, is_transposed=is_transposed)
-        return _apply_grouped_lora_deltas(out, input, wrappers, offs, weight.shape[0], hf_moe._grouped_mm, fallback_op)
+        return _apply_grouped_lora_deltas(out, input, wrappers, offs, weight.shape[0], is_transposed,
+                                          hf_moe._grouped_mm, fallback_op)
 
     def _grouped_mm_experts_trampoline(self: nn.Module, hidden_states: torch.Tensor, *args, **kwargs) -> torch.Tensor:
         active_mod_map = _ACTIVE_GROUPED_MM_MODULE_SPECS.get()
