@@ -901,12 +901,16 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         tokenizer = _tokenizer_of(processor)
         tokenizer.padding_side = 'left'
         if os.path.isfile(os.path.join(model_dir, 'decision_config.json')):
-            tokenizer.d3_config = load_d3_config(model_dir, tokenizer)
+            d3_config = load_d3_config(model_dir, tokenizer)
         else:
             saved_meta = D3ReadoutHead._read_saved_meta(model_dir)
             if saved_meta is None:
                 raise FileNotFoundError(f'D3 decision metadata not found under {model_dir!r}.')
-            tokenizer.d3_config = saved_meta['decision_config']
+            d3_config = saved_meta['decision_config']
+        # The template reads the OUTER processor; a multimodal-layout release wraps the tokenizer in
+        # a Qwen3VLProcessor, so mount on both layers to cover it and the pure-tokenizer layout.
+        processor.d3_config = d3_config
+        tokenizer.d3_config = d3_config
         return processor
 
     def process_tokenizer(self, processor):
@@ -939,10 +943,11 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         return model
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
-        # D3's dispatcher calls the text backbone directly (no lm_head), so it is a task_forward,
-        # not a task_head.
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
+        # D3's dispatcher calls the text backbone directly (no lm_head), so the readout is a
+        # task_forward, not a task_head; the mount itself follows the decision spec's dual-name
+        # convention. A single scoring_head mount would leave the same tensors under two names in
+        # the optimizer's param-group build (named_parameters' first mount + the head merge).
+        super().attach_scoring_head(model, head)
         self._attach_task_forward(model, self._d3_forward, {'head': head})
 
     @classmethod

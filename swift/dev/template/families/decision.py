@@ -11,6 +11,7 @@ from ..constant import LLMTemplateType, MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..media import load_image
 from ..meta import TemplateMeta
+from ..processor import unwrap_tokenizer
 from ..register import register_template
 from ..utils import Context
 from .qwen import Qwen3_5Template, QwenTemplateMeta
@@ -85,7 +86,10 @@ class DecisionBatchMixin:
         # Derive the padding side from the batch itself: the dev InputProcessor pads by the
         # configured padding_side at training and inference alike (legacy pads left at inference).
         if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
-            flat['left_padding'] = not bool(attention_mask[:, 0].all())
+            # The head reads hidden_states[:, -1]; that is the true sequence tail whenever the
+            # tail is not padding (left padding or an unpadded batch, e.g. batch_size=1), and
+            # wrong only under right padding.
+            flat['left_padding'] = bool(attention_mask[:, -1].all())
         else:
             flat['left_padding'] = self.padding_side == 'left'
         flat['seq_lens'] = seq_lens
@@ -107,6 +111,16 @@ class DecisionBatchMixin:
             if rows:
                 inputs['labels'] = torch.tensor(rows, dtype=torch.float32)
         return super()._post_collate(inputs)
+
+    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        # Multimodal backbone families (e.g. Qwen3VL) rebuild the forward dict down to
+        # {'inputs_embeds': ...} when merging vision into the embeds; decision_meta rides the
+        # batch dict, not the model signature, so carry it across the rebuild.
+        res = super()._post_encode(model, inputs)
+        meta = inputs.get('decision_meta')
+        if meta is not None:
+            res['decision_meta'] = meta
+        return res
 
 
 class DecisionTemplate(DecisionBatchMixin):
@@ -194,13 +208,6 @@ class DecisionTemplate(DecisionBatchMixin):
             'kinds': [QUESTION_TYPES[fields['kind']]],
         }
         return encoded
-
-    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        res = super()._post_encode(model, inputs)
-        meta = inputs.get('decision_meta') if isinstance(inputs, dict) else None
-        if meta is not None and isinstance(res, dict):
-            res['decision_meta'] = meta
-        return res
 
 
 class JevTemplate(DecisionTemplate, Qwen3_5Template):
@@ -1055,7 +1062,9 @@ class D3Template(DecisionBatchMixin, Qwen3_5Template):
         chat_kwargs.setdefault('enable_thinking', False)
         messages = d3_messages(state, extra['questions'][0], options, config['codes'])
         text = self.processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **chat_kwargs)
-        input_ids = self.processor.encode(text, add_special_tokens=False)
+        # A multimodal-layout release wraps the tokenizer in a Qwen3VLProcessor; the encoding
+        # API lives on the inner tokenizer (the wrapper carries apply_chat_template, not encode).
+        input_ids = unwrap_tokenizer(self.processor).encode(text, add_special_tokens=False)
         limit = config.get('max_length')
         limits = [n for n in (self.max_length, limit) if n is not None]
         if limits and len(input_ids) > min(limits):

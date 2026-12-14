@@ -360,7 +360,12 @@ def release():
 
 @pytest.fixture(scope='module')
 def device(release):
-    return os.environ.get('D3_TEST_DEVICE', 'cpu')
+    # linear_attention needs the CUDA causal_conv1d kernel, so the forward-parity tests cannot run
+    # on CPU; default to the first visible GPU and honor an explicit D3_TEST_DEVICE override.
+    import torch
+
+    default = 'cuda:0' if torch.cuda.is_available() else 'cpu'
+    return os.environ.get('D3_TEST_DEVICE', default)
 
 
 @contextmanager
@@ -396,7 +401,10 @@ def tiny_dir(release, tmp_path_factory):
 
     out = tmp_path_factory.mktemp('tiny_d3')
     for name in ('tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json', 'chat_template.jinja',
-                 'vocab.json', 'merges.txt', 'added_tokens.json', 'decision_config.json'):
+                 'vocab.json', 'merges.txt', 'added_tokens.json', 'decision_config.json',
+                 # The real release ships a multimodal processor config; keep the fixture on the
+                 # same build_processor path (AutoProcessor wrapper, not a bare tokenizer).
+                 'preprocessor_config.json'):
         if (release / name).is_file():
             shutil.copyfile(release / name, out / name)
     base = json.loads((release / 'config.json').read_text())
@@ -425,14 +433,19 @@ def tiny_dir(release, tmp_path_factory):
 
 
 def load_tiny(path):
-    """Load through the v5 loader chain exactly as dev training does."""
-    from swift.dev.builder.model import _resolve_model_loader
+    """Load through the v5 loader chains exactly as dev training does: the actor rides
+    TransformersModel (twinkle hooks), the encoding side rides load_model_processor, the same
+    weightless chain ``prepare_template`` uses to attach model_info/model_meta before
+    build_template."""
+    from swift.dev.builder.model import _resolve_model_loader, load_model_processor
     from swift.dev.config import ModelConfig
     from swift.dev.model import TransformersModel
 
-    loader = _resolve_model_loader(ModelConfig(model=path, model_type='d3'))
+    config = ModelConfig(model=path, model_type='d3', task_type='decision')
+    loader = _resolve_model_loader(config)
     model = TransformersModel(model_id=path, model_loader=loader, mixed_precision='no')
-    return model, model._default_tokenizer
+    _, processor = load_model_processor(config)
+    return model, processor
 
 
 def move_batch(batch, device):
@@ -455,7 +468,9 @@ def test_generation_wrapper_preserves_release_weights(tiny_dir, device):
     head = inner.scoring_head
     assert isinstance(head, D3ReadoutHead)
     assert head.readout.weight.dtype == torch.float32
-    assert processor.padding_side == 'left'
+    from swift.dev.template.processor import unwrap_tokenizer
+
+    assert unwrap_tokenizer(processor).padding_side == 'left'
 
 
 def test_tiny_matches_official_prompt_encoder(tiny_dir, release, device):
@@ -470,7 +485,8 @@ def test_tiny_matches_official_prompt_encoder(tiny_dir, release, device):
     if device != 'cpu':
         model.model = model.model.to(device)
     model.eval()
-    template = build_template(TemplateConfig(template='d3', max_length=1024), processor, task_type='decision')
+    template = build_template(
+        TemplateConfig(template='d3', max_length=1024, padding_side='left'), processor, task_type='decision')
     # Explicit test opt-in authorizes loading the release reference code; production never imports it.
     sys.path.insert(0, str(release))
     try:
