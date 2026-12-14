@@ -55,16 +55,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # A fork PR cannot read repository variables, so `vars.CI_GPU_IMAGE` alone resolves to the
+          # empty string: no container, and the job runs on the host's own python. The fallback keeps
+          # every PR in the same image the trunk uses. container.image cannot read `env`, so the
+          # fallback is repeated at each site instead of being hoisted into a workflow-level env.
           - accelerator: cuda
             runner: gpu
-            image: ${{ vars.CI_GPU_IMAGE }}
+            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
             options: --gpus all --shm-size=16gb
-          # Same image without --gpus: the NVIDIA container hook is what demands cuda>=13.0 of the
-          # host driver, so a box with an older driver still runs the CPU cases on this leg.
+          # Same image without --gpus. The NVIDIA container hook is what injects libcuda.so.1, so
+          # without it torch cannot even load: the image ships a forward-compatibility libcuda under
+          # /usr/local/cuda/compat, and LD_LIBRARY_PATH has to name it or collection dies with
+          # "libcuda.so.1: cannot open shared object file". Prepending it is harmless on the cuda
+          # leg, where the hook's own driver library wins.
           - accelerator: cpu
             runner: gpu
-            image: ${{ vars.CI_GPU_IMAGE }}
-            options: --shm-size=16gb
+            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
+            options: >-
+              --shm-size=16gb
+              --env LD_LIBRARY_PATH=/usr/local/cuda/compat:/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64
           - accelerator: npu
             runner: linux-aarch64-a2-1
             image: ascendai/cann:8.3.rc2-910b-ubuntu22.04-py3.11
@@ -81,7 +90,7 @@ jobs:
     timeout-minutes: 240
     container:
       image: ${{ matrix.image }}
-      options: ${{ matrix.options }} --volume=${{ vars.CI_MODELSCOPE_CACHE }}:/root/.cache/modelscope
+      options: ${{ matrix.options }} --volume=${{ vars.CI_MODELSCOPE_CACHE || '/data/modelscope/model_scope_cache' }}:/root/.cache/modelscope
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -134,8 +143,8 @@ jobs:
     runs-on: [self-hosted, gpu]
     timeout-minutes: 240
     container:
-      image: ${{ vars.CI_GPU_IMAGE }}
-      options: --gpus all --shm-size=16gb --volume=${{ vars.CI_MODELSCOPE_CACHE }}:/root/.cache/modelscope
+      image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
+      options: --gpus all --shm-size=16gb --volume=${{ vars.CI_MODELSCOPE_CACHE || '/data/modelscope/model_scope_cache' }}:/root/.cache/modelscope
     steps:
       - uses: actions/checkout@v4
       - name: Resolve twinkle ref
