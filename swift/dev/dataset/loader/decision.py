@@ -3,8 +3,8 @@
 the ``<family>_decision`` loaders read offline mini corpora shipped with swift (no network needed)."""
 import os
 
-from ..preprocessor import (ClefPreprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor, OmniJevPreprocessor,
-                            StartLuxPreprocessor, Thx02Preprocessor)
+from ..preprocessor import (ClefPreprocessor, D3Preprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor,
+                            OmniJevPreprocessor, StartLuxPreprocessor, Thx02Preprocessor)
 from .base import DatasetLoader, register_dataset
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'decision_data')
@@ -24,6 +24,14 @@ class ClefDecisionLoader(DatasetLoader):
     dataset_paths = [os.path.join(_DATA_DIR, 'clef.jsonl')]
     preprocessor = ClefPreprocessor
     tags = ['decision', 'clef']
+
+
+@register_dataset
+class D3DecisionLoader(DatasetLoader):
+    dataset_type = 'd3_decision'
+    dataset_paths = [os.path.join(_DATA_DIR, 'd3.jsonl')]
+    preprocessor = D3Preprocessor
+    tags = ['decision']
 
 
 @register_dataset
