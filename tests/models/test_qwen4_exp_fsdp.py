@@ -178,6 +178,68 @@ def test_full_checkpoint_restores_host_table(tmp_path, checkpointing):
     torch.testing.assert_close(model[0].weight, expected)
 
 
+@pytest.mark.parametrize('is_main_process', [True, False])
+@pytest.mark.parametrize('checkpointing', [False, True])
+def test_fsdp2_load_skips_host_table(monkeypatch, is_main_process, checkpointing):
+    from types import SimpleNamespace
+
+    import swift.model.fsdp as swift_fsdp
+
+    embedding = nn.Embedding(8, 3).requires_grad_(False)
+    layer = nn.Sequential(_HostEmbeddingProxy(embedding), nn.BatchNorm1d(3))
+    proxy = layer[0]
+    expected = proxy.weight.detach().clone()
+    ptr = proxy.weight.data_ptr()
+    if checkpointing:
+        from torch.distributed.algorithms._checkpoint.checkpoint_wrapper import checkpoint_wrapper
+        layer = checkpoint_wrapper(layer, preserve_rng_state=False)
+    model = nn.Sequential(layer)
+    full_sd = dict(model.state_dict()) if is_main_process else {}
+    model.to('meta')
+
+    broadcasted = []
+
+    def fake_load(accelerator, target, sd, cpu_offload=False):
+        sharded = target.state_dict()
+        assert not any(k.endswith('0.weight') for k in sharded)
+        target.load_state_dict(sharded, assign=True)
+        return target
+
+    monkeypatch.setattr(swift_fsdp, '_original_fsdp2_load_full_state_dict', fake_load)
+    monkeypatch.setattr(torch.distributed, 'broadcast', lambda t, src=0, **kw: broadcasted.append(tuple(t.shape)))
+    accelerator = SimpleNamespace(is_main_process=is_main_process, device=torch.device('cpu'))
+
+    swift_fsdp._patched_fsdp2_load_full_state_dict(accelerator, model, full_sd)
+
+    assert (8, 3) not in broadcasted
+    assert len(broadcasted) == 5  # BatchNorm1d parameters and buffers
+    assert proxy.weight.device.type == 'cpu'
+    assert proxy.weight.data_ptr() == ptr
+    torch.testing.assert_close(proxy.weight, expected)
+    assert any(k.endswith('0.weight') for k in model.state_dict())  # restored once the hook is removed
+
+
+def test_skip_buffer_sync_prefix_and_wrappers():
+    from torch.distributed.algorithms._checkpoint.checkpoint_wrapper import checkpoint_wrapper
+
+    from swift.model.fsdp import _skip_buffer_sync
+
+    proxy = _HostEmbeddingProxy(nn.Embedding(4, 2).requires_grad_(False))
+    assert _skip_buffer_sync(proxy, 'weight', '')
+    assert _skip_buffer_sync(proxy, 'p.weight', 'p.')
+
+    compiled = nn.Module()
+    compiled._orig_mod = proxy
+    assert _skip_buffer_sync(compiled, 'weight', '')
+
+    wrapped = nn.Sequential(checkpoint_wrapper(proxy, preserve_rng_state=False), nn.Linear(2, 2))
+    assert _skip_buffer_sync(wrapped, '0.weight', '')
+    assert _skip_buffer_sync(wrapped, '0._checkpoint_wrapped_module.weight', '')
+    assert _skip_buffer_sync(wrapped, 'pre.0._checkpoint_wrapped_module.weight', 'pre.')
+    assert not _skip_buffer_sync(wrapped, '1.weight', '')
+    assert not _skip_buffer_sync(wrapped, 'missing.weight', '')
+
+
 def test_lora_targets_exclude_indexer():
     import re
     from types import SimpleNamespace

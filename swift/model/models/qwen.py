@@ -1801,6 +1801,8 @@ class _HostEmbeddingProxy(nn.Module):
     Gathering into a pinned staging buffer lets the device copy run asynchronously.
     """
 
+    _fsdp2_skip_buffer_sync = True
+
     def __init__(self, host_embedding: nn.Embedding):
         super().__init__()
         object.__setattr__(self, '_host_embedding', host_embedding)
