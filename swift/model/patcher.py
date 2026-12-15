@@ -551,6 +551,8 @@ def patch_mp_ddp():
         return
     _mp_ddp_patched = True
     if is_mp_ddp():
+        from swift.sequence_parallel.sequence_parallel import call_with_supported_kwargs
+
         if transformers_5:
             from transformers.integrations import accelerate as tf_accelerate
             get_balanced_memory = tf_accelerate.get_balanced_memory
@@ -570,7 +572,8 @@ def patch_mp_ddp():
             device_ids = list(range(local_rank, n_gpu, local_world_size))
             max_memory = _get_max_memory(device_ids)
             max_memory = _sync_max_memory(max_memory)
-            max_memory = get_balanced_memory(model, max_memory, low_zero=False, **kwargs)
+            # Device mapping and memory estimation can accept different keywords across Transformers versions.
+            max_memory = call_with_supported_kwargs(get_balanced_memory, model, max_memory, low_zero=False, **kwargs)
             max_memory = {k: v for k, v in max_memory.items() if v > 0}
             return infer_auto_device_map(model, max_memory, verbose=verbose, **kwargs)
 
