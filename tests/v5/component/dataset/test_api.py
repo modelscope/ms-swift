@@ -711,7 +711,8 @@ class TestDataSharding(ShardedBatchSamplerCase):
 
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
-    def test_build_dataloaders_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch, caplog):
+    def test_build_dataloaders_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch,
+                                                                              caplog):
         """Length grouping needs the global order, so the pair is mutually exclusive;
         build_dataloaders downgrades data_sharding with a warning rather than failing, and must SAY so."""
         import logging

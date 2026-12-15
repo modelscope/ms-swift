@@ -244,8 +244,7 @@ class PreferenceBatchEncoder:
                             raise ValueError('The reference must return one lazy handle per model data rank.')
                         local_count = len(rows) // data_world_size
                         ref_logps = [
-                            part
-                            for rank, handle in enumerate(ref_logps)
+                            part for rank, handle in enumerate(ref_logps)
                             for part in handle.split(parts_for(rows[rank * local_count:(rank + 1) * local_count]))
                         ]
                     elif same_mesh:

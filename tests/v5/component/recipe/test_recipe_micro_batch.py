@@ -285,17 +285,15 @@ def test_preference_encoder_preserves_reference_micro_batch_boundaries(same_mesh
     assert calls[0][0] == ('logps' if same_mesh else 'forward_only')
     assert calls[0][1] == batches
     assert calls[0][2] is None
-    assert [item[2]['inputs'] for item in dispatched] == [
-        batches[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)
-    ]
+    assert [item[2]['inputs'] for item in dispatched
+            ] == [batches[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)]
     expected = []
     offset = 0
     for count in counts:
         expected.append(ref_logps[offset:offset + count])
         offset += count
-    assert [item[2]['ref_logps'] for item in dispatched] == [
-        expected[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)
-    ]
+    assert [item[2]['ref_logps'] for item in dispatched
+            ] == [expected[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)]
     assert 'compute_reference' not in kwargs
 
 
