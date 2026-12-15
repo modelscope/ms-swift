@@ -85,30 +85,53 @@ def _check(processor, template, messages, extra=None):
 def test_text_and_image(we_mm, media):
     processor, template = we_mm
     _check(processor, template, [{'role': 'user', 'content': 'hello'}])
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'image', 'image': media['image']}, {'type': 'text', 'text': 'what?'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'image',
+                   'image': media['image']
+               }, {
+                   'type': 'text',
+                   'text': 'what?'
+               }],
+           }])
 
 
 def test_audio(we_mm, media):
     processor, template = we_mm
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'audio',
+                   'audio': media['audio']
+               }, {
+                   'type': 'text',
+                   'text': 'transcribe'
+               }],
+           }])
 
 
 def test_infer_encode_keeps_engine_snapshot(we_mm, media):
     """Inference encoding renders the serving-format placeholder snapshot while the model row
     keeps the fully expanded audio block and its Whisper features."""
     processor, template = we_mm
-    encoded = template.encode({
-        'messages': [{
-            'role': 'user',
-            'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
-        }],
-    }, add_generation_prompt=True)
+    encoded = template.encode(
+        {
+            'messages': [{
+                'role':
+                'user',
+                'content': [{
+                    'type': 'audio',
+                    'audio': media['audio']
+                }, {
+                    'type': 'text',
+                    'text': 'transcribe'
+                }],
+            }],
+        },
+        add_generation_prompt=True)
     assert encoded['audio_feature'] is not None
     assert len(encoded['engine_input_ids']) < len(encoded['input_ids'])
     assert encoded['engine_input_ids'].count(processor.tokenizer.convert_tokens_to_ids('<|audio_pad|>')) == 1
@@ -116,15 +139,23 @@ def test_infer_encode_keeps_engine_snapshot(we_mm, media):
 
 def test_video_and_video_audio(we_mm, media):
     processor, template = we_mm
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'video', 'video': media['video']}, {'type': 'text', 'text': 'describe'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'video',
+                   'video': media['video']
+               }, {
+                   'type': 'text',
+                   'text': 'describe'
+               }],
+           }])
     _check(
         processor,
         template,
         [{
-            'role': 'user',
+            'role':
+            'user',
             'content': [{
                 'type': 'video',
                 'video': media['video'],
@@ -134,7 +165,9 @@ def test_video_and_video_audio(we_mm, media):
                 'text': 'describe the scene and speech'
             }],
         }],
-        extra={'chat_template_kwargs': {'use_audio_in_video': True}},
+        extra={'chat_template_kwargs': {
+            'use_audio_in_video': True
+        }},
     )
 
 
@@ -146,16 +179,35 @@ def test_interleaved_media_order(we_mm, media):
         processor,
         template,
         [{
-            'role': 'user',
+            'role':
+            'user',
             'content': [
-                {'type': 'audio', 'audio': media['audio']},
-                {'type': 'video', 'video': media['video'], 'use_audio_in_video': True},
-                {'type': 'image', 'image': media['image']},
-                {'type': 'audio', 'audio': media['audio']},
-                {'type': 'text', 'text': 'compare'},
+                {
+                    'type': 'audio',
+                    'audio': media['audio']
+                },
+                {
+                    'type': 'video',
+                    'video': media['video'],
+                    'use_audio_in_video': True
+                },
+                {
+                    'type': 'image',
+                    'image': media['image']
+                },
+                {
+                    'type': 'audio',
+                    'audio': media['audio']
+                },
+                {
+                    'type': 'text',
+                    'text': 'compare'
+                },
             ],
         }],
-        extra={'chat_template_kwargs': {'use_audio_in_video': True}},
+        extra={'chat_template_kwargs': {
+            'use_audio_in_video': True
+        }},
     )
 
 
@@ -163,7 +215,13 @@ def test_training_labels_masks_media(we_mm, media):
     processor, template = we_mm
     messages = [{
         'role': 'user',
-        'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
+        'content': [{
+            'type': 'audio',
+            'audio': media['audio']
+        }, {
+            'type': 'text',
+            'text': 'transcribe'
+        }],
     }, {
         'role': 'assistant',
         'content': 'a tone',
@@ -189,28 +247,43 @@ def test_training_labels_masks_media(we_mm, media):
 def test_position_ids_match_checkpoint_rope_index(we_mm, media):
     """The template computes mRoPE without owning a model; it must match the checkpoint's own
     ``Qwen3_5Model.get_rope_index`` for a mixed image/video/audio row."""
-    from types import SimpleNamespace
-
     from transformers.dynamic_module_utils import get_class_from_dynamic_module
+    from types import SimpleNamespace
 
     from swift.dev.model.loader.wemm import _compat_use_kernelized_func
 
     processor, template = we_mm
     encoded = template.encode({
         'messages': [{
-            'role': 'user',
+            'role':
+            'user',
             'content': [
-                {'type': 'audio', 'audio': media['audio']},
-                {'type': 'video', 'video': media['video'], 'use_audio_in_video': True},
-                {'type': 'image', 'image': media['image']},
-                {'type': 'text', 'text': 'compare'},
+                {
+                    'type': 'audio',
+                    'audio': media['audio']
+                },
+                {
+                    'type': 'video',
+                    'video': media['video'],
+                    'use_audio_in_video': True
+                },
+                {
+                    'type': 'image',
+                    'image': media['image']
+                },
+                {
+                    'type': 'text',
+                    'text': 'compare'
+                },
             ],
         }],
-        'chat_template_kwargs': {'use_audio_in_video': True},
+        'chat_template_kwargs': {
+            'use_audio_in_video': True
+        },
     })
     with _compat_use_kernelized_func():
-        model_cls = get_class_from_dynamic_module(
-            'modeling_wemm.WeMMVideoForConditionalGeneration', processor.model_info.model_dir)
+        model_cls = get_class_from_dynamic_module('modeling_wemm.WeMMVideoForConditionalGeneration',
+                                                  processor.model_info.model_dir)
     modeling_module = __import__(model_cls.__module__, fromlist=['Qwen3_5Model'])
     expected, _ = modeling_module.Qwen3_5Model.get_rope_index(
         SimpleNamespace(config=processor.model_info.config),
@@ -234,8 +307,15 @@ def test_input_processor_collates_media(we_mm, media):
     rows = [
         template.encode({
             'messages': [{
-                'role': 'user',
-                'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
+                'role':
+                'user',
+                'content': [{
+                    'type': 'audio',
+                    'audio': media['audio']
+                }, {
+                    'type': 'text',
+                    'text': 'transcribe'
+                }],
             }, {
                 'role': 'assistant',
                 'content': 'ok',
@@ -243,17 +323,30 @@ def test_input_processor_collates_media(we_mm, media):
         }),
         template.encode({
             'messages': [{
-                'role': 'user',
+                'role':
+                'user',
                 'content': [
-                    {'type': 'video', 'video': media['video'], 'use_audio_in_video': True},
-                    {'type': 'image', 'image': media['image']},
-                    {'type': 'text', 'text': 'describe'},
+                    {
+                        'type': 'video',
+                        'video': media['video'],
+                        'use_audio_in_video': True
+                    },
+                    {
+                        'type': 'image',
+                        'image': media['image']
+                    },
+                    {
+                        'type': 'text',
+                        'text': 'describe'
+                    },
                 ],
             }, {
                 'role': 'assistant',
                 'content': 'ok',
             }],
-            'chat_template_kwargs': {'use_audio_in_video': True},
+            'chat_template_kwargs': {
+                'use_audio_in_video': True
+            },
         }),
     ]
     ip = InputProcessor(padding_free=False, **processor_kwargs(template))

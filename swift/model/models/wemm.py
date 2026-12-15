@@ -7,9 +7,8 @@ calls during load/forward; the compatibility shims below restore only those symb
 remote classes, leaving the installed transformers untouched for other models.
 """
 import importlib
-from contextlib import contextmanager
-
 import torch
+from contextlib import contextmanager
 from transformers import PreTrainedModel
 
 from swift.template import TemplateType

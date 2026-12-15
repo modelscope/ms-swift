@@ -9,9 +9,8 @@ remote classes, leaving the installed transformers untouched for other models.
 from __future__ import annotations
 
 import importlib
-from contextlib import contextmanager
-
 import torch
+from contextlib import contextmanager
 from transformers import PreTrainedModel
 
 from .base import ModelArch, ModelLoader, register_model

@@ -80,33 +80,55 @@ def test_text_and_image(we_mm, media):
     processor, template = we_mm
     template.set_mode('transformers')
     _check(processor, template, [{'role': 'user', 'content': 'hello'}])
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'image', 'image': media['image']}, {'type': 'text', 'text': 'what?'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'image',
+                   'image': media['image']
+               }, {
+                   'type': 'text',
+                   'text': 'what?'
+               }],
+           }])
 
 
 def test_audio(we_mm, media):
     processor, template = we_mm
     template.set_mode('transformers')
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'audio',
+                   'audio': media['audio']
+               }, {
+                   'type': 'text',
+                   'text': 'transcribe'
+               }],
+           }])
 
 
 def test_video_and_video_audio(we_mm, media):
     processor, template = we_mm
     template.set_mode('transformers')
-    _check(processor, template, [{
-        'role': 'user',
-        'content': [{'type': 'video', 'video': media['video']}, {'type': 'text', 'text': 'describe'}],
-    }])
+    _check(processor, template,
+           [{
+               'role': 'user',
+               'content': [{
+                   'type': 'video',
+                   'video': media['video']
+               }, {
+                   'type': 'text',
+                   'text': 'describe'
+               }],
+           }])
     _check(
         processor,
         template,
         [{
-            'role': 'user',
+            'role':
+            'user',
             'content': [{
                 'type': 'video',
                 'video': media['video'],
@@ -116,7 +138,9 @@ def test_video_and_video_audio(we_mm, media):
                 'text': 'describe the scene and speech'
             }],
         }],
-        extra={'chat_template_kwargs': {'use_audio_in_video': True}},
+        extra={'chat_template_kwargs': {
+            'use_audio_in_video': True
+        }},
     )
 
 
@@ -129,16 +153,35 @@ def test_interleaved_media_order(we_mm, media):
         processor,
         template,
         [{
-            'role': 'user',
+            'role':
+            'user',
             'content': [
-                {'type': 'audio', 'audio': media['audio']},
-                {'type': 'video', 'video': media['video'], 'use_audio_in_video': True},
-                {'type': 'image', 'image': media['image']},
-                {'type': 'audio', 'audio': media['audio']},
-                {'type': 'text', 'text': 'compare'},
+                {
+                    'type': 'audio',
+                    'audio': media['audio']
+                },
+                {
+                    'type': 'video',
+                    'video': media['video'],
+                    'use_audio_in_video': True
+                },
+                {
+                    'type': 'image',
+                    'image': media['image']
+                },
+                {
+                    'type': 'audio',
+                    'audio': media['audio']
+                },
+                {
+                    'type': 'text',
+                    'text': 'compare'
+                },
             ],
         }],
-        extra={'chat_template_kwargs': {'use_audio_in_video': True}},
+        extra={'chat_template_kwargs': {
+            'use_audio_in_video': True
+        }},
     )
 
 
@@ -147,7 +190,13 @@ def test_training_labels_masks_media(we_mm, media):
     template.set_mode('train')
     messages = [{
         'role': 'user',
-        'content': [{'type': 'audio', 'audio': media['audio']}, {'type': 'text', 'text': 'transcribe'}],
+        'content': [{
+            'type': 'audio',
+            'audio': media['audio']
+        }, {
+            'type': 'text',
+            'text': 'transcribe'
+        }],
     }, {
         'role': 'assistant',
         'content': 'a tone',

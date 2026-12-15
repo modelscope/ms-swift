@@ -7,10 +7,9 @@ byte-identical to the model author's inference path: image blocks, per-patch vid
 the audio timestamp grouping and the Whisper mel segments are all produced by their code.
 """
 import importlib
-from typing import Any, Dict, List, Literal
-
 import numpy as np
 import torch
+from typing import Any, Dict, List, Literal
 
 from swift.utils import get_env_args, get_logger
 from ..base import Template
@@ -103,8 +102,8 @@ class WeMMVideoTemplate(Qwen3_5Template):
         feature = media_mod.audio_features(samples, self.processor.feature_extractor)
         tokens = feature.shape[0] * media_mod.tokens_per_segment(self.processor.audio_config)
         interval = getattr(self.processor, 'timestamp_interval_sec', 1.0)
-        input_ids = media_mod.audio_ids(self.tokenizer, tokens,
-                                        self.processor.audio_config['second_per_window'], duration, interval)
+        input_ids = media_mod.audio_ids(self.tokenizer, tokens, self.processor.audio_config['second_per_window'],
+                                        duration, interval)
         return input_ids, feature
 
     def _process_video(self, source, media_mod, policy_mod, use_audio_in_video: bool, videos_kwargs=None):
@@ -140,16 +139,18 @@ class WeMMVideoTemplate(Qwen3_5Template):
             pre_resized = bool(info.get('wemm_pre_resized', False))
 
         area = int(frames.shape[1] * frames.shape[2] * len(frames))
-        size = ({'longest_edge': area, 'shortest_edge': area} if pre_resized else
-                policy_mod.video_resize_size(len(frames), options))
+        size = ({
+            'longest_edge': area,
+            'shortest_edge': area
+        } if pre_resized else policy_mod.video_resize_size(len(frames), options))
         kwargs = dict(videos_kwargs or {})
         kwargs.setdefault('size', size)
         if pre_resized:
             kwargs.setdefault('do_resize', False)
         from transformers.video_utils import VideoMetadata
         video_metadata = {
-            key: info[key] for key in
-            ('total_num_frames', 'fps', 'frames_indices', 'duration', 'width', 'height', 'video_backend')
+            key: info[key]
+            for key in ('total_num_frames', 'fps', 'frames_indices', 'duration', 'width', 'height', 'video_backend')
             if key in info
         }
         kwargs.update(do_sample_frames=False, video_metadata=[VideoMetadata(**video_metadata)])
@@ -193,7 +194,7 @@ class WeMMVideoTemplate(Qwen3_5Template):
         media_mod, policy_mod = _get_wemm_modules(self.processor)
         use_audio_in_video = bool(
             inputs.chat_template_kwargs.get('use_audio_in_video',
-                                           inputs.extra_kwargs.get('use_audio_in_video', self.use_audio_in_video)))
+                                            inputs.extra_kwargs.get('use_audio_in_video', self.use_audio_in_video)))
         images_kwargs = inputs.mm_processor_kwargs.get('images_kwargs')
         videos_kwargs = inputs.mm_processor_kwargs.get('videos_kwargs')
 
@@ -204,17 +205,17 @@ class WeMMVideoTemplate(Qwen3_5Template):
         for media_type, index in order:
             if media_type == 'image':
                 media_inputs = self.processor.image_processor(
-                    images=[media_mod.load_image(inputs.images[index])], return_tensors='pt',
-                    **(images_kwargs or {}))
+                    images=[media_mod.load_image(inputs.images[index])], return_tensors='pt', **(images_kwargs or {}))
                 grid = media_inputs['image_grid_thw'][0]
                 num_tokens = int(grid.prod()) // (self.processor.image_processor.merge_size**2)
-                blocks['image'].append([self.vision_start_token_id] + [self.image_token_id] * num_tokens +
-                                       [self.vision_end_token_id])
+                blocks['image'].append([self.vision_start_token_id] + [self.image_token_id] * num_tokens
+                                       + [self.vision_end_token_id])
                 image_pixels.append(media_inputs['pixel_values'])
                 image_grids.append(media_inputs['image_grid_thw'])
             elif media_type == 'video':
-                block, pixel_values, grid_thw, feature = self._process_video(
-                    inputs.videos[index], media_mod, policy_mod, use_audio_in_video, videos_kwargs)
+                block, pixel_values, grid_thw, feature = self._process_video(inputs.videos[index], media_mod,
+                                                                             policy_mod, use_audio_in_video,
+                                                                             videos_kwargs)
                 blocks['video'].append(block)
                 video_pixels.append(pixel_values)
                 video_grids.append(grid_thw)
