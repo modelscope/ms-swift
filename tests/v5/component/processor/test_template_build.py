@@ -192,8 +192,9 @@ DEV_ONLY_TEMPLATES = {
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
 #: first: a name that lands in neither set still fails, which is what keeps the coverage honest.
-#: Every legacy family is now onboarded, so the set is empty.
-LEGACY_ONLY_TEMPLATES: set = set()
+LEGACY_ONLY_TEMPLATES = {
+    'd3': 'D3-Flash decision readout is v4-only for now; the v4 docs route it with USE_SWIFT_V5=0',
+}
 
 
 def test_dev_registry_covers_every_legacy_template():

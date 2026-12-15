@@ -16,13 +16,17 @@ from swift.dev.template.families.qwen import Ovis1_6Template
 
 def test_shift_calls_stay_on_the_nominal_row_boundaries():  # noqa: C901
     dev = Path(__file__).resolve().parents[4] / 'swift' / 'dev'
-    # The twinkle checkout may sit either nested inside ms-swift (<repo>/twinkle) or as a sibling
-    # checkout directory; walk up until a `twinkle/src/twinkle` tree is found.
+    # The twinkle checkout sits nested inside ms-swift (<repo>/twinkle), as a sibling checkout
+    # directory, or at <repo>/.twinkle -- which is where ci.yaml's second actions/checkout puts it.
+    # Walk up until a `src/twinkle` tree is found under any of those names.
     twinkle = None
     for ancestor in dev.parents:
-        candidate = ancestor / 'twinkle' / 'src' / 'twinkle'
-        if candidate.is_dir():
-            twinkle = candidate
+        for name in ('twinkle', '.twinkle'):
+            candidate = ancestor / name / 'src' / 'twinkle'
+            if candidate.is_dir():
+                twinkle = candidate
+                break
+        if twinkle is not None:
             break
     assert twinkle is not None, 'twinkle/src/twinkle not found above swift/dev'
     names = {'shift', 'unshift', 'shift_values', 'unshift_values'}

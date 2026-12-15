@@ -45,6 +45,10 @@ env:
   # relying on whatever copy happens to be installed on a runner. twinkle's trunk is `main`
   # (there is no `master` branch -- naming it here failed the checkout step outright).
   TWINKLE_REF: main
+  # Same reason as twinkle: the image ships mcore_bridge 1.6.2, older than the 1.6.5 this repo
+  # declares as its oldest supported bridge, so knobs dev forwards (e.g. mtp_freeze) are missing
+  # from the installed copy. Pin the ref instead of trusting the image's bundled version.
+  MCORE_BRIDGE_REF: main
   MODELSCOPE_ENVIRONMENT: ci
   MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
   GPUS_PER_SLOT: 2
@@ -61,7 +65,7 @@ jobs:
           # fallback is repeated at each site instead of being hoisted into a workflow-level env.
           - accelerator: cuda
             runner: gpu
-            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
+            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift4.6.0' }}
             options: --gpus all --shm-size=16gb
           # Same image without --gpus. The NVIDIA container hook is what injects libcuda.so.1, so
           # without it torch cannot even load: the image ships a forward-compatibility libcuda under
@@ -70,7 +74,7 @@ jobs:
           # leg, where the hook's own driver library wins.
           - accelerator: cpu
             runner: gpu
-            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
+            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift4.6.0' }}
             options: >-
               --shm-size=16gb
               --env LD_LIBRARY_PATH=/usr/local/cuda/compat:/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64
@@ -98,14 +102,20 @@ jobs:
           repository: modelscope/twinkle
           ref: ${{ env.TWINKLE_REF }}
           path: .twinkle
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/mcore-bridge
+          ref: ${{ env.MCORE_BRIDGE_REF }}
+          path: .mcore-bridge
       - if: matrix.accelerator == 'cuda'
         name: Claim this slot's GPUs
         run: .github/slot_devices.sh >> "$GITHUB_ENV"
       # The image owns torch / TE / megatron / vllm / CANN. --no-deps keeps it that way: to add a
       # runtime dependency, rebuild the image, do not grow this file. A test that needs a specific
-      # dependency version installs it itself, inside the test.
+      # dependency version installs it itself, inside the test. twinkle and mcore-bridge are the
+      # exception: they are first-party trunks dev is written against, not base libraries.
       - run: |
-          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e .
+          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e ./.mcore-bridge -e .
           pip install -r requirements/tests.txt
       # `&&` binds tighter than `||`, so the parentheses are load-bearing: without them a PR
       # renders the literal `true` as pytest's argument. The PR tier names ``tests/v5`` instead of
@@ -143,7 +153,7 @@ jobs:
     runs-on: [self-hosted, gpu]
     timeout-minutes: 240
     container:
-      image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1' }}
+      image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift4.6.0' }}
       options: --gpus all --shm-size=16gb --volume=${{ vars.CI_MODELSCOPE_CACHE || '/data/modelscope/model_scope_cache' }}:/root/.cache/modelscope
     steps:
       - uses: actions/checkout@v4
