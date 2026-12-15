@@ -27,18 +27,19 @@ def _collate_in_worker(processor: InputProcessor,
                        precollate_kwargs: Optional[dict] = None) -> list:
     if data_world_size < 1:
         raise ValueError(f'data_world_size must be >= 1, got {data_world_size}')
-    # Preference row transforms expand each record into a chosen/rejected pair. Packed items are
-    # groups of whole records, so only flat batches need the original DP divisibility check.
+    # Flat records and packed groups have different atomic units, but both must divide the input DP layout.
     flat_preference_rows = row_transform is not None and all(isinstance(row, dict) for row in inputs)
     if flat_preference_rows and len(inputs) % data_world_size:
         raise ValueError(f'Preference updates need a record count divisible by DP={data_world_size}; '
                          f'got {len(inputs)} records. Each rank must receive whole chosen/rejected pairs.')
+    packed_preference_groups = row_transform is not None and not flat_preference_rows
+    if packed_preference_groups and len(inputs) % data_world_size:
+        raise ValueError(f'Packed preference updates need a pack group count divisible by DP={data_world_size}; '
+                         f'got {len(inputs)} pack groups. Enable dataloader_drop_last or adjust the batch layout.')
 
     def collate(rows):
         if not rows:
             raise ValueError('worker collate received an empty batch')
-        if row_transform is not None:
-            rows = row_transform(rows)
         first = rows[0]
         while isinstance(first, (list, tuple)) and first:
             first = first[0]
@@ -47,6 +48,8 @@ def _collate_in_worker(processor: InputProcessor,
             for key in first)
         if not encoded:
             rows = processor.template.batch_encode(rows)
+        if row_transform is not None:
+            rows = row_transform(rows)
         batches = processor.precollate_rows(rows, **(precollate_kwargs or {}))
         if len(batches) != 1:
             raise ValueError('worker collate expects one micro-batch per data rank')
@@ -56,7 +59,7 @@ def _collate_in_worker(processor: InputProcessor,
         batch[PrecollatedBatch.sample_count_key] = len(rows)
         return batch
 
-    if row_transform is not None and not flat_preference_rows:
+    if packed_preference_groups:
         # Each packed group is an indivisible micro-batch with its own token budget.
         return [collate([group]) for group in inputs]
     if data_world_size == 1:
@@ -232,4 +235,5 @@ def build_offline_objects(
         total_opt_steps=steps,
         task_type=task_type,
         forward_task=forward_task,
+        input_data_world_size=(1 if distributed_config.mode == 'local' else model.device_mesh.data_world_size),
     )

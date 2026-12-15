@@ -348,6 +348,41 @@ def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
     assert [batch[PrecollatedBatch.sample_count_key] for batch in batches] == [4, 2]
 
 
+def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
+    encoded = []
+
+    def batch_encode(rows):
+        encoded.extend(rows)
+        return [{
+            'chosen_input_ids': [row['id']],
+            'rejected_input_ids': [-row['id']],
+        } for row in rows]
+
+    class Processor:
+        template = SimpleNamespace(batch_encode=batch_encode)
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{'features': rows}]
+
+    rows = [{'id': 1}, {'id': 2}]
+    batches = _collate_in_worker(Processor(), rows, row_transform=preference_row_transform)
+
+    assert encoded == rows
+    assert [feature['input_ids'][0] for feature in batches[0]['features']] == [1, -1, 2, -2]
+
+
+def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
+
+    class Processor:
+
+        def precollate_rows(self, rows, **kwargs):
+            return [{'features': rows}]
+
+    rows = [{'chosen_input_ids': [1], 'rejected_input_ids': [-1]}]
+    with pytest.raises(ValueError, match='pack group count divisible by DP=2'):
+        _collate_in_worker(Processor(), [rows], data_world_size=2, row_transform=preference_row_transform)
+
+
 @pytest.mark.parametrize(('streaming', 'packing', 'expected_encode'), [
     (False, True, True),
     (False, False, True),
@@ -412,12 +447,12 @@ def test_offline_sft_does_not_install_dpo_worker_collate(monkeypatch):
 
 
 @pytest.mark.parametrize(('mode', 'expected_dp'), [('local', 1), ('ray', 2)])
-def test_preference_encoder_uses_input_layout_width(monkeypatch, mode, expected_dp):
+def test_preference_encoder_uses_cluster_input_layout(monkeypatch, mode, expected_dp):
     run_dpo_module = import_module('swift.dev.recipe.rlhf.run_dpo')
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     captured = {}
     model = SimpleNamespace(device_mesh=SimpleNamespace(data_world_size=2))
-    cluster = SimpleNamespace(model=model, template=None)
+    cluster = SimpleNamespace(model=model, template=None, input_data_world_size=expected_dp)
 
     def run_supervised(*args, **kwargs):
         captured.update(kwargs)

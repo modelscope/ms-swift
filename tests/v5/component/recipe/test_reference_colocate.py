@@ -161,7 +161,7 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
     from types import SimpleNamespace
 
     import swift.dev.recipe.offline as offline
-    from swift.dev.config import DistributedConfig, RLConfig, RolloutConfig
+    from swift.dev.config import DatasetConfig, DistributedConfig, RLConfig, RolloutConfig
     from swift.dev.recipe.rlhf import assembly
 
     captured = {}
@@ -178,7 +178,7 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
         distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         rl=RLConfig(rl_type='dpo', ref_model='m'),
         tuner=None,
-        dataset=SimpleNamespace(packing=False),
+        dataset=DatasetConfig(packing=False),
         rollout=None if sampler_mode is None else RolloutConfig(sampler_mode=sampler_mode),
         megatron=None,
         moe=None,

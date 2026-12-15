@@ -308,7 +308,7 @@ class DatasetLoader:
             return
         preprocessor.bind_augment(config, self._kwargs.get('seed', 42))
 
-    def _load_split(self, subset: SubsetMeta, split: str, **kwargs) -> DATASET_TYPE:
+    def load_split(self, subset: SubsetMeta, split: str, **kwargs) -> DATASET_TYPE:
         """Fetch one (subset, split) as rows, before any preprocessing.
 
         Dispatches on ``DatasetInfo.source``: local paths route through the unified storage layer,
@@ -399,7 +399,7 @@ class DatasetLoader:
                     'resolves to %s, so the settings are ignored.', info.dataset,
                     type(preprocessor).__name__)
             for split in subset.split:
-                raw = self._load_split(
+                raw = self.load_split(
                     subset,
                     split,
                     num_proc=kwargs.get('num_proc', 1),

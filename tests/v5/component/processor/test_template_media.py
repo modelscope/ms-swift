@@ -127,13 +127,20 @@ def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(m
     assert worker_batch.pop(PrecollatedBatch.sample_count_key) == len(rows)
     assert worker_batch['pixel_values'].device.type == 'cpu'
 
-    def no_pipeline(*args, **kwargs):
-        raise AssertionError('pre-collated actor input must skip the CPU processor pipeline')
+    def collate_fn(*args, **kwargs):
+        raise AssertionError('actor must skip the worker collate prefix')
+
+    actor_tail_calls = []
+
+    def actor_tail(inputs, **kwargs):
+        actor_tail_calls.append(kwargs)
+        return inputs
 
     with monkeypatch.context() as context:
-        context.setattr(processor, 'process_pipeline', [no_pipeline])
+        context.setattr(processor, 'process_pipeline', [collate_fn, actor_tail])
         ray_batches = [{**worker_batch, PrecollatedBatch.marker: True}]
         actor_batch = processor(copy.deepcopy(ray_batches))
+    assert [call['precollated'] for call in actor_tail_calls] == [True]
     for key, value in worker_batch.items():
         if isinstance(value, torch.Tensor):
             torch.testing.assert_close(actor_batch[key], value, rtol=0, atol=0)

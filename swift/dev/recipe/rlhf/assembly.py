@@ -147,8 +147,8 @@ def build_preference_objects(
 ) -> tuple[OfflineResources, Optional[TrainingModel]]:
     """Build preference data/model objects in the supervised stage order.
 
-    DPO encodes and collates in DataLoader workers; other preference types keep raw rows and encode
-    per update. The full-parameter reference gets its own DeviceGroup unless it is colocated.
+    Non-streaming DPO encodes and collates before the actor; other preference types keep raw rows and
+    encode per update. The full-parameter reference gets its own DeviceGroup unless it is colocated.
     """
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.recipe.offline import build_offline_objects

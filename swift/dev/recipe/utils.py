@@ -818,17 +818,12 @@ class StepState:
             parts.append(f'eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}')
         return '  ' + '  '.join(parts)
 
-    def record(
-        self,
-        *,
-        metrics: Optional[Dict[str, Any]] = None,
-        extra_metrics: Optional[Dict[str, Any]] = None,
-    ) -> dict:
+    def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
 
-        ``metrics`` may come from the optimizer call; otherwise the normalized per-token loss is
-        read via ``model.calculate_metric`` (the raw ``forward_backward`` loss under
-        ``reduction='sum'`` is a token-sum). The save/eval tail is :meth:`step_tail`'s.
+        Reads the NORMALIZED per-token loss via ``model.calculate_metric`` (the raw
+        ``forward_backward`` loss under ``reduction='sum'`` is a token-sum). The save/eval tail
+        is :meth:`step_tail`'s.
         """
 
         from twinkle.perf import Perf
@@ -838,8 +833,7 @@ class StepState:
         collect_empty_cache(self.model, self.empty_cache_steps, self.global_step)
         # Tick every registered actor's profiler step counter once per optimizer step (non-blocking).
         Perf.advance_step()
-        if metrics is None:
-            metrics = self.model.calculate_metric(is_training=True)
+        metrics = self.model.calculate_metric(is_training=True)
         loss = float(metrics['loss']) if metrics.get('loss') is not None else float('nan')
         if self._logging_config is not None:
             due = self.tracker.should_log(self.global_step)
