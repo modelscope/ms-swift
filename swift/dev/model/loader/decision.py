@@ -859,6 +859,10 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
     unsupported_attn_dtypes = ()
     tags = ['decision']
 
+    # Release shapes from validate_d3_weights; None for a saved-meta checkpoint.
+    # Re-derived in build_model: build_config runs driver-side, build_model actor-side.
+    _d3_shapes: dict | None = None
+
     def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
         from transformers.utils.versions import require_version
 
@@ -873,7 +877,6 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         if getattr(config, 'quantization_config', None):
             raise ValueError('D3 quantized backbones are not supported.')
         saved_meta = D3ReadoutHead._read_saved_meta(model_dir)
-        self._d3_shapes = None
         if saved_meta is None:
             if config.model_type != 'qwen3_5' or config.architectures != ['Qwen3_5Model']:
                 raise ValueError('D3 requires the native Qwen3_5Model release backbone.')
@@ -907,10 +910,9 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
             if saved_meta is None:
                 raise FileNotFoundError(f'D3 decision metadata not found under {model_dir!r}.')
             d3_config = saved_meta['decision_config']
-        # The template reads the OUTER processor; a multimodal-layout release wraps the tokenizer in
-        # a Qwen3VLProcessor, so mount on both layers to cover it and the pure-tokenizer layout.
+        # The template reads the OUTER processor, which covers both layouts: a multimodal release
+        # yields a Qwen3VLProcessor wrapper, a pure-tokenizer layout yields the tokenizer itself.
         processor.d3_config = d3_config
-        tokenizer.d3_config = d3_config
         return processor
 
     def process_tokenizer(self, processor):
@@ -924,7 +926,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         keep = _get_qwen3_5_keep_in_fp32_modules(model_dir, config, kwargs)
         with _patch_qwen3_5_keep_in_fp32_modules(Qwen3_5PreTrainedModel, keep):
             model = Qwen3_5Loader.build_model(self, model_dir, config, processor, **kwargs)
-        if getattr(self, '_d3_shapes', None) is None and D3ReadoutHead._read_saved_meta(model_dir) is None:
+        if self._d3_shapes is None and D3ReadoutHead._read_saved_meta(model_dir) is None:
             # The worker process may not have run build_config; re-derive the release shapes here.
             self._d3_shapes = validate_d3_weights(model_dir, config.text_config.hidden_size)
         if self._d3_shapes is not None:
@@ -936,7 +938,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
                     name for name in expected.keys() & self._d3_shapes.keys() if expected[name] != self._d3_shapes[name]
                 ]
                 raise ValueError(f'D3 native backbone tensors differ: missing={missing}, extra={extra}, shape={wrong}.')
-        language_model = getattr(model.model, 'language_model', None) or model.model
+        language_model = model.model.language_model
         enable_noncausal_full_attention(language_model)
         head = self.build_head(model, model_dir, config, processor)
         self._attach_and_load(model, head, model_dir)
