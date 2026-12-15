@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import numpy as np
 import torch
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
@@ -6,7 +7,9 @@ from typing import Any, Dict, List, Literal, Optional
 from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs
+from ..media import load_video_hf
 from ..register import TemplateMeta, register_template
+from ..runtime import get_env_args
 from ..utils import Context, Prompt, findall
 
 
@@ -117,30 +120,121 @@ register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_c
 
 
 class HY4FlashTemplate(Template):
-
-    def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
-        super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
-
-    def _remove_thinking_content(self, content, thinking_suffix='</think:opensource>'):
-        return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)
-
-
-class HY4FlashVLTemplate(HY4FlashTemplate):
+    HYTK = ':opensource'
     image_token_id = 120120
     video_token_id = 120124
+    placeholder_tokens = ['<｜hy_image▁pad:opensource｜>', '<｜hy_video▁pad:opensource｜>']
     use_model = True
     requires_mm_token_type_ids = True
     support_padding_free = False
 
-    def replace_tag(self, media_type, index, inputs):
+    def init_env_args(self):
+        super().init_env_args()
+        self.reasoning_effort = get_env_args('reasoning_effort', str, None)
+        if self.reasoning_effort is not None:
+            if self.reasoning_effort not in ('no_think', 'high'):
+                raise ValueError(f"Invalid reasoning_effort={self.reasoning_effort!r}; expected 'no_think' or 'high'.")
+            self.enable_thinking = self.reasoning_effort != 'no_think'
+            self.chat_template_kwargs['reasoning_effort'] = self.reasoning_effort
+
+    def _get_reasoning_effort(self, inputs=None) -> str:
+        explicit = self._get_chat_template_arg('reasoning_effort', inputs)
+        if explicit is not None:
+            if explicit not in ('no_think', 'high'):
+                raise ValueError(f"Invalid reasoning_effort={explicit!r}; expected 'no_think' or 'high'.")
+            return explicit
+        return 'high' if super()._get_enable_thinking(inputs) else 'no_think'
+
+    def _get_enable_thinking(self, inputs=None):
+        return self._get_reasoning_effort(inputs) != 'no_think'
+
+    def _get_preserve_thinking(self, inputs=None):
+        if not self._get_enable_thinking(inputs):
+            return False
+        preserve_thinking = self._get_chat_template_arg('preserve_thinking', inputs, 'preserved_thinking')
+        if preserve_thinking is not None:
+            return preserve_thinking
+        return super()._get_preserve_thinking(inputs)
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # The official jinja wraps every assistant turn in <think:opensource>...</think:opensource>.
+        return -1
+
+    def _add_non_thinking_prefix(self,
+                                 inputs,
+                                 thinking_prefix: Optional[str] = None,
+                                 non_thinking_prefix: Optional[str] = None) -> None:
+        if thinking_prefix is None:
+            thinking_prefix = f'<think{self.HYTK}>'
+        if not self._get_enable_thinking(inputs):
+            for message in inputs.messages:
+                if message.get('role') != 'assistant':
+                    continue
+                content = message.get('content')
+                if isinstance(content, list) and content and isinstance(content[0], str):
+                    content[0] = self._remove_thinking_content(content[0])
+                elif isinstance(content, str):
+                    message['content'] = self._remove_thinking_content(content)
+        super()._add_non_thinking_prefix(
+            inputs, thinking_prefix=thinking_prefix, non_thinking_prefix=non_thinking_prefix)
+
+    def _remove_thinking_content(self, content: str, thinking_suffix: Optional[str] = None) -> str:
+        if thinking_suffix is None:
+            thinking_suffix = f'</think{self.HYTK}>'
+        _, closed, answer = content.rpartition(thinking_suffix)
+        return self.template_meta.history_thinking_prefix + (answer if closed else content)
+
+    def _get_system(self, inputs: StdTemplateInputs) -> str:
+        system = super()._get_system(inputs)
+        reasoning_effort = self._get_reasoning_effort(inputs)
+        return (system or '') + f'<｜reasoning_mode{self.HYTK}｜>reasoning_effort:{reasoning_effort}'
+
+    def _fold_reasoning_content(self, inputs) -> None:
+        think_begin, think_end = f'<think{self.HYTK}>', f'</think{self.HYTK}>'
+        thinking_on = self._get_enable_thinking(inputs)
+        for message in inputs.messages:
+            if message.get('role') != 'assistant':
+                continue
+            reasoning = message.pop('reasoning', None) or message.pop('reasoning_content', None)
+            if thinking_on and isinstance(reasoning, str) and reasoning:
+                content = message.get('content') or ''
+                if not isinstance(content, str):
+                    raise ValueError(
+                        f'an assistant turn with reasoning_content must have text content, got {type(content)}.')
+                if not content.startswith(think_begin):
+                    message['content'] = f'{think_begin}{reasoning}{think_end}{content}'
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        think_begin, think_end = f'<think{self.HYTK}>', f'</think{self.HYTK}>'
+        for msg in inputs.messages:
+            if msg.get('role') != 'assistant' or msg.get('reasoning_content') is not None:
+                continue
+            content = msg.get('content')
+            if isinstance(content, str) and content.startswith(think_begin) and think_end in content:
+                reasoning_content, _, rest = content.partition(think_end)
+                msg['reasoning_content'] = reasoning_content[len(think_begin):]
+                msg['content'] = rest
+        inputs.chat_template_kwargs = {
+            **inputs.chat_template_kwargs,
+            'reasoning_effort': self._get_reasoning_effort(inputs),
+            'preserved_thinking': self._get_preserve_thinking(inputs),
+        }
+        return super()._jinja_encode(inputs)
+
+    def replace_tag(self, media_type, index, inputs: StdTemplateInputs):
         if media_type == 'image':
             inputs.images[index] = self._load_image(inputs.images[index], True)
-            return [[self.image_token_id]]
+            return ['<｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜>']
         if media_type == 'video':
-            return [[self.video_token_id]]
-        raise ValueError(f'HY4 Flash supports images and videos, not {media_type}.')
+            video = inputs.videos[index]
+            if isinstance(video, (list, tuple)):
+                inputs.videos[index] = [self._load_image(frame, True) for frame in video]
+            elif not isinstance(video, (np.ndarray, torch.Tensor)):
+                inputs.videos[index] = load_video_hf([video])[0][0]
+            return ['<｜hy_video▁start:opensource｜><｜hy_video▁pad:opensource｜><｜hy_video▁end:opensource｜>']
+        raise ValueError(f'HY4-flash supports images and videos, not {media_type}.')
 
-    def _encode(self, inputs):
+    def _encode(self, inputs: StdTemplateInputs):
         encoded = super()._encode(inputs)
         ids, labels, scales = encoded['input_ids'], encoded['labels'], encoded.get('loss_scale')
         mm_mask = [False] * len(ids)
@@ -154,8 +248,8 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
             grids = values['image_grid_thw' if kind == 'images' else 'video_grid_thw']
             indices = findall(ids, token)
             if len(indices) != len(grids):
-                raise ValueError(f'HY4 Flash {kind} placeholders must match media grids.')
-            merge = self.processor.image_processor.merge_size
+                raise ValueError(f'HY4-flash {kind} placeholders must match media grids.')
+            merge = getattr(processor, 'merge_size', self.processor.image_processor.merge_size)
 
             def expand(index):
                 t, h, w = (int(value) for value in grids[index])
@@ -165,39 +259,54 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
             ids, labels, scales, mm_mask = self._extend_tokens(ids, labels, scales, indices, expand, mm_mask=mm_mask)
             encoded.update(values)
         encoded.update(input_ids=ids, labels=labels, loss_scale=scales)
-        encoded['mm_token_type_ids'] = torch.tensor([(1 if token == self.image_token_id else 2) if masked else 0
-                                                     for token, masked in zip(ids, mm_mask)],
-                                                    dtype=torch.long)
+        if any(mm_mask):
+            encoded['mm_token_type_ids'] = self.create_mm_token_type_ids(ids, mm_mask)
         return encoded
 
-    def _get_position_ids(self, inputs):
+    def _get_position_ids(self, inputs: Dict[str, Any]):
         if inputs.get('image_grid_thw') is None and inputs.get('video_grid_thw') is None:
-            return {}
+            mask = inputs.get('attention_mask_2d')
+            if mask is None:
+                mask = inputs.get('attention_mask')
+            if mask is None:
+                mask = torch.ones_like(inputs['input_ids'])
+            positions = (mask.bool().long().cumsum(-1) - 1).masked_fill(~mask.bool(), 0)
+            return {'position_ids': self._concat_text_position_ids(positions.unsqueeze(0).expand(3, -1, -1))}
         model = self.get_base_model(self._get_model())
-        owner = model if hasattr(model, 'get_rope_index') else model.model
+        owner = model if hasattr(model, 'get_rope_index') else getattr(model, 'model', model)
+        if not hasattr(owner, 'get_rope_index'):
+            return {}
         positions, _ = owner.get_rope_index(
             inputs['input_ids'],
-            mm_token_type_ids=inputs['mm_token_type_ids'],
+            mm_token_type_ids=inputs.get('mm_token_type_ids'),
             image_grid_thw=inputs.get('image_grid_thw'),
             video_grid_thw=inputs.get('video_grid_thw'),
             attention_mask=inputs.get('attention_mask'),
         )
         return {'position_ids': self._concat_text_position_ids(positions)}
 
+    def _data_collator(self, batch: List[Dict[str, Any]], *, padding_to: Optional[int] = None) -> Dict[str, Any]:
+        if any('mm_token_type_ids' in b for b in batch):
+            for b in batch:
+                if 'input_ids' in b and 'mm_token_type_ids' not in b:
+                    b['mm_token_type_ids'] = torch.zeros(len(b['input_ids']), dtype=torch.int64)
+        return super()._data_collator(batch, padding_to=padding_to)
 
-for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl', HY4FlashVLTemplate)):
-    register_template(
-        TemplateMeta(
-            name,
-            prefix=[],
-            system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
-            prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
-            response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
-            chat_sep=['<｜hy_end:opensource｜>'],
-            suffix=['<｜hy_end:opensource｜>'],
-            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
-            thinking_prefix='<think:opensource>',
-            non_thinking_prefix='<think:opensource></think:opensource>',
-            train_final_think_block='<think:opensource></think:opensource>',
-            template_cls=template_cls,
-        ))
+
+register_template(
+    TemplateMeta(
+        'hy_v4_flash',
+        prefix=[],
+        system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
+        prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
+        response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
+        chat_sep=['<｜hy_end:opensource｜>'],
+        suffix=['<｜hy_end:opensource｜>'],
+        is_thinking=True,
+        default_enable_thinking=True,
+        thinking_prefix='<think:opensource>',
+        non_thinking_prefix='<think:opensource></think:opensource>',
+        history_thinking_prefix='<think:opensource></think:opensource>',
+        train_final_think_block='<think:opensource></think:opensource>',
+        template_cls=HY4FlashTemplate,
+    ))

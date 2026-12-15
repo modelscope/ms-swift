@@ -6,13 +6,9 @@ set -euo pipefail
 export USE_SWIFT_V5=1
 export RAY_ADDRESS=${RAY_ADDRESS:-auto}
 WORLD=${NPROC_TOTAL:-8}
-# TUNER=full selects full fine-tuning; MODEL_TYPE=hy_v4_flash_vl selects image/video training.
+# Unified multimodal & text training: MODEL_TYPE=hy_v4_flash covers both text and image/video.
 MODEL_TYPE=${MODEL_TYPE:-hy_v4_flash}
-if [[ "$MODEL_TYPE" == hy_v4_flash_vl ]]; then
-    MODEL=${MODEL:-Tencent-Hunyuan/Hy4-Flash-VL}
-else
-    MODEL=${MODEL:-Tencent-Hunyuan/Hy4-Flash}
-fi
+MODEL=${MODEL:-Tencent-Hunyuan/Hy4-flash}
 # Layout (--parallel_spec fsdp$WORLD, cluster-wide width from NPROC_TOTAL):
 #   [0 .. WORLD-1] = one FSDP2 shard group, params/grads/optimizer split across every card of every node
 swift sft \

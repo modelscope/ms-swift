@@ -299,6 +299,7 @@ class MLLMModelType:
     paddle_ocr = 'paddle_ocr'
     paddleocr_vl = 'paddleocr_vl'
     hunyuan_ocr = 'hunyuan_ocr'
+    hy_v4_flash = 'hy_v4_flash'
     step3_vl = 'step3_vl'
     muse_glimmer = 'muse_glimmer'
 

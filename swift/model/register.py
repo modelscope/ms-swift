@@ -489,6 +489,9 @@ class ModelLoader(BaseModelLoader):
             elif hf_model_type == 'flint':
                 from transformers.models.flint.modeling_flint import FlintSparseMoeBlock
                 z3_leaf_modules = [FlintSparseMoeBlock]
+            elif hf_model_type == 'hy_v4_flash':
+                from transformers.models.hy_v4_flash.modeling_hy_v4_flash import HYV4FlashMoE
+                z3_leaf_modules = [HYV4FlashMoE]
 
         if z3_leaf_modules:
             from deepspeed.utils import set_z3_leaf_modules

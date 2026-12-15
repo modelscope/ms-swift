@@ -101,6 +101,7 @@ class MLLMModelArch:
     midashenglm = 'midashenglm'
     step_audio2_mini = 'step_audio2_mini'
     hunyuan_vl = 'hunyuan_vl'
+    hy_v4_flash = 'hy_v4_flash'
     step3_vl = 'step3_vl'
     mimo_v2 = 'mimo_v2'
     paddleocr_vl = 'paddleocr_vl'
@@ -949,6 +950,15 @@ register_model_arch(
         language_model=[],
         aligner=[],
         vision_tower=['', 'head'],
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.hy_v4_flash,
+        language_model=['model.language_model', 'lm_head'],
+        vision_tower='model.vision_tower',
+        aligner=[],
+        mlp='model.language_model.layers.{}.mlp',
     ))
 
 

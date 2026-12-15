@@ -309,6 +309,7 @@ class MLLMTemplateType:
     paddle_ocr = 'paddle_ocr'
     paddle_ocr_1_5 = 'paddle_ocr_1_5'
     hunyuan_ocr = 'hunyuan_ocr'
+    hy_v4_flash = 'hy_v4_flash'
     step3_vl = 'step3_vl'
     minimax_m3_vl = 'minimax_m3_vl'
     muse_glimmer = 'muse_glimmer'
