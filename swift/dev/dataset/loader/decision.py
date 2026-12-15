@@ -26,13 +26,14 @@ _DECISION_DATASETS = [
 ]
 
 for _name, _preprocessor, _tags, _file in _DECISION_DATASETS:
-    register_dataset(type(f'{_name}DecisionLoader', (DatasetLoader,), {
-        'dataset_type': f'{_name.lower()}_decision',
-        'dataset_paths': [os.path.join(_DATA_DIR, _file)],
-        'preprocessor': _preprocessor,
-        'tags': _tags,
-    }))
-
+    register_dataset(
+        type(
+            f'{_name}DecisionLoader', (DatasetLoader, ), {
+                'dataset_type': f'{_name.lower()}_decision',
+                'dataset_paths': [os.path.join(_DATA_DIR, _file)],
+                'preprocessor': _preprocessor,
+                'tags': _tags,
+            }))
 
 _OPEN_JEV_SUBSETS = [
     'release-v2-redistributable',
