@@ -121,7 +121,7 @@ swift 提供三种蒸馏训练方法，它们共享同一套教师基础设施�
 | `--teacher_deepspeed` | None | 教师模型的 DeepSpeed 配置（如 `zero3`） |
 | `--offload_teacher_model` | False | 非前向阶段将教师卸载到 CPU（仅 `teacher_model` 生效） |
 
-完整参数说明见[命令行参数](./Command-line-parameters.md#reward-teacher)。
+完整参数说明见[命令行参数](./Command-line-parameters.md#rewardteacher模型参数)。
 
 #### 外部教师 API
 

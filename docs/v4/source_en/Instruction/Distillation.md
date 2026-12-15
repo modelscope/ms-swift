@@ -118,7 +118,7 @@ swift provides three distillation training methods. They share the same teacher 
 | `--teacher_deepspeed` | None | DeepSpeed config for teacher model (e.g. `zero3`) |
 | `--offload_teacher_model` | False | Offload teacher to CPU when not in forward pass (only with `teacher_model`) |
 
-Full parameter details: [command-line parameters](./Command-line-parameters.md#reward-teacher-model-parameters).
+Full parameter details: [command-line parameters](./Command-line-parameters.md#rewardteacher-model-parameters).
 
 #### External Teacher API
 
