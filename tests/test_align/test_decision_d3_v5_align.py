@@ -325,7 +325,7 @@ def test_d3_template_registry_and_capability():
     from swift.dev.model.loader.base import LoaderModelInfo
     from swift.dev.template.constant import MLLMTemplateType
     from swift.dev.template.families.decision import D3Template
-    from swift.dev.template.register import TEMPLATE_MAPPING, get_template_meta
+    from swift.dev.template.register import get_template_meta
 
     assert MLLMTemplateType.d3 == 'd3'
     meta = get_template_meta(LoaderModelInfo(model_type='d3', model_dir='', template='d3'), None, 'd3')
@@ -360,8 +360,10 @@ def release():
 
 @pytest.fixture(scope='module')
 def device(release):
-    # linear_attention needs the CUDA causal_conv1d kernel, so the forward-parity tests cannot run
-    # on CPU; default to the first visible GPU and honor an explicit D3_TEST_DEVICE override.
+    # Depending on `release` keeps the device consumers skip-gated behind SWIFT_TEST_D3: the
+    # generation-wrapper test carries no release argument of its own. linear_attention needs the
+    # CUDA causal_conv1d kernel, so the forward-parity tests cannot run on CPU; default to the
+    # first visible GPU and honor an explicit D3_TEST_DEVICE override.
     import torch
 
     default = 'cuda:0' if torch.cuda.is_available() else 'cpu'
