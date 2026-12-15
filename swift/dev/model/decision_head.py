@@ -33,6 +33,9 @@ KIND_NAMES = ('noul', 'choice', 'score')
 #: the merged root stays a pure base checkpoint while loaders still find the head.
 HEAD_EXPORT_SUBDIR = 'scoring_head'
 
+#: Fixed size of the D3 answer-code vocabulary; the release readout is [D3_NUM_CODES, hidden].
+D3_NUM_CODES = 255
+
 
 @dataclass
 class ScoringOutput(ModelOutput):
@@ -2297,13 +2300,13 @@ def validate_d3_config(config, tokenizer=None):
         if config.get(key) != value:
             raise ValueError(f'D3 decision_config.{key}: expected {value!r}, got {config.get(key)!r}.')
     codes, ids = config.get('codes'), config.get('token_ids')
-    if not isinstance(codes, list) or len(codes) != 255 or any(not isinstance(c, str) or not c for c in codes):
-        raise ValueError('D3 decision_config.codes must contain 255 nonempty strings.')
-    if len(set(codes)) != 255:
+    if not isinstance(codes, list) or len(codes) != D3_NUM_CODES or any(not isinstance(c, str) or not c for c in codes):
+        raise ValueError(f'D3 decision_config.codes must contain {D3_NUM_CODES} nonempty strings.')
+    if len(set(codes)) != D3_NUM_CODES:
         raise ValueError('D3 answer codes must be unique.')
-    if not isinstance(ids, list) or len(ids) != 255 or any(type(i) is not int or i < 0 for i in ids):
-        raise ValueError('D3 token_ids must contain 255 nonnegative integers.')
-    if len(set(ids)) != 255:
+    if not isinstance(ids, list) or len(ids) != D3_NUM_CODES or any(type(i) is not int or i < 0 for i in ids):
+        raise ValueError(f'D3 token_ids must contain {D3_NUM_CODES} nonnegative integers.')
+    if len(set(ids)) != D3_NUM_CODES:
         raise ValueError('D3 answer token IDs must be unique.')
     _positive(config.get('temperature'), 'temperature')
     maximum = config.get('max_length')
@@ -2341,8 +2344,8 @@ def validate_d3_weights(model_dir, hidden_size):
         if list(handle.keys()) != ['weight']:
             raise ValueError('D3 readout.safetensors must contain only weight.')
         tensor = handle.get_slice('weight')
-        if tensor.get_shape() != [255, hidden_size] or tensor.get_dtype() != 'F32':
-            raise ValueError(f'D3 readout must be FP32 [255, {hidden_size}].')
+        if tensor.get_shape() != [D3_NUM_CODES, hidden_size] or tensor.get_dtype() != 'F32':
+            raise ValueError(f'D3 readout must be FP32 [{D3_NUM_CODES}, {hidden_size}].')
     index = os.path.join(model_dir, 'model.safetensors.index.json')
     if os.path.isfile(index):
         with open(index, encoding='utf-8') as handle:
@@ -2391,7 +2394,7 @@ class D3ReadoutHead(ScoringHead):
                  temperatures: Optional[Dict[str, float]] = None) -> None:
         super().__init__()
         self.decision_config = validate_d3_config(dict(decision_config))
-        self.readout = nn.Linear(hidden_size, 255, bias=False, dtype=torch.float32)
+        self.readout = nn.Linear(hidden_size, D3_NUM_CODES, bias=False, dtype=torch.float32)
         self.temperature = _positive(decision_config['temperature'], 'temperature')
         self.register_buffer('head_temperature', torch.tensor(1., dtype=torch.float32), persistent=False)
         self.register_buffer('temperatures', torch.ones(3, dtype=torch.float32), persistent=False)
@@ -2410,7 +2413,7 @@ class D3ReadoutHead(ScoringHead):
             raise ValueError('D3 requires exactly one question per sequence.')
         lengths = meta['seq_lens']
         if (len(lengths) != batch or any(not 0 < n <= width for n in lengths)
-                or any(not 1 <= n <= 255 for n in n_options)):
+                or any(not 1 <= n <= D3_NUM_CODES for n in n_options)):
             raise ValueError('D3 invalid sequence length or option count.')
         if self.readout.weight.dtype != torch.float32:
             raise ValueError('D3 readout weights must remain FP32; do not cast the entire model.')
