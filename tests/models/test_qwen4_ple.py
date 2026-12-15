@@ -24,6 +24,32 @@ def test_fsdp2_preset_exports_full_state_dict():
     assert plugin.state_dict_type == StateDictType.FULL_STATE_DICT
 
 
+@pytest.mark.parametrize('return_dummy_model,expected_calls', [(True, 0), (False, 1)])
+def test_fsdp2_only_attaches_host_tables_for_real_model(monkeypatch, return_dummy_model, expected_calls):
+    from swift.model import fsdp as fsdp_module
+    from swift.model.models import _qwen4_ple as ple
+    from swift.model.models import qwen as qwen_module
+
+    calls = []
+    monkeypatch.setattr(ple, 'attach_host_tables', lambda model, model_dir: calls.append(model))
+    monkeypatch.setattr(fsdp_module, 'apply_patch', lambda: None)
+    for name in ('_disable_cudnn_sdpa_for_head_dim_256', '_patch_qwen3_5_linear_attention_sequence_parallel',
+                 '_patch_qwen4_exp_qsa_indexer_no_grad', '_patch_qwen4_exp_fsdp2_loading',
+                 '_patch_qwen4_exp_ple_input_ids'):
+        monkeypatch.setattr(qwen_module, name, lambda *args, **kwargs: None)
+    model = object()
+    monkeypatch.setattr(qwen_module.Qwen2VLLoader, 'get_model', lambda *args: model)
+    monkeypatch.setenv('ACCELERATE_USE_FSDP', 'true')
+    monkeypatch.setenv('FSDP_VERSION', '2')
+    loader = object.__new__(qwen_module.Qwen4ExpLoader)
+    loader.auto_model_cls = object
+    loader.return_dummy_model = return_dummy_model
+    config = SimpleNamespace(text_config=SimpleNamespace(ple_layer_ids=[0]))
+
+    assert loader.get_model('.', config, None, {}) is model
+    assert len(calls) == expected_calls
+
+
 def test_host_embedding_stays_off_state_dict():
     embedding = nn.Embedding(13, 4, padding_idx=0)
     embedding.requires_grad_(False)

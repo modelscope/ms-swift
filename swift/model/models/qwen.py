@@ -1933,8 +1933,8 @@ class Qwen4ExpLoader(Qwen3VLLoader):
 
         model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
         _patch_qwen4_exp_ple_input_ids(model)
-        if fsdp2:
-            # Peers stay on meta, so their host table is read straight from the checkpoint.
+        if fsdp2 and not self.return_dummy_model:
+            # Real deferred peers stay on meta, so their host table is read straight from the checkpoint.
             attach_host_tables(model, model_dir)
         if ple_device_map is not None:
             # Dropping `hf_device_map` is load-bearing for full fine-tuning: Trainer then runs
