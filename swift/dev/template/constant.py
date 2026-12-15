@@ -316,6 +316,7 @@ class MLLMTemplateType:
     thx02 = 'thx02'
     startlux = 'startlux'
     h2o = 'h2o'
+    d3 = 'd3'
 
 
 class TemplateType(LLMTemplateType, MLLMTemplateType, RMTemplateType):

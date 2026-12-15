@@ -17,6 +17,12 @@ def get_local_rollout_values(values: torch.Tensor, sample_counts: List[int], rol
     return values[start_idx:end_idx]
 
 
+def _group_mean(rewards: torch.Tensor) -> torch.Tensor:
+    # A rounded mean of identical rewards leaves a residual amplified by advantage normalization.
+    constant = (rewards == rewards[..., :1]).all(dim=-1)
+    return torch.where(constant, rewards[..., 0], rewards.mean(dim=-1))
+
+
 def compute_advantages(
     rewards_per_func: torch.Tensor,
     reward_weights: torch.Tensor,
@@ -62,7 +68,7 @@ def compute_advantages(
 
     K = num_generations
     grouped = rewards.view(-1, K)
-    group_mean = grouped.mean(dim=1).repeat_interleave(K)
+    group_mean = _group_mean(grouped).repeat_interleave(K)
 
     if advantage_estimator == 'rloo' and K > 1:
         advantages = rewards * K / (K - 1) - group_mean * K / (K - 1)
@@ -163,10 +169,10 @@ def compute_advantages_dynamic(
     for idx, pid in enumerate(unique_prompt_ids):
         prompt_to_indices.setdefault(pid, []).append(idx)
 
-    prompt_means = torch.zeros(len(unique_rewards), device=device)
+    prompt_means = torch.zeros_like(unique_rewards)
     for pid, idxs in prompt_to_indices.items():
         idx_t = torch.tensor(idxs, device=device)
-        prompt_means[idx_t] = unique_rewards[idx_t].mean()
+        prompt_means[idx_t] = _group_mean(unique_rewards[idx_t])
 
     if advantage_estimator == 'rloo':
         request_advantages = torch.zeros_like(unique_rewards)
@@ -175,9 +181,9 @@ def compute_advantages_dynamic(
             idx_t = torch.tensor(idxs, device=device)
             r_group = unique_rewards[idx_t]
             if K > 1:
-                request_advantages[idx_t] = r_group * K / (K - 1) - r_group.mean() * K / (K - 1)
+                request_advantages[idx_t] = r_group * K / (K - 1) - prompt_means[idx_t] * K / (K - 1)
             else:
-                request_advantages[idx_t] = r_group - r_group.mean()
+                request_advantages[idx_t] = r_group - prompt_means[idx_t]
     else:
         request_advantages = unique_rewards - prompt_means
 
