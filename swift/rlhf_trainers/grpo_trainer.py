@@ -43,7 +43,7 @@ from swift.rl_core.advantage import (apply_rlsd_reweight, compute_advantages, co
                                      compute_reward_metrics, compute_sdar_loss, compute_teacher_kl_per_token,
                                      expand_advantage_to_per_token)
 from swift.rl_core.data import GRPOBatch, GRPOSample
-from swift.rl_core.grpo_algorithm import score_completions
+from swift.rl_core.grpo_algorithm import compute_std_for_dynamic_sampling, score_completions
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_completion_logprobs, build_opsd_samples,
                                              build_teacher_requests, encode_teacher_view,
                                              fetch_teacher_parsed_by_routing, remap_teacher_logps_to_student_frame,
@@ -668,19 +668,16 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
     def compute_std(self, samples: List[GRPOSample], rewards_per_func: torch.Tensor) -> torch.Tensor:
         """Compute the standard deviation of the rewards per function."""
-        device = self.accelerator.device
-        rewards = (rewards_per_func * self.reward_weights.unsqueeze(0)).nansum(dim=1)
-
+        scale_rewards = getattr(self, 'scale_rewards', 'group')
         mode = 'train' if self.model.training else 'eval'
         num_generations = self.num_generations if mode == 'train' else self.num_generations_eval
         if not self.dynamic_num_samples:
-            grouped_rewards = rewards.view(-1, num_generations)
-            # Handle edge case when num_generations_eval=1
-            if num_generations > 1:
-                group_rewards_std = grouped_rewards.std(dim=1).repeat_interleave(num_generations)
-            else:
-                group_rewards_std = torch.zeros_like(rewards)
-            return group_rewards_std
+            return compute_std_for_dynamic_sampling(
+                rewards_per_func,
+                self.reward_weights,
+                num_generations,
+                scale_rewards=scale_rewards,
+            )
         else:
             prompt_ids = gather_object([s.prompt_id for s in samples])
             request_ids = gather_object([s.request_id for s in samples])
@@ -689,17 +686,22 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             unique_request_ids = [request_ids[i] for i in unique_indices.cpu()]
             unique_prompt_ids = [prompt_ids[i] for i in unique_indices.cpu()]
 
-            unique_rewards = rewards[unique_indices]
+            unique_rewards_per_func = rewards_per_func[unique_indices]
             prompt_to_indices = {}
             for idx, pid in enumerate(unique_prompt_ids):
                 prompt_to_indices.setdefault(pid, []).append(idx)
 
-            prompt_stds = torch.zeros(len(unique_rewards), device=device)
+            out_dtype = torch.promote_types(rewards_per_func.dtype, self.reward_weights.dtype)
+            prompt_stds = torch.zeros(len(unique_rewards_per_func), dtype=out_dtype, device=device)
             for pid, idxs in prompt_to_indices.items():
-                idx_tensor = torch.tensor(idxs, device=device)
-                r_group = unique_rewards[idx_tensor]
-                # Edge case: when group size is 1
-                prompt_stds[idx_tensor] = r_group.std() if len(idxs) > 1 else 0.0
+                if len(idxs) > 1:
+                    idx_tensor = torch.tensor(idxs, device=device)
+                    prompt_stds[idx_tensor] = compute_std_for_dynamic_sampling(
+                        unique_rewards_per_func[idx_tensor],
+                        self.reward_weights,
+                        len(idxs),
+                        scale_rewards=scale_rewards,
+                    )
             rid_to_idx = {rid: idx for idx, rid in enumerate(unique_request_ids)}
             indices_in_unique = torch.tensor([rid_to_idx[r] for r in request_ids], device=device)
             rewards_std = prompt_stds[indices_in_unique]

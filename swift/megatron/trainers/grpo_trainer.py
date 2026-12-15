@@ -16,7 +16,7 @@ from swift.megatron.utils import RouterReplayHelper, get_padding_to, set_router_
 from swift.rl_core.advantage import (compute_advantages, compute_reward_metrics, compute_teacher_kl_per_token,
                                      expand_advantage_to_per_token, get_local_rollout_values)
 from swift.rl_core.data import GRPOBatch, GRPOSample
-from swift.rl_core.grpo_algorithm import score_completions
+from swift.rl_core.grpo_algorithm import compute_std_for_dynamic_sampling, score_completions
 from swift.rl_core.resample import resample_encode_failed_inputs
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_completion_logprobs, build_opsd_samples,
                                              build_teacher_requests, encode_teacher_view,
@@ -570,15 +570,14 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
 
             # Compute reward std for the entire global batch
             # We need to compute std on the gathered data to get a global mask
-            global_rewards = (global_rewards_per_func * self.reward_weights.unsqueeze(0)).nansum(dim=1)
             mode = 'train' if self.unwrapped_models[0].training else 'eval'
             num_generations = self.num_generations if mode == 'train' else self.num_generations_eval
-            grouped_rewards = global_rewards.view(-1, num_generations)
-            # Handle edge case when num_generations=1
-            if num_generations > 1:
-                group_rewards_std = grouped_rewards.std(dim=1).repeat_interleave(num_generations)
-            else:
-                group_rewards_std = torch.zeros_like(global_rewards)
+            group_rewards_std = compute_std_for_dynamic_sampling(
+                global_rewards_per_func,
+                self.reward_weights,
+                num_generations,
+                scale_rewards=getattr(self, 'scale_rewards', 'group'),
+            )
             global_valid_mask = (group_rewards_std > 0)
 
             # Filter valid samples based on std > 0
