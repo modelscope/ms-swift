@@ -150,6 +150,11 @@ _CONFIG_ARCH: Tuple[Tuple[Tuple[str, ...], Dict[str, List[str]]], ...] = (
         'vision_tower': ['model.visual'],
         'aligner': ['model.visual.merger'],
     }),
+    (('wemmvideo', ), {
+        'language_model': ['model.language_model', 'lm_head'],
+        'vision_tower': ['model.visual', 'model.audio'],
+        'aligner': ['model.visual.merger', 'model.audio.audio_proj'],
+    }),
     (('qwen25vl', 'qwen2vl'), {
         'language_model': ['model.language_model', 'lm_head'],
         'vision_tower': ['model.visual'],

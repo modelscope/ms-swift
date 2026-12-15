@@ -4,20 +4,26 @@ from __future__ import annotations
 import json
 import os
 import torch
+from contextlib import contextmanager
 from functools import wraps
+from threading import RLock
 from transformers import PretrainedConfig, PreTrainedModel
 from types import MethodType
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Type
 
 from swift.dev.model.decision_branch import (OPT_CLOSE, OPT_OPEN, add_option_tokens, branch_questions, find_rope_owner,
                                              grad_ckpt_disabled, is_hybrid, kev_branch_enabled, kev_forward_branch,
                                              prefix_inputs, rope_positions, rows_from_ids)
-from swift.dev.model.decision_head import (ClefJointSchemaHead, H2OReadoutHead, JevVerbalizerHead, KevPointerHead,
-                                           LayaHead, OmniJevHead, ScoringHead, StartLuxLetterHead, Thx02ReadoutHead,
-                                           load_h2o_labels, load_thx02_decision_config, maybe_load_trained_scoring_head,
-                                           resolve_h2o_two_way)
+from swift.dev.model.decision_head import (ClefJointSchemaHead, D3ReadoutHead, H2OReadoutHead, JevVerbalizerHead,
+                                           KevPointerHead, LayaHead, OmniJevHead, ScoringHead, StartLuxLetterHead,
+                                           Thx02ReadoutHead, load_d3_config, load_h2o_labels,
+                                           load_thx02_decision_config, maybe_load_trained_scoring_head,
+                                           resolve_h2o_two_way, validate_d3_weights)
+from swift.dev.utils import get_logger
 from .base import ModelArch, ModelLoader, register_model
 from .qwen import Qwen3_5Loader
+
+logger = get_logger()
 
 
 def _is_text_layout(config: PretrainedConfig) -> bool:
@@ -710,6 +716,276 @@ class H2OLoader(Thx02Loader):
         # The readout reads the last hidden state of the final prompt token; the base model's
         # lm_head is never applied, so call the Qwen3.5 backbone directly.
         output = self.model(*args, **kwargs)
+        return head(output.last_hidden_state, None, meta)
+
+
+_D3_TRANSFORMERS_REQUIREMENT = 'transformers>=5.13.1'
+
+_QWEN3_5_KEEP_IN_FP32_MODULES = ('linear_attn.A_log', 'linear_attn.norm.weight')
+
+_QWEN3_5_KEEP_IN_FP32_MODULES_LOCK = RLock()
+
+
+def _get_qwen3_5_keep_in_fp32_modules(model_dir: str, config: PretrainedConfig, model_kwargs=None) -> Tuple[str, ...]:
+    """The linear-attention modules the release checkpoint stores in FP32 (headers-only check).
+
+    Ported from the v4 loader: the release backbone must reload its `linear_attn.A_log` /
+    `linear_attn.norm.weight` tensors in FP32 or the gated-deltanet recurrences drift.
+    """
+    from safetensors import safe_open
+    from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
+
+    model_kwargs = model_kwargs or {}
+    explicit_filename = getattr(config, 'transformers_weights', None)
+    if any(model_kwargs.get(name) is not None
+           for name in ('state_dict', 'gguf_file',
+                        'key_mapping')) or (explicit_filename is None and model_kwargs.get('use_safetensors') is False):
+        return ()
+
+    text_config = getattr(config, 'text_config', config)
+    layer_types = getattr(text_config, 'layer_types', None)
+    if not isinstance(layer_types, (list, tuple)):
+        return ()
+    num_linear_attention_layers = sum(layer_type == 'linear_attention' for layer_type in layer_types)
+    if num_linear_attention_layers == 0:
+        return ()
+
+    checkpoint_dir = os.path.abspath(os.path.join(model_dir, model_kwargs.get('subfolder') or ''))
+    variant = model_kwargs.get('variant')
+
+    def add_variant(filename: str) -> str:
+        if variant is None:
+            return filename
+        path, extension = filename.rsplit('.', 1)
+        return f'{path}.{variant}.{extension}'
+
+    index_path = None
+    checkpoint_path = None
+    if explicit_filename is not None:
+        if not isinstance(explicit_filename, str):
+            return ()
+        archive_path = os.path.abspath(os.path.join(checkpoint_dir, explicit_filename))
+        try:
+            contained = os.path.commonpath([checkpoint_dir, archive_path]) == checkpoint_dir
+        except ValueError:
+            contained = False
+        if not contained:
+            return ()
+        if explicit_filename.endswith('.safetensors.index.json'):
+            index_path = archive_path
+        elif explicit_filename.endswith('.safetensors'):
+            checkpoint_path = archive_path
+        else:
+            return ()
+    else:
+        checkpoint_path = os.path.join(checkpoint_dir, add_variant(SAFE_WEIGHTS_NAME))
+        index_path = os.path.join(checkpoint_dir, add_variant(SAFE_WEIGHTS_INDEX_NAME))
+    target_dtypes = {name: [] for name in _QWEN3_5_KEEP_IN_FP32_MODULES}
+
+    try:
+        if checkpoint_path is not None and os.path.isfile(checkpoint_path):
+            with safe_open(checkpoint_path, framework='pt', device='cpu') as tensors:
+                for key in tensors.keys():
+                    for name in _QWEN3_5_KEEP_IN_FP32_MODULES:
+                        if key.endswith(name):
+                            target_dtypes[name].append(tensors.get_slice(key).get_dtype())
+                            break
+        elif index_path is not None and os.path.isfile(index_path):
+            with open(index_path, 'r', encoding='utf-8') as f:
+                weight_map = json.load(f)['weight_map']
+            targets_by_shard = {}
+            for key, shard in weight_map.items():
+                for name in _QWEN3_5_KEEP_IN_FP32_MODULES:
+                    if key.endswith(name):
+                        targets_by_shard.setdefault(shard, []).append((name, key))
+                        break
+            for shard, targets in targets_by_shard.items():
+                shard_path = os.path.abspath(os.path.join(checkpoint_dir, shard))
+                if os.path.commonpath([checkpoint_dir, shard_path]) != checkpoint_dir:
+                    raise ValueError(f'Checkpoint shard must stay inside the model directory: {shard}')
+                with safe_open(shard_path, framework='pt', device='cpu') as tensors:
+                    for name, key in targets:
+                        target_dtypes[name].append(tensors.get_slice(key).get_dtype())
+        else:
+            return ()
+    except Exception as error:
+        logger.debug('Unable to inspect Qwen3.5 checkpoint dtypes in %s: %s', checkpoint_dir, error)
+        return ()
+
+    return tuple(name for name, dtypes in target_dtypes.items()
+                 if len(dtypes) == num_linear_attention_layers and set(dtypes) == {'F32'})
+
+
+@contextmanager
+def _patch_qwen3_5_keep_in_fp32_modules(model_cls: Type[PreTrainedModel], keep_in_fp32_modules: Tuple[str, ...]):
+    """Scope a strict `keep_in_fp32_modules` onto the model class for one from_pretrained call."""
+    attr_name = '_keep_in_fp32_modules_strict'
+    with _QWEN3_5_KEEP_IN_FP32_MODULES_LOCK:
+        if not keep_in_fp32_modules:
+            yield
+            return
+        had_local_attr = attr_name in model_cls.__dict__
+        original_value = model_cls.__dict__.get(attr_name)
+        existing_modules = list(getattr(model_cls, attr_name, None) or [])
+        setattr(model_cls, attr_name,
+                existing_modules + [name for name in keep_in_fp32_modules if name not in existing_modules])
+        try:
+            yield
+        finally:
+            if had_local_attr:
+                setattr(model_cls, attr_name, original_value)
+            else:
+                delattr(model_cls, attr_name)
+
+
+@register_model
+class D3Loader(ScoringLoader, Qwen3_5Loader):
+    """D3 flash: the native Qwen3.5 release backbone plus a FIXED 255 x hidden FP32 readout
+    (`readout.safetensors`), projected from the last token under left padding and bidirectional
+    full attention. Text only; `decision_config.json` pins the 255 answer codes.
+    """
+
+    model_type = 'd3'
+    head_cls = D3ReadoutHead
+    models = [('vllm-sr/d3-flash', 'vllm-sr/d3-flash')]
+    template = 'd3'
+    architectures = ()
+    # A decision family is a behaviour variant of its backbone: reachable by id match or explicit
+    # `--model_type` only; architecture reverse lookup must keep landing on the base family (qwen3_5).
+    is_multimodal = False
+    requires = [_D3_TRANSFORMERS_REQUIREMENT]
+    # The sdpa+bfloat16 pair the Qwen3.5 chain refuses is D3's ONLY allowed attention mode: its
+    # forward installs the noncausal mask mapping instead of the causal SDPA path.
+    unsupported_attn_dtypes = ()
+    tags = ['decision']
+
+    # Release shapes from validate_d3_weights; None for a saved-meta checkpoint.
+    # Re-derived in build_model: build_config runs driver-side, build_model actor-side.
+    _d3_shapes: dict | None = None
+
+    def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
+        from transformers.utils.versions import require_version
+
+        require_version(_D3_TRANSFORMERS_REQUIREMENT)
+        if self.model_info.task_type != 'decision':
+            raise ValueError('D3 requires task_type=decision.')
+        if self.model_info.quant_method:
+            raise ValueError('D3 quantization is not supported.')
+        if self.model_info.rope_scaling:
+            raise ValueError('D3 does not support changing release weights or RoPE configuration.')
+        config = super().build_config(model_dir, **kwargs)
+        if getattr(config, 'quantization_config', None):
+            raise ValueError('D3 quantized backbones are not supported.')
+        saved_meta = D3ReadoutHead._read_saved_meta(model_dir)
+        if saved_meta is None:
+            if config.model_type != 'qwen3_5' or config.architectures != ['Qwen3_5Model']:
+                raise ValueError('D3 requires the native Qwen3_5Model release backbone.')
+            load_d3_config(model_dir)
+            self._d3_shapes = validate_d3_weights(model_dir, config.text_config.hidden_size)
+        config.use_cache = config.text_config.use_cache = False
+        # Reuse the release embeddings for the generation wrapper's unused vocabulary head.
+        config.tie_word_embeddings = config.text_config.tie_word_embeddings = True
+        # Do not propagate the inference-only AutoModel mapping into saved training artifacts.
+        if hasattr(config, 'auto_map'):
+            del config.auto_map
+        return config
+
+    @classmethod
+    def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False) -> None:
+        if attn_impl not in (None, 'sdpa'):
+            raise ValueError('D3 currently requires attn_impl=sdpa.')
+        super().postprocess_load_config(
+            config, torch_dtype=torch_dtype, attn_impl='sdpa', trust_remote_code=trust_remote_code)
+
+    def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
+        # Text-only family: ModelLoader.build_processor resolves AutoTokenizer for a checkpoint
+        # without a (pre)processor config, skipping the Qwen3.5 chain's qwen_vl_utils setup.
+        processor = ModelLoader.build_processor(self, model_dir, config, **kwargs)
+        tokenizer = _tokenizer_of(processor)
+        tokenizer.padding_side = 'left'
+        if os.path.isfile(os.path.join(model_dir, 'decision_config.json')):
+            d3_config = load_d3_config(model_dir, tokenizer)
+        else:
+            saved_meta = D3ReadoutHead._read_saved_meta(model_dir)
+            if saved_meta is None:
+                raise FileNotFoundError(f'D3 decision metadata not found under {model_dir!r}.')
+            d3_config = saved_meta['decision_config']
+        # The template reads the OUTER processor, which covers both layouts: a multimodal release
+        # yields a Qwen3VLProcessor wrapper, a pure-tokenizer layout yields the tokenizer itself.
+        processor.d3_config = d3_config
+        return processor
+
+    def process_tokenizer(self, processor):
+        # Text-only family: the Qwen3.5 chain's process_tokenizer patches qwen_vl_utils, which
+        # D3 does not require; keep only the base tokenizer compat.
+        return ModelLoader.process_tokenizer(self, processor)
+
+    def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
+        from transformers import Qwen3_5PreTrainedModel
+
+        keep = _get_qwen3_5_keep_in_fp32_modules(model_dir, config, kwargs)
+        with _patch_qwen3_5_keep_in_fp32_modules(Qwen3_5PreTrainedModel, keep):
+            model = Qwen3_5Loader.build_model(self, model_dir, config, processor, **kwargs)
+        if self._d3_shapes is None and D3ReadoutHead._read_saved_meta(model_dir) is None:
+            # The worker process may not have run build_config; re-derive the release shapes here.
+            self._d3_shapes = validate_d3_weights(model_dir, config.text_config.hidden_size)
+        if self._d3_shapes is not None:
+            expected = {name: list(tensor.shape) for name, tensor in model.model.state_dict().items()}
+            if self._d3_shapes != expected:
+                missing = sorted(set(expected) - set(self._d3_shapes))
+                extra = sorted(set(self._d3_shapes) - set(expected))
+                wrong = [
+                    name for name in expected.keys() & self._d3_shapes.keys() if expected[name] != self._d3_shapes[name]
+                ]
+                raise ValueError(f'D3 native backbone tensors differ: missing={missing}, extra={extra}, shape={wrong}.')
+        language_model = model.model.language_model
+        enable_noncausal_full_attention(language_model)
+        head = self.build_head(model, model_dir, config, processor)
+        self._attach_and_load(model, head, model_dir)
+        return model
+
+    def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
+        # D3's dispatcher calls the text backbone directly (no lm_head), so the readout is a
+        # task_forward, not a task_head; the mount follows the decision spec's dual-name convention.
+        super().attach_scoring_head(model, head)
+        self._attach_task_forward(model, self._d3_forward, {'head': head})
+
+    @classmethod
+    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
+        raise NotImplementedError(f'{cls.__name__} runs a load-time custom forward (direct text-backbone readout past '
+                                  'the lm_head, plus noncausal attention pre-hooks) with no megatron equivalent; '
+                                  'use the transformers backend for this family.')
+
+    def task_head_loader(self) -> Tuple[str, str]:
+        # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
+        self.build_task_head('', None, None)
+
+    @staticmethod
+    def _d3_forward(self, *args, head: ScoringHead, **kwargs):
+        meta = kwargs.pop('decision_meta', None)
+        if meta is None:
+            raise ValueError('D3 forward requires decision_meta from D3Template.')
+        if args:
+            raise ValueError('D3 forward requires named text inputs.')
+        for key in ('pixel_values', 'pixel_values_videos', 'image_grid_thw', 'video_grid_thw'):
+            if kwargs.pop(key, None) is not None:
+                raise ValueError('D3 currently supports text only.')
+        if kwargs.pop('past_key_values', None) is not None or kwargs.pop('use_cache', False):
+            raise ValueError('D3 does not support a KV cache.')
+        return_dict = kwargs.pop('return_dict', None)
+        if return_dict is False:
+            raise ValueError('D3 forward always returns ScoringOutput; return_dict=False is not supported.')
+        for key in ('labels', 'logits_to_keep', 'num_items_in_batch', 'output_hidden_states', 'text_position_ids',
+                    'mm_token_type_ids'):
+            kwargs.pop(key, None)
+        # The release counts left padding in positions; the shared training collator does not.
+        inputs = kwargs.get('input_ids')
+        if inputs is None:
+            inputs = kwargs['inputs_embeds']
+        batch, width = inputs.shape[:2]
+        kwargs['position_ids'] = torch.arange(width, device=inputs.device).expand(batch, -1)
+        language_model = getattr(self.model, 'language_model', None) or self.model
+        output = language_model(**kwargs, use_cache=False, return_dict=True)
         return head(output.last_hidden_state, None, meta)
 
 

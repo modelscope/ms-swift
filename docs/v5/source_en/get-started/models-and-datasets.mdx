@@ -42,7 +42,7 @@ Caching and downloads are managed by the corresponding hub. The ModelScope cache
 {/* BEGIN AUTO-GENERATED: models */}
 ### Model list
 
-283 model families and 1036 models in total, 314 of which support Megatron training.
+285 model families and 1041 models in total, 314 of which support Megatron training.
 
 The table below lists the models supported by ms-swift:
 - Model ID: the ModelScope model id (linked)
@@ -54,7 +54,7 @@ The table below lists the models supported by ms-swift:
 - Tags: the tags of the model (values are explained in Tags at the end of this page)
 - HF Model ID: the HuggingFace model id (linked)
 
-#### Large language models (609)
+#### Large language models (610)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -87,6 +87,7 @@ The table below lists the models supported by ms-swift:
 |[Qwen/CodeQwen1.5-7B-Chat](https://modelscope.cn/models/Qwen/CodeQwen1.5-7B-Chat)|code_qwen|qwen|causal_lm|`transformers>=4.37`|&#x2718;|coding|[Qwen/CodeQwen1.5-7B-Chat](https://huggingface.co/Qwen/CodeQwen1.5-7B-Chat)|
 |[Qwen/CodeQwen1.5-7B-Chat-AWQ](https://modelscope.cn/models/Qwen/CodeQwen1.5-7B-Chat-AWQ)|code_qwen|qwen|causal_lm|`transformers>=4.37`|&#x2718;|coding|[Qwen/CodeQwen1.5-7B-Chat-AWQ](https://huggingface.co/Qwen/CodeQwen1.5-7B-Chat-AWQ)|
 |[codefuse-ai/CodeFuse-CodeLlama-34B](https://modelscope.cn/models/codefuse-ai/CodeFuse-CodeLlama-34B)|codefuse_codellama|codefuse_codellama|causal_lm|-|&#x2714;|coding|[codefuse-ai/CodeFuse-CodeLlama-34B](https://huggingface.co/codefuse-ai/CodeFuse-CodeLlama-34B)|
+|[vllm-sr/d3-flash](https://modelscope.cn/models/vllm-sr/d3-flash)|d3|d3|decision|`transformers>=5.13.1`|&#x2718;|decision|[vllm-sr/d3-flash](https://huggingface.co/vllm-sr/d3-flash)|
 |[AI-ModelScope/dbrx-base](https://modelscope.cn/models/AI-ModelScope/dbrx-base)|dbrx|dbrx|causal_lm|`transformers>=4.36`|&#x2718;|-|[databricks/dbrx-base](https://huggingface.co/databricks/dbrx-base)|
 |[AI-ModelScope/dbrx-instruct](https://modelscope.cn/models/AI-ModelScope/dbrx-instruct)|dbrx|dbrx|causal_lm|`transformers>=4.36`|&#x2718;|-|[databricks/dbrx-instruct](https://huggingface.co/databricks/dbrx-instruct)|
 |[deepseek-ai/deepseek-moe-16b-chat](https://modelscope.cn/models/deepseek-ai/deepseek-moe-16b-chat)|deepseek|deepseek|causal_lm|-|&#x2714;|-|[deepseek-ai/deepseek-moe-16b-chat](https://huggingface.co/deepseek-ai/deepseek-moe-16b-chat)|
@@ -668,7 +669,7 @@ The table below lists the models supported by ms-swift:
 |[Fengshenbang/Ziya2-13B-Base](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Base)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Base](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Base)|
 |[Fengshenbang/Ziya2-13B-Chat](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Chat)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Chat](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Chat)|
 
-#### Multimodal large models (427)
+#### Multimodal large models (431)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -1099,6 +1100,10 @@ The table below lists the models supported by ms-swift:
 |[Tencent-Hunyuan/WeMM-Embedding-2B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-2B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-2B](https://huggingface.co/tencent/WeMM-Embedding-2B)|
 |[Tencent-Hunyuan/WeMM-Embedding-4B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-4B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-4B](https://huggingface.co/tencent/WeMM-Embedding-4B)|
 |[Tencent-Hunyuan/WeMM-Embedding-9B](https://modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-9B)|wemm_embedding|wemm_embedding|embedding|`transformers>=5.0.0.dev`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video, embedding|[tencent/WeMM-Embedding-9B](https://huggingface.co/tencent/WeMM-Embedding-9B)|
+|[WeChat-Vision/WeMM-Video-2B](https://modelscope.cn/models/WeChat-Vision/WeMM-Video-2B)|wemm_video|wemm_video|causal_lm|`transformers>=5.2.0`, `torchcodec`, `soundfile`, `scipy`|&#x2718;|vision, video, audio|[tencent/WeMM-Video-2B](https://huggingface.co/tencent/WeMM-Video-2B)|
+|[WeChat-Vision/WeMM-Video-4B](https://modelscope.cn/models/WeChat-Vision/WeMM-Video-4B)|wemm_video|wemm_video|causal_lm|`transformers>=5.2.0`, `torchcodec`, `soundfile`, `scipy`|&#x2718;|vision, video, audio|[tencent/WeMM-Video-4B](https://huggingface.co/tencent/WeMM-Video-4B)|
+|[WeChat-Vision/WeMM-Video-9B](https://modelscope.cn/models/WeChat-Vision/WeMM-Video-9B)|wemm_video|wemm_video|causal_lm|`transformers>=5.2.0`, `torchcodec`, `soundfile`, `scipy`|&#x2718;|vision, video, audio|[tencent/WeMM-Video-9B](https://huggingface.co/tencent/WeMM-Video-9B)|
+|[WeChat-Vision/WeMM-Video-35BA3B](https://modelscope.cn/models/WeChat-Vision/WeMM-Video-35BA3B)|wemm_video|wemm_video|causal_lm|`transformers>=5.2.0`, `torchcodec`, `soundfile`, `scipy`|&#x2718;|vision, video, audio|[tencent/WeMM-Video-35BA3B](https://huggingface.co/tencent/WeMM-Video-35BA3B)|
 {/* END AUTO-GENERATED: models */}
 
 ## Datasets
@@ -1130,7 +1135,7 @@ ms-swift ships with pretraining, instruction fine-tuning, preference alignment, 
 {/* BEGIN AUTO-GENERATED: datasets */}
 ### Dataset list
 
-216 datasets in total.
+217 datasets in total.
 
 The table below lists the datasets supported by ms-swift:
 - Dataset ID: the ModelScope dataset id (linked)
@@ -1251,6 +1256,7 @@ The table below lists the datasets supported by ms-swift:
 |[clip-benchmark/wds_voc2007_multilabel](https://modelscope.cn/datasets/clip-benchmark/wds_voc2007_multilabel)|default|2501|112.0±0.0, min=112, max=112|multilabel, multi-modal|[clip-benchmark/wds_voc2007_multilabel](https://huggingface.co/datasets/clip-benchmark/wds_voc2007_multilabel)|
 |[codefuse-ai/CodeExercise-Python-27k](https://modelscope.cn/datasets/codefuse-ai/CodeExercise-Python-27k)|default|27224|337.3±154.2, min=90, max=2826|chat, coding, 🔥|-|
 |[codefuse-ai/Evol-instruction-66k](https://modelscope.cn/datasets/codefuse-ai/Evol-instruction-66k)|default|66862|440.1±208.4, min=46, max=2661|chat, coding, 🔥|-|
+|d3_decision|default|-|-|decision|-|
 |[damo/MSAgent-Bench](https://modelscope.cn/datasets/damo/MSAgent-Bench)|default<br/>mini|638149|859.2±460.1, min=38, max=3479|chat, agent, multi-round|[damo/MSAgent-Bench](https://huggingface.co/datasets/damo/MSAgent-Bench)|
 |[damo/nlp_polylm_multialpaca_sft](https://modelscope.cn/datasets/damo/nlp_polylm_multialpaca_sft)|ar<br/>de<br/>es<br/>fr<br/>id<br/>ja<br/>ko<br/>pt<br/>ru<br/>th<br/>vi|131867|101.6±42.5, min=30, max=1029|chat, general, multilingual|-|
 |[damo/zh_cls_fudan-news](https://modelscope.cn/datasets/damo/zh_cls_fudan-news)|default|4959|3234.4±2547.5, min=91, max=19548|chat, classification|-|

@@ -363,7 +363,8 @@ def _build_tiny_thx02(src: str, out: str) -> None:
         layer_types=['linear_attention'] * 3 + ['full_attention'])
     text['rope_parameters'] = dict(text['rope_parameters'], mrope_section=[3, 3, 2])
     vision = dict(base['vision_config'], depth=1, hidden_size=32, intermediate_size=64, num_heads=2, out_hidden_size=64)
-    backbone = dict(base, text_config=text, vision_config=vision)
+    # Test tied weights even when the source processor comes from an untied checkpoint.
+    backbone = dict(base, text_config=text, vision_config=vision, tie_word_embeddings=True)
     torch.manual_seed(0)
     model = Qwen3_5ForConditionalGeneration(Qwen3_5Config(**backbone))
     state = {k[len('model.'):]: v.contiguous() for k, v in model.state_dict().items() if k.startswith('model.')}
