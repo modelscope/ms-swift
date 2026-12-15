@@ -50,6 +50,9 @@ env:
   # from the installed copy. Pin the ref instead of trusting the image's bundled version.
   MCORE_BRIDGE_REF: main
   MODELSCOPE_ENVIRONMENT: ci
+  # The image's baked MODELSCOPE_CACHE lives inside the disposable container and shadows the
+  # warm-cache mount; point it at the mount so downloads outlive the job.
+  MODELSCOPE_CACHE: /root/.cache/modelscope
   MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
   GPUS_PER_SLOT: 2
 
@@ -105,6 +108,10 @@ jobs:
       # Qwen3.5-4B stands in for the private Qwen3.5-4B-CM-v2 finetune: same qwen3_5 architecture and
       # template, which is all the dataset/template assertions depend on.
       - name: Prepare test models
+        # Only these two Qwen repos: the international mirror measured 11.5 MB/s vs 0.07 MB/s on the
+        # default domain. The suite keeps the default domain, where the China-only representatives live.
+        env:
+          MODELSCOPE_ENDPOINT: https://www.modelscope.ai
         run: |
           python - <<'PY'
           import os
