@@ -58,6 +58,7 @@ swift sft \
 <sub>\* 对应 `swift/config/fsdp2.json` 里的 `activation_checkpointing: false`（默认 `true`）。</sub>
 
 PLE 表默认卸载到主机内存并冻结，训练需设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0`。
+FULL checkpoint 和导出的模型包含冻结的 PLE 表；FSDP2 SHARDED checkpoint 不包含该表，恢复训练时从原始基座 checkpoint 读取。
 
 ### Megatron 后端
 

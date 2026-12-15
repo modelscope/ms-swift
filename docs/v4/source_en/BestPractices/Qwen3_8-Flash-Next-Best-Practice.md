@@ -43,6 +43,7 @@ The N-gram embedding table holds 51B parameters (~**95GiB** in bf16), and can on
 It is offloaded to host memory by default.
 
 The offloaded table is frozen and not trained; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
+With the Transformers backend, FULL checkpoints and exported models include the frozen PLE table. FSDP2 SHARDED checkpoints omit it and use the table from the original base checkpoint when resuming.
 
 On the dev branch, add `USE_SWIFT_V5=0` when using the legacy pipeline.
 

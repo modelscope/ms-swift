@@ -43,6 +43,7 @@ N-gram 嵌入表占了 51B 参数、bf16 下约 **95GiB**，而且只能沿 TP �
 框架默认把它卸载到主机内存。
 
 该表卸载后会被冻结、不参与训练，训练需设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0`。
+使用 Transformers 后端时，FULL checkpoint 和导出的模型包含冻结的 PLE 表；FSDP2 SHARDED checkpoint 不包含该表，恢复训练时从原始基座 checkpoint 读取。
 
 dev 分支使用 legacy 管线时加 `USE_SWIFT_V5=0`。
 

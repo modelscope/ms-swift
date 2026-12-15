@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+from swift.model.models._qwen4_ple import prepare_qwen4_exp_ple_model
 from .dummy import DummyTuner
 from .entropack import prepare_entropack_model
 from .ia3 import IA3Tuner
@@ -13,6 +14,7 @@ tuners_map = {
 model_prepare_hooks = {
     'entropack': prepare_entropack_model,
     'minicpm_ocr': prepare_minicpm_ocr_model,
+    'qwen4_exp_ple': prepare_qwen4_exp_ple_model,
 }
 
 
