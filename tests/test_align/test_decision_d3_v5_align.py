@@ -400,11 +400,18 @@ def tiny_dir(release, tmp_path_factory):
     from transformers import Qwen3_5Config, Qwen3_5Model
 
     out = tmp_path_factory.mktemp('tiny_d3')
-    for name in ('tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json', 'chat_template.jinja',
-                 'vocab.json', 'merges.txt', 'added_tokens.json', 'decision_config.json',
-                 # The real release ships a multimodal processor config; keep the fixture on the
-                 # same build_processor path (AutoProcessor wrapper, not a bare tokenizer).
-                 'preprocessor_config.json'):
+    for name in (
+            'tokenizer.json',
+            'tokenizer_config.json',
+            'special_tokens_map.json',
+            'chat_template.jinja',
+            'vocab.json',
+            'merges.txt',
+            'added_tokens.json',
+            'decision_config.json',
+            # The real release ships a multimodal processor config; keep the fixture on the
+            # same build_processor path (AutoProcessor wrapper, not a bare tokenizer).
+            'preprocessor_config.json'):
         if (release / name).is_file():
             shutil.copyfile(release / name, out / name)
     base = json.loads((release / 'config.json').read_text())
@@ -453,7 +460,7 @@ def move_batch(batch, device):
     return {key: value.to(device) if isinstance(value, torch.Tensor) else value for key, value in batch.items()}
 
 
-def test_generation_wrapper_preserves_release_weights(tiny_dir, device):
+def test_generation_wrapper_preserves_release_weights(tiny_dir):
     import torch
     from transformers import Qwen3_5ForConditionalGeneration
 
