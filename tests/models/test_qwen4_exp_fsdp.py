@@ -23,6 +23,33 @@ def test_host_embedding_stays_on_cpu():
     assert 'weight' in proxy.state_dict()  # save/export paths must keep the table
 
 
+def test_host_embedding_cpu_outputs_survive_reuse():
+    embedding = nn.Embedding.from_pretrained(torch.arange(24).reshape(8, 3).float())
+    proxy = _HostEmbeddingProxy(embedding)
+    projection = nn.Linear(3, 1, bias=False)
+    ids = torch.tensor([0, 1, 2])
+    other = torch.tensor([5, 6])
+
+    first = proxy(ids)
+    loss = projection(first).sum() + projection(proxy(other)).sum()
+    torch.testing.assert_close(first, embedding(ids))
+    loss.backward()
+    expected = embedding(torch.cat([ids, other])).sum(0, keepdim=True)
+    torch.testing.assert_close(projection.weight.grad, expected)
+
+
+def test_host_embedding_staging_can_be_reused_after_inference():
+    proxy = _HostEmbeddingProxy(nn.Embedding(8, 3).requires_grad_(False))
+    with torch.inference_mode():
+        proxy._staging_buffer(4, use_event=False)
+
+    # Exercise the same out= write as accelerator lookups without requiring a GPU.
+    buffer, _ = proxy._staging_buffer(2, use_event=False)
+    ids = torch.tensor([1, 3])
+    torch.index_select(proxy.weight, 0, ids, out=buffer)
+    torch.testing.assert_close(buffer, proxy.weight[ids])
+
+
 def _toy_model(frozen: bool):
     model = nn.Module()
     model.model = nn.Module()
