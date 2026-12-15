@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+from swift.dev.model.decision_head import D3_NUM_CODES
+
 
 def _d3_config():
     return {
@@ -21,8 +23,8 @@ def _d3_config():
         'attention_mode': 'noncausal_full_attention',
         'pooling': 'last',
         'readout_dtype': 'float32',
-        'codes': [f'C{i:03d}' for i in range(255)],
-        'token_ids': list(range(255)),
+        'codes': [f'C{i:03d}' for i in range(D3_NUM_CODES)],
+        'token_ids': list(range(D3_NUM_CODES)),
         'temperature': 1.0,
         'max_length': None,
     }
@@ -188,8 +190,8 @@ def test_head_meta_contract_rejections():
     ('pooling', 'mean'),
     ('temperature', 0),
     ('temperature', float('nan')),
-    ('codes', ['A'] * 255),
-    ('token_ids', [0] * 255),
+    ('codes', ['A'] * D3_NUM_CODES),
+    ('token_ids', [0] * D3_NUM_CODES),
     ('readout_dtype', 'bfloat16'),
 ])
 def test_reject_d3_config(key, value):
@@ -342,7 +344,7 @@ def test_d3_messages_rendering():
     assert messages[1]['content'] == ('State:\nState:\nvalues\n\nQuestion:\nChoose.\n\nOptions:\n'
                                       '00: alpha\n01: beta: extra\n\nReply with only the code of the best option.')
     for options, codes in ((['a', 'b', 'c'], ['x', 'y']), ([], ['x', 'y'])):
-        with pytest.raises(ValueError, match='1 to 255'):
+        with pytest.raises(ValueError, match=f'1 to {D3_NUM_CODES}'):
             d3_messages('s', 'q', options, codes)
 
 
@@ -437,7 +439,7 @@ def tiny_dir(release, tmp_path_factory):
     torch.manual_seed(17)
     model = Qwen3_5Model(Qwen3_5Config(**dict(base, text_config=text, vision_config=vision)))
     model.save_pretrained(str(out))
-    save_file({'weight': torch.randn(255, 64, dtype=torch.float32) * .05}, str(out / 'readout.safetensors'))
+    save_file({'weight': torch.randn(D3_NUM_CODES, 64, dtype=torch.float32) * .05}, str(out / 'readout.safetensors'))
     return str(out)
 
 
