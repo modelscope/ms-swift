@@ -58,7 +58,7 @@ Measured at different sequence lengths (8 GPUs, LoRA rank 8, `micro_batch_size=1
 <sub>\* `activation_checkpointing: false` in `swift/config/fsdp2.json` (the default is `true`).</sub>
 
 The PLE table is offloaded to host memory and frozen by default; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
-FULL checkpoints and exported models include the frozen PLE table. FSDP2 SHARDED checkpoints omit it and use the table from the original base checkpoint when resuming.
+The default `swift/config/fsdp2.json` uses `FULL_STATE_DICT`. The saved model includes the frozen PLE table and can be loaded directly for inference or deployment.
 
 ### Megatron backend
 

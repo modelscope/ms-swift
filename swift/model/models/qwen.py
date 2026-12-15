@@ -1811,6 +1811,7 @@ def _patch_qwen4_exp_qsa_indexer_no_grad() -> None:
         indexer_cls.forward = forward
 
 
+# Keep ids local to one outer forward; concurrent or nested calls must not leak them.
 _QWEN4_EXP_PLE_INPUT_IDS = ContextVar('qwen4_exp_ple_input_ids', default=None)
 
 

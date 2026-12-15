@@ -1,16 +1,27 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
-import re
-from types import SimpleNamespace
-
 import pytest
+import re
 import torch
+from pathlib import Path
 from safetensors.torch import load_file, save_file
 from torch import nn
+from types import SimpleNamespace
 
-from swift.model.host_state import merge_host_state
-from swift.model.models._qwen4_ple import (HostEmbedding, attach_host_tables, build_offload_device_map,
-                                           maybe_offload, parse_cpu_offload, prepare_qwen4_exp_ple_model)
+from swift.model.host_state import HostEmbedding, merge_host_state
+from swift.model.models._qwen4_ple import attach_host_tables, build_offload_device_map, maybe_offload, parse_cpu_offload
+from swift.tuner_plugin.qwen4_ple import prepare_qwen4_ple_model
+
+
+def test_fsdp2_preset_exports_full_state_dict():
+    from accelerate.utils import FullyShardedDataParallelPlugin
+    from torch.distributed.fsdp import StateDictType
+
+    config_path = Path(__file__).parents[2] / 'swift/config/fsdp2.json'
+    with open(config_path, encoding='utf-8') as f:
+        config = json.load(f)['fsdp_config']
+    plugin = FullyShardedDataParallelPlugin(**config)
+    assert plugin.state_dict_type == StateDictType.FULL_STATE_DICT
 
 
 def test_host_embedding_stays_off_state_dict():
@@ -27,17 +38,44 @@ def test_host_embedding_stays_off_state_dict():
     assert not list(host.parameters())
     assert 'weight' not in host.state_dict()
     assert list(host.collect_host_state()) == ['weight']
-    assert host.collect_host_state('ple.')['ple.weight'] is host.weight
+    collected = host.collect_host_state('ple.')['ple.weight']
+    assert collected.data_ptr() == host.weight.data_ptr()
+    assert not collected.requires_grad
 
 
 def test_host_embedding_cpu_outputs_do_not_alias():
-    host = HostEmbedding(nn.Embedding(16, 4).requires_grad_(False))
-    first = host(torch.tensor([[1, 2, 3, 4]]))
-    expected = first.clone()
-    second = host(torch.tensor([[5, 6]]))
+    embedding = nn.Embedding.from_pretrained(torch.arange(24).reshape(8, 3).float())
+    host = HostEmbedding(embedding)
+    projection = nn.Linear(3, 1, bias=False)
+    ids = torch.tensor([0, 1, 2])
+    other = torch.tensor([5, 6])
 
-    assert second.shape == (1, 2, 4)
-    torch.testing.assert_close(first, expected)
+    first = host(ids)
+    loss = projection(first).sum() + projection(host(other)).sum()
+    torch.testing.assert_close(first, embedding(ids))
+    loss.backward()
+    expected = embedding(torch.cat([ids, other])).sum(0, keepdim=True)
+    torch.testing.assert_close(projection.weight.grad, expected)
+
+
+def test_host_embedding_staging_can_be_reused_after_inference():
+    host = HostEmbedding(nn.Embedding(8, 3).requires_grad_(False))
+    with torch.inference_mode():
+        host._staging_buffer(4, use_event=False)
+
+    buffer, _ = host._staging_buffer(2, use_event=False)
+    ids = torch.tensor([1, 3])
+    torch.index_select(host.weight, 0, ids, out=buffer)
+    torch.testing.assert_close(buffer, host.weight[ids])
+
+
+def test_host_embedding_requires_materialized_frozen_table():
+    with pytest.raises(ValueError):
+        HostEmbedding(nn.Embedding(4, 2))
+    embedding = nn.Embedding(4, 2).requires_grad_(False)
+    embedding.weight = nn.Parameter(torch.empty(4, 2, device='meta'), requires_grad=False)
+    with pytest.raises(ValueError):
+        HostEmbedding(embedding)
 
 
 def _toy_model(frozen: bool, layer_index: int = 0, rows: int = 8):
@@ -259,8 +297,23 @@ def test_prepare_hook_scoped_to_qwen4_ple_models(monkeypatch, model_type, expect
     monkeypatch.delenv('PLE_CPU_OFFLOAD', raising=False)
     model, layer, _ = _toy_model(frozen=False)
     args = SimpleNamespace(model_type=model_type, tuner_type='lora')
-    assert prepare_qwen4_exp_ple_model(args, model) is model
+    assert prepare_qwen4_ple_model(args, model) is model
     assert isinstance(layer.ple.ple_embedding.ngram_embedding, HostEmbedding) is expected
+
+
+def test_prepare_hook_preserves_peft_wrapper(monkeypatch):
+    from peft import PeftModel
+
+    monkeypatch.delenv('NGRAM_EMBEDDING_CPU_OFFLOAD', raising=False)
+    monkeypatch.delenv('PLE_CPU_OFFLOAD', raising=False)
+    model, layer, _ = _toy_model(frozen=False)
+    wrapper = object.__new__(PeftModel)
+    nn.Module.__init__(wrapper)
+    wrapper.model = model
+    args = SimpleNamespace(model_type='qwen4_exp', tuner_type='lora')
+
+    assert prepare_qwen4_ple_model(args, wrapper) is wrapper
+    assert isinstance(layer.ple.ple_embedding.ngram_embedding, HostEmbedding)
 
 
 def test_helpers_are_no_ops_without_ple():

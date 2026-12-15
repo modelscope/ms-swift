@@ -354,10 +354,11 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
         1. save_only_model=True + SHARDED_STATE_DICT: Can't save only model weights with sharded state dict
         2. gradient_checkpointing=True: Should use activation_checkpointing in fsdp_config instead
         """
-        state_dict_type = self.fsdp_config.get('state_dict_type', 'SHARDED_STATE_DICT')
+        state_dict_type = self.fsdp_config.get('state_dict_type')
 
         # Check 1: save_only_model + SHARDED_STATE_DICT
-        if getattr(self, 'save_only_model', False) and 'SHARDED' in state_dict_type.upper():
+        if (getattr(self, 'save_only_model', False) and state_dict_type is not None
+                and 'SHARDED' in state_dict_type.upper()):
             raise ValueError(
                 'FSDP2 with SHARDED_STATE_DICT is not compatible with save_only_model=True. '
                 'Either set save_only_model=False, or change state_dict_type to FULL_STATE_DICT in fsdp_config. '
