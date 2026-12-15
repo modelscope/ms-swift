@@ -699,6 +699,8 @@ class ModelLoader:
             rope_parameters = getattr(config, 'rope_parameters', None) or {}
             base = getattr(config, 'rope_theta', None) or rope_parameters.get('rope_theta', 10000.0)
             partial_rotary_factor = getattr(config, 'partial_rotary_factor', None)
+            if partial_rotary_factor is None:
+                partial_rotary_factor = rope_parameters.get('partial_rotary_factor')
             partial_rotary_factor = 1.0 if partial_rotary_factor is None else partial_rotary_factor
             dim = getattr(config, 'head_dim', None) or config.hidden_size // config.num_attention_heads
             dim = int(dim * partial_rotary_factor)
@@ -1032,7 +1034,8 @@ class ModelLoader:
             get_max_length._swift_unbounded_none = True
             DynamicCache.get_max_length = get_max_length
 
-        if not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False):
+        if (hasattr(DynamicCache, 'get_max_cache_shape')
+                and not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False)):
             origin_get_max_cache_shape = DynamicCache.get_max_cache_shape
 
             def get_max_cache_shape(self, *args, **kwargs):
