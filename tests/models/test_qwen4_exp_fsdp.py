@@ -173,6 +173,16 @@ def test_sync_cache_skips_when_offload_disabled(monkeypatch, tmp_path):
     assert exported == []
 
 
+@pytest.mark.parametrize('strict', [True, False])
+@pytest.mark.parametrize('shape', [(1, 3), (8, 1)])
+def test_host_embedding_rejects_broadcastable_checkpoint(shape, strict):
+    model = nn.Sequential(_HostEmbeddingProxy(nn.Embedding(8, 3).requires_grad_(False)))
+    original = model[0].weight.clone()
+    with pytest.raises(RuntimeError, match=r'size mismatch for 0\.weight'):
+        model.load_state_dict({'0.weight': torch.zeros(shape)}, strict=strict)
+    torch.testing.assert_close(model[0].weight, original)
+
+
 @pytest.mark.parametrize('checkpointing', [False, True])
 def test_full_checkpoint_restores_host_table(tmp_path, checkpointing):
     from safetensors.torch import load_file

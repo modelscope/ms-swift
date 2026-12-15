@@ -1852,7 +1852,11 @@ class _HostEmbeddingProxy(nn.Module):
         # Full-model resume restores the unregistered table directly on CPU.
         key = prefix + 'weight'
         if key in state_dict:
-            self._host_embedding.weight.copy_(state_dict.pop(key))
+            value = state_dict.pop(key)
+            if value.shape != self.weight.shape:
+                error_msgs.append(f'size mismatch for {key}: got {value.shape}, expected {self.weight.shape}')
+            else:
+                self.weight.copy_(value)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys,
                                       error_msgs)
 
