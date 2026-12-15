@@ -553,12 +553,12 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         Returns:
             tuple: (rollout_batch, rewards_per_func) with zero-variance groups replaced by resampled data
         """
-        resample_count = 0
         valid_samples = []
         valid_rewards_per_func = []
         origin_data = (rollout_batch, rewards_per_func)
 
-        while resample_count < self.max_resample_times:
+        # Round zero checks the original batch. Check the last retry before falling back.
+        for resample_count in range(self.max_resample_times + 1):
             # Gather all samples and rewards across rollout group first
             global_rollout_batch = gather_object(rollout_batch)
             if rewards_per_func.shape[1] == 0:
@@ -585,7 +585,7 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             valid_samples.extend([sample for sample, mask in zip(global_rollout_batch, global_valid_mask) if mask])
             valid_rewards_per_func.append(global_rewards_per_func[global_valid_mask])
 
-            if len(valid_samples) >= self.generation_batch_size:
+            if len(valid_samples) >= self.generation_batch_size or resample_count >= self.max_resample_times:
                 break
 
             num_iters_per_step = self.get_num_iters_per_step()
@@ -606,7 +606,6 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             # Generate and score new completions
             rollout_batch = self._generate_completions(rollout_batch)
             rewards_per_func = self._score_completions(rollout_batch)
-            resample_count += 1
 
         if len(valid_samples) >= self.generation_batch_size:
             # Get local slice of valid samples
