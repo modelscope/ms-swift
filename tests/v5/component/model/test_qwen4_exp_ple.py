@@ -1,13 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
-from types import SimpleNamespace
-
 import pytest
 import torch
 from safetensors.torch import save_file
 from torch import nn
 from twinkle.model.host_embedding import HostEmbedding
 from twinkle.model.transformers.strategy import NativeFSDPStrategy
+from types import SimpleNamespace
 
 from swift.dev.model.loader.qwen import Qwen4ExpLoader
 
@@ -55,11 +54,12 @@ def test_native_fsdp_prepare_loads_indexed_host_table(monkeypatch, tmp_path):
     expected = torch.arange(24, dtype=torch.float32).reshape(8, 3)
     prefix = 'model.language_model.layers.2.ple.ple_embedding.ngram_embedding'
     other = 'model.language_model.layers.0.ple.ple_embedding.ngram_embedding'
-    _write_checkpoint(tmp_path, {
-        f'{prefix}.shard_10.weight': expected[3:].clone(),
-        f'{other}.shard_0.weight': torch.zeros(8, 3),
-        f'{prefix}.shard_9.weight': expected[:3].clone(),
-    })
+    _write_checkpoint(
+        tmp_path, {
+            f'{prefix}.shard_10.weight': expected[3:].clone(),
+            f'{other}.shard_0.weight': torch.zeros(8, 3),
+            f'{prefix}.shard_9.weight': expected[:3].clone(),
+        })
 
     table = _prepare(model, tmp_path, layer_index=2)
     assert table.weight.device.type == 'cpu'
@@ -101,11 +101,12 @@ def test_native_fsdp_prepare_dequantizes_fp8_shards(monkeypatch, tmp_path):
     values = torch.arange(24, dtype=torch.float32).reshape(8, 3) / 8
     fp8 = values.to(torch.float8_e4m3fn)
     prefix = 'language_model.layers.0.ple.ple_embedding.ngram_embedding'
-    _write_checkpoint(tmp_path, {
-        f'{prefix}.shard_0.weight': fp8[:4].clone(),
-        f'{prefix}.shard_1.weight': fp8[4:].clone(),
-        f'{prefix}.weight_scale': torch.tensor(2.0),
-    })
+    _write_checkpoint(
+        tmp_path, {
+            f'{prefix}.shard_0.weight': fp8[:4].clone(),
+            f'{prefix}.shard_1.weight': fp8[4:].clone(),
+            f'{prefix}.weight_scale': torch.tensor(2.0),
+        })
 
     table = _prepare(model, tmp_path)
     torch.testing.assert_close(table.weight, fp8.to(torch.float32) * 2.0)

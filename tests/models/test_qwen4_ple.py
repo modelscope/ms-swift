@@ -225,6 +225,7 @@ def test_full_save_carries_host_table(tmp_path, checkpointing):
 
 
 def test_merge_host_state_uses_protocol_not_concrete_type():
+
     class OtherHostState(nn.Module):
 
         def collect_host_state(self, prefix=''):
@@ -276,11 +277,12 @@ def test_attach_host_tables_dequantizes_fp8_shards(tmp_path):
     values = torch.arange(24, dtype=torch.float32).reshape(8, 3) / 8
     fp8 = values.to(torch.float8_e4m3fn)
     prefix = 'language_model.layers.0.ple.ple_embedding.ngram_embedding'
-    _write_checkpoint(tmp_path, {
-        f'{prefix}.shard_0.weight': fp8[:4].clone(),
-        f'{prefix}.shard_1.weight': fp8[4:].clone(),
-        f'{prefix}.weight_scale': torch.tensor(2.0),
-    })
+    _write_checkpoint(
+        tmp_path, {
+            f'{prefix}.shard_0.weight': fp8[:4].clone(),
+            f'{prefix}.shard_1.weight': fp8[4:].clone(),
+            f'{prefix}.weight_scale': torch.tensor(2.0),
+        })
     layer.ple.ple_embedding.ngram_embedding.weight = nn.Parameter(torch.empty(8, 3, device='meta'))
 
     assert attach_host_tables(model, str(tmp_path)) == 1
