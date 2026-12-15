@@ -855,7 +855,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
     is_multimodal = False
     requires = [_D3_TRANSFORMERS_REQUIREMENT]
     # The sdpa+bfloat16 pair the Qwen3.5 chain refuses is D3's ONLY allowed attention mode: its
-    # forward runs the noncausal mask mapping, not the causal cuDNN path that NaNs.
+    # forward installs the noncausal mask mapping instead of the causal SDPA path.
     unsupported_attn_dtypes = ()
     tags = ['decision']
 
@@ -946,9 +946,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
         # D3's dispatcher calls the text backbone directly (no lm_head), so the readout is a
-        # task_forward, not a task_head; the mount itself follows the decision spec's dual-name
-        # convention. A single scoring_head mount would leave the same tensors under two names in
-        # the optimizer's param-group build (named_parameters' first mount + the head merge).
+        # task_forward, not a task_head; the mount follows the decision spec's dual-name convention.
         super().attach_scoring_head(model, head)
         self._attach_task_forward(model, self._d3_forward, {'head': head})
 

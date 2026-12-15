@@ -86,9 +86,8 @@ class DecisionBatchMixin:
         # Derive the padding side from the batch itself: the dev InputProcessor pads by the
         # configured padding_side at training and inference alike (legacy pads left at inference).
         if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
-            # The head reads hidden_states[:, -1]; that is the true sequence tail whenever the
-            # tail is not padding (left padding or an unpadded batch, e.g. batch_size=1), and
-            # wrong only under right padding.
+            # The head reads the last token; under left padding the tail column is padding, so the
+            # tail column decides the padding side.
             flat['left_padding'] = bool(attention_mask[:, -1].all())
         else:
             flat['left_padding'] = self.padding_side == 'left'
@@ -1051,9 +1050,9 @@ class D3Template(DecisionBatchMixin, Qwen3_5Template):
             raise ValueError('D3 noul requires two options in false, true order.')
         if kind == 'score' and (not 2 <= len(options) <= 10 or len(set(options)) != len(options)):
             raise ValueError('D3 score requires 2 to 10 distinct ordered options.')
-        # target_probs validation/normalization lives in the D3Preprocessor (to_target_dist) and
-        # DecisionBatchMixin._post_collate assembles the labels tensor; the template does not
-        # duplicate it (v5 decision-contract split).
+        # Row parsing and gold normalization live in D3Preprocessor.parse_record, the gold ->
+        # target_probs construction in ScoringPreprocessor.preprocess, and the labels tensor in
+        # DecisionBatchMixin._post_collate; the template does not duplicate any of it.
         state = inputs.messages[0]['content']
         config = self.processor.d3_config
         chat_kwargs = dict(inputs.chat_template_kwargs or {})
