@@ -2452,7 +2452,15 @@ class D3ReadoutHead(ScoringHead):
     def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> 'D3ReadoutHead':
         from safetensors.torch import load_file
 
+        # The factory artifacts ride at the top level of the release directory and under
+        # HEAD_EXPORT_SUBDIR in a deployment export; _locate resolves both layouts.
+        weights_file = cls._locate(model_dir, 'readout.safetensors', '')
+        config_file = cls._locate(model_dir, 'decision_config.json', '')
+        if weights_file is None:
+            raise FileNotFoundError(f'D3 readout.safetensors not found under {model_dir!r}.')
+        if config_file is None:
+            raise FileNotFoundError(f'D3 decision_config.json not found under {model_dir!r}.')
         hidden_size = config.text_config.hidden_size
-        head = cls(hidden_size, load_d3_config(model_dir))
-        head.readout.load_state_dict(load_file(os.path.join(model_dir, 'readout.safetensors')), strict=True)
+        head = cls(hidden_size, load_d3_config(os.path.dirname(config_file)))
+        head.readout.load_state_dict(load_file(weights_file), strict=True)
         return head
