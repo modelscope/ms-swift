@@ -4,6 +4,7 @@ from .entropack import prepare_entropack_model
 from .ia3 import IA3Tuner
 from .lora_llm import LoRALLMTuner
 from .minicpm_ocr import prepare_minicpm_ocr_model
+from .qwen4_ple import prepare_qwen4_ple_model
 
 tuners_map = {
     'ia3': IA3Tuner,
@@ -13,6 +14,7 @@ tuners_map = {
 model_prepare_hooks = {
     'entropack': prepare_entropack_model,
     'minicpm_ocr': prepare_minicpm_ocr_model,
+    'qwen4_ple': prepare_qwen4_ple_model,
 }
 
 

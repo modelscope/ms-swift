@@ -48,6 +48,7 @@ from swift.hub import get_hub
 from swift.loss import loss_map
 from swift.metrics import MeanMetric, compute_acc, eval_metrics_map
 from swift.model import get_llm_model, get_lm_head_model, save_checkpoint
+from swift.model.host_state import merge_host_state
 from swift.model.patcher import (gather_sequence_parallel_outputs, patch_frozen_module, revert_padding_free,
                                  transformers_seq_cls_forward)
 from swift.optimizers import OptimizerCallback, optimizers_map
@@ -347,10 +348,10 @@ class SwiftMixin:
         safe_serialization = self.args.safe_serialization
         use_flash_ckpt = self.args.use_flash_ckpt
 
-        if self.args.tuner_type == 'full' and getattr(getattr(self.model, 'model_meta', None), 'model_type',
-                                                      None) in {'qwen4_exp', 'qwen4_moe'}:
-            from swift.model.models.qwen import _restore_qwen4_exp_ple_state_dict
-            state_dict = _restore_qwen4_exp_ple_state_dict(self.model, state_dict)
+        # Host-resident tables (e.g. an offloaded embedding) are not part of `state_dict()`;
+        # merge them in for every full-parameter save. No-op for models without one.
+        if self.args.tuner_type == 'full':
+            state_dict = merge_host_state(self.model, state_dict)
 
         if not isinstance(self.model, supported_classes) and self.model.__class__.__name__ not in supported_names:
             if state_dict is None:

@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, TypeVar, Union
 
 from swift.utils import (HfConfigFactory, Processor, deep_getattr, get_dist_setting, get_env_args, get_logger, is_mp,
                          to_device)
+from .host_state import merge_host_state
 
 logger = get_logger()
 
@@ -304,6 +305,7 @@ def save_checkpoint(model: Optional[PreTrainedModel],
                     additional_saved_files: Optional[List[str]] = None,
                     state_dict: Optional[Dict[str, torch.Tensor]] = None) -> None:
     if model is not None:
+        state_dict = merge_host_state(model, state_dict)
         if model.__class__.__name__ != 'SentenceTransformer':
             kwargs = {'state_dict': state_dict} if state_dict is not None else {}
             model.save_pretrained(
