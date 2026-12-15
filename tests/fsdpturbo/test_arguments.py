@@ -46,7 +46,7 @@ class TestFSDPTurboArguments(unittest.TestCase):
         self.assertIsNone(args.validate_fsdpturbo(world_size=8))
 
     def test_parallel_sizes_must_be_positive(self):
-        for field in ('fsdp_size', 'tp_size', 'cp_size', 'ep_size', 'efsdp_size', 'pp_size'):
+        for field in ('fsdp_size', 'tp_size', 'cp_size', 'ep_size', 'efsdp_size', 'pp_size', 'vp_size'):
             for value in (0, -1):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     args = FSDPTurboArguments(**{field: value})
@@ -68,6 +68,7 @@ class TestFSDPTurboArguments(unittest.TestCase):
             'efsdp_times_ep': dict(ep_size=2, efsdp_size=2, world_size=6),
             'product_larger_than_world': dict(fsdp_size=4, tp_size=2, world_size=4),
             'cp_times_tp': dict(cp_size=3, tp_size=2, world_size=8),
+            'vp_size': dict(vp_size=3, world_size=8),
         }
         for name, values in cases.items():
             world_size = values.pop('world_size')

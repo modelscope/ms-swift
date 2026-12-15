@@ -165,13 +165,7 @@ def _native_factory(args):
 
     alignment = _native_cp_alignment(model_args, getattr(args, 'cp_size', 1))
     cache_length = (args.max_length + alignment - 1) // alignment * alignment
-    model_args = replace(
-        model_args,
-        max_seq_len=cache_length,
-        max_batch_size=max(
-            args.training_args.per_device_train_batch_size,
-            getattr(args.training_args, 'per_device_eval_batch_size', 1)
-            if getattr(args.training_args, 'do_eval', False) else 1))
+    model_args = replace(model_args, max_seq_len=cache_length)
     options = {key: value for key, value in model_kwargs.items() if key != 'config_path'}
     # Keep architecture and tokenizer selection owned by the checked loader;
     # expose the native builder's memory and operator options without silently

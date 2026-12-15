@@ -51,6 +51,14 @@ def build_fsdpturbo_config(args, spec: FSDPTurboModelSpec):
     cp_size = args.cp_size
     cp_implementation = _cp_implementation(args, spec)
     native_cp = spec.native_model_factory and cp_implementation == 'kv_allgather'
+    vp_size = getattr(args, 'vp_size', None)
+    if vp_size is None:
+        vp_size = args.ep_size if spec.native_model_factory else 1
+    model_options = getattr(args, 'model_kwargs', None) or {}
+    ops = dict(model_options.get('ops', {})) if spec.native_model_factory else {}
+    if native_cp and cp_size > 1:
+        for name in ('engram_gate', 'inplace_rope', 'einsum', 'partial_rope'):
+            ops.setdefault(name, 'eager')
     if native_cp and cp_size > 1 and args.tp_size > 1:
         raise ValueError('Native V4.1 KV-AllGather requires Ulysses=KCP=TP=1.')
     if cp_size > 1 and not (native_cp or spec.cp_function_patches):
@@ -61,6 +69,7 @@ def build_fsdpturbo_config(args, spec: FSDPTurboModelSpec):
         'type': patch_type
     } for target, patch_type in spec.cp_function_patches] if cp_size > 1 else []
     return FSDPTurboConfig(
+        ops=ops,
         module_patches=[{
             'target': target,
             'replacement': replacement
@@ -69,6 +78,8 @@ def build_fsdpturbo_config(args, spec: FSDPTurboModelSpec):
             model_name_or_path=args.model,
             tokenizer_name_or_path=args.model,
             torch_dtype=args.torch_dtype,
+            engram_storage_backend=(model_options.get('engram_storage_backend', 'host_offload')
+                                    if spec.native_model_factory else None),
         ),
         optimizer=OptimizerConfig(
             optimizer_type='AdamW',
@@ -119,6 +130,7 @@ def build_fsdpturbo_config(args, spec: FSDPTurboModelSpec):
             ),
             expert_parallel_size=args.ep_size,
             expert_fully_shard_parallel_size=args.efsdp_size,
+            vocab_parallel_size=vp_size,
             fsdp_plan=FSDPPlanConfig(
                 ignored_modules=[],
                 apply_modules={pattern: {}
@@ -278,16 +290,15 @@ class FSDPTurboTrainer(BaseTrainer):
             # place modules, wrap parallelism, then stream pretrained shards.
             model = create_meta_model(self.args)
             from fsdp_turbo.models.deepseek.deepseek_v41.adapter import prepare_deepseek_v41_model_for_fsdp
+            from fsdp_turbo.models.deepseek.deepseek_v41.engram.host_offload_engram import host_engram_tables
 
             # Normalize only the base before PEFT creates adapter parameters.
             # Meta buffers stay on CPU until wrapping selects local shards.
             model = prepare_deepseek_v41_model_for_fsdp(
-                model,
-                device=torch.device('cpu'),
-                parameter_dtype=torch.bfloat16,
-                initialize_host_weights=False,
-                pin_host_memory=(self.args.pin_memory
-                                 if self.args.host_pin_memory is None else self.args.host_pin_memory))
+                model, device=torch.device('cpu'), parameter_dtype=torch.bfloat16)
+            for table in host_engram_tables(model):
+                table.pin_memory = (
+                    self.args.pin_memory if self.args.host_pin_memory is None else self.args.host_pin_memory)
         else:
             from accelerate import init_empty_weights
             with init_empty_weights(include_buffers=False):
@@ -353,8 +364,6 @@ class FSDPTurboTrainer(BaseTrainer):
         if native:
             self._initialize_native_groups()
         model = FSDPTurbo(self.config, model)
-        if native and self.args.cp_size == 1 and self.args.gradient_checkpointing:
-            model.model.set_context_parallel_group(model.parallel_state.get_cp_group(), stateless_prefill=True)
         if lora:
             unexpected = [
                 name for name, parameter in model.model.named_parameters()
@@ -363,10 +372,10 @@ class FSDPTurboTrainer(BaseTrainer):
             if unexpected:
                 raise RuntimeError(f'Parallel wrapping unfroze base parameters during LoRA: {unexpected}')
         if native:
-            from fsdp_turbo.models.deepseek.deepseek_v41.adapter import materialize_deepseek_v41_model
+            from fsdp_turbo.models.deepseek.deepseek_v41.adapter import initialize_deepseek_v41_model
 
             device = torch.device('cpu') if self.args.offload_params else self.train_args.device
-            materialize_deepseek_v41_model(model.model, device=device)
+            initialize_deepseek_v41_model(model.model, device=device, initialize_weights=False)
             model.model.from_pretrained(self.args.model, strict=True, engram_rows_per_chunk=65_536)
         elif self.args.resume_from_checkpoint:
             device = 'cpu' if self.args.offload_params else self.train_args.device
@@ -622,6 +631,7 @@ class FSDPTurboTrainer(BaseTrainer):
             cp_size=self.args.cp_size,
             ep_size=self.args.ep_size,
             tp_size=self.args.tp_size,
+            vp_size=self.config.distributed.vocab_parallel_size,
             efsdp_size=self.args.efsdp_size)
 
     def _adapter_dataset_fingerprint(self):

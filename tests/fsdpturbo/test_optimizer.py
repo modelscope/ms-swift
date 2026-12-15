@@ -20,7 +20,7 @@ def test_bias_and_norm_keep_their_values_under_weight_decay(weight_decay, host_e
     if host_engram:
         from fsdp_turbo.models.deepseek.deepseek_v41.engram.host_offload_engram import TorchHostOffloadEngram
 
-        table = TorchHostOffloadEngram(8, 4, layer_id=0, num_max_tokens_per_rank=4, pin_memory=False)
+        table = TorchHostOffloadEngram(8, 4, layer_id=0, pin_memory=False)
         table.to_empty(device='cpu')
         nn.init.ones_(table.weight)
         model.add_module('engram', table)

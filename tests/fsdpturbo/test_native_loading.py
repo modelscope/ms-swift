@@ -37,7 +37,6 @@ def native_source(tmp_path):
     config = asdict(
         ModelArgs(
             max_seq_len=16,
-            max_batch_size=4,
             vocab_size=7,
             dim=8,
             moe_inter_dim=4,
@@ -91,11 +90,7 @@ def test_native_partial_uses_existing_parser_builder_and_source_tokenizer(native
     assert factory.func is build_deepseek_v41_model
     assert set(factory.keywords) == {'model_args', 'tokenizer'}
     assert factory.keywords['model_args'].max_seq_len == args.max_length
-    assert factory.keywords['model_args'].max_batch_size == 2
-    assert json.loads(json.dumps(asdict(factory.keywords['model_args']))) == {
-        **config, 'max_seq_len': args.max_length,
-        'max_batch_size': 2
-    }
+    assert json.loads(json.dumps(asdict(factory.keywords['model_args']))) == {**config, 'max_seq_len': args.max_length}
     assert json.loads(source_tokenizer.backend_tokenizer.to_str()) == json.loads(
         factory.keywords['tokenizer'].backend_tokenizer.to_str())
     assert json.loads((Path(args.model) / 'config.json').read_text()) == config
@@ -223,6 +218,9 @@ def test_native_trainer_loads_after_wrapping_without_rank0_source(offload, devic
             super().__init__()
             self.weight = nn.Parameter(torch.ones(2, dtype=torch.bfloat16))
             self.config = SimpleNamespace(use_cache=True)
+            self.host_table = nn.Module()
+            self.host_table.uses_host_offload = True
+            self.host_table.pin_memory = None
 
         def from_pretrained(self, path, *, strict, engram_rows_per_chunk):
             events.append(('load', path, strict, engram_rows_per_chunk))
@@ -253,17 +251,17 @@ def test_native_trainer_loads_after_wrapping_without_rank0_source(offload, devic
     trainer.config = FSDPTurboConfig()
 
     def wrap(_config, candidate):
+        assert candidate.host_table.pin_memory is (False if host_pin is None else host_pin)
         events.append(('wrap', ))
         return SimpleNamespace(model=candidate)
 
-    def materialize(candidate, *, device):
+    def materialize(candidate, *, device, initialize_weights):
         assert candidate is model
+        assert initialize_weights is False
         events.append(('materialize', device))
 
-    def prepare(candidate, *, device, parameter_dtype, initialize_host_weights, pin_host_memory):
+    def prepare(candidate, *, device, parameter_dtype):
         assert parameter_dtype == torch.bfloat16
-        assert initialize_host_weights is False
-        assert pin_host_memory is (False if host_pin is None else host_pin)
         events.append(('prepare', device))
         return candidate
 
@@ -272,7 +270,7 @@ def test_native_trainer_loads_after_wrapping_without_rank0_source(offload, devic
             mock.patch.object(TunerMixin, 'prepare_model', return_value=model), \
             mock.patch('fsdp_turbo.models.deepseek.deepseek_v41.adapter.prepare_deepseek_v41_model_for_fsdp',
                        side_effect=prepare), \
-            mock.patch('fsdp_turbo.models.deepseek.deepseek_v41.adapter.materialize_deepseek_v41_model',
+            mock.patch('fsdp_turbo.models.deepseek.deepseek_v41.adapter.initialize_deepseek_v41_model',
                        side_effect=materialize), \
             mock.patch('swift.fsdpturbo.loading.create_meta_model', return_value=model), \
             mock.patch('swift.fsdpturbo.loading.load_rank0_model', side_effect=AssertionError('native rank0 load')), \

@@ -9,6 +9,11 @@ pytestmark = pytest.mark.skipif(
     importlib.util.find_spec('fsdp_turbo') is None, reason='requires the optional FSDPTurbo package')
 
 
+@pytest.fixture(autouse=True)
+def config_world_size(monkeypatch):
+    monkeypatch.setenv('WORLD_SIZE', '16')
+
+
 def make_args(cp_size):
     train = SimpleNamespace(
         bf16=True,
@@ -140,6 +145,31 @@ def test_native_v41_uses_intrinsic_reference_order_dispatcher():
     assert config.distributed.ep_plan.dispatcher == 'custom_native_eager_forward'
     assert not config.memory.recompute
     assert spec.tp_colwise_modules and not spec.cp_function_patches
+
+
+@pytest.mark.parametrize('requested,expected', [(None, 8), (2, 2)])
+def test_native_host_sharding_uses_vp_without_replicating_full_tables(requested, expected):
+    from swift.fsdpturbo.trainer import build_fsdpturbo_config
+
+    args = make_args(1)
+    args.vp_size = requested
+    config = build_fsdpturbo_config(args, get_model_spec('deepseek_v41'))
+    assert config.distributed.vocab_parallel_size == expected
+
+
+def test_adapter_resume_rejects_changed_vp_topology(tmp_path):
+    from swift.fsdpturbo.adapter_checkpoint import read_adapter_metadata, write_adapter_metadata
+    from swift.fsdpturbo.trainer import FSDPTurboTrainer, build_fsdpturbo_config
+
+    trainer = object.__new__(FSDPTurboTrainer)
+    trainer.args = make_args(1)
+    spec = get_model_spec('deepseek_v41')
+    trainer.config = build_fsdpturbo_config(trainer.args, spec)
+    write_adapter_metadata(tmp_path, dict(topology=trainer._adapter_topology()))
+    trainer.args.vp_size = 2
+    trainer.config = build_fsdpturbo_config(trainer.args, spec)
+    with pytest.raises(ValueError, match='topology'):
+        read_adapter_metadata(tmp_path, topology=trainer._adapter_topology())
 
 
 @pytest.mark.parametrize('mode,fused', [('eager', False), ('fused', True)])

@@ -108,7 +108,7 @@ def test_pending_host_sparse_gradients_are_scaled_before_clipping():
     from fsdp_turbo.training.factories import OptimizerFactory
 
     model = torch.nn.Sequential(torch.nn.Linear(4, 4))
-    table = TorchHostOffloadEngram(8, 4, layer_id=0, num_max_tokens_per_rank=4, pin_memory=False)
+    table = TorchHostOffloadEngram(8, 4, layer_id=0, pin_memory=False)
     table.to_empty(device='cpu')
     torch.nn.init.ones_(table.weight)
     model.add_module('table', table)

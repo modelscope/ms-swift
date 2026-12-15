@@ -14,6 +14,11 @@ requires_fsdpturbo = pytest.mark.skipif(
     importlib.util.find_spec('fsdp_turbo') is None, reason='requires the optional FSDPTurbo package')
 
 
+@pytest.fixture(autouse=True)
+def config_world_size(monkeypatch):
+    monkeypatch.setenv('WORLD_SIZE', '16')
+
+
 @requires_fsdpturbo
 def test_v41_tp_shards_shared_experts_and_keeps_attention_replicated():
     from swift.fsdpturbo.trainer import build_fsdpturbo_config
@@ -40,6 +45,8 @@ def test_v41_cp_uses_native_kv_allgather_and_model_owned_loss():
     assert config.distributed.kcp_parallel_size == 1
     assert not config.distributed.cp_plan.kv_allgather_function_patches
     assert not config.distributed.cp_plan.loss_function_patches
+    for name in ('engram_gate', 'inplace_rope', 'einsum', 'partial_rope'):
+        assert getattr(config.ops, name) == 'eager'
     assert not config.module_patches
     assert config.memory.recompute
     assert config.memory.recompute_plan == ['model.layers.{*}']

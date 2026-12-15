@@ -16,6 +16,7 @@ class FSDPTurboArguments:
     cp_implementation: Literal['auto', 'ulysses', 'kv_allgather', 'kcp'] = 'auto'
     ep_size: int = 1
     efsdp_size: int = 1
+    vp_size: Optional[int] = None
     pp_size: int = 1
     ep_dispatcher: Literal['eager', 'fused', 'mc2', 'domino'] = 'eager'
     fsdp_implementation: Literal['native', 'custom'] = 'native'
@@ -38,6 +39,8 @@ class FSDPTurboArguments:
         for name, size in sizes.items():
             if size < 1:
                 raise ValueError(f'{name} must be positive, got {size}.')
+        if self.vp_size is not None and self.vp_size < 1:
+            raise ValueError('vp_size must be positive when specified.')
         if self.cp_implementation not in ('auto', 'ulysses', 'kv_allgather', 'kcp'):
             raise ValueError(f'Unknown FSDPTurbo context-parallel implementation: {self.cp_implementation!r}.')
         if self.pp_size != 1:
@@ -65,6 +68,8 @@ class FSDPTurboArguments:
             raise ValueError(f'world_size ({world_size}) must be divisible by efsdp_size * ep_size ({expert_product}).')
         if world_size % (self.cp_size * self.tp_size):
             raise ValueError('world_size must be divisible by cp_size * tp_size.')
+        if self.vp_size is not None and world_size % self.vp_size:
+            raise ValueError('world_size must be divisible by vp_size.')
 
 
 @dataclass

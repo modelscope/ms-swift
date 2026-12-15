@@ -14,7 +14,7 @@ def check_host_gradients(state, data_rank, cp_rank, cp_size, ep_shape):
     from fsdp_turbo.models.deepseek.deepseek_v41.engram.host_offload_engram import TorchHostOffloadEngram
     from fsdp_turbo.training.factories import OptimizerFactory
 
-    mesh = init_device_mesh('cpu', ep_shape, mesh_dim_names=('replica', 'ep'))
+    mesh = init_device_mesh('cpu', ep_shape, mesh_dim_names=('replica', 'vp'))
     cp_group = state.get_group('cp') if cp_size > 1 else None
 
     class HostModel(torch.nn.Module):
@@ -22,8 +22,8 @@ def check_host_gradients(state, data_rank, cp_rank, cp_size, ep_shape):
         def __init__(self):
             super().__init__()
             self.dense = torch.nn.Parameter(torch.tensor(1.))
-            self.table = TorchHostOffloadEngram(8, 4, layer_id=0, num_max_tokens_per_rank=32, pin_memory=False)
-            self.table.shard_(mesh['ep'])
+            self.table = TorchHostOffloadEngram(8, 4, layer_id=0, pin_memory=False)
+            self.table.shard_(mesh['vp'])
             self.table.wire_replica_mesh(mesh['replica'])
             torch.nn.init.ones_(self.table.weight)
 
