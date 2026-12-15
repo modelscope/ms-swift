@@ -191,7 +191,9 @@ DEV_ONLY_TEMPLATES = {
 }
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
-#: first: a name that lands in neither set still fails, which is what keeps the coverage honest.
+#: first: a legacy-only name absent from this whitelist still fails, which keeps the coverage honest.
+#: The relation is a subset, not equality -- a registered family may be missing from legacy entirely
+#: on some builds (released wheels lag the repo), and that is not a coverage gap.
 LEGACY_ONLY_TEMPLATES = {
     'd3': 'D3-Flash decision readout is v4-only for now; the v4 docs route it with USE_SWIFT_V5=0',
 }
@@ -206,7 +208,7 @@ def test_dev_registry_covers_every_legacy_template():
     dev_only = set(DEV_MAPPING) - set(LEGACY_MAPPING)
     legacy_only = set(LEGACY_MAPPING) - set(DEV_MAPPING)
     assert dev_only == set(DEV_ONLY_TEMPLATES), (dev_only, set(DEV_ONLY_TEMPLATES) ^ dev_only)
-    assert legacy_only == set(LEGACY_ONLY_TEMPLATES), (legacy_only, set(LEGACY_ONLY_TEMPLATES) ^ legacy_only)
+    assert legacy_only <= set(LEGACY_ONLY_TEMPLATES), legacy_only - set(LEGACY_ONLY_TEMPLATES)
     assert all(meta.template_cls.__module__.startswith('swift.dev.template.') for meta in DEV_MAPPING.values())
 
 
