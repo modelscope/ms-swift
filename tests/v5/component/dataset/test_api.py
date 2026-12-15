@@ -63,7 +63,7 @@ class SimpleIterableDataset(IterableDataset):
             yield {'input_ids': torch.tensor([i])}
 
 
-# === TestEncode (build_dataset's private encode helper: mode routing + split guard) ===
+# === TestEncode (build_dataloaders's private encode helper: mode routing + split guard) ===
 
 
 class TestEncode:
@@ -150,7 +150,7 @@ class TestEncode:
         MockMeasure.assert_called_once_with(template)
 
 
-# === TestPack (build_dataset's private pack helper) ===
+# === TestPack (build_dataloaders's private pack helper) ===
 
 
 class TestPack:
@@ -262,7 +262,7 @@ class TestPack:
 
 
 class TestBuildDatasetEncode:
-    """build_dataset's encode flag and its interaction with packing.
+    """build_dataloaders's encode flag and its interaction with packing.
 
     encode=False is the RL path (defer tokenization to rollout); it must return the raw dataset
     unencoded, and it must fail fast when combined with map-style packing (which needs the `lengths`
@@ -278,13 +278,13 @@ class TestBuildDatasetEncode:
     @patch('swift.dev.builder.dataset._encode')
     @patch('swift.dev.dataset.load_dataset')
     def test_encode_false_skips_encoding(self, mock_load, mock_encode, mock_build_dl):
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         raw = make_mock_dataset(10)
         mock_load.return_value = (raw, None)
         mock_build_dl.return_value = 'LOADER'
         template = make_mock_template()
         dc, tc, dist = self._configs()
-        train_loader, val_loader = build_dataset(dc, template, tc, dist, encode=False)
+        train_loader, val_loader = build_dataloaders(dc, template, tc, dist, encode=False)
         # _encode must NOT be called; the raw dataset is passed straight to the dataloader.
         mock_encode.assert_not_called()
         assert mock_build_dl.call_args[0][0] is raw
@@ -294,38 +294,41 @@ class TestBuildDatasetEncode:
     @patch('swift.dev.builder.dataset._encode')
     @patch('swift.dev.dataset.load_dataset')
     def test_encode_true_encodes(self, mock_load, mock_encode, mock_build_dl):
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         raw = make_mock_dataset(10)
         mock_load.return_value = (raw, None)
         mock_encode.return_value = 'ENCODED'
         mock_build_dl.return_value = 'LOADER'
         template = make_mock_template()
         dc, tc, dist = self._configs()
-        build_dataset(dc, template, tc, dist, encode=True)
+        dc.dataloader_num_workers = 0
+        collate_fn = object()
+        build_dataloaders(dc, template, tc, dist, encode=True, collate_fn=collate_fn)
         mock_encode.assert_called_once()
         assert mock_build_dl.call_args[0][0] == 'ENCODED'
+        assert mock_build_dl.call_args.kwargs['collate_fn'] is collate_fn
 
     @patch('twinkle.dataloader.DataLoader')
     @patch('swift.dev.dataset.load_dataset')
     def test_encode_false_with_map_packing_raises(self, mock_load, mock_build_dl):
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         mock_load.return_value = (make_mock_dataset(10), None)
         template = make_mock_template()
         dc, tc, dist = self._configs(packing=True, streaming=False)
         with pytest.raises(ValueError, match='requires streaming=True'):
-            build_dataset(dc, template, tc, dist, encode=False)
+            build_dataloaders(dc, template, tc, dist, encode=False)
 
     @patch('swift.dev.builder.dataset._pack', return_value='PACKED')
     @patch('twinkle.dataloader.DataLoader')
     @patch('swift.dev.dataset.load_dataset')
     def test_encode_false_with_streaming_packing_ok(self, mock_load, mock_build_dl, mock_pack):
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         raw = make_mock_dataset(10)
         mock_load.return_value = (raw, None)
         template = make_mock_template()
         dc, tc, dist = self._configs(packing=True, streaming=True)
         # streaming packing encodes raw rows itself -> encode=False is legal; _pack gets the raw ds.
-        build_dataset(dc, template, tc, dist, encode=False)
+        build_dataloaders(dc, template, tc, dist, encode=False)
         assert mock_pack.call_args[0][0] is raw
 
 
@@ -333,7 +336,7 @@ class TestBuildDatasetEncode:
 
 
 class TestBuildDatasetLoadOnce:
-    """build_dataset must load the raw data once and pass the full legacy kwargs / shuffle semantics."""
+    """build_dataloaders must load the raw data once and pass the full legacy kwargs / shuffle semantics."""
 
     def _configs(self, **dc_kw):
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
@@ -344,10 +347,10 @@ class TestBuildDatasetLoadOnce:
     @patch('swift.dev.dataset.load_dataset')
     def test_split_val_loads_once(self, mock_load, _enc, _dl):
         """Val split off via split_dataset_ratio must NOT re-load: exactly one load_dataset call."""
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         mock_load.return_value = (make_mock_dataset(10), make_mock_dataset(2))
         dc, tc, dist = self._configs(dataset=['d'], split_dataset_ratio=0.2)
-        train_loader, val_loader = build_dataset(dc, make_mock_template(), tc, dist)
+        train_loader, val_loader = build_dataloaders(dc, make_mock_template(), tc, dist)
         assert mock_load.call_count == 1
         assert train_loader == 'L' and val_loader == 'L'
 
@@ -356,13 +359,13 @@ class TestBuildDatasetLoadOnce:
     @patch('swift.dev.dataset.load_dataset')
     def test_separate_val_dataset_loads_twice(self, mock_load, _enc, _dl):
         """A separate val_dataset is a distinct source -> legacy loads it with its own call."""
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         mock_load.side_effect = [
             (make_mock_dataset(10), None),  # train
             (None, make_mock_dataset(3)),  # separate val (split_ratio=1.0)
         ]
         dc, tc, dist = self._configs(dataset=['d'], val_dataset=['v'])
-        build_dataset(dc, make_mock_template(), tc, dist)
+        build_dataloaders(dc, make_mock_template(), tc, dist)
         assert mock_load.call_count == 2
         # train load uses dataset_shuffle; val load uses val_dataset_shuffle + split_ratio=1.0
         assert mock_load.call_args_list[0].kwargs['shuffle'] is True
@@ -374,11 +377,11 @@ class TestBuildDatasetLoadOnce:
     @patch('swift.dev.dataset.load_dataset')
     def test_full_kwargs_forwarded(self, mock_load, _enc, _dl):
         """All legacy get_dataset_kwargs keys must reach load_dataset."""
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         mock_load.return_value = (make_mock_dataset(10), None)
         dc, tc, dist = self._configs(
             dataset=['d'], interleave_prob=[0.5, 0.5], columns={'a': 'b'}, model_name=['n'], use_hf=True)
-        build_dataset(dc, make_mock_template(), tc, dist)
+        build_dataloaders(dc, make_mock_template(), tc, dist)
         kw = mock_load.call_args.kwargs
         for key in ('interleave_prob', 'stopping_strategy', 'shuffle_buffer_size', 'columns', 'use_hf', 'hub_token',
                     'download_mode', 'model_name', 'model_author'):
@@ -395,7 +398,7 @@ class TestBuildDatasetLoadOnce:
     def test_unsupported_column_knobs_are_refused(self, mock_load, _enc, _dl):
         """dev already behaves the way both defaults ask for, so a non-default request must fail rather
         than be accepted and ignored (which would silently train on a different set of columns)."""
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         mock_load.return_value = (make_mock_dataset(10), None)
         for kwargs, message in (({
                 'remove_unused_columns': False
@@ -404,20 +407,20 @@ class TestBuildDatasetLoadOnce:
         }, 'disable_auto_column_mapping=True is not supported')):
             dc, tc, dist = self._configs(dataset=['d'], **kwargs)
             with pytest.raises(ValueError, match=message):
-                build_dataset(dc, make_mock_template(), tc, dist)
+                build_dataloaders(dc, make_mock_template(), tc, dist)
 
     @patch('twinkle.dataloader.DataLoader', return_value='L')
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
     def test_load_time_vs_dataloader_shuffle(self, mock_load, _enc, mock_dl):
         """dataset_shuffle drives the load-time shuffle; train_dataloader_shuffle drives the sampler."""
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
         mock_load.return_value = (make_mock_dataset(10), None)
         dc = DatasetConfig(dataset=['d'], dataset_shuffle=True)
         tc = TrainConfig()
         dc.train_dataloader_shuffle = False
-        build_dataset(dc, make_mock_template(), tc, DistributedConfig())
+        build_dataloaders(dc, make_mock_template(), tc, DistributedConfig())
         # load-time shuffle = dataset_shuffle (True)
         assert mock_load.call_args.kwargs['shuffle'] is True
         # dataloader-sampler shuffle = train_dataloader_shuffle (False), decoupled from load-time
@@ -514,9 +517,9 @@ class TestDropLast:
     @patch('twinkle.dataloader.DataLoader', return_value='L')
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
-    def test_build_dataset_forwards_drop_last_per_split(self, mock_load, _enc, mock_dl, drop_last):
-        """build_dataset must actually pass the per-split drop_last policy down to the loader."""
-        from swift.dev.builder.dataset import build_dataset
+    def test_build_dataloaders_forwards_drop_last_per_split(self, mock_load, _enc, mock_dl, drop_last):
+        """build_dataloaders must actually pass the per-split drop_last policy down to the loader."""
+        from swift.dev.builder.dataset import build_dataloaders
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
 
         for backend in ('megatron', 'hf'):
@@ -524,7 +527,7 @@ class TestDropLast:
             mock_load.return_value = (make_mock_dataset(10), make_mock_dataset(3))
             # A layout is mandatory on the Megatron path (build_device_mesh fails fast without
             # it); harmless on hf, so pass it for both to keep the two cases symmetric.
-            build_dataset(
+            build_dataloaders(
                 DatasetConfig(dataset=['d'], dataloader_drop_last=drop_last),
                 make_mock_template(),
                 TrainConfig(),
@@ -543,13 +546,13 @@ class TestDropLast:
         ],
     )
     def test_dataset_size_need_not_be_a_multiple_of_ga(self, backend, mode, dp, count):
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
 
         with patch(
                 'swift.dev.dataset.load_dataset',
                 return_value=(make_mock_dataset(count), None)), patch('twinkle.dataloader.DataLoader') as loader:
-            build_dataset(
+            build_dataloaders(
                 DatasetConfig(dataset=['d']),
                 make_mock_template(),
                 TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=4),
@@ -708,18 +711,18 @@ class TestDataSharding(ShardedBatchSamplerCase):
 
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
-    def test_build_dataset_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch, caplog):
+    def test_build_dataloaders_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch, caplog):
         """Length grouping needs the global order, so the pair is mutually exclusive;
-        build_dataset downgrades data_sharding with a warning rather than failing, and must SAY so."""
+        build_dataloaders downgrades data_sharding with a warning rather than failing, and must SAY so."""
         import logging
 
-        from swift.dev.builder.dataset import build_dataset
+        from swift.dev.builder.dataset import build_dataloaders
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
         mock_load.return_value = (make_encoded_dataset(16), None)
         monkeypatch.setattr('swift.dev.builder.dataset._extract_lengths', lambda enc: list(range(16)))
         with patch('twinkle.dataloader.DataLoader', return_value='L') as mock_dl, \
                 caplog.at_level(logging.WARNING, logger='swift.dev.builder.dataset'):
-            build_dataset(
+            build_dataloaders(
                 DatasetConfig(dataset=['d'], data_sharding=True, group_by_length=True), make_mock_template(),
                 TrainConfig(), DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
         assert mock_dl.call_args.kwargs['data_sharding'] is False
@@ -970,7 +973,7 @@ class TestValidateConfigs:
 
     def test_data_sharding_with_group_by_length_is_not_fatal(self):
         """Legacy downgrades this pair with a warning (batch_sampler.py:86-90). Existing Megatron
-        scripts setting both must keep launching -- build_dataset performs the downgrade."""
+        scripts setting both must keep launching -- build_dataloaders performs the downgrade."""
         from swift.dev.config import DatasetConfig, DistributedConfig
         self._validate(
             dataset_config=DatasetConfig(dataset=['d'], data_sharding=True, group_by_length=True, lazy_tokenize=False),

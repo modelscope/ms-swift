@@ -2468,7 +2468,7 @@ def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
 def _check_data_sharding(dataset_config: 'DatasetConfig') -> None:
     """data_sharding needs a shuffled order to reshuffle; it is a no-op under sequential reads.
 
-    The group_by_length conflict is NOT fatal here: build_dataset warns and downgrades.
+    The group_by_length conflict is NOT fatal here: build_dataloaders warns and downgrades.
     """
     if dataset_config.data_sharding and not dataset_config.train_dataloader_shuffle:
         raise ValueError('data_sharding requires train_dataloader_shuffle=True: it only changes the SCOPE of the '

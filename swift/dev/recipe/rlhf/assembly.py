@@ -157,7 +157,11 @@ def build_preference_objects(
     model_config, template_config, distributed_config = configs.model, configs.template, configs.distributed
     rl_config, tuner_config = configs.rl, configs.tuner
     assert rl_config is not None
-    worker_dpo_collate = rl_config.rl_type == 'dpo'
+    worker_dpo_collate = rl_config.rl_type == 'dpo' and not configs.dataset.streaming
+    if rl_config.rl_type == 'dpo' and configs.dataset.streaming and configs.dataset.packing:
+        raise NotImplementedError('DPO does not support streaming packing; use a map-style dataset or disable packing.')
+    if worker_dpo_collate and not configs.dataset.packing and configs.dataset.lazy_tokenize is None:
+        configs.dataset.lazy_tokenize = True
     ref_remote_group = REF_GROUP if _reference_needs_group(rl_config, tuner_config) else None
     # --sampler_mode colocate shares the trainer's cards with the frozen reference, as it does with
     # the online recipes' auxiliaries: one card then holds a full-parameter run.
@@ -166,12 +170,10 @@ def build_preference_objects(
         configs,
         recipe=recipe,
         output_dir=output_dir,
-        # DPO encodes in the worker so the actor receives a pre-collated interleaved pair batch;
-        # the other preference types still encode per update in their own recipe.
+        # Non-streaming DPO encodes and collates before the actor; streaming keeps raw rows.
         encode=worker_dpo_collate,
         # A lazy encoder raises inside MapRetryDataset, which substitutes the over-length row.
         validate_raw=not worker_dpo_collate,
-        force_encode_mode=None if configs.dataset.packing else ('lazy' if worker_dpo_collate else None),
         row_transform=preference_row_transform if worker_dpo_collate else None,
         template_mode=('kto' if rl_config.rl_type == 'kto' else 'rlhf'),
         auxiliary_groups=(() if ref_remote_group is None else

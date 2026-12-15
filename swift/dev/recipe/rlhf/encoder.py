@@ -50,7 +50,7 @@ class PreferenceBatchEncoder:
                  rl_type: str,
                  reference: Optional[Any] = None,
                  calculate_kl: bool = True,
-                 data_parallel_size: int = 1,
+                 input_data_world_size: int = 1,
                  offload_ref_model: bool = False):
         self.model = model
         self.template = template
@@ -62,7 +62,7 @@ class PreferenceBatchEncoder:
         #: KTO only: whether to estimate the z_KL reference point from a mismatched KL batch. Off
         #: (``calculate_KL=False``) anchors the KTO loss at z_KL=0 and skips the two extra KL forwards.
         self.calculate_kl = calculate_kl
-        self.data_parallel_size = data_parallel_size
+        self.input_data_world_size = input_data_world_size
         #: RM scores a num_labels=1 seq_cls head (no labels, no logps); the rest read per-token labels.
         self._is_reward = rl_type == 'rm'
 
@@ -224,14 +224,34 @@ class PreferenceBatchEncoder:
                 ref_inputs = [PrecollatedBatch(dict(item)) for item in rows]
                 ref_logps = self._ref_logps(ref_inputs, micro_batch_size=None, shard=True)
                 if ref_logps is not None:
-                    if not self._same_device_mesh(self.reference, self.model):
+
+                    def parts_for(items):
                         parts = []
                         offset = 0
-                        for item in rows:
+                        for item in items:
                             count = item[PrecollatedBatch.sample_count_key]
                             parts.append(slice(offset, offset + count))
                             offset += count
-                        # Preserve reference boundaries for indivisible pre-collated inputs.
+                        return parts
+
+                    same_mesh = self._same_device_mesh(self.reference, self.model)
+                    if same_mesh and isinstance(ref_logps, list) and all(
+                            hasattr(handle, 'split') for handle in ref_logps):
+                        data_world_size = self.model.device_mesh.data_world_size
+                        if len(rows) % data_world_size:
+                            raise ValueError('The precollated micro-batch count must be divisible by model DP.')
+                        if len(ref_logps) != data_world_size:
+                            raise ValueError('The reference must return one lazy handle per model data rank.')
+                        local_count = len(rows) // data_world_size
+                        ref_logps = [
+                            part
+                            for rank, handle in enumerate(ref_logps)
+                            for part in handle.split(parts_for(rows[rank * local_count:(rank + 1) * local_count]))
+                        ]
+                    elif same_mesh:
+                        ref_logps = [ref_logps[part] for part in parts_for(rows)]
+                    else:
+                        parts = parts_for(rows)
                         ref_logps = (
                             ref_logps.split(parts)
                             if hasattr(ref_logps, 'uncollected') else [ref_logps[part] for part in parts])
@@ -242,8 +262,8 @@ class PreferenceBatchEncoder:
             kwargs['gradient_accumulation_steps'] = 1
             kwargs['micro_batch_size'] = None
             return kwargs
-        if self.rl_type != 'kto' and len(rows) % self.data_parallel_size:
-            raise ValueError(f'Preference updates need a record count divisible by DP={self.data_parallel_size}; '
+        if self.rl_type != 'kto' and len(rows) % self.input_data_world_size:
+            raise ValueError(f'Preference updates need a record count divisible by DP={self.input_data_world_size}; '
                              f'got {len(rows)} records. Each rank must receive whole chosen/rejected pairs.')
         # Convert records to sequences once; every forward uses this call's micro-batch size.
         micro_batch_size *= 1 if self.rl_type == 'kto' else 2

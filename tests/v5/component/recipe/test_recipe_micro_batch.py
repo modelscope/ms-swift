@@ -33,8 +33,6 @@ class Model:
     def clip_grad_and_step(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
         self.steps += 1
-        if kwargs.get('return_metrics'):
-            return {'loss': 0.0}
 
     def calculate_metric(self, **kwargs):
         self.metric_calls += 1
@@ -116,7 +114,7 @@ def test_offline_entry_submits_full_and_short_updates(tmp_path, preference, mode
     assert [len(call['inputs']) for call in model.calls] == [update_batch_size * factor, train_batch_size * factor]
     assert [call['micro_batch_size'] for call in model.calls] == [2 * factor] * 2
     assert model.steps == len(history) == 2
-    assert model.metric_calls == 0
+    assert model.metric_calls == model.steps
     assert [training_progress(checkpoint) for checkpoint in model.saved] == [(1, 4), (2, 5)]
     if preference:
         assert [row['input_ids'][0] for row in model.calls[0]['inputs']
@@ -218,7 +216,7 @@ def test_public_resume_restores_update_micro_and_data_positions(tmp_path, ignore
 
 
 def test_preference_dispatch_rejects_a_tail_that_would_split_pairs():
-    encoder = PreferenceBatchEncoder(Model(2), None, rl_type='dpo', data_parallel_size=2)
+    encoder = PreferenceBatchEncoder(Model(2), None, rl_type='dpo', input_data_world_size=2)
     with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
         encoder([{}, {}, {}], micro_batch_size=2)
 
@@ -235,16 +233,26 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
     assert kwargs['inputs'][0][PrecollatedBatch.marker] is True
 
 
-@pytest.mark.parametrize('same_mesh', [True, False])
-def test_preference_encoder_passes_all_rank_batches_to_independent_reference(same_mesh):
-    ref_logps = list(range(6))
-    shards = [object(), object()]
+@pytest.mark.parametrize(('same_mesh', 'lazy_reference'), [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize('local_batch_count', [1, 2])
+def test_preference_encoder_preserves_reference_micro_batch_boundaries(same_mesh, lazy_reference, local_batch_count):
+    counts = [2, 1] * local_batch_count
+    ref_logps = list(range(sum(counts)))
+    shards = [ref_logps[:sum(counts[:local_batch_count])], ref_logps[sum(counts[:local_batch_count]):]]
     calls = []
+
+    class Shard:
+
+        def __init__(self, values):
+            self.values = values
+
+        def split(self, parts):
+            return [self.values[part] for part in parts]
 
     class Handle:
 
         def uncollected(self):
-            return shards
+            return [Shard(shard) for shard in shards]
 
     class Reference:
 
@@ -253,7 +261,7 @@ def test_preference_encoder_passes_all_rank_batches_to_independent_reference(sam
 
         def forward_only_logps(self, *, inputs, micro_batch_size, **kwargs):
             calls.append(('logps', inputs, micro_batch_size))
-            return Handle()
+            return Handle() if lazy_reference else ref_logps
 
         def forward_only(self, *, inputs, micro_batch_size, **kwargs):
             calls.append(('forward_only', inputs, micro_batch_size))
@@ -268,7 +276,7 @@ def test_preference_encoder_passes_all_rank_batches_to_independent_reference(sam
         'input_ids': [index],
         PrecollatedBatch.marker: True,
         '__sample_count__': count,
-    } for index, count in enumerate((4, 2))]
+    } for index, count in enumerate(counts)]
 
     kwargs = encoder(batches, micro_batch_size=1)
     dispatched = _dispatch_args(['p0', 'p1'], 'slice_dp', 'all', mesh, (), kwargs)
@@ -277,9 +285,17 @@ def test_preference_encoder_passes_all_rank_batches_to_independent_reference(sam
     assert calls[0][0] == ('logps' if same_mesh else 'forward_only')
     assert calls[0][1] == batches
     assert calls[0][2] is None
-    assert [item[2]['inputs'] for item in dispatched] == [[batches[0]], [batches[1]]]
-    expected = [[shards[0]], [shards[1]]] if same_mesh else [[[0, 1, 2, 3]], [[4, 5]]]
-    assert [item[2]['ref_logps'] for item in dispatched] == expected
+    assert [item[2]['inputs'] for item in dispatched] == [
+        batches[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)
+    ]
+    expected = []
+    offset = 0
+    for count in counts:
+        expected.append(ref_logps[offset:offset + count])
+        offset += count
+    assert [item[2]['ref_logps'] for item in dispatched] == [
+        expected[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)
+    ]
     assert 'compute_reference' not in kwargs
 
 
@@ -316,7 +332,8 @@ def test_worker_preference_collate_rejects_a_tail_that_would_split_pairs():
         _collate_in_worker(Processor(), rows, data_world_size=2, row_transform=preference_row_transform)
 
 
-def test_worker_preference_collate_preserves_packed_pairs():
+@pytest.mark.parametrize('data_world_size', [1, 2])
+def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
 
     class Processor:
 
@@ -325,13 +342,19 @@ def test_worker_preference_collate_preserves_packed_pairs():
 
     rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
     batches = _collate_in_worker(
-        Processor(), [rows[:2], rows[2:]], data_world_size=2, row_transform=preference_row_transform)
+        Processor(), [rows[:2], rows[2:]], data_world_size=data_world_size, row_transform=preference_row_transform)
 
     assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
     assert [batch[PrecollatedBatch.sample_count_key] for batch in batches] == [4, 2]
 
 
-def test_packed_dpo_uses_eager_dataset_encode(monkeypatch):
+@pytest.mark.parametrize(('streaming', 'packing', 'expected_encode'), [
+    (False, True, True),
+    (False, False, True),
+    (True, False, False),
+    (True, True, None),
+])
+def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, packing, expected_encode):
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     offline = import_module('swift.dev.recipe.offline')
     captured = {}
@@ -349,21 +372,47 @@ def test_packed_dpo_uses_eager_dataset_encode(monkeypatch):
         distributed=None,
         rl=SimpleNamespace(rl_type='dpo'),
         tuner=None,
-        dataset=SimpleNamespace(packing=True),
+        dataset=SimpleNamespace(packing=packing, streaming=streaming, lazy_tokenize=None),
         rollout=None,
         megatron=None,
         moe=None,
         train=None,
     )
 
+    if expected_encode is None:
+        with pytest.raises(NotImplementedError, match='streaming packing'):
+            assembly.build_preference_objects(configs, recipe='run_dpo')
+        return
     assembly.build_preference_objects(configs, recipe='run_dpo')
 
-    assert captured['encode'] is True
-    assert captured['force_encode_mode'] is None
+    assert captured['encode'] is expected_encode
+    assert captured['row_transform'] is (preference_row_transform if expected_encode else None)
+    if not packing and not streaming:
+        assert configs.dataset.lazy_tokenize is True
+    else:
+        assert configs.dataset.lazy_tokenize is None
+
+
+def test_offline_sft_does_not_install_dpo_worker_collate(monkeypatch):
+    offline = import_module('swift.dev.recipe.offline')
+    captured = {}
+    monkeypatch.setattr(offline, '_build_worker_collate', lambda *args: (_ for _ in ()).throw(AssertionError('called')))
+    monkeypatch.setattr(offline, 'build_dataloaders', lambda *args, **kwargs: captured.update(kwargs))
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        train=None,
+        distributed=SimpleNamespace(mode='local'),
+        dataset=None,
+    )
+
+    offline._build_offline_dataloader(configs, None, None, encode=True, validate_raw=False, row_transform=None)
+
+    assert captured['collate_fn'] is None
 
 
 @pytest.mark.parametrize(('mode', 'expected_dp'), [('local', 1), ('ray', 2)])
-def test_preference_encoder_uses_sharded_width_in_local_mode(monkeypatch, mode, expected_dp):
+def test_preference_encoder_uses_input_layout_width(monkeypatch, mode, expected_dp):
     run_dpo_module = import_module('swift.dev.recipe.rlhf.run_dpo')
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     captured = {}
@@ -386,7 +435,7 @@ def test_preference_encoder_uses_sharded_width_in_local_mode(monkeypatch, mode, 
         RLConfig(rl_type='dpo'),
     )
 
-    assert captured['micro_step_fn'].data_parallel_size == expected_dp
+    assert captured['micro_step_fn'].input_data_world_size == expected_dp
 
 
 @pytest.mark.accel(1)

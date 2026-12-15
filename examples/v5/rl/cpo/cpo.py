@@ -86,7 +86,7 @@ def main() -> None:
         rl_type=rl_config.rl_type,
         reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
-        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+        input_data_world_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
 
     # STEP CADENCE + CHECKPOINT components: identical to the SFT example (see train/lora/train.py
     # for the per-line commentary); the preference loop differs only in the encoder seam above.

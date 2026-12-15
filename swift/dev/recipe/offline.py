@@ -7,7 +7,7 @@ from twinkle.processor import PrecollatedBatch
 from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
-from swift.dev.builder import build_dataset, build_dp_mesh
+from swift.dev.builder import build_dataloaders, build_dp_mesh
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.processor import InputProcessor, input_processor_kwargs
 from swift.dev.recipe.configs import RecipeConfigs
@@ -56,6 +56,9 @@ def _collate_in_worker(processor: InputProcessor,
         batch[PrecollatedBatch.sample_count_key] = len(rows)
         return batch
 
+    if row_transform is not None and not flat_preference_rows:
+        # Each packed group is an indivisible micro-batch with its own token budget.
+        return [collate([group]) for group in inputs]
     if data_world_size == 1:
         return [collate(inputs)]
     batches = []
@@ -86,18 +89,18 @@ def _build_worker_collate(template, template_config, distributed_config, model_c
 
 
 def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, encode: bool, validate_raw: bool,
-                              row_transform, force_encode_mode):
+                              row_transform):
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config = configs.distributed
     collate_fn = None
-    if encode and distributed_config.mode != 'remote':
+    if row_transform is not None and distributed_config.mode != 'remote':
         data_world_size = 1
         if distributed_config.mode == 'ray':
             data_mesh = build_dp_mesh(distributed_config, template_config.sequence_parallel_size)
             data_world_size = data_mesh.data_world_size if data_mesh is not None else 1
         collate_fn = _build_worker_collate(template, template_config, distributed_config, model_config, sp_mesh,
                                            data_world_size, row_transform)
-    return build_dataset(
+    return build_dataloaders(
         configs.dataset,
         template,
         train_config,
@@ -107,7 +110,6 @@ def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, enco
         **({
             'encode': False
         } if not encode else {}),
-        force_encode_mode=force_encode_mode,
         validate_raw=validate_raw,
         collate_fn=collate_fn,
     )
@@ -126,7 +128,6 @@ def build_offline_objects(
     auxiliary_groups: Sequence[tuple] = (),
     forward_task: Optional[str] = None,
     row_transform: Optional[Callable[[list], list]] = None,
-    force_encode_mode: Optional[str] = None,
 ) -> OfflineResources:
     """Resolve data and budget before configuring the trainable model."""
     from twinkle.perf import Perf
@@ -190,7 +191,6 @@ def build_offline_objects(
         encode=encode,
         validate_raw=validate_raw,
         row_transform=row_transform,
-        force_encode_mode=force_encode_mode,
     )
     steps = plan_supervised_steps(recipe, train_config, dataloader)
     resolve_step_intervals(train_config, configs.checkpoint, steps)
