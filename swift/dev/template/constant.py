@@ -174,6 +174,7 @@ class MLLMTemplateType:
     qwen3_5 = 'qwen3_5'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
 
     qwen2_gme = 'qwen2_gme'
     qvq = 'qvq'

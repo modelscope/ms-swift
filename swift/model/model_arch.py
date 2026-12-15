@@ -40,6 +40,7 @@ class MLLMModelArch:
     qwen3_tts = 'qwen3_tts'
     qwen3_5 = 'qwen3_5'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
 
     cogvlm = 'cogvlm'
     chatglm4v = 'chatglm4v'
@@ -940,6 +941,17 @@ register_model_arch(
         language_model=['model.language_model', 'lm_head'],
         aligner='model.visual.merger',
         vision_tower='model.visual',
+        mlp='model.language_model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.wemm_video,
+        language_model=['model.language_model', 'lm_head'],
+        # The Q-Former/projection are the audio aligner; the Whisper encoder rides in the tower
+        # so `freeze_vit` / `vit_lr` cover both media encoders.
+        aligner=['model.visual.merger', 'model.audio.audio_proj'],
+        vision_tower=['model.visual', 'model.audio'],
         mlp='model.language_model.layers.{}.mlp',
     ))
 

@@ -5,7 +5,7 @@ resolved by swift from `--model` (no explicit `--model_type`/`--template` needed
 against the loader registry in `swift/dev/model/loader/`. Set `USE_SWIFT_V5=1` to use the v5 CLI.
 Inference recipes live in [../infer](../infer), not here.
 
-The five families:
+The six families:
 
 | dir | model | scripts | backend / layout | status |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@ The five families:
 | `lfm3/` | `LiquidAI/LFM3-1.7B` (`MODEL=LiquidAI/LFM3-VL-2B` selects the VL loader) | `train.sh` | LoRA SFT, single GPU | ported from frozen main, not executed in v5 |
 | `nanbeige/` | `nanbeige/Nanbeige4.3-3B` | `fsdp.sh` | LoRA SFT, single GPU, transformers backend | reference-only (~13.4GiB at `max_length=512`) |
 | `qwen4_moe/` | `Qwen/Qwen4-35B-A3B` | `dpo.sh`, `fsdp.sh`, `grpo.sh`, `megatron.sh` | LoRA; transformers + FSDP2 `fsdp8`, or Megatron EP8 | reference-only (35B-A3B not smoke-run) |
+| `wemm_video/` | `WeChat-Vision/WeMM-Video-4B` (`2B`/`9B`/`35BA3B` select the same family) | `train.sh` | LoRA SFT, transformers backend, single GPU (image/audio/video/video-audio) | smoke-run with the 2B checkpoint: 2 LoRA steps on a mixed text/image/audio/video-audio set |
 
 Conventions used across these scripts:
 
