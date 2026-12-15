@@ -9,70 +9,29 @@ from .base import DatasetLoader, register_dataset
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'decision_data')
 
-
-@register_dataset
-class JevDecisionLoader(DatasetLoader):
-    dataset_type = 'jev_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'jev.jsonl')]
-    preprocessor = JevPreprocessor
-    tags = ['decision', 'jev']
-
-
-@register_dataset
-class ClefDecisionLoader(DatasetLoader):
-    dataset_type = 'clef_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'clef.jsonl')]
-    preprocessor = ClefPreprocessor
-    tags = ['decision', 'clef']
-
-
-@register_dataset
-class D3DecisionLoader(DatasetLoader):
-    dataset_type = 'd3_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'd3.jsonl')]
-    preprocessor = D3Preprocessor
-    tags = ['decision']
-
-
-@register_dataset
-class KevDecisionLoader(DatasetLoader):
-    dataset_type = 'kev_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'kev.jsonl')]
-    preprocessor = KevPreprocessor
-    tags = ['decision', 'kev']
-
-
-@register_dataset
-class LayaDecisionLoader(DatasetLoader):
-    dataset_type = 'laya_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'laya.jsonl')]
-    preprocessor = LayaPreprocessor
-    tags = ['decision', 'laya']
-
-
-@register_dataset
-class OmniJevDecisionLoader(DatasetLoader):
-    dataset_type = 'omnijev_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'omnijev.jsonl')]
-    preprocessor = OmniJevPreprocessor
-    tags = ['decision', 'omnijev']
-
-
-@register_dataset
-class StartLuxDecisionLoader(DatasetLoader):
-    dataset_type = 'startlux_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'startlux.jsonl')]
-    preprocessor = StartLuxPreprocessor
-    tags = ['decision', 'startlux']
-
-
-@register_dataset
-class Thx02DecisionLoader(DatasetLoader):
+# Offline mini corpora shipped with swift, one per decision family: registration reads everything
+# off the synthesized class, so adding a family is one row here. Hub-backed variants live further
+# down as explicit classes (they pair hub ids with subset lists instead of a builtin file).
+_DECISION_DATASETS = [
+    # (class name stem, preprocessor, tags, builtin file)
+    ('Jev', JevPreprocessor, ['decision', 'jev'], 'jev.jsonl'),
+    ('Clef', ClefPreprocessor, ['decision', 'clef'], 'clef.jsonl'),
+    ('D3', D3Preprocessor, ['decision'], 'd3.jsonl'),
+    ('Kev', KevPreprocessor, ['decision', 'kev'], 'kev.jsonl'),
+    ('Laya', LayaPreprocessor, ['decision', 'laya'], 'laya.jsonl'),
+    ('OmniJev', OmniJevPreprocessor, ['decision', 'omnijev'], 'omnijev.jsonl'),
+    ('StartLux', StartLuxPreprocessor, ['decision', 'startlux'], 'startlux.jsonl'),
     # thx02 is not in the controlled tag vocabulary; the family tag is deliberately omitted.
-    dataset_type = 'thx02_decision'
-    dataset_paths = [os.path.join(_DATA_DIR, 'thx02.jsonl')]
-    preprocessor = Thx02Preprocessor
-    tags = ['decision']
+    ('Thx02', Thx02Preprocessor, ['decision'], 'thx02.jsonl'),
+]
+
+for _name, _preprocessor, _tags, _file in _DECISION_DATASETS:
+    register_dataset(type(f'{_name}DecisionLoader', (DatasetLoader,), {
+        'dataset_type': f'{_name.lower()}_decision',
+        'dataset_paths': [os.path.join(_DATA_DIR, _file)],
+        'preprocessor': _preprocessor,
+        'tags': _tags,
+    }))
 
 
 _OPEN_JEV_SUBSETS = [
