@@ -1129,8 +1129,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 loss = loss + kl_loss * self.beta
         elif self.loss_type in WINDOW_NORMALIZED_LOSS_TYPES:
             # CISPO, DAPO, and FIPO: Normalize by total completion tokens across all processes
-            # Guard an entirely masked window before dividing so sparse per-rank counts can stay below one.
-            normalizer = grpo_batch.num_items_in_batch.clamp_min(1) / self.accelerator.num_processes
+            normalizer = grpo_batch.num_items_in_batch / self.accelerator.num_processes
             loss = (per_token_loss * completion_mask).sum() / normalizer
             # Compensate here, before the auxiliary losses below: `num_items_in_batch` already covers the whole
             # accumulation window, while SDAR/CHORD are micro-batch means that still need the Trainer division.
