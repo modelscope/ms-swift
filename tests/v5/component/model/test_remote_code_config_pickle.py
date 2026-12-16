@@ -11,7 +11,8 @@ from transformers import AutoConfig, LlamaConfig
 
 from swift.dev.utils.hf_config import _REMOTE_CODE_REDUCE_MARKER, make_remote_code_config_picklable
 
-PRM_DIR = '/mnt/workspace/.cache/modelscope/hub/models/Qwen--Qwen2.5-Math-PRM-7B/snapshots/master'
+PRM_DIR = os.environ.get('SWIFT_TEST_PRM',
+                         '/mnt/workspace/.cache/modelscope/hub/models/Qwen--Qwen2.5-Math-PRM-7B/snapshots/master')
 pytestmark = pytest.mark.skipif(not os.path.isdir(PRM_DIR), reason='PRM checkpoint not on this host')
 
 # child = the ray-actor condition: fresh interpreter, transformers_modules never imported.

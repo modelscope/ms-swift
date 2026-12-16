@@ -1405,14 +1405,25 @@ def rollout_batch_geometry(
 
 def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: str) -> int:
     """Explicit ``--max_steps`` wins; a non-positive budget fails loudly instead of a 0-step run."""
-    if explicit_max_steps and explicit_max_steps > 0:
-        return explicit_max_steps
+    # The budget guard must precede the explicit override: a non-positive budget means no optimizer
+    # update can ever be formed, so an explicit --max_steps is unreachable too. Honouring it first
+    # does not hang -- the run exits 0 reporting status=completed and saves a checkpoint, having
+    # handed zero batches and trained zero steps. Colocate rounds the delivery up to lcm(gbs, ng),
+    # which can exceed the rows the prompt pool can ever supply.
     if budget <= 0:
-        raise ValueError(
-            f'{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer '
-            'update under the configured training batch size and gradient accumulation policy. '
-            'Enlarge the dataset, generation batch or num_generations, lower the training batch size or GA, or set '
-            '--max_steps explicitly.')
+        raise ValueError(f'{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer '
+                         'update under the configured training batch size and gradient accumulation policy. '
+                         'Enlarge the dataset or num_generations, or lower the training batch size or GA.')
+    if explicit_max_steps and explicit_max_steps > 0:
+        if explicit_max_steps > budget:
+            # The driver stops when the prompt pool is exhausted, so the run trains only `budget`
+            # updates and still reports status=completed. Say so at config time rather than leaving
+            # the shortfall to a single end-of-run streaming warning.
+            logger.warning(
+                f'{recipe}: --max_steps {explicit_max_steps} exceeds the {budget} optimizer updates the rollout data '
+                f'can supply (prompt pool x num_train_epochs); the run will stop at {budget} and still report '
+                'status=completed. Enlarge the dataset or num_train_epochs to reach the requested steps.')
+        return explicit_max_steps
     return budget
 
 

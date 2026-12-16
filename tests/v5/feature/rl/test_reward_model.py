@@ -7,7 +7,7 @@ class _StubTemplate:
     def __init__(self):
         self.rows = []
 
-    def encode(self, row):
+    def encode(self, row, *, intent=None, **kwargs):
         self.rows.append(row)
         return {'input_ids': [len(row['messages'])]}
 
@@ -140,7 +140,7 @@ class _StubTokenModel:
 
 class _RowsTemplate:
 
-    def encode(self, row):
+    def encode(self, row, *, intent=None, **kwargs):
         return {'input_ids': [1, 2, 3]}
 
 
