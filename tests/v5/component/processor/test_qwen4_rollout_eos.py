@@ -84,3 +84,42 @@ def test_opsd_teacher_and_student_share_response_mask(rollout_template):
     assert has_opsd
     for row in (students[0], teachers[0]):
         assert [i for i in row['labels'] if i != -100] == [3, 4]
+
+
+@pytest.fixture
+def inference_template(rollout_template):
+    from swift.dev.template.base import _rendering
+
+    # v4 reads the template mode, while v5 scopes it to the encode call.
+    rollout_template.set_mode('transformers')
+    with _rendering('transformers'):
+        assert not rollout_template.is_training
+        yield rollout_template
+
+
+@pytest.mark.parametrize('kwargs,closed', [
+    ({}, False),
+    ({
+        'add_eos': None
+    }, False),
+    ({
+        'add_eos': False
+    }, False),
+    ({
+        'add_eos': True
+    }, True),
+])
+@pytest.mark.parametrize('content', ['partial', [3, 4]])
+def test_inference_continues_last_assistant(inference_template, kwargs, closed, content):
+    messages = [{'role': 'assistant', 'content': content}]
+    tokens = inference_template.encode({'messages': messages, **kwargs})['input_ids']
+    # The reasoning-effort instruction already has its own end token.
+    assert tokens.count(inference_template._im_end_id) == 1 + int(closed)
+    if not closed:
+        assert tokens[-1] == (4 if isinstance(content, list) else 1)
+
+
+def test_inference_preserves_sampled_end(inference_template):
+    response = {'role': 'assistant', 'content': [3, 4, 9]}
+    tokens = inference_template.encode({'messages': [response]})['input_ids']
+    assert tokens[tokens.index(4) + 1:].count(inference_template._im_end_id) == 1
