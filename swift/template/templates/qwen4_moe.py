@@ -297,6 +297,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         if (not self.is_training and messages and messages[-1]['role'] == 'assistant'
                 and messages[-1].get('content') is None):
             messages.pop()
+        add_eos = inputs.extra_kwargs.get('add_eos')
+        if add_eos is None:
+            # During causal LM inference the last assistant message may be a prefix to continue.
+            add_eos = self.is_training or self.task_type != 'causal_lm'
         last_user = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
         for i, message in enumerate(messages):
             role = 'system' if message['role'] == 'developer' else message['role']
@@ -309,7 +313,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
                     preserve_thinking=preserve_thinking,
                     thinking_off=effort == 'off',
                     is_last=i == len(messages) - 1,
-                    add_eos=inputs.extra_kwargs.get('add_eos') is not False)
+                    add_eos=bool(add_eos))
                 message.update(content=body, _head=head, _tail=tail)
             else:
                 message['content'] = self._turn_parts(role, message.get('content'))
