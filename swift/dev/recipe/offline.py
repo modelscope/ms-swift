@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 from functools import partial
-from twinkle.processor import PrecollatedBatch
 from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
@@ -20,6 +19,30 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
 
 
+def _first_row(rows: list) -> dict:
+    first = rows[0]
+    while isinstance(first, (list, tuple)) and first:
+        first = first[0]
+    return first
+
+
+def _collate_worker_rows(processor: InputProcessor, rows: list, row_transform: Optional[Callable[[list], list]],
+                         precollate_kwargs: Optional[dict]) -> list:
+    if not rows:
+        raise ValueError('worker collate received an empty batch')
+    first = _first_row(rows)
+    encoded = any(
+        key in ('input_ids', 'input_embedding') or key.endswith(('_input_ids', '_input_embedding')) for key in first)
+    if not encoded:
+        rows = processor.template.batch_encode(rows)
+    if row_transform is not None:
+        rows = row_transform(rows)
+    batches = processor.precollate_rows(rows, **(precollate_kwargs or {}))
+    if len(batches) != 1:
+        raise ValueError('worker collate expects one micro-batch per data rank')
+    return batches[0]
+
+
 def _collate_in_worker(processor: InputProcessor,
                        inputs: list,
                        data_world_size: int = 1,
@@ -27,40 +50,20 @@ def _collate_in_worker(processor: InputProcessor,
                        precollate_kwargs: Optional[dict] = None) -> list:
     if data_world_size < 1:
         raise ValueError(f'data_world_size must be >= 1, got {data_world_size}')
-    # Flat records and packed groups have different atomic units, but both must divide the input DP layout.
     flat_preference_rows = row_transform is not None and all(isinstance(row, dict) for row in inputs)
-    if flat_preference_rows and len(inputs) % data_world_size:
-        raise ValueError(f'Preference updates need a record count divisible by DP={data_world_size}; '
-                         f'got {len(inputs)} records. Each rank must receive whole chosen/rejected pairs.')
     packed_preference_groups = row_transform is not None and not flat_preference_rows
-    if packed_preference_groups and len(inputs) % data_world_size:
-        raise ValueError(f'Packed preference updates need a pack group count divisible by DP={data_world_size}; '
-                         f'got {len(inputs)} pack groups. Enable dataloader_drop_last or adjust the batch layout.')
+    if row_transform is not None and len(inputs) % data_world_size:
+        if flat_preference_rows:
+            detail = f'record count divisible by DP={data_world_size}; got {len(inputs)} records'
+        else:
+            detail = f'pack group count divisible by DP={data_world_size}; got {len(inputs)} pack groups'
+        raise ValueError(f'Preference updates need a {detail}. '
+                         'Each rank must receive whole chosen/rejected pairs.')
 
     def collate(rows):
-        if not rows:
-            raise ValueError('worker collate received an empty batch')
-        first = rows[0]
-        while isinstance(first, (list, tuple)) and first:
-            first = first[0]
-        encoded = any(
-            key in ('input_ids', 'input_embedding') or key.endswith(('_input_ids', '_input_embedding'))
-            for key in first)
-        if not encoded:
-            rows = processor.template.batch_encode(rows)
-        if row_transform is not None:
-            rows = row_transform(rows)
-        batches = processor.precollate_rows(rows, **(precollate_kwargs or {}))
-        if len(batches) != 1:
-            raise ValueError('worker collate expects one micro-batch per data rank')
-        batch = PrecollatedBatch(batches[0])
-        # Ray may downgrade a dict subclass to a plain dict; keep scalar metadata that survives.
-        batch[PrecollatedBatch.marker] = True
-        batch[PrecollatedBatch.sample_count_key] = len(rows)
-        return batch
+        return _collate_worker_rows(processor, rows, row_transform, precollate_kwargs)
 
     if packed_preference_groups:
-        # Each packed group is an indivisible micro-batch with its own token budget.
         return [collate([group]) for group in inputs]
     if data_world_size == 1:
         return [collate(inputs)]

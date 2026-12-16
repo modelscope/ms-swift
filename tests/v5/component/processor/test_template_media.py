@@ -5,7 +5,7 @@ import pytest
 import torch
 from twinkle import DeviceMesh, Platform
 from twinkle.processor import InputProcessor as TwinkleInputProcessor
-from twinkle.processor import PrecollatedBatch
+from twinkle.processor import PrecollatedBatch, is_precollated_batch, make_precollated_batch, precollated_sample_counts
 from types import SimpleNamespace
 
 from swift.dev.processor import InputProcessor
@@ -123,8 +123,8 @@ def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(m
         worker_batches = _collate_in_worker(processor, copy.deepcopy(rows))
     assert isinstance(worker_batches, list) and len(worker_batches) == 1
     worker_batch = worker_batches[0]
-    assert worker_batch.pop(PrecollatedBatch.marker) is True
-    assert worker_batch.pop(PrecollatedBatch.sample_count_key) == len(rows)
+    assert is_precollated_batch(worker_batch)
+    assert precollated_sample_counts(worker_batches) == [len(rows)]
     assert worker_batch['pixel_values'].device.type == 'cpu'
 
     def collate_fn(*args, **kwargs):
@@ -137,15 +137,15 @@ def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(m
         return inputs
 
     with monkeypatch.context() as context:
-        context.setattr(processor, 'process_pipeline', [collate_fn, actor_tail])
-        ray_batches = [{**worker_batch, PrecollatedBatch.marker: True}]
+        context.setattr(processor, 'actor_pipeline', [actor_tail, processor.prepare_outputs])
+        ray_batches = [make_precollated_batch(dict(worker_batch), len(rows))]
         actor_batch = processor(copy.deepcopy(ray_batches))
     assert [call['precollated'] for call in actor_tail_calls] == [True]
-    for key, value in worker_batch.items():
+    for key, value in actor_batch.items():
         if isinstance(value, torch.Tensor):
-            torch.testing.assert_close(actor_batch[key], value, rtol=0, atol=0)
+            torch.testing.assert_close(value, worker_batch[key], rtol=0, atol=0)
         else:
-            assert actor_batch[key] == value
+            assert value == worker_batch[key]
 
 
 def test_worker_collate_encodes_raw_text_rows():
@@ -163,10 +163,13 @@ def test_worker_collate_encodes_raw_text_rows():
         template = SimpleNamespace(batch_encode=batch_encode)
 
         def precollate_rows(self, rows, **kwargs):
-            return [{
-                'input_ids': torch.tensor([row['input_ids'] for row in rows]),
-                'labels': torch.tensor([row['labels'] for row in rows]),
-            }]
+            return [
+                make_precollated_batch(
+                    {
+                        'input_ids': torch.tensor([row['input_ids'] for row in rows]),
+                        'labels': torch.tensor([row['labels'] for row in rows]),
+                    }, len(rows))
+            ]
 
     rows = [{'id': 1}, {'id': 2}]
     batches = _collate_in_worker(Processor(), rows)
@@ -183,7 +186,7 @@ def test_worker_collate_splits_dp_batches_contiguously():
         template = None
 
         def precollate_rows(self, rows, **kwargs):
-            return [{'input_ids': torch.tensor([[row['id']] for row in rows])}]
+            return [make_precollated_batch({'input_ids': torch.tensor([[row['id']] for row in rows])}, len(rows))]
 
     rows = [{'id': index, 'input_ids': [index]} for index in range(5)]
     batches = _collate_in_worker(Processor(), rows, data_world_size=2)

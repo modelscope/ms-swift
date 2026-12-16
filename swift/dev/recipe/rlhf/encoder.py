@@ -2,7 +2,8 @@
 # The offline RLHF family's batch encoder + console line: raw rows -> forward kwargs.
 from __future__ import annotations
 
-from twinkle.processor import PrecollatedBatch, is_precollated_batch
+from twinkle.model import reference_logps_for
+from twinkle.processor import is_precollated_batch
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -163,104 +164,39 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    @staticmethod
-    def _same_device_mesh(reference, model) -> bool:
-        ref_mesh, model_mesh = reference.device_mesh, model.device_mesh
-        return (ref_mesh.world_size == model_mesh.world_size and ref_mesh.data_world_size == model_mesh.data_world_size
-                and ref_mesh.tp_world_size == model_mesh.tp_world_size
-                and ref_mesh.pp_world_size == model_mesh.pp_world_size
-                and ref_mesh.cp_world_size == model_mesh.cp_world_size)
-
     def _ref_logps(self, features: List[dict], *, micro_batch_size: int, shard: bool = False) -> Optional[Any]:
-        """Per-token reference logps for this batch, or None when the type is reference-free.
-
-        The shared-weights LoRA view IS the policy with its adapter disabled (no second model); the
-        full fine-tuning reference is the separate frozen model. Both are read with forward_only,
-        which fills ``outputs['logps']`` for a logps-consuming loss.
-        """
+        """Run the configured reference and return logps aligned to ``features``."""
         if self.reference is None:
             return None
-        if self.reference is self.model:
-            outputs = self.model.forward_only(
-                inputs=features,
-                disable_lora=True,
-                compute_loss=False,
-                micro_batch_size=micro_batch_size,
-            )
-        else:
-            use_shards = shard and self._same_device_mesh(self.reference, self.model)
-            forward = self.reference.forward_only_logps if use_shards else self.reference.forward_only
+        if self.offload_ref_model:
+            self.reference.reload_to_gpu()
+        try:
+            return reference_logps_for(
+                self.reference, features, policy=self.model, micro_batch_size=micro_batch_size, shard=shard)
+        finally:
             if self.offload_ref_model:
-                # A no-op until the first offload below has moved something.
-                self.reference.reload_to_gpu()
-            try:
-                outputs = forward(
-                    inputs=features,
-                    compute_loss=False,
-                    micro_batch_size=micro_batch_size,
-                )
-            finally:
-                if self.offload_ref_model:
-                    self.reference.offload_to_cpu()
-            if use_shards:
-                return outputs.uncollected() if hasattr(outputs, 'uncollected') else outputs
-        return outputs.get('logps')
+                self.reference.offload_to_cpu()
+
+    def _precollated_kwargs(self, rows: List[dict]) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {}
+        if not self._is_reward and self.reference is self.model:
+            kwargs['compute_reference'] = True
+        elif not self._is_reward:
+            ref_logps = self._ref_logps(rows, micro_batch_size=None, shard=True)
+            if ref_logps is not None:
+                kwargs['ref_logps'] = ref_logps
+        kwargs['inputs'] = rows
+        if self._is_reward:
+            kwargs['task'] = 'seq_cls'
+        kwargs['gradient_accumulation_steps'] = 1
+        kwargs['micro_batch_size'] = None
+        return kwargs
 
     def __call__(self, unit: Any, *, micro_batch_size: int) -> Dict[str, Any]:
-        """Encode raw preference rows into ``forward_backward``/``forward_only`` args.
-
-        ``unit`` is a flat iterable of raw rows, encoded identically for training and val-loss
-        evaluation. KTO is unpaired (:meth:`_kto_step_kwargs` assembles its layout / ``label`` /
-        ``z_kl``); the paired types interleave chosen/rejected and add reference logps when needed.
-        Their micro-batch size of B original records becomes 2B sequences, preserving pairs.
-        """
+        """Encode raw preference rows into ``forward_backward``/``forward_only`` args."""
         rows = list(unit)
         if rows and all(is_precollated_batch(item) for item in rows):
-            kwargs: Dict[str, Any] = {}
-            if not self._is_reward and self.reference is self.model:
-                # Let the Megatron actor run the shared reference forward in the same dispatch.
-                kwargs['compute_reference'] = True
-            elif not self._is_reward:
-                ref_inputs = [PrecollatedBatch(dict(item)) for item in rows]
-                ref_logps = self._ref_logps(ref_inputs, micro_batch_size=None, shard=True)
-                if ref_logps is not None:
-
-                    def parts_for(items):
-                        parts = []
-                        offset = 0
-                        for item in items:
-                            count = item[PrecollatedBatch.sample_count_key]
-                            parts.append(slice(offset, offset + count))
-                            offset += count
-                        return parts
-
-                    same_mesh = self._same_device_mesh(self.reference, self.model)
-                    if same_mesh and isinstance(ref_logps, list) and all(
-                            hasattr(handle, 'split') for handle in ref_logps):
-                        data_world_size = self.model.device_mesh.data_world_size
-                        if len(rows) % data_world_size:
-                            raise ValueError('The precollated micro-batch count must be divisible by model DP.')
-                        if len(ref_logps) != data_world_size:
-                            raise ValueError('The reference must return one lazy handle per model data rank.')
-                        local_count = len(rows) // data_world_size
-                        ref_logps = [
-                            part for rank, handle in enumerate(ref_logps)
-                            for part in handle.split(parts_for(rows[rank * local_count:(rank + 1) * local_count]))
-                        ]
-                    elif same_mesh:
-                        ref_logps = [ref_logps[part] for part in parts_for(rows)]
-                    else:
-                        parts = parts_for(rows)
-                        ref_logps = (
-                            ref_logps.split(parts)
-                            if hasattr(ref_logps, 'uncollected') else [ref_logps[part] for part in parts])
-                    kwargs['ref_logps'] = ref_logps
-            kwargs['inputs'] = [PrecollatedBatch(dict(item)) for item in rows]
-            if self._is_reward:
-                kwargs['task'] = 'seq_cls'
-            kwargs['gradient_accumulation_steps'] = 1
-            kwargs['micro_batch_size'] = None
-            return kwargs
+            return self._precollated_kwargs(rows)
         if self.rl_type != 'kto' and len(rows) % self.input_data_world_size:
             raise ValueError(f'Preference updates need a record count divisible by DP={self.input_data_world_size}; '
                              f'got {len(rows)} records. Each rank must receive whole chosen/rejected pairs.')

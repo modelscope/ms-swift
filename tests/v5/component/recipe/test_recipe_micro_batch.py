@@ -4,7 +4,7 @@ import pytest
 from importlib import import_module
 from twinkle import DeviceMesh
 from twinkle.infra.dispatch import _dispatch_args
-from twinkle.processor import PrecollatedBatch
+from twinkle.processor import is_precollated_batch, make_precollated_batch, precollated_sample_counts
 from types import SimpleNamespace
 
 from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RolloutConfig,
@@ -224,13 +224,14 @@ def test_preference_dispatch_rejects_a_tail_that_would_split_pairs():
 def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
     model = Model()
     encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=model)
-    batch = {'input_ids': [1], 'labels': [-100], PrecollatedBatch.marker: True}
+    batch = dict(make_precollated_batch({'input_ids': [1], 'labels': [-100]}, 1))
 
     kwargs = encoder([batch], micro_batch_size=1)
 
     assert kwargs['compute_reference'] is True
     assert kwargs['micro_batch_size'] is None
-    assert kwargs['inputs'][0][PrecollatedBatch.marker] is True
+    assert is_precollated_batch(kwargs['inputs'][0])
+    assert precollated_sample_counts(kwargs['inputs']) == [1]
 
 
 @pytest.mark.parametrize(('same_mesh', 'lazy_reference'), [(True, True), (True, False), (False, True)])
@@ -272,11 +273,7 @@ def test_preference_encoder_preserves_reference_micro_batch_boundaries(same_mesh
     model.device_mesh = mesh
     ref_mesh = mesh if same_mesh else DeviceMesh.from_spec('dp1')
     encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=Reference(ref_mesh))
-    batches = [{
-        'input_ids': [index],
-        PrecollatedBatch.marker: True,
-        '__sample_count__': count,
-    } for index, count in enumerate(counts)]
+    batches = [make_precollated_batch({'input_ids': [index]}, count) for index, count in enumerate(counts)]
 
     kwargs = encoder(batches, micro_batch_size=1)
     dispatched = _dispatch_args(['p0', 'p1'], 'slice_dp', 'all', mesh, (), kwargs)
@@ -323,7 +320,7 @@ def test_worker_preference_collate_rejects_a_tail_that_would_split_pairs():
     class Processor:
 
         def precollate_rows(self, rows, **kwargs):
-            return [{'features': rows}]
+            return [make_precollated_batch({'features': rows}, len(rows))]
 
     rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
     with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
@@ -336,14 +333,14 @@ def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
     class Processor:
 
         def precollate_rows(self, rows, **kwargs):
-            return [{'features': rows}]
+            return [make_precollated_batch({'features': rows}, len(rows))]
 
     rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
     batches = _collate_in_worker(
         Processor(), [rows[:2], rows[2:]], data_world_size=data_world_size, row_transform=preference_row_transform)
 
     assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
-    assert [batch[PrecollatedBatch.sample_count_key] for batch in batches] == [4, 2]
+    assert precollated_sample_counts(batches) == [4, 2]
 
 
 def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
@@ -360,7 +357,7 @@ def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
         template = SimpleNamespace(batch_encode=batch_encode)
 
         def precollate_rows(self, rows, **kwargs):
-            return [{'features': rows}]
+            return [make_precollated_batch({'features': rows}, len(rows))]
 
     rows = [{'id': 1}, {'id': 2}]
     batches = _collate_in_worker(Processor(), rows, row_transform=preference_row_transform)
@@ -374,7 +371,7 @@ def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
     class Processor:
 
         def precollate_rows(self, rows, **kwargs):
-            return [{'features': rows}]
+            return [make_precollated_batch({'features': rows}, len(rows))]
 
     rows = [{'chosen_input_ids': [1], 'rejected_input_ids': [-1]}]
     with pytest.raises(ValueError, match='pack group count divisible by DP=2'):
