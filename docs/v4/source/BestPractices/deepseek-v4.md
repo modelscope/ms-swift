@@ -1,9 +1,11 @@
 # DeepSeek-V4 训练支持
 
 
-目前Megatron-SWIFT支持了DeepSeek-V4的微调与RL支持，包括MTP、FP8等特性。（FP4 blockwise训练暂时不支持，会在加载权重时自动转成FP8/BF16）
+目前Megatron-SWIFT支持了DeepSeek-V4的微调与RL支持，包括FP8等特性。（FP4 blockwise训练暂时不支持，会在加载权重时自动转成FP8/BF16）
 
-你需要 Megatron-Core dev 分支或 0.20 版本，以及最新版本的 mcore-bridge 和 ms-swift。
+DeepSeek-V4 主干支持 Megatron-Core dev 分支或 0.20 版本；标准 mHC MTP 仅支持 dev 分支。V4-Flash 的 `mtp.*` 是 DSpark draft stack，不是标准 MTP 权重，不要为它设置 `mtp_num_layers`。
+
+你需要最新版本的 mcore-bridge 和 ms-swift。
 
 ```shell
 pip install git+https://github.com/NVIDIA/Megatron-LM.git@dev
@@ -108,7 +110,6 @@ if __name__ == '__main__':
             pipeline_model_parallel_layout='Et*3|t*1mL',
             pipeline_model_parallel_size=2,
             expert_model_parallel_size=2,
-            mtp_num_layers=1,
             test_convert_precision=True,
         ))
 ```
