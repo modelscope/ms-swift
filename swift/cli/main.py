@@ -35,6 +35,8 @@ DEV_ROUTE_MAPPING: Dict[str, str] = {
     'rl': 'swift.dev.cli.rl',
     'rlhf': 'swift.dev.cli.rl',
     'infer': 'swift.dev.cli.infer',
+    # `rsi` : the self-improvement loop driver.
+    'rsi': 'swift.dev.cli.rsi',
     'merge': 'swift.dev.cli.merge',
     'deploy': 'swift.dev.cli.deploy',
     'export': 'swift.dev.cli.export',
@@ -61,6 +63,12 @@ def _use_dev_cli() -> bool:
 
 def resolve_route(method_name: str, route_mapping: Dict[str, str], is_megatron: bool = False) -> str:
     if not _use_dev_cli():
+        if method_name not in route_mapping:
+            if method_name in DEV_ROUTE_MAPPING:
+                raise RuntimeError(f"'{method_name}' is a dev(v5)-only command; set USE_SWIFT_V5=1 to use it.")
+            # Not a known command at all -- blaming the v4/v5 split would send the user chasing
+            # the wrong fix, so report the typo plainly.
+            raise RuntimeError(f"Unknown command: '{method_name}'.")
         return route_mapping[method_name]
     if is_megatron:
         # twinkle unifies the Megatron and Transformers stacks, so v5 has no separate `megatron`
