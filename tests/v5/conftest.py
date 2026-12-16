@@ -32,7 +32,6 @@ _preload_pip_cudnn()
 
 #: marker -> the import whose absence means the engine is unavailable on this box.
 REQUIREMENTS = {
-    'requires_megatron': ('megatron.core', ),
     'requires_vllm': ('vllm', ),
     'requires_sglang': ('sglang', ),
     'requires_unsloth': ('unsloth', ),

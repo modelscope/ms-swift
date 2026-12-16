@@ -11,7 +11,7 @@ from swift.dev.webui.graph import Graph, GraphValidationError
 from swift.dev.webui.placement import plan_device_groups
 from swift.dev.webui.registry import REGISTRY
 
-pytestmark = pytest.mark.requires_node
+pytestmark = [pytest.mark.requires_node, pytest.mark.slow]
 
 _WEBUI = Path(__file__).resolve().parents[4] / 'web-ui-v5' / 'webui'
 

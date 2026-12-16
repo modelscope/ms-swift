@@ -12,7 +12,6 @@ RL_TEARDOWN_FILES = [
     'examples/v5/rl/ppo/ppo.py',
 ]
 
-
 # --- shell-block extraction -----------------------------------------------------------------
 
 
