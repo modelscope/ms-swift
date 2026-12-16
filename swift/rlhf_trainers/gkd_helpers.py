@@ -35,7 +35,8 @@ def encode_teacher_view(
     if msgs is not None:
         teacher_row['messages'] = [m.copy() for m in msgs]
     if teacher_row.get('response_token_ids'):
-        loss_mask = teacher_row.get('response_loss_mask') or None
+        # The teacher prompt can change, but it scores the same sampled tokens as the student.
+        loss_mask = sample.response_loss_mask or None
         ctk = sample.extra.get('chat_template_kwargs') or {}
         prefix_ids = get_response_prefix_ids(template, chat_template_kwargs=ctk)
         teacher_row['messages'] = replace_assistant_response_with_ids(
