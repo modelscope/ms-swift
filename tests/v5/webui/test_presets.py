@@ -10,10 +10,11 @@ from swift.dev.webui import upgrade
 from swift.dev.webui.graph import Graph, GraphValidationError
 from swift.dev.webui.placement import plan_device_groups
 from swift.dev.webui.registry import REGISTRY
+from tests.v5.webui import webui_dir
 
 pytestmark = [pytest.mark.requires_node, pytest.mark.slow]
 
-_WEBUI = Path(__file__).resolve().parents[4] / 'web-ui-v5' / 'webui'
+_WEBUI = webui_dir()
 
 SCAFFOLDS = ('grpo', 'ppo', 'rft', 'rsi', 'sft', 'dpo', 'kto', 'embedding', 'reranker', 'seq_cls', 'decision')
 #: offline scaffolds: dataset rows go through an ``encode`` node whose ``format`` names the layout

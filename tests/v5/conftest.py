@@ -93,6 +93,8 @@ def _accelerator_count() -> int:
 _CAPABILITY_REASON = re.compile(r'^(needs \d+ accelerator\(s\)|needs [\w.]+, which is not installed)')
 #: The test could not get a model, tokenizer, processor or checkpoint: a hole in the tier.
 _ARTIFACT_REASON = re.compile(r'\b(model|tokenizer|processor|checkpoint|weights?|download|network)\b', re.IGNORECASE)
+#: Explicit environment blockers are known limitations, not missing artifacts.
+_ENV_REASON = re.compile(r'^ENV:')
 #: Buckets whose count must be 0 under ``SWIFT_UT_STRICT_SKIP=1``.
 _LIMITED_BUCKETS = ('whole_file', 'artifact')
 _BUCKET_ORDER = _LIMITED_BUCKETS + ('capability', 'other')
@@ -141,6 +143,8 @@ def _skip_buckets() -> dict:
                 bucket = 'capability'
             elif whole:
                 bucket = 'whole_file'
+            elif _ENV_REASON.match(reason):
+                bucket = 'other'
             elif _ARTIFACT_REASON.search(reason):
                 bucket = 'artifact'
             else:

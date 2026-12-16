@@ -4,15 +4,18 @@
 // canvas runtime never runs. Usage: node _presets_dump.mjs <bundle.mjs>
 // Every scaffold is dumped twice, once per training type: ``<key>`` is the
 // LoRA topology, ``<key>_full`` the full-parameter one.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const bundle = await import(process.argv[2]);
 const { PRESET_DEFS, buildPreset } = bundle;
 const PRESETS = PRESET_DEFS.flatMap((def) => [buildPreset(def.key, 'lora'), {
   ...buildPreset(def.key, 'full'), key: `${def.key}_full`,
 }]);
-const registry = JSON.parse(readFileSync(new URL(
-  '../../../../web-ui-v5/webui/src/pages/workflow/registry.json', import.meta.url), 'utf-8'));
+const registryCandidates = ['trainbench', 'web-ui-v5', 'ms-webui'].map(
+  (name) => new URL(`../../../../${name}/webui/src/pages/workflow/registry.json`, import.meta.url));
+const registryUrl = registryCandidates.find((candidate) => existsSync(candidate));
+if (!registryUrl) throw new Error('TrainBench registry.json not found in sibling checkout');
+const registry = JSON.parse(readFileSync(registryUrl, 'utf-8'));
 const components = registry.components;
 
 const paramTypeOf = (nodeType, name) =>
