@@ -2336,7 +2336,14 @@ def collate_to_grpo_micro_batch(
     batch_size = len(samples)
     logits_to_keep = None
     if use_logits_to_keep:
-        logits_to_keep = int((labels.shape[-1] - (torch.ne(labels, -100).int().argmax(-1))).max().item())
+        # Only targets after position zero have a preceding logit. Reduce across rows first so
+        # an entirely masked response cannot make argmax select the start of the sequence.
+        target_columns = labels[:, 1:].ne(-100).any(dim=0)
+        if not target_columns.numel():
+            raise ValueError('HF GRPO needs at least two input tokens for next-token scoring.')
+        # Keep one position even for an empty batch of targets. The labels still mask it out.
+        target_columns[-1] = True
+        logits_to_keep = target_columns.numel() - int(target_columns.int().argmax().item())
     completion_mask, seq_lengths, max_seq_len = build_completion_mask_and_seq_lengths(
         labels,
         batch_size,
