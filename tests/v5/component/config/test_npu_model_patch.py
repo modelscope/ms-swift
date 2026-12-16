@@ -62,11 +62,32 @@ def test_ray_model_workers(monkeypatch, calls, kernels, expected):
     for _ in range(2):
         configure(mode='ray', model_kwargs={'kernels': kernels})
     calls.clear()
-    for cluster in ('model', 'ref', 'critic', 'sampler'):
+    for cluster in ('model', 'ref', 'critic', 'teacher_0', 'teacher_12', 'prm_0', 'prm_12', 'reward_0', 'reward_12'):
         monkeypatch.setenv('CLUSTER_NAME', cluster)
+        monkeypatch.setenv('WORKER_NAME', f'{cluster}-TransformersModel-test-0')
         run_worker_setup_hook()
-        assert calls == ([] if cluster == 'sampler' else [expected])
+        assert calls == [expected], cluster
         calls.clear()
+
+
+def test_ray_skip_non_model_workers(monkeypatch, calls):
+    configure(mode='ray')
+    calls.clear()
+    for cluster in ('sampler', 'sampler_teacher_0', 'rollout', 'control', 'env', 'teacher_', 'prm_x', 'reward_0_extra'):
+        monkeypatch.setenv('CLUSTER_NAME', cluster)
+        monkeypatch.setenv('WORKER_NAME', f'{cluster}-TransformersModel-test-0')
+        run_worker_setup_hook()
+        assert not calls, cluster
+
+
+@pytest.mark.parametrize('worker', ['vLLMSampler', 'SGLangSampler', 'TransformersSampler'])
+def test_ray_skip_generative_reward(monkeypatch, calls, worker):
+    configure(mode='ray')
+    calls.clear()
+    monkeypatch.setenv('CLUSTER_NAME', 'reward_0')
+    monkeypatch.setenv('WORKER_NAME', f'reward_0-{worker}-test-0')
+    run_worker_setup_hook()
+    assert not calls
 
 
 @pytest.mark.parametrize(

@@ -74,8 +74,16 @@ def _apply_npu_patches() -> None:
 
 
 def _apply_npu_patches_in_worker() -> None:
-    if os.environ.get('CLUSTER_NAME') in ('model', 'ref', 'critic'):
-        _apply_npu_patches()
+    cluster = os.environ.get('CLUSTER_NAME', '')
+    if cluster not in ('model', 'ref', 'critic'):
+        role, _, index = cluster.partition('_')
+        if role not in ('teacher', 'reward', 'prm') or not index.isdecimal():
+            return
+        # Scalar rewards and generative judges share reward_<i>. Twinkle names each
+        # worker <group>-<class>-<instance>-<rank>, so only patch model actors.
+        if role == 'reward' and not os.environ.get('WORKER_NAME', '').startswith(f'{cluster}-TransformersModel-'):
+            return
+    _apply_npu_patches()
 
 
 def process_configs(
