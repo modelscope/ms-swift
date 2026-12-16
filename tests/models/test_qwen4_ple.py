@@ -194,6 +194,18 @@ def test_host_embedding_loads_legacy_checkpoint():
     torch.testing.assert_close(host.weight, expected)
 
 
+@pytest.mark.parametrize('strict', [True, False])
+@pytest.mark.parametrize('shape,dtype', [((1, 2), torch.float32), ((4, 1), torch.float32), ((4, 2), torch.bfloat16)])
+def test_host_embedding_rejects_incompatible_legacy_weight(shape, dtype, strict):
+    host = HostEmbedding(nn.Embedding(4, 2, dtype=torch.float32).requires_grad_(False))
+    model = nn.Sequential(host)
+    original = host.weight.clone()
+    # A bare copy_ would silently broadcast the row or column, or cast the dtype.
+    with pytest.raises(RuntimeError, match=r'0\.weight: host table'):
+        model.load_state_dict({'0.weight': torch.zeros(shape, dtype=dtype)}, strict=strict)
+    assert torch.equal(host.weight, original)
+
+
 @pytest.mark.parametrize('checkpointing', [False, True])
 def test_full_save_carries_host_table(tmp_path, checkpointing):
     from torch.distributed.algorithms._checkpoint.checkpoint_wrapper import checkpoint_wrapper
