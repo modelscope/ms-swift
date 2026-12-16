@@ -40,8 +40,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from swift.dataset import RowPreprocessor
 from swift.rewards import orms, rm_plugins
 from swift.rl_core.advantage import (apply_rlsd_reweight, compute_advantages, compute_advantages_dynamic,
-                                     compute_reward_metrics, compute_sdar_loss, compute_teacher_kl_per_token,
-                                     expand_advantage_to_per_token)
+                                     compute_reference_kl_per_token, compute_reward_metrics, compute_sdar_loss,
+                                     compute_teacher_kl_per_token, expand_advantage_to_per_token)
 from swift.rl_core.data import GRPOBatch, GRPOSample
 from swift.rl_core.grpo_algorithm import score_completions
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_completion_logprobs, build_opsd_samples,
@@ -976,8 +976,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         per_token_kl = None
         if self.beta != 0.0 and not self.kl_in_reward:
             ref_per_token_logps = grpo_batch.ref_per_token_logps
-            safe_ratio = torch.clamp(ref_per_token_logps - per_token_logps, min=-20, max=20)
-            per_token_kl = torch.clamp(torch.exp(safe_ratio) - safe_ratio - 1, min=-10, max=10)
+            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
 
         advantages = grpo_batch.advantages
         old_per_token_logps = (

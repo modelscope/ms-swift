@@ -251,6 +251,18 @@ def compute_teacher_kl_per_token(
     return per_token
 
 
+def compute_reference_kl_per_token(
+    ref_per_token_logps: torch.Tensor,
+    policy_per_token_logps: torch.Tensor,
+) -> torch.Tensor:
+    """Per-token reference KL for the GRPO loss (k3 estimator: ``exp(d) - d - 1``).
+
+    ``expm1`` keeps small log-prob differences from rounding to zero in FP32.
+    """
+    safe_ratio = torch.clamp(ref_per_token_logps - policy_per_token_logps, min=-20, max=20)
+    return torch.clamp(torch.expm1(safe_ratio) - safe_ratio, min=-10, max=10)
+
+
 def compute_teacher_logratio(
     teacher_per_token_logps: torch.Tensor,
     policy_per_token_logps: torch.Tensor,
