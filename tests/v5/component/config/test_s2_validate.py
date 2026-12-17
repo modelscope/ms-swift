@@ -634,10 +634,15 @@ def test_data_knob_conflicts():
         _check_streaming(DatasetConfig(streaming=True, cached_dataset=['c']))
 
 
-def test_dpo_streaming_packing_is_refused_by_validation():
-    with pytest.raises(ValueError, match='streaming packing'):
-        _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), RLConfig(rl_type='dpo'))
-    _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), RLConfig(rl_type='kto'))
+def test_preference_packing_is_refused_by_validation():
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        with pytest.raises(ValueError, match='streaming packing'):
+            _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), RLConfig(rl_type=rl_type))
+    for rl_type in ('kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        with pytest.raises(ValueError, match='does not support packing'):
+            _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
+    _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='dpo'))
+    _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='grpo'))
     _check_preference_data_mode(DatasetConfig(streaming=True, packing=False), RLConfig(rl_type='dpo'))
     _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), None)
 

@@ -119,7 +119,6 @@ def process_configs(
     # it, and task_type must settle (rm -> seq_cls) before the per-token-loss default reads it.
     _derive_vit_gradient_checkpointing(train_config, tuner_config)
     _derive_packing(dataset_config, template_config)
-    _derive_preference_data_mode(dataset_config, rl_config)
     _derive_split_dataset_ratio(dataset_config)
     _derive_eval_schedule(train_config, dataset_config, checkpoint_config)
     _derive_streaming_dataloader_workers(dataset_config)
@@ -558,13 +557,6 @@ def _derive_learning_rate(train_config: 'TrainConfig', tuner_config: Optional['T
     train_config.learning_rate = rate
     logger.info(f'Setting learning_rate={rate:g}, the default for {family} training. Pass --learning_rate to '
                 'override it.')
-
-
-def _derive_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
-    """Resolve the DPO dataset's default lazy encoding before validation and dataset construction."""
-    if (rl_config is not None and rl_config.rl_type == 'dpo' and not dataset_config.streaming
-            and not dataset_config.packing and dataset_config.lazy_tokenize is None):
-        dataset_config.lazy_tokenize = True
 
 
 def _derive_packing(dataset_config: 'DatasetConfig', template_config: 'TemplateConfig') -> None:

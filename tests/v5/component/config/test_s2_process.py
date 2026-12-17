@@ -15,11 +15,11 @@ from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig
 from swift.dev.config.process import (  # isort: skip
     _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
     _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
-    _derive_packing, _derive_per_token_loss, _derive_preference_data_mode, _derive_rl_beta, _derive_rl_loss_scale,
-    _derive_rl_ref_model, _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec,
-    _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
-    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
+    _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale, _derive_rl_ref_model,
+    _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_split_dataset_ratio,
+    _derive_streaming_dataloader_workers, _derive_virtual_pipeline, _derive_vit_gradient_checkpointing,
+    _export_model_kwargs, _login_hub, _normalize_recompute_granularity, _prepare_output_dir, _resolve_adapters,
+    _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -514,21 +514,6 @@ def test_packing_and_split_ratio_derivation():
     dataset = DatasetConfig(dataset=['d'], split_dataset_ratio=0.05)
     _derive_split_dataset_ratio(dataset)
     assert dataset.split_dataset_ratio == 0.05  # no val / no streaming: keep carving
-
-
-def test_dpo_lazy_tokenize_default_derivation():
-    dataset = DatasetConfig()
-    _derive_preference_data_mode(dataset, RLConfig(rl_type='dpo'))
-    assert dataset.lazy_tokenize is True
-    for dataset, rl_config in (
-        (DatasetConfig(packing=True), RLConfig(rl_type='dpo')),
-        (DatasetConfig(streaming=True), RLConfig(rl_type='dpo')),
-        (DatasetConfig(lazy_tokenize=False), RLConfig(rl_type='dpo')),
-        (DatasetConfig(), RLConfig(rl_type='kto')),
-        (DatasetConfig(), None),
-    ):
-        _derive_preference_data_mode(dataset, rl_config)
-        assert dataset.lazy_tokenize is not True
 
 
 def test_per_token_loss_derivation():

@@ -386,15 +386,17 @@ def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
         _collate_in_worker(Processor(), [rows], data_world_size=2, row_transform=preference_row_transform)
 
 
-@pytest.mark.parametrize(('streaming', 'packing', 'expected_encode'), [
-    (False, True, True),
-    (False, False, True),
-    (True, False, False),
+@pytest.mark.parametrize(('streaming', 'packing', 'lazy_tokenize', 'expected_encode', 'expected_mode'), [
+    (False, True, None, True, None),
+    (False, False, None, True, 'lazy'),
+    (False, False, False, True, None),
+    (True, False, None, False, None),
 ])
-def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, packing, expected_encode):
+def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, packing, lazy_tokenize, expected_encode,
+                                                      expected_mode):
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     offline = import_module('swift.dev.recipe.offline')
-    reference_plan = import_module('swift.dev.recipe.rlhf.reference').ReferencePlan
+    reference_plan = import_module('swift.dev.recipe.reference').ReferencePlan
     captured = {}
 
     def build_offline_objects(*args, **kwargs):
@@ -409,7 +411,7 @@ def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, pa
         distributed=DistributedConfig(),
         rl=RLConfig(rl_type='dpo'),
         tuner=None,
-        dataset=DatasetConfig(packing=packing, streaming=streaming, lazy_tokenize=None),
+        dataset=DatasetConfig(packing=packing, streaming=streaming, lazy_tokenize=lazy_tokenize),
         rollout=None,
         megatron=None,
         moe=None,
@@ -420,7 +422,8 @@ def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, pa
 
     assert captured['encode'] is expected_encode
     assert captured['row_transform'] is (preference_row_transform if expected_encode else None)
-    assert configs.dataset.lazy_tokenize is None
+    assert captured['encode_mode_override'] == expected_mode
+    assert configs.dataset.lazy_tokenize is lazy_tokenize
 
 
 def test_offline_sft_does_not_install_dpo_worker_collate(monkeypatch):

@@ -94,22 +94,17 @@ def test_colocate_keeps_a_written_sampler_layout(monkeypatch):
 def test_synced_reference_takes_the_policy_layout():
     """One argument lays out the reference: a frozen reference keeps what was written, a synced
     one (paired EMA) inherits the policy's layout, spelled either way."""
-    from types import SimpleNamespace
-
     from swift.dev.config import DistributedConfig, RLConfig
-    from swift.dev.recipe.policy.assembly import ref_parallel_spec
+    from swift.dev.recipe.reference import ref_parallel_spec
 
     synced = RLConfig(rl_type='grpo', sync_ref_model=True)
     frozen = RLConfig(rl_type='grpo')
     written = DistributedConfig(parallel_spec='tp2')
     knobs = DistributedConfig(mode='local', tensor_model_parallel_size=2)
     assert written.layout_spec == 'tp2' and knobs.layout_spec == 'tp2'
-    assert ref_parallel_spec(synced, SimpleNamespace(distributed=written)) == 'tp2'
-    assert ref_parallel_spec(synced, SimpleNamespace(distributed=knobs)) == 'tp2'
+    assert ref_parallel_spec(synced, written) == 'tp2'
+    assert ref_parallel_spec(synced, knobs) == 'tp2'
     # a written layout is the reference's own; validate compares it with the policy's
-    assert ref_parallel_spec(
-        RLConfig(rl_type='grpo', sync_ref_model=True, ref_parallel_spec='dp2'),
-        SimpleNamespace(distributed=written)) == 'dp2'
-    assert ref_parallel_spec(frozen, SimpleNamespace(distributed=written)) is None
-    assert ref_parallel_spec(RLConfig(rl_type='grpo', ref_parallel_spec='dp2'),
-                             SimpleNamespace(distributed=written)) == 'dp2'
+    assert ref_parallel_spec(RLConfig(rl_type='grpo', sync_ref_model=True, ref_parallel_spec='dp2'), written) == 'dp2'
+    assert ref_parallel_spec(frozen, written) is None
+    assert ref_parallel_spec(RLConfig(rl_type='grpo', ref_parallel_spec='dp2'), written) == 'dp2'

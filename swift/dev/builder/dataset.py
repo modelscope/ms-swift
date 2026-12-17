@@ -23,7 +23,8 @@ def build_dataloaders(dataset_config: DatasetConfig,
                       template_config: Optional[TemplateConfig] = None,
                       device_mesh: Optional['DeviceMesh'] = None,
                       validate_raw: bool = False,
-                      collate_fn: Optional[Callable] = None) -> Any:
+                      collate_fn: Optional[Callable] = None,
+                      encode_mode_override: Optional[Literal['lazy']] = None) -> Any:
     """Load, prepare, and assemble train/val DataLoaders.
 
     ``encode`` pre-tokenizes now (SFT) or defers to train/rollout time (GRPO/GKD: False);
@@ -62,7 +63,7 @@ def build_dataloaders(dataset_config: DatasetConfig,
             **load_kwargs)
 
     cached_train, cached_val = _load_cached_datasets(dataset_config, template_config)
-    encode_mode = _encode_mode(dataset_config, template) if encode else None
+    encode_mode = (encode_mode_override or _encode_mode(dataset_config, template)) if encode else None
     loaders = []
     for raw, cached, is_val in ((train_raw, cached_train, False), (val_raw, cached_val, True)):
         dataset = _prepare_split_dataset(

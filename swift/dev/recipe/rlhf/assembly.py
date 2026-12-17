@@ -23,12 +23,12 @@ def build_preference_objects(
     """
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.recipe.offline import build_offline_objects
+    from swift.dev.recipe.reference import ReferencePlan
     from swift.dev.recipe.rlhf.encoder import preference_row_transform
-    from swift.dev.recipe.rlhf.reference import ReferencePlan
 
     rl_config, tuner_config = configs.rl, configs.tuner
     assert rl_config is not None
-    plan = ReferencePlan.from_configs(rl_config, tuner_config, configs.distributed, configs.rollout)
+    plan = ReferencePlan.for_preference(rl_config, tuner_config, configs.distributed, configs.rollout)
     worker_dpo_collate = rl_config.rl_type == 'dpo' and not configs.dataset.streaming
     cluster = build_offline_objects(
         configs,
@@ -37,6 +37,8 @@ def build_preference_objects(
         encode=worker_dpo_collate,
         validate_raw=not worker_dpo_collate,
         row_transform=preference_row_transform if worker_dpo_collate else None,
+        encode_mode_override=('lazy' if worker_dpo_collate and not configs.dataset.packing
+                              and configs.dataset.lazy_tokenize is None else None),
         template_mode=('kto' if rl_config.rl_type == 'kto' else 'rlhf'),
         auxiliary_groups=plan.auxiliary_groups(),
         forward_task='causal_lm',

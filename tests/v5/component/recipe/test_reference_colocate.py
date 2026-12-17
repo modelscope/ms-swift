@@ -31,7 +31,7 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     """The shared group holds one worker per trainer rank: the reference must be built with the
     trainer's mesh, not the single-rank mesh of its own-card placement."""
     from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig
-    from swift.dev.recipe.rlhf.reference import ReferencePlan
+    from swift.dev.recipe.reference import ReferencePlan
 
     built = {}
 
@@ -46,13 +46,9 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
 
     def build(colocate):
         rollout = RolloutConfig(sampler_mode='colocate') if colocate else None
-        plan = ReferencePlan.from_configs(rl_config, None, distributed, rollout)
+        plan = ReferencePlan.for_preference(rl_config, None, distributed, rollout)
         return plan.build(
-            template=None,
-            model_config=ModelConfig(model='m'),
-            rl_config=rl_config,
-            distributed_config=distributed,
-            policy_model=object())
+            template=None, model_config=ModelConfig(model='m'), distributed_config=distributed, policy_model=object())
 
     assert build(False) == 'frozen'
     assert built['device_mesh'] is None and built['parallel_spec'] is None
@@ -174,7 +170,7 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
         captured.update(kwargs)
         return SimpleNamespace(template=None, model=None)
 
-    from swift.dev.recipe.rlhf.reference import ReferencePlan
+    from swift.dev.recipe.reference import ReferencePlan
 
     monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
     monkeypatch.setattr(ReferencePlan, 'build', lambda *args, **kwargs: None)

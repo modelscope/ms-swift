@@ -2452,9 +2452,15 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
 
 
 def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
-    """DPO streaming rows cannot be planned by the preference encoder's packing path."""
-    if rl_config is not None and rl_config.rl_type == 'dpo' and dataset_config.streaming and dataset_config.packing:
-        raise ValueError('DPO does not support streaming packing; use a map-style dataset or disable packing.')
+    """Offline preference packing is supported only by map-style DPO."""
+    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES or not dataset_config.packing:
+        return
+    if dataset_config.streaming:
+        raise ValueError(f'{rl_config.rl_type} does not support streaming packing; '
+                         'use a map-style dataset or disable packing.')
+    if rl_config.rl_type != 'dpo':
+        raise ValueError(f'{rl_config.rl_type} does not support packing with the preference encoder; '
+                         'disable packing or switch to rl_type=dpo.')
 
 
 def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
