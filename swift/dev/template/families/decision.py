@@ -619,7 +619,9 @@ class Thx02Template(DecisionBatchMixin, Qwen3_5Template):
         if state is None:
             state = DecisionTemplate._get_state(inputs)
         elif extra.get('state_is_json'):
-            state = json.loads(state)
+            # The dataset round-trip re-parses a JSON-encoded string column back into an object
+            # (same as criteria below), so the flag alone does not imply the value is still a str.
+            state = json.loads(state) if isinstance(state, str) else state
         criteria = [json.loads(c) if isinstance(c, str) else c for c in criteria]
         return state, [(str(qids[i]), DecisionTemplate._normalize_kind(kinds[i]), instructions[i], criteria[i])
                        for i in range(len(qids))]

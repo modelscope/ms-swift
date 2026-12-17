@@ -328,7 +328,7 @@ class DeepseekV41Loader(ModelLoader):
 
     def build_config(self, model_dir: str, **kwargs):
         from huggingface_hub.dataclasses import strict
-        from transformers import AutoConfig, AutoModelForCausalLM, PretrainedConfig
+        from transformers import AutoConfig, PretrainedConfig
         from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
         from typing import List, Optional
 
@@ -461,10 +461,20 @@ class DeepseekV41Loader(ModelLoader):
         # ``DeepseekV41Config`` this lookup fails. We register a thin wrapper
         # that delegates to the native ``DeepseekV4ForCausalLM`` (text-only),
         # which is sufficient for enumerating named parameters on ``meta``.
+        self._register_v41_causal_lm(DeepseekV41Config)
+
+        # Rollout requires vLLM's native DeepSeek-V4.1 implementation. Reusing the V4 model is
+        # numerically incorrect because it omits Engram/CSA2 and has different output projection
+        # semantics; registration and capability checks therefore belong to the vLLM runtime.
+        return super().build_config(model_dir, **kwargs)
+
+    @staticmethod
+    def _register_v41_causal_lm(config_cls):
+        from transformers import AutoModelForCausalLM
         from transformers.models.deepseek_v4.modeling_deepseek_v4 import DeepseekV4ForCausalLM
 
         class DeepseekV41ForCausalLM(DeepseekV4ForCausalLM):
-            config_class = DeepseekV41Config
+            config_class = config_cls
 
             def __init__(self, config):
                 # The parent expects a flat DeepseekV4Config; unwrap the composite.
@@ -472,12 +482,15 @@ class DeepseekV41Loader(ModelLoader):
                 super().__init__(text_config)
                 self.config = config
 
-        AutoModelForCausalLM.register(DeepseekV41Config, DeepseekV41ForCausalLM, exist_ok=True)
+        AutoModelForCausalLM.register(config_cls, DeepseekV41ForCausalLM, exist_ok=True)
 
-        # Rollout requires vLLM's native DeepSeek-V4.1 implementation. Reusing the V4 model is
-        # numerically incorrect because it omits Engram/CSA2 and has different output projection
-        # semantics; registration and capability checks therefore belong to the vLLM runtime.
-        return super().build_config(model_dir, **kwargs)
+    @classmethod
+    def resolve_model_cls(cls, config=None):
+        # The Auto* registration is a process-local side effect of build_config, which runs on the
+        # driver; a ray worker receives the pickled config and would fail the AutoModel lookup.
+        if config is not None:
+            cls._register_v41_causal_lm(type(config))
+        return super().resolve_model_cls(config)
 
 
 @register_model

@@ -786,10 +786,10 @@ class ModelLoader:
         assert cls.model_cls is not None, f'{cls.__name__} must declare `model_cls`.'
         return _import_candidates(cls.model_cls, cls, 'model_cls')
 
-    def _resolve_load_model_cls(self) -> type:
+    def _resolve_load_model_cls(self, config=None) -> type:
         if self._load_model_cls is not None:
             return _import_candidates(self._load_model_cls, type(self), 'model_cls')
-        return self.resolve_model_cls()
+        return self.resolve_model_cls(config)
 
     @classmethod
     def from_model_dir(cls, model_dir: str):
@@ -1078,7 +1078,7 @@ class ModelLoader:
         if experts_impl is not None:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
-        model_cls = self._resolve_load_model_cls()
+        model_cls = self._resolve_load_model_cls(config)
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -1095,7 +1095,7 @@ class ModelLoader:
                 and type(self).build_model_from_config is ModelLoader.build_model_from_config):
             raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
                              'with the same construction adaptations before enabling memory_efficient_init.')
-        model_cls = self._resolve_load_model_cls()
+        model_cls = self._resolve_load_model_cls(config)
         self._apply_trust_remote_code(kwargs)
         if hasattr(model_cls, 'from_config'):
             model = model_cls.from_config(config, **kwargs)

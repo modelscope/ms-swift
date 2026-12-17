@@ -312,6 +312,17 @@ class Qwen3_5MoeLoader(Qwen3_5Loader):
     architectures = ['Qwen3_5MoeForConditionalGeneration']
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']
     is_moe = True
+
+    @classmethod
+    def resolve_model_cls(cls, config=None):
+        # The family also ships text-only MoE checkpoints (qwen3_5_moe_text, no vision tower); the
+        # declared multimodal class reads config.vision_config unconditionally and cannot load them.
+        if config is not None and not hasattr(config, 'vision_config'):
+            from transformers import Qwen3_5MoeForCausalLM
+
+            return Qwen3_5MoeForCausalLM
+        return super().resolve_model_cls(config)
+
     models = [
         'Qwen/Qwen3.5-35B-A3B-Base',
         'Qwen/Qwen3.5-35B-A3B',
