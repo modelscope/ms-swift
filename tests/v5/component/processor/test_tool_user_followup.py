@@ -25,9 +25,11 @@ def get_template(processor, template_type, agent_template=None, **kwargs):
     )
 
 
-def _make_tokenizer(glm=False):
+def _make_tokenizer(glm=False, merges=()):
     vocab = {char: i for i, char in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()))}
-    backend = Tokenizer(models.BPE(vocab=vocab, merges=[]))
+    for left, right in merges:
+        vocab[left + right] = len(vocab)
+    backend = Tokenizer(models.BPE(vocab=vocab, merges=list(merges)))
     backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     backend.decoder = decoders.ByteLevel()
     special_tokens = ['<|im_start|>', '<think>', '</think>']
@@ -602,8 +604,12 @@ def turn_template(request):
         factory = get_template
 
     def build(name, **kwargs):
-        tok = _make_tokenizer()
+        tok = _make_tokenizer(merges=[('Ġ', 't')] if name == 'mistral_nemo' else [])
         tok.bos_token = tok.eos_token
+        if name == 'mistral_nemo':
+            tok.add_special_tokens({'additional_special_tokens': ['</s>', '[INST]', '[/INST]']})
+        if name == 'deepseek_coder':
+            tok.add_special_tokens({'additional_special_tokens': ['<|EOT|>']})
         if name == 'kimi_k3':
             tok.add_special_tokens(
                 {'additional_special_tokens': ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>']})
@@ -711,6 +717,46 @@ def test_rollout_token_id_separator(turn_template):
     row = template.encode({'messages': _two_turns(first), 'add_eos': False})
     assert 'x<|im_end|>User: two' in tok.decode(row['input_ids'])
     assert _supervised(tok, row) == 'x<|im_end|>y'
+
+
+def test_rollout_preserves_next_query_bpe(turn_template):
+    template = turn_template('mistral_nemo')
+    tok = template.tokenizer
+    first = tok.encode('x</s>', add_special_tokens=False)
+    # The space after [INST] must merge with the next word even when </s> was sampled.
+    expected = tok.encode('</s>[INST] two[/INST]', add_special_tokens=False)
+    assert tok.convert_tokens_to_ids('Ġt') in expected
+    # Nemo reserves the last query for its system prompt. Check an interior boundary.
+    turns = _two_turns(first) + [_turn('user', 'three')]
+    row = template.encode({'messages': turns + [_turn('assistant', 'z')], 'add_eos': False})
+    template.set_mode('transformers')
+    prompt = template.encode({'messages': turns})
+    for encoded in (row, prompt):
+        ids = list(encoded['input_ids'])
+        start = ids.index(first[-1])
+        assert ids[start:start + len(expected)] == expected
+    assert _supervised(tok, row) == 'x</s>y</s>z'
+
+
+@pytest.mark.parametrize('end, missing', [
+    ('\n', '\n<|EOT|>\n'),
+    ('<|EOT|>', '\n'),
+    ('<|EOT|>\n', ''),
+    ('\n<|EOT|>', '\n'),
+    ('\n<|EOT|>\n', ''),
+])
+def test_rollout_stop_with_optional_leading_newline(turn_template, end, missing):
+    template = turn_template('deepseek_coder')
+    tok = template.tokenizer
+    ids = tok.encode('x' + end, add_special_tokens=False)
+    first = {'token_ids': ids, 'loss_scale': [1.] + [0.] * (len(ids) - 1)}
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    template.set_mode('transformers')
+    prompt = template.encode({'messages': _two_turns(first)[:-1]})
+    for encoded in (row, prompt):
+        assert 'x' + end + missing + '### Instruction:\ntwo' in tok.decode(encoded['input_ids'])
+        assert list(encoded['input_ids']).count(tok.convert_tokens_to_ids('<|EOT|>')) == 1
+    assert _supervised(tok, row) == 'xy'
 
 
 def test_rollout_mask_after_trained_prompt(turn_template):
