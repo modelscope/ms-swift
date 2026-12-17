@@ -329,6 +329,15 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
             res['decision_meta'] = meta
         return res
 
+    def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int,
+                                     flat: Dict[str, Any]) -> None:
+        # ClefJointSchemaHead reads meta['input_ids'][rec] to locate each option's token ids.
+        # _post_encode stashes the pre-padding ids per record; the collator builds a fresh flat
+        # dict, so without this hook the stash never reaches the head.
+        if meta is None:
+            return
+        flat.setdefault('input_ids', []).append(meta.get('input_ids'))
+
     def _clef_fields(self, inputs: StdTemplateInputs) -> Tuple[Any, List[Tuple[str, str, Any, Any]]]:
         extra = inputs.extra_kwargs
         qids = extra.get('question_ids')
