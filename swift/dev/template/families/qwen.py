@@ -1138,7 +1138,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         return merged
 
     def _assistant_parts(self, message: Dict[str, Any], *, is_history: bool, preserve_thinking: bool,
-                         thinking_off: bool) -> tuple:
+                         thinking_off: bool, is_last: bool, add_eos: bool) -> tuple:
         """Return ``(head, body, tail)``: the untrained opener, the response, the separator.
 
         Only ``body`` becomes the engine's response context, so the opener stays untrained and
@@ -1147,6 +1147,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         content = message.get('content')
         tool_calls = message.get('tool_calls') or []
         token_ids, mask = self._token_backed(content)
+        end = IM_END if add_eos or (not is_last and token_ids is None) else None
         head: List[Context] = [f'{IM_START}assistant\n', THINK_O]
         if token_ids is not None:
             # The rollout prompt ends with the think opener, so a masked copy may be prepended;
@@ -1155,10 +1156,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
             if token_ids[:len(opener)] == opener:
                 token_ids = token_ids[len(opener):]
                 mask = mask[len(opener):] if mask is not None else None
-            # Sampled ids may or may not carry the turn's closing <|im_end|>.
+            # A sampled end token keeps its weight, even when it follows structured tool calls.
             if token_ids and token_ids[-1] == self._im_end_id:
-                token_ids = token_ids[:-1]
-                mask = mask[:-1] if mask is not None else None
+                eos_id = token_ids.pop()
+                end = IM_END if mask is None else {'token_ids': [eos_id], 'loss_scale': [mask.pop()]}
             if thinking_off:
                 head.append(THINK_C)
             body: List[Context] = [{'token_ids': token_ids, 'loss_scale': mask} if mask is not None else token_ids]
@@ -1183,7 +1184,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
             body += self._to_contexts(self._trim_outer(self._content_parts(content)))
         for tool_call in tool_calls:
             body += self._tool_call_parts(tool_call)
-        body.append(IM_END)
+        if end is None:
+            # Only intermediate turns need a separator. Keep it outside the sampled response.
+            return head, body, [] if is_last else [IM_END, '\n']
+        body.append(end)
         return head, body, ['\n']
 
     def _turn_parts(self, role: str, content) -> List[Context]:
@@ -1205,6 +1209,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         if (not self.is_training and messages and messages[-1]['role'] == 'assistant'
                 and messages[-1].get('content') is None):
             messages.pop()
+        add_eos = inputs.extra_kwargs.get('add_eos')
+        if add_eos is None:
+            # During causal LM inference the last assistant message may be a prefix to continue.
+            add_eos = self.is_training or self.task_type != 'causal_lm'
         last_user = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
         for i, message in enumerate(messages):
             role = 'system' if message['role'] == 'developer' else message['role']
@@ -1215,7 +1223,9 @@ class Qwen4MoeTemplate(Qwen3_8Template):
                     message,
                     is_history=i < last_user,
                     preserve_thinking=preserve_thinking,
-                    thinking_off=effort == 'off')
+                    thinking_off=effort == 'off',
+                    is_last=i == len(messages) - 1,
+                    add_eos=bool(add_eos))
                 message.update(content=body, _head=head, _tail=tail)
             else:
                 message['content'] = self._turn_parts(role, message.get('content'))
