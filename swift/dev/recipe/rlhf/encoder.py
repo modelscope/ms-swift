@@ -2,8 +2,7 @@
 # The offline RLHF family's batch encoder + console line: raw rows -> forward kwargs.
 from __future__ import annotations
 
-from twinkle.model import reference_logps_for
-from twinkle.processor import is_precollated_batch
+from twinkle.processor import is_precollated_batch, precollated_sample_counts
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -164,25 +163,88 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    def _ref_logps(self, features: List[dict], *, micro_batch_size: int, shard: bool = False) -> Optional[Any]:
-        """Run the configured reference and return logps aligned to ``features``."""
+    def _ref_logps(self, features: List[dict], *, micro_batch_size: int) -> Optional[Any]:
+        """Run the reference through the same ``forward_only`` contract as the policy model."""
         if self.reference is None:
             return None
+        kwargs = {'inputs': features, 'compute_loss': False, 'micro_batch_size': micro_batch_size}
+        if self.reference is self.model:
+            return self.model.forward_only(**kwargs, disable_lora=True).get('logps')
         if self.offload_ref_model:
             self.reference.reload_to_gpu()
         try:
-            return reference_logps_for(
-                self.reference, features, policy=self.model, micro_batch_size=micro_batch_size, shard=shard)
+            return self.reference.forward_only(**kwargs).get('logps')
         finally:
             if self.offload_ref_model:
                 self.reference.offload_to_cpu()
+
+    @staticmethod
+    def _same_device_mesh(policy_mesh, reference_mesh) -> bool:
+        if policy_mesh is None or reference_mesh is None:
+            return False
+        attrs = ('world_size', 'data_world_size', 'dp_world_size', 'fsdp_world_size', 'tp_world_size', 'pp_world_size',
+                 'cp_world_size', 'ep_world_size', 'etp_world_size', 'vpp_size', 'ulysses_size', 'sequence_parallel',
+                 'order', 'mesh_dim_names')
+        return all(getattr(policy_mesh, name, None) == getattr(reference_mesh, name, None) for name in attrs)
+
+    def _split_precollated_logps(self, logps: Any, rows: List[dict], *, sharded: bool) -> Any:
+        counts = precollated_sample_counts(rows)
+        if logps is None or counts is None:
+            return logps
+        parts = []
+        offset = 0
+        for count in counts:
+            parts.append(slice(offset, offset + count))
+            offset += count
+        if sharded and isinstance(logps, list) and all(callable(getattr(item, 'split', None)) for item in logps):
+            data_world_size = self.model.device_mesh.data_world_size
+            if len(rows) % data_world_size:
+                raise ValueError('The precollated micro-batch count must be divisible by model DP.')
+            if len(logps) != data_world_size:
+                raise ValueError('The reference must return one lazy handle per model data rank.')
+            local_count = len(rows) // data_world_size
+            split_handles = []
+            for rank, handle in enumerate(logps):
+                start = rank * local_count
+                end = start + local_count
+                rank_parts = []
+                row_offset = 0
+                for count in counts[start:end]:
+                    rank_parts.append(slice(row_offset, row_offset + count))
+                    row_offset += count
+                split_handles.extend(handle.split(rank_parts))
+            return split_handles
+        split = getattr(logps, 'split', None)
+        if callable(split):
+            return split(parts)
+        return [logps[part] for part in parts]
+
+    def _precollated_reference_logps(self, rows: List[dict]) -> Optional[Any]:
+        """Reference logps for worker/precollated rows, sharding handles only as a transport optimization."""
+        if self.reference is None:
+            return None
+        sharded = self._same_device_mesh(self.model.device_mesh, self.reference.device_mesh)
+        if self.offload_ref_model:
+            self.reference.reload_to_gpu()
+        try:
+            if sharded:
+                outputs = self.reference.forward_only_logps(inputs=rows, compute_loss=False, micro_batch_size=None)
+                uncollected = getattr(outputs, 'uncollected', None)
+                logps = uncollected() if callable(uncollected) else outputs
+            else:
+                outputs = self.reference.forward_only(inputs=rows, compute_loss=False, micro_batch_size=None)
+                logps = outputs.get('logps')
+        finally:
+            if self.offload_ref_model:
+                self.reference.offload_to_cpu()
+        return self._split_precollated_logps(logps, rows, sharded=sharded)
 
     def _precollated_kwargs(self, rows: List[dict]) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {}
         if not self._is_reward and self.reference is self.model:
             kwargs['compute_reference'] = True
         elif not self._is_reward:
-            ref_logps = self._ref_logps(rows, micro_batch_size=None, shard=True)
+            ref_logps = self._precollated_reference_logps(rows)
             if ref_logps is not None:
                 kwargs['ref_logps'] = ref_logps
         kwargs['inputs'] = rows

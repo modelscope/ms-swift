@@ -30,8 +30,8 @@ def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
 def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     """The shared group holds one worker per trainer rank: the reference must be built with the
     trainer's mesh, not the single-rank mesh of its own-card placement."""
-    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig
-    from swift.dev.recipe.rlhf.assembly import _build_reference
+    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig
+    from swift.dev.recipe.rlhf.reference import ReferencePlan
 
     built = {}
 
@@ -41,18 +41,22 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
 
     import swift.dev.builder as builders
     monkeypatch.setattr(builders, 'build_ref_model', fake_build_ref_model)
-    configs = dict(
-        template=None,
-        model_config=ModelConfig(model='m'),
-        rl_config=RLConfig(rl_type='dpo', ref_model='m'),
-        tuner_config=None,
-        distributed_config=DistributedConfig(mode='ray', parallel_spec='dp2'),
-        model=object(),
-        remote_group='ref',
-    )
-    assert _build_reference(**configs) == 'frozen'
+    rl_config = RLConfig(rl_type='dpo', ref_model='m')
+    distributed = DistributedConfig(mode='ray', parallel_spec='dp2')
+
+    def build(colocate):
+        rollout = RolloutConfig(sampler_mode='colocate') if colocate else None
+        plan = ReferencePlan.from_configs(rl_config, None, distributed, rollout)
+        return plan.build(
+            template=None,
+            model_config=ModelConfig(model='m'),
+            rl_config=rl_config,
+            distributed_config=distributed,
+            policy_model=object())
+
+    assert build(False) == 'frozen'
     assert built['device_mesh'] is None and built['parallel_spec'] is None
-    assert _build_reference(**configs, colocate=True) == 'frozen'
+    assert build(True) == 'frozen'
     assert (built['device_mesh'].world_size, built['device_mesh'].data_world_size) == (2, 2)
     assert built['parallel_spec'] == 'dp2'
 
@@ -170,8 +174,10 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
         captured.update(kwargs)
         return SimpleNamespace(template=None, model=None)
 
+    from swift.dev.recipe.rlhf.reference import ReferencePlan
+
     monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
-    monkeypatch.setattr(assembly, '_build_reference', lambda *args, **kwargs: None)
+    monkeypatch.setattr(ReferencePlan, 'build', lambda *args, **kwargs: None)
     configs = SimpleNamespace(
         model=None,
         template=None,

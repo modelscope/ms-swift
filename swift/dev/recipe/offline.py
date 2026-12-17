@@ -19,18 +19,13 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
 
 
-def _first_row(rows: list) -> dict:
-    first = rows[0]
-    while isinstance(first, (list, tuple)) and first:
-        first = first[0]
-    return first
-
-
 def _collate_worker_rows(processor: InputProcessor, rows: list, row_transform: Optional[Callable[[list], list]],
                          precollate_kwargs: Optional[dict]) -> list:
     if not rows:
         raise ValueError('worker collate received an empty batch')
-    first = _first_row(rows)
+    first = rows[0]
+    while isinstance(first, (list, tuple)) and first:
+        first = first[0]
     encoded = any(
         key in ('input_ids', 'input_embedding') or key.endswith(('_input_ids', '_input_embedding')) for key in first)
     if not encoded:

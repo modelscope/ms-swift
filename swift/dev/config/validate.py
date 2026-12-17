@@ -57,6 +57,7 @@ def validate_configs(
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
     _check_lazy_tokenize(dataset_config)
+    _check_preference_data_mode(dataset_config, rl_config)
     _check_data_sharding(dataset_config)
     _check_streaming(dataset_config)
     _check_train_mixing(dataset_config)
@@ -2448,6 +2449,12 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
     if dataset_config.lazy_tokenize:
         raise ValueError('group_by_length requires lazy_tokenize=False: the per-sample `lengths` column it '
                          'sorts on is only produced by eager encoding (AddLengthPreprocessor).')
+
+
+def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
+    """DPO streaming rows cannot be planned by the preference encoder's packing path."""
+    if rl_config is not None and rl_config.rl_type == 'dpo' and dataset_config.streaming and dataset_config.packing:
+        raise ValueError('DPO does not support streaming packing; use a map-style dataset or disable packing.')
 
 
 def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:

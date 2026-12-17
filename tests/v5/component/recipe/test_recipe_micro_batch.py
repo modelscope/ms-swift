@@ -234,6 +234,14 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
     assert precollated_sample_counts(kwargs['inputs']) == [1]
 
 
+def test_preference_encoder_requires_the_complete_device_mesh_layout():
+    policy = DeviceMesh.from_sizes(world_size=2, dp_size=2)
+    assert PreferenceBatchEncoder._same_device_mesh(policy, policy)
+    different = DeviceMesh.from_sizes(world_size=2, dp_size=2, sequence_parallel=True)
+    assert not PreferenceBatchEncoder._same_device_mesh(policy, different)
+    assert not PreferenceBatchEncoder._same_device_mesh(policy, None)
+
+
 @pytest.mark.parametrize(('same_mesh', 'lazy_reference'), [(True, True), (True, False), (False, True)])
 @pytest.mark.parametrize('local_batch_count', [1, 2])
 def test_preference_encoder_preserves_reference_micro_batch_boundaries(same_mesh, lazy_reference, local_batch_count):
@@ -382,45 +390,37 @@ def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
     (False, True, True),
     (False, False, True),
     (True, False, False),
-    (True, True, None),
 ])
 def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, packing, expected_encode):
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     offline = import_module('swift.dev.recipe.offline')
+    reference_plan = import_module('swift.dev.recipe.rlhf.reference').ReferencePlan
     captured = {}
 
     def build_offline_objects(*args, **kwargs):
         captured.update(kwargs)
         return SimpleNamespace(template=None, model=None)
 
-    monkeypatch.setattr(assembly, '_reference_needs_group', lambda *args: False)
-    monkeypatch.setattr(assembly, '_build_reference', lambda *args, **kwargs: None)
+    monkeypatch.setattr(reference_plan, 'build', lambda *args, **kwargs: None)
     monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
     configs = SimpleNamespace(
         model=None,
         template=None,
-        distributed=None,
-        rl=SimpleNamespace(rl_type='dpo'),
+        distributed=DistributedConfig(),
+        rl=RLConfig(rl_type='dpo'),
         tuner=None,
-        dataset=SimpleNamespace(packing=packing, streaming=streaming, lazy_tokenize=None),
+        dataset=DatasetConfig(packing=packing, streaming=streaming, lazy_tokenize=None),
         rollout=None,
         megatron=None,
         moe=None,
         train=None,
     )
 
-    if expected_encode is None:
-        with pytest.raises(NotImplementedError, match='streaming packing'):
-            assembly.build_preference_objects(configs, recipe='run_dpo')
-        return
     assembly.build_preference_objects(configs, recipe='run_dpo')
 
     assert captured['encode'] is expected_encode
     assert captured['row_transform'] is (preference_row_transform if expected_encode else None)
-    if not packing and not streaming:
-        assert configs.dataset.lazy_tokenize is True
-    else:
-        assert configs.dataset.lazy_tokenize is None
+    assert configs.dataset.lazy_tokenize is None
 
 
 def test_offline_sft_does_not_install_dpo_worker_collate(monkeypatch):
