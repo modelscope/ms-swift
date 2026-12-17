@@ -595,15 +595,28 @@ def test_non_chat_user_followup_requires_chat_template():
 
 
 @pytest.fixture(params=['v4', 'v5'])
-def rollout_chat(request):
-    tokenizer = _make_tokenizer()
+def turn_template(request):
     if request.param == 'v4':
         from swift.template import get_template as factory
     else:
         factory = get_template
-    template = factory(tokenizer, template_type='qwen2_5', is_binary_loss_scale=False)
-    template.set_mode('train')
-    return template
+
+    def build(name, **kwargs):
+        tok = _make_tokenizer()
+        tok.bos_token = tok.eos_token
+        if name == 'kimi_k3':
+            tok.add_special_tokens(
+                {'additional_special_tokens': ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>']})
+        template = factory(tok, template_type=name, is_binary_loss_scale=False, **kwargs)
+        template.set_mode('train')
+        return template
+
+    return build
+
+
+@pytest.fixture
+def rollout_chat(turn_template):
+    return turn_template('qwen2_5')
 
 
 def _turn(role, content):
@@ -658,3 +671,105 @@ def test_rollout_end_weight(rollout_chat, stop_weight):
     assert list(row['input_ids'][-2:]) == ids
     assert [x for x in row['labels'] if x != -100] == (ids if stop_weight else ids[:1])
     assert [w for w in row['loss_scale'] if w] == ([1., stop_weight] if stop_weight else [1.])
+
+
+def _two_turns(first):
+    return [_turn('user', 'one'), _turn('assistant', first), _turn('user', 'two'), _turn('assistant', 'y')]
+
+
+@pytest.mark.parametrize('eos_kwargs', [{}, {'add_eos': True}])
+@pytest.mark.parametrize('weight', [1., 0.25])
+def test_token_weighted_sft_keeps_history_end(rollout_chat, eos_kwargs, weight):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x', add_special_tokens=False)
+    first = {'token_ids': ids, 'loss_scale': [weight]}
+    row = rollout_chat.encode({'messages': _two_turns(first), **eos_kwargs})
+    assert _supervised(tok, row) == 'x<|im_end|>\ny<|im_end|>\n'
+    assert [w for w in row['loss_scale'] if w] == [weight, 1., 1., 1., 1., 1.]
+
+
+def test_kimi_text_history_keeps_message_end(turn_template):
+    template = turn_template('kimi_k3')
+    row = template.encode({'messages': _two_turns('x'), 'add_eos': False})
+    end = '<|close|>message<|sep|><|end_of_msg|>'
+    assert _supervised(template.tokenizer, row).count(end) == 1
+
+
+@pytest.mark.parametrize('name', ['numina', 'openbuddy'])
+def test_rollout_keeps_layout_newline(turn_template, name):
+    template = turn_template(name)
+    tok = template.tokenizer
+    first = tok.encode('x\n', add_special_tokens=False)
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    assert 'x\n\n' in tok.decode(row['input_ids'])
+
+
+def test_rollout_token_id_separator(turn_template):
+    template = turn_template('deepseek')
+    tok = template.tokenizer
+    first = tok.encode('x', add_special_tokens=False) + [tok.eos_token_id]
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    assert 'x<|im_end|>User: two' in tok.decode(row['input_ids'])
+    assert _supervised(tok, row) == 'x<|im_end|>y'
+
+
+def test_rollout_mask_after_trained_prompt(turn_template):
+    template = turn_template('qwen2_5', loss_scale='all')
+    tok = template.tokenizer
+    ids = tok.encode('<|im_end|>\n', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [0., 0.]}
+    row = template.encode({'messages': [_turn('user', 'one'), _turn('assistant', sample)], 'add_eos': False})
+    assert list(row['input_ids'][-2:]) == ids
+    assert _supervised(tok, row).endswith('<|im_start|>assistant\n')
+    assert sum(row['loss_scale']) == len(row['input_ids']) - 3
+
+
+def test_opsd_rollout_keeps_teacher_mask():
+    import torch
+
+    from swift.rl_core.data import GKDSample
+    from swift.rlhf_trainers.gkd_helpers import encode_gkd_samples, remap_teacher_logps_to_student_frame
+    from swift.rlhf_trainers.gkd_loss import TeacherOutput, gkd_loss
+    from swift.template import get_template as factory
+
+    tok = _make_tokenizer()
+    template = factory(tok, template_type='qwen2_5')
+    template.set_mode('train')
+    ids = tok.encode('x<|im_end|>\n', add_special_tokens=False)
+    sample = GKDSample(
+        messages=[_turn('user', 'one'), _turn('assistant', 'x')],
+        teacher_prompt='one with a hint',
+        response_token_ids=[ids],
+        response_loss_mask=[[1, 0, 0]],
+        add_eos=False)
+    student, teacher, opsd = encode_gkd_samples([sample], template)
+    assert opsd
+    sl, tl = [template.data_collator(rows)['labels'].roll(-1, dims=-1) for rows in (student, teacher)]
+    assert sl[sl != -100].tolist() == tl[tl != -100].tolist() == ids[:1]
+    output = TeacherOutput(full_logits=torch.zeros((*tl.shape, len(tok))), labels=tl)
+    loss, count = gkd_loss(torch.zeros((*sl.shape, len(tok))), output, sl, beta=0.5, temperature=1.)
+    assert count.item() == 1 and torch.isfinite(loss)
+    remapped = remap_teacher_logps_to_student_frame(torch.ones_like(tl).float(), tl != -100, sl != -100)
+    assert torch.equal(remapped, (sl != -100).float())
+
+
+def test_rollout_tool_inference_matches_training(rollout_chat):
+    tok = rollout_chat.tokenizer
+    first = tok.encode('call<|im_end|>', add_special_tokens=False)
+    turns = [_turn('user', 'start'), _turn('assistant', first), _turn('tool', 'result')]
+    last = tok.encode('done', add_special_tokens=False)
+    train = rollout_chat.encode({'messages': copy.deepcopy(turns) + [_turn('assistant', last)], 'add_eos': False})
+    rollout_chat.set_mode('transformers')
+    prompt = rollout_chat.encode({'messages': turns})
+    assert 'call<|im_end|>\n<|im_start|>user' in tok.decode(prompt['input_ids'])
+    assert list(prompt['input_ids']) == list(train['input_ids'][:-len(last)])
+
+
+def test_rollout_mask_after_assistant_fragment(rollout_chat):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('<|im_end|>\n', add_special_tokens=False)
+    messages = _two_turns('x')
+    messages.insert(2, _turn('assistant', {'token_ids': ids, 'loss_scale': [0., 0.]}))
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert 'x<|im_end|>\n<|im_start|>user' in tok.decode(row['input_ids'])
+    assert _supervised(tok, row) == 'xy'
