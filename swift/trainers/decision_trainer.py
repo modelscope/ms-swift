@@ -48,8 +48,12 @@ class ScoringTrainer(Trainer):
         if not self.template.padding_free or self.compute_loss_func is None:
             return super()._get_num_items_in_batch(batch_samples, device)
         if batch_samples and 'labels' in batch_samples[0]:
-            count = sum(batch['labels'].shape[0] for batch in batch_samples)
-            return self.accelerator.reduce(torch.tensor(count, device=device), reduction='sum')
+            count = torch.tensor(sum(batch['labels'].shape[0] for batch in batch_samples), device=device)
+            # prediction_step runs under no_grad and averages rank-local losses.
+            if (torch.is_grad_enabled() and self.accelerator.num_processes > 1
+                    and self.args.average_tokens_across_devices):
+                count = self.accelerator.reduce(count, reduction='sum')
+            return count
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         if self.compute_loss_func is not None:
@@ -61,11 +65,12 @@ class ScoringTrainer(Trainer):
             else:
                 loss = outputs.loss
 
-            if packed_count is None:
+            if packed_count is None and model.training:
                 accumulation_steps = getattr(self, 'current_gradient_accumulation_steps',
                                              self.args.gradient_accumulation_steps)
                 loss = loss / accumulation_steps
-            else:
+            elif (packed_count is not None and self.accelerator.num_processes > 1 and model.training
+                  and self.args.average_tokens_across_devices):
                 loss = loss * self.accelerator.num_processes
 
             if labels is not None:

@@ -640,7 +640,8 @@ remain causal. The read-out uses the last prompt token of each record.
 Use `--attn_impl sdpa` for ordinary padded batches. For packed training, set `--attn_impl flash_attention_2`
 and `--packing true`, with FlashAttention and flash-linear-attention installed.
 `--max_length` limits each encoded record. `--packing_length` (for example, `2662`) limits the sum of record lengths in one pack.
-Packed decisions are weighted by the total number of questions across the optimizer step.
+By default, packed training normalizes the loss by the total number of questions across all devices in each optimizer step.
+With `--average_tokens_across_devices false`, each rank uses its local question count for that step.
 
 After training, merge the adapter for the official decision server:
 

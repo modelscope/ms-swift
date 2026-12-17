@@ -627,10 +627,11 @@ USE_SWIFT_V5=0 swift sft \
 `USE_HF=1`），也可以传入本地 checkpoint 目录。Instant 需要 Transformers 5.13 或更新版本。每次前向中，
 全注意力在记录内双向，Gated DeltaNet 和卷积保持因果，从每条记录的最后一个 prompt token 读出分数。
 
-普通 padding batch 可用 `--attn_impl sdpa`。组包训练使用 `--attn_impl flash_attention_2` 和
+普通 padding batch 可用 `--attn_impl sdpa`。启用 packing 训练时，使用 `--attn_impl flash_attention_2` 和
 `--packing true`，并安装 FlashAttention 和 flash-linear-attention。
 `--max_length` 限制单条记录的编码长度，`--packing_length`（如 `2662`）限制每包的记录总长度。
-组包时按一个优化步内的问题总数归一化损失。
+启用 packing 后，默认按每个优化步内所有设备的问题总数归一化损失。
+设置 `--average_tokens_across_devices false` 时，各 rank 按该步的本地问题总数归一化。
 
 
 
