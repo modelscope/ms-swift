@@ -2970,6 +2970,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 max_opt = max(max_opt, max(n_options))
         flat['max_opt'] = max_opt
 
+        if self.decision_meta_needs_input_ids:
+            # The head indexes option token ids into the PADDED row and applies pad_offset, so it
+            # needs the collated batch ids, not the per-record pre-padding ones.
+            flat['input_ids'] = res.get('input_ids')
         padding_side = self.padding_side if self.is_training else 'left'
         flat['left_padding'] = padding_side == 'left'
         attention_mask = res.get('attention_mask')
@@ -2994,6 +2998,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 res['labels'] = torch.tensor(rows, dtype=torch.float32)
 
         return res
+
+    #: Families whose head reads option token ids declare this so the collator supplies the
+    #: padded batch input_ids in decision_meta.
+    decision_meta_needs_input_ids: bool = False
 
     def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int, flat: Dict[str, Any]) -> None:
         """Hook for template-specific decision meta fields; base is a no-op, subclasses flatten

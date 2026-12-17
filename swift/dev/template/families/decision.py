@@ -91,6 +91,10 @@ class DecisionBatchMixin:
         else:
             flat['left_padding'] = self.padding_side == 'left'
         flat['seq_lens'] = seq_lens
+        if self.decision_meta_needs_input_ids:
+            # The head indexes option token ids into the PADDED row and applies pad_offset, so it
+            # needs the collated batch ids, not the per-record pre-padding ones.
+            flat['input_ids'] = inputs.get('input_ids')
         inputs['decision_meta'] = flat
 
         if not all(t is None for t in (targets or [])) and max_opt > 0:
@@ -329,14 +333,7 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
             res['decision_meta'] = meta
         return res
 
-    def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int,
-                                     flat: Dict[str, Any]) -> None:
-        # ClefJointSchemaHead reads meta['input_ids'][rec] to locate each option's token ids.
-        # _post_encode stashes the pre-padding ids per record; the collator builds a fresh flat
-        # dict, so without this hook the stash never reaches the head.
-        if meta is None:
-            return
-        flat.setdefault('input_ids', []).append(meta.get('input_ids'))
+    decision_meta_needs_input_ids = True
 
     def _clef_fields(self, inputs: StdTemplateInputs) -> Tuple[Any, List[Tuple[str, str, Any, Any]]]:
         extra = inputs.extra_kwargs
