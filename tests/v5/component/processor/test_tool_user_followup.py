@@ -592,3 +592,69 @@ def test_non_chat_user_followup_requires_chat_template():
     data = _qwen_data()
     with pytest.raises(ValueError, match='use_chat_template'):
         template.encode(data)
+
+
+@pytest.fixture(params=['v4', 'v5'])
+def rollout_chat(request):
+    tokenizer = _make_tokenizer()
+    if request.param == 'v4':
+        from swift.template import get_template as factory
+    else:
+        factory = get_template
+    template = factory(tokenizer, template_type='qwen2_5', is_binary_loss_scale=False)
+    template.set_mode('train')
+    return template
+
+
+def _turn(role, content):
+    return {'role': role, 'content': content}
+
+
+@pytest.mark.parametrize('next_role', ['user', 'tool'])
+@pytest.mark.parametrize('end', ['', '<|im_end|>', '<|im_end|>\n'])
+def test_rollout_separator(rollout_chat, next_role, end):
+    """Keep sampled stops, and only fill missing separator tokens as context."""
+    tok = rollout_chat.tokenizer
+    first = tok.encode('call' + end, add_special_tokens=False)
+    last = tok.encode('done', add_special_tokens=False)
+    messages = [
+        _turn('user', 'start'),
+        _turn('assistant', first),
+        _turn(next_role, 'result'),
+        _turn('assistant', last),
+    ]
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert 'call<|im_end|>\n<|im_start|>user' in tok.decode(row['input_ids'])
+    assert [x for x in row['labels'] if x != -100] == first + last
+
+
+@pytest.mark.parametrize('sample_first', [True, False])
+def test_rollout_mask_preserves_text_turn(rollout_chat, sample_first):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x<|im_end|>\n', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [0.5, 0, 0]}
+    history = [_turn('user', 'prompt'), _turn('assistant', 'text')]
+    rollout = [_turn('user', 'prompt'), _turn('assistant', sample)]
+    messages = rollout + history if sample_first else history + rollout
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert _supervised(tok, row) == ('xtext' if sample_first else 'text<|im_end|>\nx')
+    assert [w for w in row['loss_scale'] if w] == ([0.5] + [1.] * 4 if sample_first else [1.] * 6 + [0.5])
+
+
+def test_text_sft_keeps_turn_ends(rollout_chat):
+    messages = [_turn('user', 'one'), _turn('assistant', 'a'), _turn('user', 'two'), _turn('assistant', 'b')]
+    row = rollout_chat.encode({'messages': messages})
+    assert _supervised(rollout_chat.tokenizer, row) == 'a<|im_end|>\nb<|im_end|>\n'
+
+
+@pytest.mark.parametrize('stop_weight', [0., 0.25, 1.])
+def test_rollout_end_weight(rollout_chat, stop_weight):
+    # Single-token suffix, as in Llama and DeepSeek.
+    rollout_chat.template_meta.suffix = ['<|im_end|>']
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x<|im_end|>', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [1., stop_weight]}
+    row = rollout_chat.encode({'messages': [_turn('user', 'prompt'), _turn('assistant', sample)], 'add_eos': False})
+    assert list(row['input_ids'][-2:]) == ids
+    assert [x for x in row['labels'] if x != -100] == (ids if stop_weight else ids[:1])
+    assert [w for w in row['loss_scale'] if w] == ([1., stop_weight] if stop_weight else [1.])
