@@ -386,29 +386,31 @@ def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
         _collate_in_worker(Processor(), [rows], data_world_size=2, row_transform=preference_row_transform)
 
 
+@pytest.mark.parametrize('rl_type', ['dpo', 'cpo', 'orpo', 'simpo', 'rm'])
 @pytest.mark.parametrize(('streaming', 'packing', 'lazy_tokenize', 'expected_encode'), [
     (False, True, None, True),
     (False, False, None, True),
     (False, False, False, True),
     (True, False, None, False),
 ])
-def test_dpo_data_mode_respects_streaming_and_packing(monkeypatch, streaming, packing, lazy_tokenize, expected_encode):
+def test_paired_preference_data_mode_respects_streaming_and_packing(monkeypatch, rl_type, streaming, packing,
+                                                                    lazy_tokenize, expected_encode):
     assembly = import_module('swift.dev.recipe.rlhf.assembly')
     offline = import_module('swift.dev.recipe.offline')
-    reference_plan = import_module('swift.dev.recipe.reference').ReferencePlan
+    builders = import_module('swift.dev.builder')
     captured = {}
 
     def build_offline_objects(*args, **kwargs):
         captured.update(kwargs)
         return SimpleNamespace(template=None, model=None)
 
-    monkeypatch.setattr(reference_plan, 'build', lambda *args, **kwargs: None)
+    monkeypatch.setattr(builders, 'build_ref_model', lambda *args, **kwargs: None)
     monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
     configs = SimpleNamespace(
         model=None,
         template=None,
         distributed=DistributedConfig(),
-        rl=RLConfig(rl_type='dpo'),
+        rl=RLConfig(rl_type=rl_type, ref_model='m'),
         tuner=None,
         dataset=DatasetConfig(packing=packing, streaming=streaming, lazy_tokenize=lazy_tokenize),
         rollout=None,

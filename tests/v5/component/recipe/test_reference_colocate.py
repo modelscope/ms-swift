@@ -32,8 +32,10 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     trainer's mesh, not the single-rank mesh of its own-card placement."""
     from types import SimpleNamespace
 
-    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig
-    from swift.dev.recipe.reference import ReferencePlan
+    import swift.dev.builder as builders
+    import swift.dev.recipe.offline as offline
+    from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RolloutConfig
+    from swift.dev.recipe.rlhf import assembly
 
     built = {}
 
@@ -41,18 +43,27 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
         built.update(kwargs)
         return 'frozen'
 
-    import swift.dev.builder as builders
     monkeypatch.setattr(builders, 'build_ref_model', fake_build_ref_model)
+    monkeypatch.setattr(offline, 'build_offline_objects',
+                        lambda *args, **kwargs: SimpleNamespace(template=None, model=object()))
     rl_config = RLConfig(rl_type='dpo', ref_model='m')
     distributed = DistributedConfig(mode='ray', parallel_spec='dp2')
 
     def build(colocate):
         rollout = RolloutConfig(sampler_mode='colocate') if colocate else None
         configs = SimpleNamespace(
-            model=ModelConfig(model='m'), distributed=distributed, rl=rl_config, tuner=None, rollout=rollout)
-        plan = ReferencePlan.from_configs(configs)
-        return plan.build(
-            template=None, model_config=ModelConfig(model='m'), distributed_config=distributed, policy_model=object())
+            model=ModelConfig(model='m'),
+            template=None,
+            distributed=distributed,
+            rl=rl_config,
+            tuner=None,
+            dataset=DatasetConfig(),
+            rollout=rollout,
+            megatron=None,
+            moe=None,
+            train=None)
+        _, reference = assembly.build_preference_objects(configs, recipe='run_dpo')
+        return reference
 
     assert build(False) == 'frozen'
     assert built['device_mesh'] is None and built['parallel_spec'] is None
@@ -164,6 +175,7 @@ def test_cli_flags_land_on_the_configs(monkeypatch):
 def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_mode, expected_group):
     from types import SimpleNamespace
 
+    import swift.dev.builder as builders
     import swift.dev.recipe.offline as offline
     from swift.dev.config import DatasetConfig, DistributedConfig, RLConfig, RolloutConfig
     from swift.dev.recipe.rlhf import assembly
@@ -174,10 +186,8 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
         captured.update(kwargs)
         return SimpleNamespace(template=None, model=None)
 
-    from swift.dev.recipe.reference import ReferencePlan
-
+    monkeypatch.setattr(builders, 'build_ref_model', lambda *args, **kwargs: None)
     monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
-    monkeypatch.setattr(ReferencePlan, 'build', lambda *args, **kwargs: None)
     configs = SimpleNamespace(
         model=None,
         template=None,
