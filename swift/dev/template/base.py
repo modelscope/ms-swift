@@ -1645,10 +1645,19 @@ class Template(ProcessorMixin, TwinkleTemplate):
         # Whitespace-only separators are layout, even if the sampled text ends with a newline.
         if all(isinstance(piece, str) and not piece.strip() for piece in separator):
             return separator
-        sep_ids = self._encode_context_list(separator)[0]
+        # Match the stop even when the model omitted leading layout (e.g. DeepSeek Coder).
+        text = separator[0].lstrip() if len(separator) == 1 and isinstance(separator[0], str) else None
+        sep_ids = self._encode_context_list([text] if text else separator)[0]
         for size in range(min(len(ids), len(sep_ids)), 0, -1):
             if ids[-size:] == sep_ids[:size]:
-                return [sep_ids[size:]] if size < len(sep_ids) else []
+                if size == len(sep_ids):
+                    return []
+                # Keep trailing text in the same BPE run as the next query.
+                if text:
+                    prefix = self.tokenizer.decode(sep_ids[:size])
+                    if prefix and text.startswith(prefix):
+                        return [text[len(prefix):]]
+                return [sep_ids[size:]]
         return separator
 
     def _encode_content_text(self, text: str) -> Optional[List[int]]:
