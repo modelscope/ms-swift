@@ -47,11 +47,14 @@ def tiny_loader_cls(model_type: str, dims: Dict[str, Any]) -> Type[ModelLoader]:
             return shrink(super().build_config(model_dir, **kwargs), dims)
 
         def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs):
-            model_cls = self.resolve_model_cls()
+            model_cls = self.resolve_model_cls(config)
             # transformers 5.x may expose only the private ``_from_config``; fall back to it.
-            # trust_remote_code is passed ONLY when the config has an auto_map -- native classes reject it.
             factory = model_cls.from_config if hasattr(model_cls, 'from_config') else model_cls._from_config
-            if getattr(config, 'auto_map', None):
+            # auto_map survives on a natively resolved config; forcing remote code there imports the
+            # checkpoint's own modeling file, which may target a newer transformers than the native class.
+            remote = any(
+                getattr(m, '__module__', '').startswith('transformers_modules') for m in (type(config), model_cls))
+            if remote:
                 kwargs.setdefault('trust_remote_code', True)
             return factory(config, **kwargs)
 
@@ -68,6 +71,10 @@ def loader_builder(model_type: str) -> Builder:
         model_info = LoaderModelInfo(model_type=model_type, model_dir=snapshot_dir, torch_dtype=dims.get('dtype'))
         loader = tiny_loader_cls(model_type, dims)(model_info)
         config = loader.process_config(loader.build_config(snapshot_dir))
+        # The real load sequence runs the raw-load fixups between process_config and build_model;
+        # skipping them leaves 5.x's injected rope_scaling default in place for 4.x remote code.
+        loader.postprocess_load_config(
+            config, torch_dtype=dims.get('dtype'), trust_remote_code=bool(loader.trust_remote_code))
         processor = loader.build_processor(snapshot_dir, config)
         return loader.process_model(loader.build_model(snapshot_dir, config, processor))
 
@@ -114,6 +121,8 @@ def build_tiny_multimodal(
     loader = tiny_loader_cls(model_type, _dims)(
         LoaderModelInfo(model_type=model_type, model_dir=snapshot, torch_dtype=torch.bfloat16))
     config = loader.process_config(loader.build_config(snapshot))
+    loader.postprocess_load_config(
+        config, torch_dtype=torch.bfloat16, trust_remote_code=bool(loader.trust_remote_code))
     processor = loader.build_processor(snapshot, config)
     model = loader.process_model(loader.build_model(snapshot, config, processor, torch_dtype=torch.bfloat16))
     model.save_pretrained(dest)
