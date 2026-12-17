@@ -706,18 +706,25 @@ def _apply_meta_training(model, model_config, arch, tuner_config, train_config, 
                 trainable_regex=train_config.trainable_parameters_regex)
         return model
     from peft import get_peft_model
-    from twinkle.model.transformers.target_modules import expand_modules_to_save, expand_multimodal_lora_target
+    from twinkle.model.transformers.target_modules import (expand_dense_all_linear, expand_modules_to_save,
+                                                           narrow_multimodal_all_linear)
 
     from swift.dev.builder.adapter import _build_adapter_config
 
     adapter_config = _build_adapter_config(tuner_config, task_type=model_config.task_type)
-    expand_multimodal_lora_target(
-        model,
-        adapter_config,
-        asdict(arch),
-        freeze_llm=tuner_config.freeze_llm,
-        freeze_vit=tuner_config.freeze_vit,
-        freeze_aligner=tuner_config.freeze_aligner)
+    # Mirror twinkle's own adapter path: a multimodal model narrows ``all-linear`` to its unfrozen
+    # towers, a dense one spells out the layers PEFT's native expansion cannot adapt.
+    model_arch = asdict(arch)
+    if model_arch.get('vision_tower') or model_arch.get('aligner'):
+        narrow_multimodal_all_linear(
+            model,
+            adapter_config,
+            model_arch,
+            freeze_llm=tuner_config.freeze_llm,
+            freeze_vit=tuner_config.freeze_vit,
+            freeze_aligner=tuner_config.freeze_aligner)
+    else:
+        expand_dense_all_linear(model, adapter_config, model_arch)
     expand_modules_to_save(model, adapter_config)
     model = get_peft_model(model, adapter_config)
     if frozen:

@@ -25,6 +25,18 @@ class _HFSchedulerAdapter(LambdaLR):
         # re-running LambdaLR.__init__ on the same optimizer is safe (initial_lr stored first pass).
         super().__init__(optimizer, inner.lr_lambdas[0])
 
+    def load_state_dict(self, state_dict):
+        super().load_state_dict(state_dict)
+        # A finished schedule saves its terminal lr (cosine: 0) into scheduler.pt AND optimizer.pt.
+        # Restoring both verbatim onto a schedule rebuilt for a longer --max_steps spends the first
+        # resumed update at lr 0 -- a wasted optimizer step -- and then skips one schedule index.
+        # Re-apply this schedule's lambda at the restored progress point instead; an unchanged
+        # schedule shape recomputes exactly the saved values, so crash recovery is untouched.
+        lrs = [base_lr * fn(self.last_epoch) for fn, base_lr in zip(self.lr_lambdas, self.base_lrs)]
+        self._last_lr = lrs
+        for group, lr in zip(self.optimizer.param_groups, lrs):
+            group['lr'] = lr
+
 
 class CosineWithMinLRScheduler(_HFSchedulerAdapter):
     """Cosine decay to a floor: ``--lr_scheduler cosine_with_min_lr --lr_scheduler_kwargs '{"min_lr": ...}'``."""
