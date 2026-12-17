@@ -11,8 +11,9 @@ from swift.dev.config.rl_config import RL_TYPES_USING_REF_MODEL
 from swift.dev.recipe.utils import REF_GROUP
 
 if TYPE_CHECKING:
-    from swift.dev.config import (DistributedConfig, MegatronConfig, ModelConfig, MoEConfig, RLConfig, RolloutConfig,
-                                  TemplateConfig, TrainConfig, TunerConfig)
+    from swift.dev.config import (DistributedConfig, MegatronConfig, ModelConfig, MoEConfig, RLConfig, TemplateConfig,
+                                  TrainConfig, TunerConfig)
+    from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
 
@@ -40,32 +41,44 @@ class ReferencePlan:
     model_type: Optional[str] = None
     model_revision: Optional[str] = None
 
-    @classmethod
-    def for_preference(
-        cls,
-        rl_config: 'RLConfig',
-        tuner_config: Optional['TunerConfig'],
-        distributed_config: 'DistributedConfig',
-        rollout_config: Optional['RolloutConfig'] = None,
-    ) -> 'ReferencePlan':
-        colocate = rollout_config is not None and rollout_config.sampler_mode == 'colocate'
-        if rl_config.rl_type not in _PREFERENCE_REF_TYPES or rl_config.reference_free:
-            return cls(mode='none', colocate=colocate)
-        if has_adapter(tuner_config) and not rl_config.ref_adapters:
-            return cls(mode='shared', colocate=colocate)
-        spec = rl_config.ref_parallel_spec
-        if spec is None:
-            spec = distributed_config.replica_spec if colocate and distributed_config.mode != 'remote' else None
-        elif colocate and distributed_config.mode != 'remote':
-            from twinkle import DeviceMesh
+    @staticmethod
+    def requires_reference(rl_config: 'RLConfig', *, has_critic: bool = False) -> bool:
+        if rl_config.rl_type in PREFERENCE_RL_TYPES:
+            return rl_config.rl_type in _PREFERENCE_REF_TYPES and not rl_config.reference_free
+        return has_critic or bool(rl_config.beta and rl_config.calculate_KL is not False)
 
-            ranks = DeviceMesh.from_spec(spec).mesh.size
-            if ranks != distributed_config.world_size:
-                raise ValueError(
-                    f'ref_parallel_spec={spec!r} spans {ranks} ranks, but under --sampler_mode colocate '
-                    f'the reference shares the trainer\'s {distributed_config.world_size} cards. Write a '
-                    'layout that spans all of them, leave it unset to take the trainer\'s, or drop colocate '
-                    'to give the reference a group of its own.')
+    @classmethod
+    def from_configs(cls, configs: 'RecipeConfigs', *, has_critic: bool = False) -> 'ReferencePlan':
+        rl_config, tuner_config = configs.rl, configs.tuner
+        model_config, distributed_config = configs.model, configs.distributed
+        assert rl_config is not None
+        preference = rl_config.rl_type in PREFERENCE_RL_TYPES
+        if not cls.requires_reference(rl_config, has_critic=has_critic):
+            return cls(mode='none')
+        colocate = preference and configs.rollout is not None and configs.rollout.sampler_mode == 'colocate'
+        if has_adapter(tuner_config) and not rl_config.ref_adapters and not rl_config.sync_ref_model:
+            return cls(mode='shared', colocate=colocate)
+        model_id = (
+            rl_config.ref_model if preference else
+            (rl_config.ref_model or (model_config.model if has_critic else None)))
+        if not preference and not model_id:
+            return cls(mode='none')
+        if preference and colocate:
+            spec = rl_config.ref_parallel_spec
+            if spec is None:
+                spec = distributed_config.replica_spec if distributed_config.mode != 'remote' else None
+            elif distributed_config.mode != 'remote':
+                from twinkle import DeviceMesh
+
+                ranks = DeviceMesh.from_spec(spec).mesh.size
+                if ranks != distributed_config.world_size:
+                    raise ValueError(
+                        f'ref_parallel_spec={spec!r} spans {ranks} ranks, but under --sampler_mode colocate '
+                        f'the reference shares the trainer\'s {distributed_config.world_size} cards. Write a '
+                        'layout that spans all of them, leave it unset to take the trainer\'s, or drop colocate '
+                        'to give the reference a group of its own.')
+        else:
+            spec = ref_parallel_spec(rl_config, distributed_config)
         if distributed_config.mode == 'remote':
             group_size = 1
         elif colocate:
@@ -78,35 +91,10 @@ class ReferencePlan:
             group_size = DeviceMesh.from_spec(spec).mesh.size
         return cls(
             mode='separate',
-            model_id=rl_config.ref_model,
+            model_id=model_id,
             parallel_spec=spec,
             group_size=group_size,
             colocate=colocate,
-            adapters=tuple(rl_config.ref_adapters or ()),
-            model_type=rl_config.ref_model_type,
-            model_revision=rl_config.ref_model_revision)
-
-    @classmethod
-    def for_policy(
-        cls,
-        rl_config: 'RLConfig',
-        tuner_config: Optional['TunerConfig'],
-        model_config: 'ModelConfig',
-        distributed_config: 'DistributedConfig',
-        *,
-        has_critic: bool,
-    ) -> 'ReferencePlan':
-        if not (has_critic or (rl_config.beta and rl_config.calculate_KL is not False)):
-            return cls(mode='none')
-        if has_adapter(tuner_config) and not rl_config.ref_adapters and not rl_config.sync_ref_model:
-            return cls(mode='shared')
-        model_id = rl_config.ref_model or (model_config.model if has_critic else None)
-        if not model_id:
-            return cls(mode='none')
-        return cls(
-            mode='separate',
-            model_id=model_id,
-            parallel_spec=ref_parallel_spec(rl_config, distributed_config),
             adapters=tuple(rl_config.ref_adapters or ()),
             model_type=rl_config.ref_model_type,
             model_revision=rl_config.ref_model_revision)

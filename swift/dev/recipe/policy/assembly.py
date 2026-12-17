@@ -37,7 +37,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     normalize_rl_type(rl)
     requests = []
     has_critic = needs_critic(rl)
-    plan = ReferencePlan.for_policy(rl, configs.tuner, configs.model, configs.distributed, has_critic=has_critic)
+    plan = ReferencePlan.from_configs(configs, has_critic=has_critic)
     if has_critic:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if plan.mode == 'separate':
@@ -319,8 +319,7 @@ def build_policy_objects(
             'scorers': scorers
         } if scorers else {}),
     )
-    plan = ReferencePlan.for_policy(
-        rl, configs.tuner, configs.model, configs.distributed, has_critic=critic is not None)
+    plan = ReferencePlan.from_configs(configs, has_critic=critic is not None)
     reference = plan.build(
         template=template,
         model_config=configs.model,

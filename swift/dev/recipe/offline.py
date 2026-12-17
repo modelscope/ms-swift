@@ -89,14 +89,8 @@ def _build_worker_collate(template, template_config, distributed_config, model_c
         precollate_kwargs=precollate_kwargs)
 
 
-def _build_offline_dataloader(configs: RecipeConfigs,
-                              template,
-                              sp_mesh,
-                              *,
-                              encode: bool,
-                              validate_raw: bool,
-                              row_transform,
-                              encode_mode_override=None):
+def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, encode: bool, validate_raw: bool,
+                              row_transform):
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config = configs.distributed
     collate_fn = None
@@ -119,7 +113,6 @@ def _build_offline_dataloader(configs: RecipeConfigs,
         } if not encode else {}),
         validate_raw=validate_raw,
         collate_fn=collate_fn,
-        encode_mode_override=encode_mode_override,
     )
 
 
@@ -136,7 +129,6 @@ def build_offline_objects(
     auxiliary_groups: Sequence[tuple] = (),
     forward_task: Optional[str] = None,
     row_transform: Optional[Callable[[list], list]] = None,
-    encode_mode_override: Optional[str] = None,
 ) -> OfflineResources:
     """Resolve data and budget before configuring the trainable model."""
     from twinkle.perf import Perf
@@ -200,7 +192,6 @@ def build_offline_objects(
         encode=encode,
         validate_raw=validate_raw,
         row_transform=row_transform,
-        encode_mode_override=encode_mode_override,
     )
     steps = plan_supervised_steps(recipe, train_config, dataloader)
     resolve_step_intervals(train_config, configs.checkpoint, steps)

@@ -77,29 +77,29 @@ class TestEncode:
         MockLazy.assert_called_once()
         assert result == MockLazy.return_value
 
-    @patch('swift.dev.dataset.MeasurePreprocessor')
-    def test_eager_mode_uses_add_length(self, MockAddLength):
-        """Non-'split' eager encoding keeps rows raw + only adds `lengths` (MeasurePreprocessor)."""
+    @patch('swift.dev.dataset.EncodePreprocessor')
+    def test_eager_mode_encodes_once(self, MockEncode):
+        """Eager encoding materializes tokens once instead of measuring and re-encoding later."""
         from swift.dev.builder.dataset import _encode
         mock_instance = MagicMock()
         mock_instance.return_value = make_mock_dataset(5)
-        MockAddLength.return_value = mock_instance
+        MockEncode.return_value = mock_instance
         dataset = make_mock_dataset(10)
         template = make_mock_template()
         _encode(dataset, template, mode='eager', num_proc=1, strict=False)
-        MockAddLength.assert_called_once_with(template)
+        MockEncode.assert_called_once_with(template)
 
-    @patch('swift.dev.dataset.MeasurePreprocessor')
-    def test_stream_mode_uses_add_length(self, MockAddLength):
+    @patch('swift.dev.dataset.EncodePreprocessor')
+    def test_stream_mode_encodes_once(self, MockEncode):
         from swift.dev.builder.dataset import _encode
         mock_instance = MagicMock()
         mock_result = MagicMock()
         mock_instance.return_value = mock_result
-        MockAddLength.return_value = mock_instance
+        MockEncode.return_value = mock_instance
         dataset = MagicMock()
         template = make_mock_template()
         result = _encode(dataset, template, mode='stream', num_proc=1, strict=False)
-        MockAddLength.assert_called_once_with(template)
+        MockEncode.assert_called_once_with(template)
         assert result == mock_result
 
     def test_split_strategy_requires_eager(self):
@@ -123,31 +123,28 @@ class TestEncode:
         _encode(dataset, template, mode='eager', num_proc=1, strict=False)
         MockPreprocessor.assert_called_once_with(template)
 
-    @patch('swift.dev.dataset.EncodePreprocessor')
-    def test_materialize_uses_full_encode(self, MockPreprocessor):
-        """``materialize=True`` (the cached-dataset exporter's ``store_encoded``) fully encodes even without
-        'split', so the store carries ``input_ids``/``labels`` and trains with no re-encoding."""
-        from swift.dev.builder.dataset import _encode
-        mock_instance = MagicMock()
-        mock_instance.return_value = make_mock_dataset(5)
-        MockPreprocessor.return_value = mock_instance
-        dataset = make_mock_dataset(10)
-        template = make_mock_template()  # default truncation_strategy, NOT 'split'
-        _encode(dataset, template, mode='eager', num_proc=1, strict=False, materialize=True)
-        MockPreprocessor.assert_called_once_with(template)
-
     @patch('swift.dev.dataset.MeasurePreprocessor')
-    def test_materialize_false_keeps_measure(self, MockMeasure):
-        """The training path passes ``materialize=False`` (the default): rows stay raw + ``lengths`` and the
-        tokens are still produced per batch at train time. Pins that an explicit False does not materialize."""
+    def test_measure_only_keeps_raw_rows_for_cache(self, MockMeasure):
+        """The raw cached-dataset store opts into measuring lengths without materializing tokens."""
         from swift.dev.builder.dataset import _encode
         mock_instance = MagicMock()
         mock_instance.return_value = make_mock_dataset(5)
         MockMeasure.return_value = mock_instance
         dataset = make_mock_dataset(10)
         template = make_mock_template()
-        _encode(dataset, template, mode='eager', num_proc=1, strict=False, materialize=False)
+        _encode(dataset, template, mode='eager', num_proc=1, strict=False, measure_only=True)
         MockMeasure.assert_called_once_with(template)
+
+    @patch('swift.dev.dataset.EncodePreprocessor')
+    def test_measure_only_still_encodes_split(self, MockEncode):
+        from swift.dev.builder.dataset import _encode
+        mock_instance = MagicMock()
+        mock_instance.return_value = make_mock_dataset(5)
+        MockEncode.return_value = mock_instance
+        dataset = make_mock_dataset(10)
+        template = make_mock_template(truncation_strategy='split')
+        _encode(dataset, template, mode='eager', num_proc=1, strict=False, measure_only=True)
+        MockEncode.assert_called_once_with(template)
 
 
 # === TestPack (build_dataloaders's private pack helper) ===

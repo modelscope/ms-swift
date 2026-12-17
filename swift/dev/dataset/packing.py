@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import get_logger, is_dist, is_master, split_list
 from .base import SwiftDataset
-from .encoded_dataset import EncodedDataset
+from .encoded_dataset import EncodedDataset, is_pre_encoded_columns
 
 __all__ = ['EncodedPackingDataset', 'IterablePackingDataset', 'PackingDataset']
 
@@ -210,12 +210,12 @@ class PackingDataset(SwiftDataset):
 
 
 def is_pre_encoded(columns) -> bool:
-    """Whether rows carry what an earlier pass already encoded: ``input_ids`` plus the recorded ``lengths``.
+    """Whether rows carry an earlier encoding plus ``lengths`` (standard or preference rows).
 
     ``columns`` is a dataset's ``column_names`` or one streaming row's keys -- the one spelling of
     the check the map-style and the streaming packer both make.
     """
-    return {'input_ids', 'lengths'} <= set(columns)
+    return is_pre_encoded_columns(columns)
 
 
 def packing_dataset_class(dataset) -> type:

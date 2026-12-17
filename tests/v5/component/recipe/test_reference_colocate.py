@@ -30,6 +30,8 @@ def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
 def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     """The shared group holds one worker per trainer rank: the reference must be built with the
     trainer's mesh, not the single-rank mesh of its own-card placement."""
+    from types import SimpleNamespace
+
     from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig
     from swift.dev.recipe.reference import ReferencePlan
 
@@ -46,7 +48,9 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
 
     def build(colocate):
         rollout = RolloutConfig(sampler_mode='colocate') if colocate else None
-        plan = ReferencePlan.for_preference(rl_config, None, distributed, rollout)
+        configs = SimpleNamespace(
+            model=ModelConfig(model='m'), distributed=distributed, rl=rl_config, tuner=None, rollout=rollout)
+        plan = ReferencePlan.from_configs(configs)
         return plan.build(
             template=None, model_config=ModelConfig(model='m'), distributed_config=distributed, policy_model=object())
 

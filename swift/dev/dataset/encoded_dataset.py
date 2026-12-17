@@ -5,7 +5,14 @@ from typing import Any, Dict, List
 
 from .base import SwiftDataset
 
-__all__ = ['EncodedDataset']
+__all__ = ['EncodedDataset', 'is_pre_encoded_columns']
+
+
+def is_pre_encoded_columns(columns) -> bool:
+    """Whether rows carry an encoded sequence plus recorded ``lengths``."""
+    columns = set(columns)
+    has_input_ids = 'input_ids' in columns or {'chosen_input_ids', 'rejected_input_ids'} <= columns
+    return has_input_ids and 'lengths' in columns
 
 
 class EncodedDataset(SwiftDataset):
@@ -19,11 +26,11 @@ class EncodedDataset(SwiftDataset):
 
     def __init__(self, dataset, template, **kwargs) -> None:
         super().__init__(dataset, template, **kwargs)
-        missing = [name for name in ('input_ids', 'lengths') if name not in dataset.features]
-        if missing:
+        if not is_pre_encoded_columns(dataset.features):
             raise ValueError(f'{type(self).__name__} expects rows an earlier pass already encoded, but this '
-                             f'dataset has no {missing} column. Its columns are {list(dataset.features)}. '
-                             'Use `SwiftDataset` for standard rows -- it encodes them as they are indexed.')
+                             f'dataset has no [input_ids or chosen_input_ids/rejected_input_ids, lengths] columns. '
+                             f'Its columns are {list(dataset.features)}. Use `SwiftDataset` for standard rows -- it '
+                             'encodes them as they are indexed.')
 
     def encode_row(self, row: Dict[str, Any]) -> Dict[str, Any]:
         """Return the row as it is: it already holds what encoding would have produced."""

@@ -23,8 +23,7 @@ def build_dataloaders(dataset_config: DatasetConfig,
                       template_config: Optional[TemplateConfig] = None,
                       device_mesh: Optional['DeviceMesh'] = None,
                       validate_raw: bool = False,
-                      collate_fn: Optional[Callable] = None,
-                      encode_mode_override: Optional[Literal['lazy']] = None) -> Any:
+                      collate_fn: Optional[Callable] = None) -> Any:
     """Load, prepare, and assemble train/val DataLoaders.
 
     ``encode`` pre-tokenizes now (SFT) or defers to train/rollout time (GRPO/GKD: False);
@@ -63,7 +62,7 @@ def build_dataloaders(dataset_config: DatasetConfig,
             **load_kwargs)
 
     cached_train, cached_val = _load_cached_datasets(dataset_config, template_config)
-    encode_mode = (encode_mode_override or _encode_mode(dataset_config, template)) if encode else None
+    encode_mode = _encode_mode(dataset_config, template) if encode else None
     loaders = []
     for raw, cached, is_val in ((train_raw, cached_train, False), (val_raw, cached_val, True)):
         dataset = _prepare_split_dataset(
@@ -401,12 +400,13 @@ def _encode(raw: Any,
             mode: Literal['lazy', 'eager', 'stream'],
             num_proc: int,
             strict: bool,
-            materialize: bool = False,
+            measure_only: bool = False,
             data_seed: Optional[int] = None) -> Any:
     """Encode a raw messages split into trainable samples.
 
-    lazy -> LazyLLMDataset (encode at __getitem__); 'split' truncation / an explicit ``materialize``
-    need the full EncodePreprocessor; otherwise MeasurePreprocessor only adds `lengths`, rows stay raw.
+    lazy -> LazyLLMDataset (encode at __getitem__). Eager/stream fully encode once, including
+    `lengths`, so packing and length grouping read the same pass. ``measure_only`` keeps raw rows
+    plus `lengths` for the raw cached-dataset store; 'split' still requires full encoding.
     """
     from swift.dev.dataset import EncodePreprocessor, LazyLLMDataset, MeasurePreprocessor
 
@@ -418,10 +418,10 @@ def _encode(raw: Any,
     if mode == 'lazy':
         return LazyLLMDataset(raw, template.encode)
 
-    # 'split' emits multiple samples per input; materialize (only the cached-dataset exporter sets it)
-    # forces input_ids/labels into the rows. data_seed pins build-time random preprocessing per row.
+    # 'split' emits multiple samples per input, so it cannot keep rows unencoded. Otherwise only
+    # the raw cached-dataset store asks for measurement without tokenizing.
     preprocessor_kwargs = {} if data_seed is None else {'seed': data_seed}
-    if truncation_strategy == 'split' or materialize:
+    if truncation_strategy == 'split' or not measure_only:
         preprocessor = EncodePreprocessor(template, **preprocessor_kwargs)
     else:
         preprocessor = MeasurePreprocessor(template, **preprocessor_kwargs)
