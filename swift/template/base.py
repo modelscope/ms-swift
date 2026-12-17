@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, 
 from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, remove_arrow_padding, remove_response,
                          retry_decorator, to_device)
 from .template_inputs import StdTemplateInputs, TemplateInputs
-from .utils import (Context, ContextType, StopWordsCriteria, fetch_one, findall, get_last_user_round,
+from .utils import (Context, ContextType, ResponseTokens, StopWordsCriteria, fetch_one, findall, get_last_user_round,
                     get_token_backed_response_ids, split_str_parts_by)
 from .vision_utils import _check_path, load_audio, load_batch, load_image, rescale_image
 
@@ -1259,7 +1259,8 @@ class Template(ProcessorMixin):
 
     def _encode_context_list(self,
                              context_list: List[Context],
-                             loss_scale_list: Optional[List[float]] = None) -> Tuple[List[int], List[int], List[float]]:
+                             loss_scale_list: Optional[List[float]] = None,
+                             response_ends: Optional[set[int]] = None) -> Tuple[List[int], List[int], List[float]]:
         is_binary_loss_scale = self.is_binary_loss_scale
         if is_binary_loss_scale is None:
             is_binary_loss_scale = self.loss_scale.is_binary_loss_scale
@@ -1274,6 +1275,9 @@ class Template(ProcessorMixin):
             else:
                 token_list = context
             input_ids += token_list
+            if response_ends is not None and isinstance(context, ResponseTokens) and token_list:
+                if loss_weight > 0 and (i + 1 == len(loss_scale_list) or loss_scale_list[i + 1] <= 0):
+                    response_ends.add(len(input_ids))
             if loss_scale_list[i] > 0.0:
                 labels += token_list
             else:
@@ -1285,13 +1289,17 @@ class Template(ProcessorMixin):
         return input_ids, labels, loss_scale
 
     @staticmethod
-    def _add_dynamic_eos(input_ids: List[int], labels: List[int], loss_scale: Optional[List[int]],
-                         suffix_tokens_id: List[int]) -> None:
+    def _add_dynamic_eos(input_ids: List[int],
+                         labels: List[int],
+                         loss_scale: Optional[List[int]],
+                         suffix_tokens_id: List[int],
+                         response_ends: Optional[set[int]] = None) -> None:
         suffix_len = len(suffix_tokens_id)
         start = 0
         for i in range(1, len(labels) + 1):
             if labels[i - 1] >= 0 and i < len(labels) and labels[i] == -100:
-                start = i
+                # Only restore text SFT separators, never a masked or unsampled rollout token.
+                start = 0 if response_ends and i in response_ends else i
             elif start > 0 and labels[i - 1] == -100 and (i == len(labels) or labels[i] >= 0):
                 # [0, 1, 2, -100(start), -100, 3(i), 4]
                 length = i - start
@@ -1578,6 +1586,11 @@ class Template(ProcessorMixin):
             assert response_role in {'assistant'}, f'response_role: "{response_role}"'
             if query_role == 'tool':
                 prompt = query
+                # Tool renderers may put the preceding turn separator in the tool prompt.
+                sep = template_meta.chat_sep
+                if i and sep and isinstance(prompt, list) and prompt[:len(sep)] == sep:
+                    previous = inputs.messages[2 * i - 1]['content']
+                    prompt = self._remove_response_separator_overlap(previous, sep) + prompt[len(sep):]
                 query = ''
             elif template_meta.is_post_system and i == n_round - 1:
                 prompt = template_meta.system_prompt
@@ -1763,6 +1776,7 @@ class Template(ProcessorMixin):
         res_context_list, loss_scale_list, answer_len = (
             self._swift_encode(inputs) if template_backend == 'swift' else self._jinja_encode(inputs))
         encoded = {}
+        response_ends = set()
         if self.is_encoder_decoder:
             total_len = len(res_context_list)
             for key, _slice in zip(['prompt', 'answer'],
@@ -1770,7 +1784,10 @@ class Template(ProcessorMixin):
                                     slice(total_len - answer_len, total_len)]):
                 context_list, loss_scale = self._simplify_context_list(res_context_list[_slice],
                                                                        loss_scale_list[_slice], inputs)
-                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale)
+                ends = set()
+                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale, ends)
+                offset = len(encoded.get('prompt_input_ids', []))
+                response_ends.update(offset + end for end in ends)
                 encoded[f'{key}_input_ids'] = input_ids
                 encoded[f'{key}_labels'] = labels
                 encoded[f'{key}_loss_scale'] = loss_scale
@@ -1781,8 +1798,9 @@ class Template(ProcessorMixin):
                 loss_scale = encoded['prompt_loss_scale'] + encoded['answer_loss_scale']
         else:
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
-            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list)
-        self._add_dynamic_eos(input_ids, labels, loss_scale, self._encode_context_list(self.template_meta.suffix)[0])
+            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list, response_ends)
+        suffix = self._encode_context_list(self.template_meta.suffix)[0]
+        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, response_ends)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels

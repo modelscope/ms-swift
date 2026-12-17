@@ -30,6 +30,12 @@ def get_token_backed_response_ids(response: Any) -> Optional[List[int]]:
     return list(token_ids)
 
 
+class ResponseTokens(list):
+    """Token IDs supplied by the caller, distinct from template and media tokens."""
+
+    __slots__ = ()
+
+
 class ContextType:
     RESPONSE = 'response'
     SUFFIX = 'suffix'
