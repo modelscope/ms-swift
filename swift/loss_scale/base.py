@@ -111,12 +111,6 @@ class LossScale:
             has_prior = False
             for j in range(len(context)):
                 part = context[j]
-                # An exact rollout without per-token weights is still a sampled response.
-                if context_type == ContextType.RESPONSE and kwargs.get('add_eos') is False:
-                    if isinstance(part, dict) and 'token_ids' in part and 'loss_scale' not in part:
-                        part = part['token_ids']
-                    if isinstance(part, list):
-                        part = ResponseTokens(part)
                 new_context, new_loss_scale = self._inner_call(
                     part,
                     context_type,
@@ -137,7 +131,11 @@ class LossScale:
 
     def _inner_call(self, context, context_type, query, loss, loss_scale, is_last_round, is_start: bool = True):
         if isinstance(context, dict) and 'loss_scale' in context:
-            new_context = [ResponseTokens([token]) for token in context['token_ids']]
+            ids = context['token_ids']
+            if isinstance(ids, ResponseTokens):
+                new_context = [ResponseTokens([token]) for token in ids]
+            else:
+                new_context = [[token] for token in ids]
             loss_scale = context['loss_scale']
         else:
             if isinstance(context, dict) and 'token_ids' in context:
