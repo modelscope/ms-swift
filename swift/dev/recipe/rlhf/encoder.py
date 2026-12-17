@@ -6,6 +6,7 @@ from twinkle.processor import is_precollated_batch, precollated_sample_counts
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
+from swift.dev.utils.scoring import sequence_logps
 
 if TYPE_CHECKING:
     from swift.dev.model import TrainableModel
@@ -18,6 +19,14 @@ def _strip_preference_side(encoded: dict, prefix: str) -> dict:
     feature = {key[len(prefix) + 1:]: value for key, value in encoded.items() if key.startswith(prefix + '_')}
     feature.pop('length', None)
     return feature
+
+
+def _sample_slices(counts: List[int]) -> List[slice]:
+    parts, offset = [], 0
+    for count in counts:
+        parts.append(slice(offset, offset + count))
+        offset += count
+    return parts
 
 
 def preference_row_transform(rows: List[dict]) -> List[dict]:
@@ -66,30 +75,20 @@ class PreferenceBatchEncoder:
         #: RM scores a num_labels=1 seq_cls head (no labels, no logps); the rest read per-token labels.
         self._is_reward = rl_type == 'rm'
 
-    def _encode_pair(self, row: dict) -> List[dict]:
-        """Encode one raw preference row into ``[chosen_feature, rejected_feature]``.
-
-        The template (mode rlhf) yields a single dict with ``chosen_*`` / ``rejected_*`` keys; we
-        strip the prefixes back into two standalone InputFeatures. RM (seq_cls) has no labels, so
-        only input_ids survive -- RewardLoss scores the head's logits, not logps.
-        """
-        if 'chosen_input_ids' in row and 'rejected_input_ids' in row:
-            return preference_row_transform([row])
-        encoded = self.template.encode(row)
-        pair = []
-        for prefix in ('chosen', 'rejected'):
-            feature = _strip_preference_side(encoded, prefix)
-            if 'input_ids' not in feature:
-                raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids). '
-                                 f'rl_type={self.rl_type} needs paired chosen/rejected data.')
-            pair.append(feature)
-        return pair
-
     def _interleave(self, rows: List[dict]) -> List[dict]:
-        """Raw rows -> interleaved feature list ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``."""
+        """Raw/encoded rows -> interleaved features ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``."""
         features: List[dict] = []
         for row in rows:
-            features.extend(self._encode_pair(row))
+            if 'chosen_input_ids' in row and 'rejected_input_ids' in row:
+                features.extend(preference_row_transform([row]))
+                continue
+            encoded = self.template.encode(row)
+            for prefix in ('chosen', 'rejected'):
+                feature = _strip_preference_side(encoded, prefix)
+                if 'input_ids' not in feature:
+                    raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids). '
+                                     f'rl_type={self.rl_type} needs paired chosen/rejected data.')
+                features.append(feature)
         return features
 
     def _encode_kto_batch(self, rows: List[dict]) -> Tuple[List[dict], List[dict], List[bool]]:
@@ -101,13 +100,15 @@ class PreferenceBatchEncoder:
         ``rejected_response`` reuses the template's kto encode (``chosen_*`` / ``rejected_*`` /
         ``label`` in one pass).
         """
-        from swift.dev.template.preference import last_assistant_content, mismatched_completions
+        from swift.dev.template.preference import encode_kto_pair, last_assistant_content, mismatched_completions
         completions = [last_assistant_content(row) for row in rows]
         completion_features: List[dict] = []
         kl_features: List[dict] = []
         labels: List[bool] = []
         for row, kl_completion in zip(rows, mismatched_completions(completions)):
-            encoded = self._encode_kto_pair(row, kl_completion)
+            pair = {**row, 'rejected_response': kl_completion}
+            encoded = encode_kto_pair(self.template, lambda: self.template.encode(pair),
+                                      lambda: self.template.encode(row))
             completion = _strip_preference_side(encoded, 'chosen')
             if 'input_ids' not in completion:
                 raise ValueError('KTO row did not encode a completion (no chosen_input_ids).')
@@ -115,18 +116,6 @@ class PreferenceBatchEncoder:
             kl_features.append(_strip_preference_side(encoded, 'rejected'))
             labels.append(bool(encoded['label']))
         return completion_features, kl_features, labels
-
-    def _encode_kto_pair(self, row: dict, kl_completion: str) -> dict:
-        """Encode one (chosen, mismatched-KL) pair; the truncation policy is the shared
-        ``template.preference.encode_kto_pair`` (this class only supplies the legacy-mode rows)."""
-        from swift.dev.template.preference import encode_kto_pair
-        pair = {**row, 'rejected_response': kl_completion}
-        return encode_kto_pair(self.template, lambda: self.template.encode(pair), lambda: self.template.encode(row))
-
-    def _sequence_logps(self, logps: Any, features: List[dict]) -> Any:
-        """Per-feature summed sequence logps; the shared reduction lives in ``utils.scoring``."""
-        from swift.dev.utils.scoring import sequence_logps
-        return sequence_logps(logps, features)
 
     def _kto_kl_term(self, kl_features: List[dict], *, micro_batch_size: int) -> Optional[float]:
         """z_KL: the detached, clamped KL(pi||pi_ref) estimate over the mismatched KL batch.
@@ -142,8 +131,8 @@ class PreferenceBatchEncoder:
         ref_logps = self._ref_logps(kl_features, micro_batch_size=micro_batch_size)
         if policy_logps is None or ref_logps is None:
             return None
-        policy_seq = self._sequence_logps(policy_logps, kl_features)
-        ref_seq = self._sequence_logps(ref_logps, kl_features)
+        policy_seq = sequence_logps(policy_logps, kl_features)
+        ref_seq = sequence_logps(ref_logps, kl_features)
         return float((policy_seq - ref_seq).mean().clamp(min=0).detach())
 
     def _kto_step_kwargs(self, rows: List[dict], kwargs: Dict[str, Any], *, micro_batch_size: int) -> List[dict]:
@@ -163,8 +152,17 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    def _ref_logps(self, features: List[dict], *, micro_batch_size: int) -> Optional[Any]:
-        """Run the reference through the same ``forward_only`` contract as the policy model."""
+    def _ref_logps(self,
+                   features: List[dict],
+                   *,
+                   micro_batch_size: Optional[int],
+                   sharded: bool = False) -> Optional[Any]:
+        """Reference logps for ``features``; ``sharded`` returns the per-rank lazy handles instead.
+
+        The reference is either the policy itself with LoRA disabled (shared weights) or a separate
+        frozen model, optionally moved to CPU between forwards. Same-mesh separate references use
+        ``forward_only_logps`` to keep the transport lazy; every other caller gets the logps channel.
+        """
         if self.reference is None:
             return None
         kwargs = {'inputs': features, 'compute_loss': False, 'micro_batch_size': micro_batch_size}
@@ -173,29 +171,20 @@ class PreferenceBatchEncoder:
         if self.offload_ref_model:
             self.reference.reload_to_gpu()
         try:
+            if sharded:
+                outputs = self.reference.forward_only_logps(**kwargs)
+                uncollected = getattr(outputs, 'uncollected', None)
+                return uncollected() if callable(uncollected) else outputs
             return self.reference.forward_only(**kwargs).get('logps')
         finally:
             if self.offload_ref_model:
                 self.reference.offload_to_cpu()
 
-    @staticmethod
-    def _same_device_mesh(policy_mesh, reference_mesh) -> bool:
-        if policy_mesh is None or reference_mesh is None:
-            return False
-        attrs = ('world_size', 'data_world_size', 'dp_world_size', 'fsdp_world_size', 'tp_world_size', 'pp_world_size',
-                 'cp_world_size', 'ep_world_size', 'etp_world_size', 'vpp_size', 'ulysses_size', 'sequence_parallel',
-                 'order', 'mesh_dim_names')
-        return all(getattr(policy_mesh, name, None) == getattr(reference_mesh, name, None) for name in attrs)
-
     def _split_precollated_logps(self, logps: Any, rows: List[dict], *, sharded: bool) -> Any:
+        """Restore one reference-logps slice per indivisible PrecollatedBatch."""
         counts = precollated_sample_counts(rows)
         if logps is None or counts is None:
             return logps
-        parts = []
-        offset = 0
-        for count in counts:
-            parts.append(slice(offset, offset + count))
-            offset += count
         if sharded and isinstance(logps, list) and all(callable(getattr(item, 'split', None)) for item in logps):
             data_world_size = self.model.device_mesh.data_world_size
             if len(rows) % data_world_size:
@@ -206,52 +195,27 @@ class PreferenceBatchEncoder:
             split_handles = []
             for rank, handle in enumerate(logps):
                 start = rank * local_count
-                end = start + local_count
-                rank_parts = []
-                row_offset = 0
-                for count in counts[start:end]:
-                    rank_parts.append(slice(row_offset, row_offset + count))
-                    row_offset += count
-                split_handles.extend(handle.split(rank_parts))
+                split_handles.extend(handle.split(_sample_slices(counts[start:start + local_count])))
             return split_handles
+        parts = _sample_slices(counts)
         split = getattr(logps, 'split', None)
         if callable(split):
             return split(parts)
         return [logps[part] for part in parts]
 
-    def _precollated_reference_logps(self, rows: List[dict]) -> Optional[Any]:
-        """Reference logps for worker/precollated rows, sharding handles only as a transport optimization."""
-        if self.reference is None:
-            return None
-        sharded = self._same_device_mesh(self.model.device_mesh, self.reference.device_mesh)
-        if self.offload_ref_model:
-            self.reference.reload_to_gpu()
-        try:
-            if sharded:
-                outputs = self.reference.forward_only_logps(inputs=rows, compute_loss=False, micro_batch_size=None)
-                uncollected = getattr(outputs, 'uncollected', None)
-                logps = uncollected() if callable(uncollected) else outputs
-            else:
-                outputs = self.reference.forward_only(inputs=rows, compute_loss=False, micro_batch_size=None)
-                logps = outputs.get('logps')
-        finally:
-            if self.offload_ref_model:
-                self.reference.offload_to_cpu()
-        return self._split_precollated_logps(logps, rows, sharded=sharded)
-
     def _precollated_kwargs(self, rows: List[dict]) -> Dict[str, Any]:
-        kwargs: Dict[str, Any] = {}
-        if not self._is_reward and self.reference is self.model:
-            kwargs['compute_reference'] = True
-        elif not self._is_reward:
-            ref_logps = self._precollated_reference_logps(rows)
-            if ref_logps is not None:
-                kwargs['ref_logps'] = ref_logps
-        kwargs['inputs'] = rows
+        """Forward kwargs for worker-precolated rows; same-mesh references keep lazy shard handles."""
+        kwargs: Dict[str, Any] = {'inputs': rows, 'gradient_accumulation_steps': 1, 'micro_batch_size': None}
         if self._is_reward:
             kwargs['task'] = 'seq_cls'
-        kwargs['gradient_accumulation_steps'] = 1
-        kwargs['micro_batch_size'] = None
+        elif self.reference is self.model:
+            kwargs['compute_reference'] = True
+        elif self.reference is not None:
+            sharded = (self.model.device_mesh is not None and self.model.device_mesh == self.reference.device_mesh)
+            logps = self._split_precollated_logps(
+                self._ref_logps(rows, micro_batch_size=None, sharded=sharded), rows, sharded=sharded)
+            if logps is not None:
+                kwargs['ref_logps'] = logps
         return kwargs
 
     def __call__(self, unit: Any, *, micro_batch_size: int) -> Dict[str, Any]:

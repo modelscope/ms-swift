@@ -2452,8 +2452,10 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
 
 
 def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
-    """Offline preference packing is supported only by map-style DPO."""
-    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES or not dataset_config.packing:
+    """Offline preference packing is supported only by map-style DPO; streaming without packing is allowed."""
+    if not dataset_config.packing:
+        return
+    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES:
         return
     if dataset_config.streaming:
         raise ValueError(f'{rl_config.rl_type} does not support streaming packing; '

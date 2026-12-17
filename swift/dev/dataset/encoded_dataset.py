@@ -9,10 +9,8 @@ __all__ = ['EncodedDataset', 'is_pre_encoded_columns']
 
 
 def is_pre_encoded_columns(columns) -> bool:
-    """Whether rows carry an encoded sequence plus recorded ``lengths``."""
-    columns = set(columns)
-    has_input_ids = 'input_ids' in columns or {'chosen_input_ids', 'rejected_input_ids'} <= columns
-    return has_input_ids and 'lengths' in columns
+    """Whether rows already carry tokenized sequences (standard or preference side)."""
+    return any(name == 'input_ids' or name.endswith('_input_ids') for name in columns)
 
 
 class EncodedDataset(SwiftDataset):
@@ -27,10 +25,11 @@ class EncodedDataset(SwiftDataset):
     def __init__(self, dataset, template, **kwargs) -> None:
         super().__init__(dataset, template, **kwargs)
         if not is_pre_encoded_columns(dataset.features):
-            raise ValueError(f'{type(self).__name__} expects rows an earlier pass already encoded, but this '
-                             f'dataset has no [input_ids or chosen_input_ids/rejected_input_ids, lengths] columns. '
-                             f'Its columns are {list(dataset.features)}. Use `SwiftDataset` for standard rows -- it '
-                             'encodes them as they are indexed.')
+            raise ValueError(
+                f'{type(self).__name__} expects rows an earlier pass already encoded, but this '
+                f'dataset has no input_ids or *_input_ids columns. Its columns are '
+                f'{list(dataset.features)}. Use `SwiftDataset` for standard rows -- it encodes them as they '
+                'are indexed.')
 
     def encode_row(self, row: Dict[str, Any]) -> Dict[str, Any]:
         """Return the row as it is: it already holds what encoding would have produced."""
@@ -42,4 +41,8 @@ class EncodedDataset(SwiftDataset):
         The base would hand an already-encoded row to ``template.encode`` and fail on the
         ``messages`` it no longer has -- the pairing the class docstring describes.
         """
+        if 'lengths' not in self.dataset.column_names:
+            raise ValueError(f'{type(self).__name__} needs a `lengths` column: the rows are already encoded, '
+                             'so their sizes cannot be recovered by encoding them again. Re-export the cache '
+                             'including lengths.')
         return [sum(length) if isinstance(length, (list, tuple)) else length for length in self.dataset['lengths']]

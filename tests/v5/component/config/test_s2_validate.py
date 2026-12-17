@@ -643,7 +643,8 @@ def test_preference_packing_is_refused_by_validation():
             _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
     _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='dpo'))
     _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='grpo'))
-    _check_preference_data_mode(DatasetConfig(streaming=True, packing=False), RLConfig(rl_type='dpo'))
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        _check_preference_data_mode(DatasetConfig(streaming=True, packing=False), RLConfig(rl_type=rl_type))
     _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), None)
 
 

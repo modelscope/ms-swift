@@ -236,10 +236,10 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
 
 def test_preference_encoder_requires_the_complete_device_mesh_layout():
     policy = DeviceMesh.from_sizes(world_size=2, dp_size=2)
-    assert PreferenceBatchEncoder._same_device_mesh(policy, policy)
+    assert policy == policy
     different = DeviceMesh.from_sizes(world_size=2, dp_size=2, sequence_parallel=True)
-    assert not PreferenceBatchEncoder._same_device_mesh(policy, different)
-    assert not PreferenceBatchEncoder._same_device_mesh(policy, None)
+    assert policy != different
+    assert policy != None  # noqa: E711
 
 
 @pytest.mark.parametrize(('same_mesh', 'lazy_reference'), [(True, True), (True, False), (False, True)])

@@ -288,7 +288,7 @@ def _build_split_dataloader(dataset: Any,
         # same replacement; strict (max_retries=0) stops the run on the first failure instead
         retry_seed=dataset_config.data_seed,
         max_retries=0 if dataset_config.strict else 20,
-        collate_fn=collate_fn if collate_fn is not None else _identity_collate,
+        collate_fn=collate_fn or _identity_collate,
         shuffle=dl_shuffle and not dataset_config.streaming,
         drop_last=dataset_config.dataloader_drop_last or _drop_last(distributed_config),
         num_workers=num_workers,
