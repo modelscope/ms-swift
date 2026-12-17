@@ -25,9 +25,11 @@ def inflight_rows(rollout_config: Any, batch_size: int, num_generations: int) ->
     """The episodes the driver may run at once: its admission bound plus one baseline per group.
 
     The driver admits ``(max_staleness + 1) * parameter_sync_step * batch_size`` rows ahead of the
-    trainer; a remax baseline adds one episode per group of ``num_generations``.
+    trainer, or ``min_inflight_rows`` when that is larger; a remax baseline adds one episode per group
+    of ``num_generations``.
     """
-    rows = (max_staleness_of(rollout_config) + 1) * rollout_config.parameter_sync_step * batch_size
+    rows = max((max_staleness_of(rollout_config) + 1) * rollout_config.parameter_sync_step * batch_size,
+               rollout_config.min_inflight_rows or 0)
     return rows + rows // max(1, num_generations)
 
 
@@ -186,8 +188,8 @@ def build_streaming_driver(*,
     plus light facts carrying the row-aligned score column. ``orm_names`` / ``prm_names`` name
     the scorers in that column; ``prm_segment`` is the PRM segmentation predicate (``None`` =
     every step closes a segment). Staleness follows ``async_mode`` unless ``max_staleness`` is
-    given; the sync interval is ``parameter_sync_step``; ``remote`` places the driver on
-    :data:`CONTROL_GROUP`.
+    given; the sync interval is ``parameter_sync_step``; ``min_inflight_rows`` floors the rows kept in
+    flight; ``remote`` places the driver on :data:`CONTROL_GROUP`.
     """
     from twinkle_agentic.async_rl import StreamingDriver
 
@@ -200,6 +202,7 @@ def build_streaming_driver(*,
         max_steps=(max_steps or None),
         max_staleness=(max_staleness_of(rollout_config) if max_staleness is None else max_staleness),
         sync_interval=rollout_config.parameter_sync_step,
+        min_inflight_rows=rollout_config.min_inflight_rows,
         checkpoint_manager=checkpoint_manager,
         orms=orms,
         orm_names=orm_names,
