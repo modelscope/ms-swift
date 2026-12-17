@@ -315,6 +315,9 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
                 'kinds': kinds_int,
                 'question_spans': question_spans,
                 'option_spans': option_spans,
+                # The head indexes option token ids into the pre-padding row; _post_encode is not
+                # reached on every path, so the row is stashed here where the spans are built.
+                'input_ids': input_ids,
             },
         }
 
