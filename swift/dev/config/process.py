@@ -63,6 +63,29 @@ def policy_clip_range(rl_config: 'RLConfig') -> float:
     return _policy_alias(rl_config, 'epsilon', 'cliprange')
 
 
+def _apply_npu_patches() -> None:
+    from transformers.utils import is_torch_npu_available
+
+    if not is_torch_npu_available():
+        return
+    # swift.model runs apply_all_patches() on first import. Environment and Accelerate
+    # patches still apply when Twinkle handles the model kernels.
+    import swift.model  # noqa: F401
+
+
+def _apply_npu_patches_in_worker() -> None:
+    cluster = os.environ.get('CLUSTER_NAME', '')
+    if cluster not in ('model', 'ref', 'critic'):
+        role, _, index = cluster.partition('_')
+        if role not in ('teacher', 'reward', 'prm') or not index.isdecimal():
+            return
+        # Scalar rewards and generative judges share reward_<i>. Twinkle names each
+        # worker <group>-<class>-<instance>-<rank>, so only patch model actors.
+        if role == 'reward' and not os.environ.get('WORKER_NAME', '').startswith(f'{cluster}-TransformersModel-'):
+            return
+    _apply_npu_patches()
+
+
 def process_configs(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -84,21 +107,31 @@ def process_configs(
     ``training`` is False for the commands that only run a model (infer, eval, deploy, export, merge):
     their TrainConfig is a placeholder and its learning rate is left alone.
     """
-    # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (read once
-    # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
+    # The model switch is read once, on first import, including imports from external plugins.
     from twinkle.utils import Platform
 
-    _npu_patch = str(Platform.get_platform().__name__ == 'NPU')
-    # An externally set value disagreeing with the platform verdict is overridden here; log the
-    # clobber rather than swallowing it.
+    from swift.dev.utils.plugin import PluginRegistry, publish_worker_setup_hook
+
+    is_npu = Platform.get_platform().__name__ == 'NPU'
+    npu_training = (
+        is_npu and training and distributed_config.mode != 'remote' and distributed_config.backend in (None, 'hf'))
+    enable_model_patch = is_npu
+    if npu_training:
+        model_kwargs = model_config.model_kwargs or {}
+        # Swift's model patches are process-wide. Leave the model untouched for any
+        # explicit Twinkle kernel selection, including a subset of ops.
+        enable_model_patch = not (model_config.enable_kernel or train_config.use_liger_kernel
+                                  or model_kwargs.get('use_liger_kernel') or model_kwargs.get('kernels'))
+    _npu_patch = str(enable_model_patch)
     _external = os.environ.get('SWIFT_ENABLE_NPU_MODEL_PATCH')
     if _external is not None and _external != _npu_patch:
-        logger.warning(f'SWIFT_ENABLE_NPU_MODEL_PATCH={_external} was set externally but the platform is '
-                       f'{Platform.get_platform().__name__}; overriding to {_npu_patch} (the model patch '
-                       'imports torch_npu unconditionally, so the switch follows the platform).')
+        logger.warning(f'Overriding SWIFT_ENABLE_NPU_MODEL_PATCH={_external} with {_npu_patch} '
+                       'based on the platform and selected model kernels.')
     os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] = _npu_patch
-
-    from swift.dev.utils.plugin import PluginRegistry
+    if npu_training:
+        _apply_npu_patches()
+        if distributed_config.mode == 'ray':
+            publish_worker_setup_hook(f'{__name__}:_apply_npu_patches_in_worker')
 
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
