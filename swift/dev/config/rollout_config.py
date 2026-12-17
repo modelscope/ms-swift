@@ -84,9 +84,6 @@ class RolloutConfig(Config):
     # One weight publication every K recorded steps; 1 = every step (historical cadence), K > 1
     # publishes sparsely. Inert on the sync fallback.
     parameter_sync_step: int = 1
-    # Lower bound on the rollout rows the streaming driver keeps in flight, for a small batch_size that
-    # would throttle the sampler. None derives it from the version window; overlapping async_mode only.
-    min_inflight_rows: Optional[int] = None
     # Colocate vLLM sleep: 0 resident, 1 offloads weights + discards KV cache, 2 discards both.
     # Ignored when not colocated; resource_mode=adaptive accepts 0 and 1 only.
     sleep_level: int = 0

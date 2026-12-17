@@ -25,7 +25,7 @@ Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务—�
 
 按批调度的做法是一批 prompt 同时生成，等待最慢的一条结束后再进入训练。多轮 rollout 的轨迹长度差异极大（1 轮即提交与用满 `max_turns` 可相差十倍），按批等待会使采样器长时间空闲。`StreamingDriver` 采用按样本调度：
 
-- **按样本准入**：driver 维持一个有界窗口（`(max_staleness + 1) × parameter_sync_step × batch_size` 行），窗口里有空位就从 dataloader 取下一行并立即提交，不等当前 batch 到齐。`batch_size` 较小时窗口随之变小，可用 `--min_inflight_rows` 抬高在途行数的下限，让采样器保持并发。
+- **按样本准入**：driver 维持一个有界窗口（`(max_staleness + 1) × parameter_sync_step × batch_size` 行），窗口里有空位就从 dataloader 取下一行并立即提交，不等当前 batch 到齐。
 - **每个样本（Sample）独立推进**：一次 `rollout.step` 是一次远程调用，返回后由完成回调放回事件队列；driver 线程只消费队列，成本不随在途样本数增长。
 - **完成即评分**：样本（Sample）结束就提交给所有 ORM；若配置了 PRM，每个闭合 segment 立即评分。`on_step` 钩子可读取 PRM 分数决定是否继续该样本（Sample）。
 - **整组就绪后再交给训练循环**：一个 prompt 的 `num_generations` 个样本（Sample）全部有分，该组才进入就绪队列；`__next__` 取出 `batch_size` 行，连同元数据 `facts`（长度，轮数，策略版本，按行对齐的分数列）一起返回。轨迹本身在 Ray 下始终是 ObjectRef，driver 从不打开它。

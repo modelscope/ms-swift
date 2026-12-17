@@ -813,15 +813,12 @@ _ASYNC_RLHF_TYPES = frozenset(STREAMING_RL_TYPES)
 
 # Streaming knobs read ONLY by the streaming driver: both under an OVERLAPPING async_mode; staleness-0
 # streaming all but max_staleness; the round loops (RFT, sync-only distillation) and non-online none.
-# min_inflight_rows rides the same split: at staleness 0 every weight sync drops the rows it admits
-# beyond one batch, so there it only wastes rollout.
-_FULLY_ASYNC_ONLY_DEFAULTS = {'max_staleness': 1, 'parameter_sync_step': 1, 'min_inflight_rows': None}
+_FULLY_ASYNC_ONLY_DEFAULTS = {'max_staleness': 1, 'parameter_sync_step': 1}
 
 # The subset inert even when async_mode='none' rides the streaming driver: the dispatch pins max_staleness
 # to 0, so it is not read on that path.
 _INERT_UNDER_NONE_STREAMING = {
     'max_staleness': _FULLY_ASYNC_ONLY_DEFAULTS['max_staleness'],
-    'min_inflight_rows': None,
 }
 
 
