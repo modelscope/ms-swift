@@ -17,6 +17,12 @@ Word = Union[str, List[int]]
 Context = Word
 
 
+class ResponseTokens(list):
+    """Token IDs supplied by the caller, distinct from template and media tokens."""
+
+    __slots__ = ()
+
+
 class ContextType:
     RESPONSE = 'response'
     SUFFIX = 'suffix'

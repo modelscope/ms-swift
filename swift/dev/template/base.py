@@ -48,8 +48,8 @@ from .media import _check_path, load_audio, load_batch, load_image, rescale_imag
 from .output import AgentToolParser, OutputCodec
 from .processor import Processor, ProcessorMixin
 from .runtime import get_env_args, get_logger, retry_decorator
-from .utils import (Context, ContextType, StopWordsCriteria, fetch_one, findall, merge_query_messages, split_rounds,
-                    split_str_parts_by)
+from .utils import (Context, ContextType, ResponseTokens, StopWordsCriteria, fetch_one, findall, merge_query_messages,
+                    split_rounds, split_str_parts_by)
 
 logger = get_logger()
 if TYPE_CHECKING:
@@ -1637,6 +1637,17 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return [[wired[context]] if isinstance(context, str) and context in wired else context
                 for context in context_list]
 
+    def _remove_response_separator_overlap(self, response, separator: List[Context]) -> List[Context]:
+        """Complete a partially sampled turn separator without repeating the sampled prefix."""
+        ids = response.get('token_ids') if isinstance(response, dict) else response
+        if not separator or not isinstance(ids, list) or not ids or not isinstance(ids[-1], int):
+            return separator
+        sep_ids = self._encode_context_list(separator)[0]
+        for size in range(min(len(ids), len(sep_ids)), 0, -1):
+            if ids[-size:] == sep_ids[:size]:
+                return [sep_ids[size:]] if size < len(sep_ids) else []
+        return separator
+
     def _encode_content_text(self, text: str) -> Optional[List[int]]:
         """Content text encoded as ordinary BPE, or None to tokenize as usual.
 
@@ -1962,7 +1973,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
 
     def _encode_context_list(self,
                              context_list: List[Context],
-                             loss_scale_list: Optional[List[float]] = None) -> Tuple[List[int], List[int], List[float]]:
+                             loss_scale_list: Optional[List[float]] = None,
+                             response_ends: Optional[set[int]] = None) -> Tuple[List[int], List[int], List[float]]:
         is_binary_loss_scale = self.is_binary_loss_scale
         if is_binary_loss_scale is None:
             is_binary_loss_scale = self.loss_scale.is_binary_loss_scale
@@ -1989,6 +2001,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 weights = [piece_weights[owner] if owner >= 0 else 0.0 for owner in owners]
                 index = end
             input_ids += token_list
+            if response_ends is not None and isinstance(context, ResponseTokens) and token_list:
+                if weights[-1] > 0 and (index == len(loss_scale_list) or loss_scale_list[index] <= 0):
+                    response_ends.add(len(input_ids))
             for token, weight in zip(token_list, weights):
                 labels.append(token if weight > 0.0 else -100)
             if not is_binary_loss_scale:
@@ -1998,13 +2013,17 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return input_ids, labels, loss_scale
 
     @staticmethod
-    def _add_dynamic_eos(input_ids: List[int], labels: List[int], loss_scale: Optional[List[int]],
-                         suffix_tokens_id: List[int]) -> None:
+    def _add_dynamic_eos(input_ids: List[int],
+                         labels: List[int],
+                         loss_scale: Optional[List[int]],
+                         suffix_tokens_id: List[int],
+                         response_ends: Optional[set[int]] = None) -> None:
         suffix_len = len(suffix_tokens_id)
         start = 0
         for i in range(1, len(labels) + 1):
             if labels[i - 1] >= 0 and i < len(labels) and labels[i] == -100:
-                start = i
+                # Only restore text SFT separators, never a masked or unsampled rollout token.
+                start = 0 if response_ends and i in response_ends else i
             elif start > 0 and labels[i - 1] == -100 and (i == len(labels) or labels[i] >= 0):
                 # [0, 1, 2, -100(start), -100, 3(i), 4]
                 length = i - start
@@ -2443,7 +2462,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 )
             # the separator / suffix are template pieces too: a control token among them is
             # emitted as its id like in _concat_context_list
-            res_context_list += self._wire(extra_context_list)
+            extra_context_list = self._wire(extra_context_list)
+            if not last_round:
+                extra_context_list = self._remove_response_separator_overlap(response, extra_context_list)
+            res_context_list += extra_context_list
             res_context_types += [extra_context_type] * len(extra_context_list)
         if template_meta.auto_add_bos and sep_token:
             res_context_list.append(sep_token)
@@ -2548,6 +2570,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         self._swift_prepare_inputs(inputs)
         res_context_list, loss_scale_list, answer_len = self._render_contexts(inputs)
         encoded = {}
+        response_ends = set()
         if self.is_encoder_decoder:
             total_len = len(res_context_list)
             for key, _slice in zip(['prompt', 'answer'],
@@ -2555,7 +2578,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                                     slice(total_len - answer_len, total_len)]):
                 context_list, loss_scale = self._simplify_context_list(res_context_list[_slice],
                                                                        loss_scale_list[_slice], inputs)
-                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale)
+                ends = set()
+                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale, ends)
+                offset = len(encoded.get('prompt_input_ids', []))
+                response_ends.update(offset + end for end in ends)
                 encoded[f'{key}_input_ids'] = input_ids
                 encoded[f'{key}_labels'] = labels
                 encoded[f'{key}_loss_scale'] = loss_scale
@@ -2566,8 +2592,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 loss_scale = encoded['prompt_loss_scale'] + encoded['answer_loss_scale']
         else:
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
-            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list)
-        self._add_dynamic_eos(input_ids, labels, loss_scale, self._encode_context_list(self.template_meta.suffix)[0])
+            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list, response_ends)
+        suffix = self._encode_context_list(self.template_meta.suffix)[0]
+        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, response_ends)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels
