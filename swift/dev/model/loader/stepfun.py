@@ -29,7 +29,9 @@ class GotOCR2HfLoader(ModelLoader):
 @register_model
 class Step3VLLoader(ModelLoader):
     """Step3-VL: remote-code ``StepVLForConditionalGeneration`` (no in-tree class on transformers 5.5),
-    loaded via ``AutoModelForImageTextToText`` + trust_remote_code.
+    loaded via ``AutoModelForCausalLM`` + trust_remote_code -- the checkpoints' own ``auto_map``
+    registers only that Auto class (``modeling_step_vl.Step3VL10BForCausalLM``), so
+    ``AutoModelForImageTextToText`` cannot resolve ``StepRoboticsConfig``.
 
     Two fixups: the top-level ``config.vocab_size`` is unset/stale, so it is copied from
     ``config.text_config``; and the checkpoint's weight names are flat while the class expects them
@@ -37,7 +39,7 @@ class Step3VLLoader(ModelLoader):
     """
 
     model_type = 'step3_vl'
-    model_cls = 'transformers:AutoModelForImageTextToText'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
     architectures = ['StepVLForConditionalGeneration']
     template = 'step3_vl'
