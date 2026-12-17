@@ -18,9 +18,30 @@ Context = Word
 
 
 class ResponseTokens(list):
-    """Token IDs supplied by the caller, distinct from template and media tokens."""
+    """Exact rollout IDs, marked before a template can turn ordinary text into IDs."""
 
     __slots__ = ()
+
+    @classmethod
+    def mark_responses(cls, messages: Messages) -> None:
+        for message in messages:
+            if message['role'] != 'assistant':
+                continue
+            content = message['content']
+            if isinstance(content, list) and content and isinstance(content[0], int):
+                message['content'] = cls(content)
+                continue
+            # Consecutive assistant messages can merge into a list of text and weighted ID blocks.
+            for part in content if isinstance(content, list) else [content]:
+                if isinstance(part, dict) and 'token_ids' in part:
+                    part['token_ids'] = cls(part['token_ids'])
+
+    @classmethod
+    def trailing_ids(cls, response):
+        if isinstance(response, list) and response and isinstance(response[-1], dict):
+            response = response[-1]
+        ids = response.get('token_ids') if isinstance(response, dict) else response
+        return ids if isinstance(ids, cls) else None
 
 
 class ContextType:

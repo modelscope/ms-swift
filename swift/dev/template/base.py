@@ -1639,8 +1639,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
 
     def _remove_response_separator_overlap(self, response, separator: List[Context]) -> List[Context]:
         """Complete a partially sampled turn separator without repeating the sampled prefix."""
-        ids = response.get('token_ids') if isinstance(response, dict) else response
-        if not separator or not isinstance(ids, list) or not ids or not isinstance(ids[-1], int):
+        ids = ResponseTokens.trailing_ids(response)
+        if not ids or not separator:
+            return separator
+        # Whitespace-only separators are layout, even if the sampled text ends with a newline.
+        if all(isinstance(piece, str) and not piece.strip() for piece in separator):
             return separator
         sep_ids = self._encode_context_list(separator)[0]
         for size in range(min(len(ids), len(sep_ids)), 0, -1):
@@ -1971,10 +1974,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
             owners += [index] * (bound - previous)
         return token_ids, owners
 
-    def _encode_context_list(self,
-                             context_list: List[Context],
-                             loss_scale_list: Optional[List[float]] = None,
-                             response_ends: Optional[set[int]] = None) -> Tuple[List[int], List[int], List[float]]:
+    def _encode_context_list(
+            self,
+            context_list: List[Context],
+            loss_scale_list: Optional[List[float]] = None,
+            protected_boundaries: Optional[set[int]] = None) -> Tuple[List[int], List[int], List[float]]:
         is_binary_loss_scale = self.is_binary_loss_scale
         if is_binary_loss_scale is None:
             is_binary_loss_scale = self.loss_scale.is_binary_loss_scale
@@ -2001,9 +2005,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 weights = [piece_weights[owner] if owner >= 0 else 0.0 for owner in owners]
                 index = end
             input_ids += token_list
-            if response_ends is not None and isinstance(context, ResponseTokens) and token_list:
-                if weights[-1] > 0 and (index == len(loss_scale_list) or loss_scale_list[index] <= 0):
-                    response_ends.add(len(input_ids))
+            if protected_boundaries is not None and isinstance(context, ResponseTokens) and token_list:
+                # A masked response can start immediately after a supervised prompt (loss_scale=all).
+                if weights[-1] <= 0 and labels and labels[-1] >= 0:
+                    protected_boundaries.add(len(labels))
+                elif weights[-1] > 0 and (index == len(loss_scale_list) or loss_scale_list[index] <= 0):
+                    protected_boundaries.add(len(input_ids))
             for token, weight in zip(token_list, weights):
                 labels.append(token if weight > 0.0 else -100)
             if not is_binary_loss_scale:
@@ -2017,13 +2024,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
                          labels: List[int],
                          loss_scale: Optional[List[int]],
                          suffix_tokens_id: List[int],
-                         response_ends: Optional[set[int]] = None) -> None:
+                         protected_boundaries: Optional[set[int]] = None) -> None:
         suffix_len = len(suffix_tokens_id)
         start = 0
         for i in range(1, len(labels) + 1):
             if labels[i - 1] >= 0 and i < len(labels) and labels[i] == -100:
                 # Only restore text SFT separators, never a masked or unsampled rollout token.
-                start = 0 if response_ends and i in response_ends else i
+                start = 0 if protected_boundaries and i in protected_boundaries else i
             elif start > 0 and labels[i - 1] == -100 and (i == len(labels) or labels[i] >= 0):
                 # [0, 1, 2, -100(start), -100, 3(i), 4]
                 length = i - start
@@ -2318,6 +2325,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
         else:
             system = None
         self._get_std_messages(inputs.messages)
+        # The next rollout prompt normally omits add_eos. Replay its history as in training.
+        eos_policy = inputs.extra_kwargs.get('add_eos')
+        exact_ids = eos_policy is False or (eos_policy is None and not self.is_training
+                                            and self.task_type == 'causal_lm')
+        if exact_ids:
+            ResponseTokens.mark_responses(inputs.messages)
         self._on_messages_ready(inputs)
         self._validate_message_capabilities(inputs.messages)
 
@@ -2570,7 +2583,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         self._swift_prepare_inputs(inputs)
         res_context_list, loss_scale_list, answer_len = self._render_contexts(inputs)
         encoded = {}
-        response_ends = set()
+        protected_boundaries = set()
         if self.is_encoder_decoder:
             total_len = len(res_context_list)
             for key, _slice in zip(['prompt', 'answer'],
@@ -2581,7 +2594,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 ends = set()
                 input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale, ends)
                 offset = len(encoded.get('prompt_input_ids', []))
-                response_ends.update(offset + end for end in ends)
+                protected_boundaries.update(offset + end for end in ends)
                 encoded[f'{key}_input_ids'] = input_ids
                 encoded[f'{key}_labels'] = labels
                 encoded[f'{key}_loss_scale'] = loss_scale
@@ -2592,9 +2605,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 loss_scale = encoded['prompt_loss_scale'] + encoded['answer_loss_scale']
         else:
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
-            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list, response_ends)
+            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
+                                                                      protected_boundaries)
         suffix = self._encode_context_list(self.template_meta.suffix)[0]
-        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, response_ends)
+        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels
