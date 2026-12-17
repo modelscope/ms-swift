@@ -2901,7 +2901,10 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
     """
     if not is_megatron:
         return
-    if distributed_config.sequence_parallel and distributed_config.tensor_model_parallel_size <= 1:
+    # parallel_spec is the single declaration of the layout; the per-axis size fields stay at their
+    # defaults when it is used, so read TP from the effective axes rather than the raw field.
+    tp_size = int(distributed_config.parallel_axes.get('tp_size', distributed_config.tensor_model_parallel_size))
+    if distributed_config.sequence_parallel and tp_size <= 1:
         raise ValueError('DistributedConfig.sequence_parallel requires tensor_model_parallel_size > 1: it shards '
                          'activations along the sequence across the tensor-parallel ranks, and with TP=1 there are '
                          'none to shard across. legacy turned sequence_parallel off silently here; dev refuses so '
