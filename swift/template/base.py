@@ -1068,23 +1068,33 @@ class Template(ProcessorMixin):
         if not extra_context_list:
             return []
         response_ids = ResponseTokens.trailing_ids(response)
+        text = None
         if response_ids is not None:
             # Whitespace-only separators are layout, even if the sampled text ends with a newline.
             if all(isinstance(piece, str) and not piece.strip() for piece in extra_context_list):
                 return extra_context_list
+            # Match the stop even when the model omitted leading layout (e.g. DeepSeek Coder).
+            if len(extra_context_list) == 1 and isinstance(extra_context_list[0], str):
+                text = extra_context_list[0].lstrip()
         else:
             response_ids = get_token_backed_response_ids(response)
             if not response_ids or any(not isinstance(piece, str) for piece in extra_context_list):
                 return extra_context_list
 
         separator_ids = []
-        for context in extra_context_list:
+        for context in [text] if text else extra_context_list:
             separator_ids.extend(self._tokenize(context) if isinstance(context, str) else context)
         max_overlap = min(len(response_ids), len(separator_ids))
         for overlap in range(max_overlap, 0, -1):
             if response_ids[-overlap:] == separator_ids[:overlap]:
-                remaining_ids = separator_ids[overlap:]
-                return [remaining_ids] if remaining_ids else []
+                if overlap == len(separator_ids):
+                    return []
+                # Keep trailing text in the same BPE run as the next query.
+                if text:
+                    prefix = self.tokenizer.decode(separator_ids[:overlap])
+                    if prefix and text.startswith(prefix):
+                        return [text[len(prefix):]]
+                return [separator_ids[overlap:]]
         return extra_context_list
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
