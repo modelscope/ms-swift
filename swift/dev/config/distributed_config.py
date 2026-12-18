@@ -173,7 +173,13 @@ class DistributedConfig(Config):
         from twinkle import DeviceMesh
 
         if self.parallel_spec:
-            return DeviceMesh.parse_spec(self.parallel_spec)
+            axes = DeviceMesh.parse_spec(self.parallel_spec)
+            # The explicit sequence_parallel flag must still take effect when a parallel_spec is
+            # given (e.g. --parallel_spec tp2 --sequence_parallel true); parse_spec only sees 'sp'
+            # inside the spec string, so merge the flag here or MoE+TP rejects the layout (X07).
+            if self.sequence_parallel:
+                axes['sequence_parallel'] = True
+            return axes
         axes: Dict[str, Any] = {}
         for field_name, axis in _AXIS_SIZE_FIELDS:
             size = getattr(self, field_name)
