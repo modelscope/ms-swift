@@ -1370,17 +1370,27 @@ class Qwen3TTSLoader(ModelLoader):
                 __init__._swift_compat = True
                 cls.__init__ = __init__
 
-    def build_config(self, model_dir: str, **kwargs):
-        ModelLoader.compat_check_model_inputs()
-        self.compat_rope_init_default()
-        self.compat_rope_buffer_init()
-        self.compat_config_special_tokens()
+    @staticmethod
+    def compat_register_auto():
+        """Wire the vendored ``qwen_tts`` classes into the Auto* registries (idempotent).
+
+        Must run in every process that constructs the config/processor/model: the driver builds the
+        config and hands it to the Ray actor via ``config=``, so the actor skips ``build_config`` and
+        would otherwise call ``AutoModel.from_pretrained`` with an unregistered ``Qwen3TTSConfig``.
+        """
         from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
         from transformers import AutoConfig, AutoModel, AutoProcessor
 
         AutoConfig.register('qwen3_tts', Qwen3TTSConfig, exist_ok=True)
         AutoModel.register(Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, exist_ok=True)
         AutoProcessor.register(Qwen3TTSConfig, Qwen3TTSProcessor, exist_ok=True)
+
+    def build_config(self, model_dir: str, **kwargs):
+        ModelLoader.compat_check_model_inputs()
+        self.compat_rope_init_default()
+        self.compat_rope_buffer_init()
+        self.compat_config_special_tokens()
+        self.compat_register_auto()
         return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
@@ -1388,6 +1398,7 @@ class Qwen3TTSLoader(ModelLoader):
         self.compat_rope_init_default()
         self.compat_rope_buffer_init()
         self.compat_config_special_tokens()
+        self.compat_register_auto()
         from qwen_tts import Qwen3TTSTokenizer
 
         from swift.dev.utils import get_env_args, safe_snapshot_download
