@@ -121,6 +121,18 @@ class MiniCPMOLoader(MiniCPMVLoader):
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model='llm', aligner='resampler', vision_tower=['vpm', 'apm'])
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote MiniCPMO.__init__(self, config) takes no dtype kwarg, but transformers 4.51
+        # from_pretrained forwards it -> TypeError. Carry dtype on the config and drop the kwarg.
+        dtype = kwargs.pop('dtype', None)
+        if dtype is None:
+            dtype = kwargs.pop('torch_dtype', None)
+        else:
+            kwargs.pop('torch_dtype', None)
+        if dtype is not None:
+            config.torch_dtype = dtype
+        return super().build_model(model_dir, config, processor, **kwargs)
+
     def process_config(self, config):
         from transformers.utils import strtobool
 
