@@ -224,6 +224,7 @@ class VLLMClient(VLLMInferClient):
             raise ValueError('group_port must be int or list of length num_servers')
 
         self.pynccl_comms = []
+        self.lora_dtype = None
 
     def init_communicator(self, device: Union[int, str] = 0):
         self.pynccl_comms = []
@@ -530,6 +531,18 @@ class VLLMClient(VLLMInferClient):
         self.enable_multi_turn = result.get('enable_multi_turn', False)
         self.use_gym_env = result.get('use_gym_env', False)
         self.enable_lora = result.get('enable_lora', False)
+        lora_dtype = result.get('lora_dtype')
+        if self.enable_lora:
+            for i in range(1, len(self.sessions)):
+                other_response = self.sessions[i].post(f'{self.base_urls[i]}/get_engine_type/')
+                if other_response.status_code != 200:
+                    raise Exception(f'Engine type request failed on server {i}: {other_response.text}')
+                other_lora_dtype = other_response.json().get('lora_dtype')
+                if other_lora_dtype is not None:
+                    if lora_dtype is not None and lora_dtype != other_lora_dtype:
+                        raise RuntimeError(f'Inconsistent server lora_dtype: {lora_dtype!r} vs {other_lora_dtype!r}')
+                    lora_dtype = other_lora_dtype
+        self.lora_dtype = lora_dtype
         return result
 
     def get_model_state_keys(self):
