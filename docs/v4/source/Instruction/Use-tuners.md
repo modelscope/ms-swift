@@ -18,6 +18,43 @@ tuner是指附加在模型上的额外结构部分，用于减少训练参数量
 - Res-Tuning: [Res-Tuning: A Flexible and Efficient Tuning Paradigm via Unbinding Tuner from Backbone](https://arxiv.org/abs/2310.19859)  < [arXiv](https://arxiv.org/abs/2310.19859)  |  [Project Page](https://res-tuning.github.io/) >
 - [PEFT](https://github.com/huggingface/peft)提供的tuners, 如AdaLoRA、DoRA、Fourierft等
 
+## Deletion Tuning
+
+这个[外部插件示例](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/tuners/deletion)将 [The Surprising Effectiveness of Deleting Weights in LLM Post-Training](https://github.com/agentic-learning-ai-lab/deleting-weights) 中的方法接入 v4 的 SFT 和 GRPO。插件冻结基座，为每个 `.mlp.gate_proj` 线性层的每个权重训练一个 FP32 门控参数。训练时使用软掩码，评估、生成和计算旧策略概率时按 `logit > 0` 决定是否保留权重。训练时仍需为稠密门控及其优化器状态预留显存。
+
+在仓库根目录执行以下单卡示例。每个脚本使用本地小数据集训练四步。可通过 `MODEL` 和 `OUTPUT_DIR` 更改模型和输出目录。
+
+```bash
+example=examples/v4/train/tuners/deletion
+bash "$example/sft.sh" --add_version false
+bash "$example/grpo.sh" --add_version false
+```
+
+脚本最多取 32 条训练样本做 Wanda 初始化，每层初始屏蔽得分最低的 1/2048 个权重，至少一个。可以将 `DELETION_CALIBRATION` 设为含 `messages` 或 `text` 的 JSONL 文件路径。设为空字符串时按权重绝对值初始化。
+
+GRPO 示例使用 Transformers、`--beta 0` 和独立的方向问答奖励函数。如果一个梯度累积窗口内的优势全为零，优化器会保持门控不变。`deletion/update_rate` 表示日志区间内实际发生门控更新的步数占比。小样本运行时，同组回答可能全部同分，建议先检查这个指标。
+
+续训时传入完整的检查点目录，并保持原来的训练计划。插件每次保存都会将有效更新次数写入 `gates.safetensors`，不依赖日志间隔。掩码锐度随有效更新次数从 1,000 升至 10,000，负权重平方和的正则系数从 1e-5 降至零。
+
+```bash
+OUTPUT_DIR=output/deletion-resumed bash "$example/sft.sh" --add_version false \
+    --resume_from_checkpoint output/deletion-sft/checkpoint-2
+```
+
+推理时使用相同的基座和权重精度。插件会校验目标权重的指纹，再一次性应用压缩的二值掩码。推理也可传入仅含 `hard-mask.zip` 的目录。
+
+```bash
+USE_SWIFT_V5=0 swift infer \
+    --model Qwen/Qwen2.5-0.5B-Instruct \
+    --external_plugins "$example/deletion_plugin.py" \
+    --tuner_type deletion \
+    --adapters output/deletion-sft/checkpoint-4 \
+    --val_dataset "$example/grpo.jsonl" \
+    --max_new_tokens 16
+```
+
+本示例适用于使用标准 PyTorch 线性层的非量化因果语言模型。请使用单进程，并关闭 DeepSpeed、FSDP、vLLM 和 Gym。如需梯度检查点，请使用非重入模式。
+
 ## 接口列表
 
 ### Swift类静态接口
