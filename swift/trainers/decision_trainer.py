@@ -2,7 +2,7 @@
 import torch
 from peft import PeftModel
 
-from swift.model.decision_head import get_scoring_head
+from swift.model.decision_head import get_scoring_head, maybe_load_trained_scoring_head
 from swift.utils import get_logger
 from .trainer import Trainer
 from .utils import is_instance_of_ms_model
@@ -29,6 +29,12 @@ class ScoringTrainer(Trainer):
                 p.requires_grad_(True)
             if p.dtype == torch.float16:
                 p.data = p.data.to(torch.float32)
+
+    def _load_best_model(self):
+        super()._load_best_model()
+        # Adapter checkpoints store the scoring head separately. Restore it before calibration.
+        if isinstance(self.model, PeftModel) or is_instance_of_ms_model(self.model):
+            maybe_load_trained_scoring_head(self.model, self.state.best_model_checkpoint)
 
     def _save(self, output_dir=None, state_dict=None):
         super()._save(output_dir, state_dict)
