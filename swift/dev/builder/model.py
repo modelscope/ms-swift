@@ -597,8 +597,9 @@ def build_ref_model(
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
     ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
-    config. On megatron, an auxiliary of the policy's own family shares the policy's
-    ``megatron_config`` / ``moe_config`` / ``train_config`` so the logps stay comparable.
+    config. A same-family auxiliary shares the policy's ``megatron_config`` / ``moe_config`` /
+    ``train_config`` on both backends (model-build flags such as ``gradient_checkpointing`` reach the
+    frozen reference); on megatron this also keeps the logps comparable.
     """
     if disable_adapter:
         if policy_model is None:
@@ -657,7 +658,11 @@ def build_ref_model(
     frozen = build_model(
         config,
         dist,
-        train_config if dist.is_megatron and same_family else None,
+        # A same-family frozen auxiliary shares the policy's train_config on BOTH backends so model-build
+        # flags reach it: --gradient_checkpointing false must disable gc on the reference too (the HF path
+        # previously passed None, leaving twinkle's gc=True default to crash remote code that rejects gc,
+        # M33 mimo_v2_6). Megatron additionally needs it for logp comparability.
+        train_config if same_family else None,
         device_mesh=device_mesh,
         megatron_config=megatron_config if same_family else None,
         moe_config=moe_config if same_family else None,
