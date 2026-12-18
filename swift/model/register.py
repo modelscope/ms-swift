@@ -353,6 +353,11 @@ class ModelLoader(BaseModelLoader):
             self._patch_generative_reranker(model, processor)
         if transformers_5:
             self._compat_transformers5(model)
+            if self.experts_impl == 'eager' and config.model_type == 'qwen3_moe':
+                from transformers.models.qwen3_moe.modeling_qwen3_moe import Qwen3MoeExperts
+                for module in model.modules():
+                    if isinstance(module, Qwen3MoeExperts):
+                        module._swift_use_eager_experts = True
         return model
 
     def _patch_generative_reranker(self, model, processor):

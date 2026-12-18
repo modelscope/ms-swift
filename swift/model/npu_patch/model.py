@@ -441,9 +441,21 @@ QWEN3_MOE_PATCHES = {
     'Qwen3MoeSparseMoeBlock.forward': npu_qwen3_moe_sparse_block_forward,
 }
 
-QWEN3_MOE_TRANSFORMERS_5_PATCHES = {
-    'Qwen3MoeExperts.forward': npu_packed_moe_experts_forward,
-}
+
+def _qwen3_moe_expert_patches(module):
+    experts = getattr(module, 'Qwen3MoeExperts', None)
+    if experts is None:
+        return {}
+    original_forward = experts.forward
+
+    @wraps(original_forward)
+    def forward(self, hidden_states, *args, **kwargs):
+        if (getattr(self, '_swift_use_eager_experts', False)
+                and self.config._experts_implementation == 'eager'):
+            return original_forward(self, hidden_states, *args, **kwargs)
+        return npu_packed_moe_experts_forward(self, hidden_states, *args, **kwargs)
+
+    return {'Qwen3MoeExperts.forward': forward}
 
 # ---------------------------------------------------------------------------
 # Qwen3-VL-MoE patch
@@ -672,7 +684,8 @@ def apply_patch() -> None:
         ('qwen2', modeling_qwen2, QWEN2_PATCHES, {}),
         ('qwen3', modeling_qwen3, QWEN3_PATCHES, {}),
         ('qwen3_vl', modeling_qwen3_vl, QWEN3_VL_PATCHES, {}),
-        ('qwen3_moe', modeling_qwen3_moe, QWEN3_MOE_PATCHES, QWEN3_MOE_TRANSFORMERS_5_PATCHES),
+        ('qwen3_moe', modeling_qwen3_moe, QWEN3_MOE_PATCHES,
+         _qwen3_moe_expert_patches(modeling_qwen3_moe)),
         ('qwen3_vl_moe', modeling_qwen3_vl_moe, QWEN3_VL_MOE_PATCHES, {}),
     ]
 
