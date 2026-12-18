@@ -38,4 +38,9 @@ class HunyuanOcrLoader(ModelLoader):
             if tid is not None:
                 setattr(tokenizer, name + '_token', tokenizer.convert_ids_to_tokens(tid))
                 setattr(tokenizer, name + '_token_id', tid)
-        return AutoProcessor.from_pretrained(model_dir, tokenizer=tokenizer, **kwargs)
+        processor = AutoProcessor.from_pretrained(model_dir, tokenizer=tokenizer, **kwargs)
+        # HunYuanVLProcessor exposes no pad_id, but the hunyuan_ocr template builds the attention
+        # mask from processor.pad_id; derive it from the tokenizer's pad token.
+        if getattr(processor, 'pad_id', None) is None:
+            processor.pad_id = tokenizer.pad_token_id
+        return processor
