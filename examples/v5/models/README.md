@@ -9,7 +9,7 @@ The six families:
 
 | dir | model | scripts | backend / layout | status |
 | --- | --- | --- | --- | --- |
-| `hy4_flash/` | `Tencent-Hunyuan/Hy4-Flash` (`MODEL_TYPE=hy_v4_flash_vl` selects `Hy4-Flash-VL` for image/video) | `train.sh` | LoRA SFT (`TUNER=full` for full-parameter), FSDP2 `fsdp${NPROC_TOTAL:-8}` through Ray | ported from frozen main, not executed in v5 |
+| `hy4_flash/` | `Tencent-Hunyuan/Hy4-flash` | `train.sh` | LoRA SFT (`TUNER=full` for full-parameter), FSDP2 `fsdp${NPROC_TOTAL:-8}` through Ray | ported from frozen main, not executed in v5 |
 | `inkling2_mini/` | `thinkingmachines/Inkling-2-Mini` | `dpo.sh`, `fsdp.sh`, `grpo.sh`, `megatron.sh` | LoRA; transformers + FSDP2 `fsdp8`, or Megatron EP8 | reference-only (needs `transformers>=5.24`) |
 | `lfm3/` | `LiquidAI/LFM3-1.7B` (`MODEL=LiquidAI/LFM3-VL-2B` selects the VL loader) | `train.sh` | LoRA SFT, single GPU | ported from frozen main, not executed in v5 |
 | `nanbeige/` | `nanbeige/Nanbeige4.3-3B` | `fsdp.sh` | LoRA SFT, single GPU, transformers backend | reference-only (~13.4GiB at `max_length=512`) |
