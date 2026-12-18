@@ -59,6 +59,9 @@ class MiniCPMV2_6Loader(MiniCPMVLoader):
 class MiniCPMV4Loader(MiniCPMVLoader):
     model_type = 'minicpmv4'
     template = 'minicpmv4'
+    # The remote model instantiates native LlamaForCausalLM; its 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
     requires = ['timm', 'transformers>=4.36', 'decord']
     tags = ['vision', 'video']
     models = [('OpenBMB/MiniCPM-V-4', 'openbmb/MiniCPM-V-4')]
@@ -68,6 +71,9 @@ class MiniCPMV4Loader(MiniCPMVLoader):
 class MiniCPMV4_5Loader(MiniCPMVLoader):
     model_type = 'minicpmv4_5'
     template = 'minicpmv4_5'
+    # The remote model instantiates native Qwen3ForCausalLM; its 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
     requires = ['timm', 'transformers>=4.36', 'decord']
     tags = ['vision', 'video']
     models = [('OpenBMB/MiniCPM-V-4_5', 'openbmb/MiniCPM-V-4_5')]
