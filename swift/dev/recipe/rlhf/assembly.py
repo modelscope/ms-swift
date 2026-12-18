@@ -105,6 +105,7 @@ def _build_reference(
         # lockstep with configure_rl_loss forwarding ``reference_free`` to the loss.
         return None
     from swift.dev.builder import build_ref_model
+    from swift.dev.config.distributed_config import resolve_role_fsdp
 
     if has_adapter(tuner_config) and not rl_config.ref_adapters:
         return model
@@ -117,6 +118,7 @@ def _build_reference(
                          'remote_group is None: _reference_needs_group planned no group for it -- the '
                          'plan and the build have drifted.')
     parallel_spec = reference_layout(rl_config, distributed_config, colocate=colocate)
+    ref_fsdp, ref_fsdp_config = resolve_role_fsdp(rl_config.ref_fsdp, distributed_config)
     # mode='remote': the reference is another served-model handle (no DeviceGroup to plan).
     from twinkle import DeviceMesh
 
@@ -130,6 +132,8 @@ def _build_reference(
         distributed_config=distributed_config,
         device_mesh=device_mesh,
         parallel_spec=parallel_spec,
+        fsdp=ref_fsdp,
+        fsdp_config=ref_fsdp_config,
         adapters=tuple(rl_config.ref_adapters or ()),
         model_type=rl_config.ref_model_type,
         model_revision=rl_config.ref_model_revision,

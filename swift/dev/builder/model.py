@@ -569,6 +569,9 @@ def apply_full_param_freeze(
     model.freeze_parameters(**kwargs)
 
 
+_INHERIT = object()
+
+
 def build_ref_model(
     *,
     name: str,
@@ -585,7 +588,8 @@ def build_ref_model(
     model_revision: Optional[str] = None,
     instance_id: Optional[str] = None,
     deepspeed: Optional[str] = None,
-    fsdp: Optional[str] = None,
+    fsdp: Any = _INHERIT,
+    fsdp_config: Any = _INHERIT,
     template_config: Optional['TemplateConfig'] = None,
     megatron_config: Optional[MegatronConfig] = None,
     moe_config: Optional['MoEConfig'] = None,
@@ -597,10 +601,11 @@ def build_ref_model(
     empty ``model_id`` returns ``None``. Otherwise the frozen model is built in its own remote
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
-    ``instance_id`` disambiguates same-group actors; ``deepspeed`` and ``fsdp`` select the
-    teacher's engine. An auxiliary with a separate checkpoint resolves its own model type and revision
-    unless explicitly supplied. A reference or teacher using the policy's checkpoint shares
-    its Megatron, MoE and Megatron training settings.
+    ``instance_id`` disambiguates same-group actors; the role recipe resolves ``deepspeed`` /
+    ``fsdp`` / ``fsdp_config`` for this auxiliary (omitted FSDP inherits the trainer's). An
+    auxiliary with a separate checkpoint resolves its own model type and revision unless explicitly
+    supplied. A reference or teacher using the policy's checkpoint shares its Megatron, MoE and
+    Megatron training settings.
     """
     if disable_adapter:
         if policy_model is None:
@@ -608,7 +613,8 @@ def build_ref_model(
         return policy_model
     if not model_id:
         return None
-    same_checkpoint = model_config._is_same_checkpoint(model_id)
+    same_checkpoint = model_config._is_same_checkpoint(
+        model_id, model_revision=model_revision, model_type=model_type)
     config = copy.copy(model_config)
     config.model = model_id
     if not same_checkpoint:
@@ -654,6 +660,7 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
         fsdp=fsdp,
+        fsdp_config=fsdp_config,
     )
     frozen = build_model(
         config,
@@ -687,14 +694,29 @@ def frozen_auxiliary_distributed_config(
     *,
     parallel_spec: Optional[str] = None,
     deepspeed: Optional[str] = None,
-    fsdp: Optional[str] = None,
+    fsdp: Any = _INHERIT,
+    fsdp_config: Any = _INHERIT,
 ) -> DistributedConfig:
     """The DistributedConfig a FROZEN auxiliary model (reference / teacher / reward) is built with.
 
-    Inherits only the run's backend identity and forces mode='ray'. The caller supplies the
-    auxiliary's world size, parallel layout and engine settings.
+    Inherits only the run's backend identity and forces mode='ray'. The recipe resolves the
+    auxiliary's role engine (``fsdp``/``fsdp_config``) before calling; omitting FSDP inherits the
+    trainer's selection, while passing ``None`` explicitly disables it for the auxiliary. The same
+    ``build_model`` FSDP path consumes the resulting config for every role.
     """
     from swift.dev.config import DistributedConfig as _DistributedConfig
+    from swift.dev.config.distributed_config import is_role_fsdp_disabled, resolve_role_fsdp
+
+    if fsdp is _INHERIT:
+        fsdp, resolved_config = resolve_role_fsdp(None, distributed_config, deepspeed=deepspeed)
+    elif fsdp is None or is_role_fsdp_disabled(fsdp):
+        fsdp, resolved_config = None, None
+    else:
+        fsdp, resolved_config = resolve_role_fsdp(fsdp, distributed_config, deepspeed=deepspeed)
+    if fsdp_config is _INHERIT:
+        fsdp_config = resolved_config
+    if not fsdp:
+        fsdp_config = None
 
     return _DistributedConfig(
         mode='ray',
@@ -703,6 +725,7 @@ def frozen_auxiliary_distributed_config(
         parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
         fsdp=fsdp,
+        fsdp_config=fsdp_config,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
         # main-param buffer is pure waste and can OOM the card on a large teacher.
         use_distributed_optimizer=False,

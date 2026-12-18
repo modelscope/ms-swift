@@ -466,6 +466,37 @@ def test_rlhf_ref_model_derives_metadata_only_for_policy_checkpoint(ref_model):
     assert (rl.ref_model_type, rl.ref_model_revision) == expected
 
 
+def test_same_checkpoint_checks_scheme_prefix_path_and_revision(tmp_path):
+    policy_dir = tmp_path / 'policy'
+    policy_dir.mkdir()
+    model = ModelConfig(
+        model=str(policy_dir), model_type='qwen3', model_revision='v1')
+    model._model_id_or_path = 'org/policy-id'
+    model._model_scheme = 'ms'
+
+    assert model._is_same_checkpoint('org/policy-id/')
+    assert model._is_same_checkpoint('ms://org/policy-id')
+    assert model._is_same_checkpoint(str(policy_dir))
+    assert model._is_same_checkpoint('org/policy-id', model_revision='v1')
+    assert model._is_same_checkpoint('org/policy-id', model_revision=None)
+
+    assert not model._is_same_checkpoint('hf://org/policy-id')
+    assert not model._is_same_checkpoint('org/policy-id', model_revision='v2')
+    assert not model._is_same_checkpoint('org/policy-id:sub')
+    assert not model._is_same_checkpoint('org/other-id')
+    assert not model._is_same_checkpoint('org/policy-id', model_type='qwen2')
+
+
+def test_rlhf_ref_model_does_not_inherit_metadata_for_other_revision():
+    model = ModelConfig(model='/cache/policy', model_type='qwen3', model_revision='policy-revision')
+    model._model_id_or_path = 'policy-id'
+    rl = RLConfig(rl_type='dpo', ref_model='policy-id', ref_model_revision='other-revision')
+
+    _derive_rl_ref_model(model, None, rl)
+
+    assert (rl.ref_model_type, rl.ref_model_revision) == (None, 'other-revision')
+
+
 def test_grpo_reward_defaults():
     """kl_in_reward only for the reinforce-family estimators; scale_rewards follows the
     per-estimator table."""
@@ -566,7 +597,16 @@ def test_resolve_model_snapshots_and_keeps_id(monkeypatch):
     _resolve_model(model, DatasetConfig())
     assert model.model == '/cache/models/m'
     assert model._model_id_or_path == 'm'
+    assert model._model_scheme == 'ms'
     assert calls == [('m', 'v2')]
+    # An explicit hub scheme is recorded on resolution too.
+    model = ModelConfig(model='hf://m')
+    _resolve_model(model, DatasetConfig())
+    assert model._model_id_or_path == 'm' and model._model_scheme == 'hf'
+    # Without a recorded scheme, an explicit role scheme is treated conservatively as different.
+    manual = ModelConfig(model='/cache/policy')
+    manual._model_id_or_path = 'policy-id'
+    assert not manual._is_same_checkpoint('hf://policy-id')
     # an empty model is a no-op
     model = ModelConfig()
     _resolve_model(model, None)
@@ -868,6 +908,21 @@ def test_colocate_sampler_defaults_to_one_replica_per_card():
         DatasetConfig(),
         TrainConfig(),
         DistributedConfig(parallel_spec='dp2'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == 'dp2'
+    assert rollout.vllm_data_parallel_size == 2
+
+
+def test_colocate_sampler_ignores_the_trainer_fsdp_axis():
+    """The sampler engine has no fsdp axis: an FSDP2 trainer still gets one replica per card."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='fsdp2'),
         rollout_config=rollout,
     )
     assert rollout.sampler_parallel_spec == 'dp2'

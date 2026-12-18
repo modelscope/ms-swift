@@ -57,6 +57,35 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     assert built['parallel_spec'] == 'dp2'
 
 
+def test_offline_reference_forwards_resolved_role_fsdp(monkeypatch):
+    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig
+    from swift.dev.recipe.rlhf.assembly import _build_reference
+
+    built = {}
+
+    def fake_build_ref_model(**kwargs):
+        built.update(kwargs)
+        return 'frozen'
+
+    import swift.dev.builder as builders
+    monkeypatch.setattr(builders, 'build_ref_model', fake_build_ref_model)
+    policy = DistributedConfig(mode='ray', parallel_spec='dp2', fsdp='fsdp2', fsdp_config={'repeat': 1})
+    rl_config = RLConfig(rl_type='dpo', ref_model='m')
+    common = dict(
+        template=None,
+        model_config=ModelConfig(model='m'),
+        tuner_config=None,
+        distributed_config=policy,
+        model=object(),
+        remote_group='ref')
+    assert _build_reference(rl_config=rl_config, **common) == 'frozen'
+    assert built['fsdp'] == 'fsdp2' and built['fsdp_config'] == {'repeat': 1}
+
+    rl_config.ref_fsdp = 'none'
+    assert _build_reference(rl_config=rl_config, **common) == 'frozen'
+    assert built['fsdp'] is None and built['fsdp_config'] is None
+
+
 class _Reference:
 
     def __init__(self, fail=False):

@@ -254,14 +254,37 @@ def test_frozen_auxiliary_config_inherits_identity_only():
     assert aux.mode == 'ray'
 
 
-def test_frozen_auxiliary_fsdp_is_selected_independently():
+def test_frozen_auxiliary_fsdp_is_selected_and_inherits_by_default():
     from swift.dev.builder.model import frozen_auxiliary_distributed_config
     from swift.dev.config import DistributedConfig
 
-    policy = DistributedConfig(fsdp='policy-fsdp.json')
+    policy = DistributedConfig(fsdp='policy-fsdp.json', fsdp_config={'reshard_after_forward': False})
 
-    assert frozen_auxiliary_distributed_config(policy, 2).fsdp is None
-    assert frozen_auxiliary_distributed_config(policy, 2, fsdp='fsdp2').fsdp == 'fsdp2'
+    inherited = frozen_auxiliary_distributed_config(policy, 2)
+    assert inherited.fsdp == 'policy-fsdp.json'
+    assert inherited.fsdp_config == {'reshard_after_forward': False}
+    # An explicit selector overrides the trainer's; an explicit None disables FSDP for this role.
+    overridden = frozen_auxiliary_distributed_config(policy, 2, fsdp='fsdp2')
+    assert overridden.fsdp == 'fsdp2'
+    assert overridden.fsdp_config == {'reshard_after_forward': False}
+    disabled = frozen_auxiliary_distributed_config(policy, 2, fsdp=None)
+    assert disabled.fsdp is None and disabled.fsdp_config is None
+
+
+def test_resolve_role_fsdp_inherits_overrides_and_disables():
+    from swift.dev.config import DistributedConfig, RLConfig
+    from swift.dev.config.distributed_config import resolve_role_fsdp
+
+    policy = DistributedConfig(fsdp='fsdp2', fsdp_config={'limit_all_gathers': True})
+    assert resolve_role_fsdp(None, policy) == ('fsdp2', {'limit_all_gathers': True})
+    assert resolve_role_fsdp('custom.json', policy) == ('custom.json', {'limit_all_gathers': True})
+    assert resolve_role_fsdp('none', policy) == (None, None)
+    assert resolve_role_fsdp('off', policy) == (None, None)
+    # An explicit role deepspeed wins over inherited trainer FSDP.
+    assert resolve_role_fsdp('fsdp2', policy, deepspeed='zero2') == (None, None)
+
+    rl = RLConfig(rl_type='gkd')
+    assert rl.ref_fsdp is None and rl.critic_fsdp is None and rl.teacher_fsdp is None
 
 
 def test_build_ref_model_three_branches(monkeypatch):

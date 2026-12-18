@@ -148,7 +148,12 @@ def _build_frozen_reward_model(spec: 'RewardSpec',
             reward_model.load(spec.adapter, load_optimizer=False)
         return reward_model, reward_template
     if spec.parallel_spec:
-        dist = frozen_auxiliary_distributed_config(dist, device_mesh.world_size, parallel_spec=spec.parallel_spec)
+        dist = frozen_auxiliary_distributed_config(
+            dist, device_mesh.world_size, parallel_spec=spec.parallel_spec, fsdp=None, fsdp_config=None)
+    else:
+        dist = copy.copy(dist)
+        dist.fsdp = None
+        dist.fsdp_config = None
     # device_map loads directly onto the worker GPU(s): remote-code reward checkpoints precompute
     # a rotary cache at __init__ that a CPU-then-move load leaves inconsistent (NaN forwards).
     reward_model_config.model_kwargs = {**(reward_model_config.model_kwargs or {}), 'device_map': 'auto'}

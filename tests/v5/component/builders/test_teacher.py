@@ -216,7 +216,43 @@ def test_gkd_model_teachers_forward_fsdp(monkeypatch):
         },
     )
 
-    assert [(call['model_id'], call.get('fsdp')) for call in calls] == [('a', 'fsdp2'), ('b', 'fsdp2')]
+    assert [(call['model_id'], call.get('fsdp'), call.get('fsdp_config'))
+            for call in calls] == [('a', 'fsdp2', None), ('b', 'fsdp2', None)]
+
+
+def test_gkd_model_teachers_inherit_trainer_fsdp_and_allow_disable(monkeypatch):
+    from swift.dev.builder import teacher as teacher_module
+
+    calls = []
+
+    def build_ref_model(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(teacher_module, 'build_ref_model', build_ref_model)
+    monkeypatch.setattr(teacher_module, '_validate_teacher_tokenizer', lambda *_args: None)
+    template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
+
+    def _configs(teacher_fsdp):
+        return SimpleNamespace(
+            rl=RLConfig(
+                rl_type='gkd', teacher_model=['a'], teacher_backend='model', teacher_fsdp=teacher_fsdp),
+            model=ModelConfig(model='policy'),
+            template=TemplateConfig(),
+            train=TrainConfig(per_device_train_batch_size=2),
+            distributed=DistributedConfig(mode='ray', fsdp='fsdp2', fsdp_config={'repeat': 1}),
+            generation=GenerationConfig(),
+            megatron=None,
+            moe=None,
+        )
+
+    teacher_module.build_teacher_cluster(
+        _configs(None), template=template, model=None, sampler=None, auxiliary_meshes={})
+    assert calls[-1]['fsdp'] == 'fsdp2' and calls[-1]['fsdp_config'] == {'repeat': 1}
+
+    teacher_module.build_teacher_cluster(
+        _configs('none'), template=template, model=None, sampler=None, auxiliary_meshes={})
+    assert calls[-1]['fsdp'] is None and calls[-1]['fsdp_config'] is None
 
 
 def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():

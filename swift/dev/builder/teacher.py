@@ -11,8 +11,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.sampler import build_engine_args, build_sampler
+from swift.dev.config.distributed_config import resolve_role_fsdp
 from swift.dev.config.process import effective_temperature
 from swift.dev.utils import safe_snapshot_download
+
+_UNSET = object()
 
 
 def _student_vocab_size(template: Any) -> Optional[int]:
@@ -175,6 +178,8 @@ class _TeacherBuilder:
         sampler: Any,
         dynamic_self: bool,
         colocate: bool,
+        fsdp: Any = _UNSET,
+        fsdp_config: Any = _UNSET,
     ) -> None:
         self.configs = configs
         self.template = template
@@ -183,6 +188,12 @@ class _TeacherBuilder:
         self.dynamic_self = dynamic_self
         self.colocate = colocate
         self.vocab_size = _student_vocab_size(template)
+        if fsdp is _UNSET:
+            fsdp, fsdp_config = resolve_role_fsdp(
+                configs.rl.teacher_fsdp, configs.distributed, deepspeed=configs.rl.teacher_deepspeed)
+        elif fsdp_config is _UNSET:
+            fsdp_config = configs.distributed.fsdp_config if fsdp else None
+        self.fsdp, self.fsdp_config = fsdp, fsdp_config
 
     def build(self, model_id: str, index: int, mesh: Any = None) -> Any:
         if self.configs.rl.teacher_backend == 'model':
@@ -219,7 +230,8 @@ class _TeacherBuilder:
             model_revision=rl.teacher_model_revision,
             instance_id=f'teacher{index}',
             deepspeed=rl.teacher_deepspeed,
-            fsdp=rl.teacher_fsdp,
+            fsdp=self.fsdp,
+            fsdp_config=self.fsdp_config,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
             train_config=configs.train,
@@ -312,6 +324,8 @@ def build_teacher_cluster(
     auxiliary_meshes: Optional[Dict[str, Any]],
     privileged: Optional[PrivilegedView] = None,
     colocate: bool = False,
+    fsdp: Any = _UNSET,
+    fsdp_config: Any = _UNSET,
 ) -> Optional[TeacherCluster]:
     """Build the shared GKD/GRPO teacher cluster for model or sampler backends."""
     rl = configs.rl
@@ -335,6 +349,8 @@ def build_teacher_cluster(
         sampler=sampler,
         dynamic_self=dynamic_self,
         colocate=colocate,
+        fsdp=fsdp,
+        fsdp_config=fsdp_config,
     )
     scorers = []
     for index, model_id in enumerate(ids):
