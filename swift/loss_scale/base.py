@@ -3,7 +3,7 @@ import json
 import os
 from typing import List, Literal, Optional, Tuple
 
-from swift.template import ContextType, Messages, get_last_user_round
+from swift.template.utils import ContextType, Messages, ResponseTokens, get_last_user_round
 from .utils import calculate_loss_scale
 
 ALL_BASE_STRATEGY = ['default', 'last_round', 'all']
@@ -131,7 +131,11 @@ class LossScale:
 
     def _inner_call(self, context, context_type, query, loss, loss_scale, is_last_round, is_start: bool = True):
         if isinstance(context, dict) and 'loss_scale' in context:
-            new_context = [[token] for token in context['token_ids']]
+            ids = context['token_ids']
+            if isinstance(ids, ResponseTokens):
+                new_context = [ResponseTokens([token]) for token in ids]
+            else:
+                new_context = [[token] for token in ids]
             loss_scale = context['loss_scale']
         else:
             if isinstance(context, dict) and 'token_ids' in context:
