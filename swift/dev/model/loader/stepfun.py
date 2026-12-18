@@ -85,4 +85,13 @@ class Step3VLLoader(ModelLoader):
             return self.model.language_model.embed_tokens
 
         model.get_input_embeddings = MethodType(get_input_embeddings, model)
+        # transformers 5.x enable_input_require_grads walks EVERY PreTrainedModel submodule and calls
+        # its no-arg get_input_embeddings(); the inner StepRoboticsModel carries the same non-standard
+        # signature, so bind the standard accessor on it too (its embed_tokens is the same module).
+        inner = getattr(model, 'model', None)
+        if inner is not None and hasattr(inner, 'language_model'):
+            def inner_get_input_embeddings(self):
+                return self.language_model.embed_tokens
+
+            inner.get_input_embeddings = MethodType(inner_get_input_embeddings, inner)
         return model

@@ -344,17 +344,17 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
 def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype:
     """The compute dtype when neither the caller nor the checkpoint chose one: bf16 on accelerators
     that support it, else fp16 on accelerators, fp32 on CPU."""
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     if checkpoint_dtype is not None:
         return checkpoint_dtype
     try:
         bf16_available = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
-        if is_torch_npu_available():
+        if torch_util.is_npu_available():
             bf16_available = bf16_available or torch.npu.is_bf16_supported()
     except Exception:  # noqa: BLE001 -- probing unsupported devices must not fail the load
         bf16_available = False
-    if torch.cuda.is_available() or is_torch_npu_available():
+    if torch.cuda.is_available() or torch_util.is_npu_available():
         return torch.bfloat16 if bf16_available else torch.float16
     return torch.float32
 
@@ -1287,6 +1287,19 @@ class ModelLoader:
             seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
                                                                              None) or cached.shape[0]
             setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
+        # Derived rotary caches (e.g. Step3-VL EncoderRope2D.freqs_cache) are computed in __init__
+        # from inv_freq, not stored in the checkpoint; meta loading leaves them uninitialized too.
+        # Recompute through the module's own no-arg builder so the exact grid/scaling is used. Cast to
+        # the model's compute dtype: a float32 cache would upcast the bf16 tower's hidden states and
+        # mismatch the downstream bf16 conv weights (M63 vit_downsampler).
+        for module in model.modules():
+            cache = getattr(module, 'freqs_cache', None)
+            builder = getattr(module, '_compute_2d_freqs', None)
+            if (cache is None or builder is None or cache.device.type == 'meta'
+                    or torch.isfinite(cache).all()):
+                continue
+            module.register_buffer('freqs_cache', builder().to(device=cache.device, dtype=model.dtype),
+                                   persistent=False)
         left = [
             name for name, buf in model.named_buffers()
             if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()
