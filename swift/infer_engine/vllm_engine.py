@@ -792,7 +792,7 @@ class VllmEngine(InferEngine):
         if preds.dim() == 1:
             preds = preds.unsqueeze(0)
         if self.task_type == 'seq_cls':
-            top_logprobs = request_config.top_logprobs or 20
+            top_logprobs = 20 if request_config.top_logprobs is None else request_config.top_logprobs
             preds, logprobs = self.template.decode_seq_cls(preds, top_logprobs)
         else:
             logprobs = [None] * len(preds)
