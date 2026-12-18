@@ -2,9 +2,13 @@
 import torch
 import torch.nn as nn
 import trl
+from contextlib import nullcontext
 from packaging import version
 from peft import PeftModel
+from torch.utils.data import DataLoader, Dataset
+from tqdm import tqdm
 from transformers import PreTrainedModel
+from transformers.integrations import is_deepspeed_zero3_enabled
 from typing import Dict, Optional, Union
 
 from swift.trainers import SwiftMixin, disable_gradient_checkpointing
@@ -21,6 +25,21 @@ else:
 del HFKTOTrainer.__init__
 
 
+class ReferenceLogpsDataset(Dataset):
+
+    def __init__(self, dataset, columns: Dict[str, list]):
+        self.dataset = dataset
+        self.columns = columns
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, idx):
+        if isinstance(idx, str):
+            return self.dataset[idx]
+        return {**self.dataset[idx], **{k: v[idx] for k, v in self.columns.items()}}
+
+
 class KTOTrainer(RLHFTrainerMixin, SwiftMixin, HFKTOTrainer):
 
     def __init__(self,
@@ -33,6 +52,12 @@ class KTOTrainer(RLHFTrainerMixin, SwiftMixin, HFKTOTrainer):
         self.desirable_weight = args.desirable_weight
         self.undesirable_weight = args.undesirable_weight
         self.precompute_ref_log_probs = args.precompute_ref_log_probs
+        if self.precompute_ref_log_probs and (is_deepspeed_zero3_enabled() or args.fsdp or args.use_liger_kernel
+                                              or ref_model is None and not isinstance(model, PeftModel)):
+            raise ValueError('precompute_ref_log_probs=True does not support DeepSpeed ZeRO-3, FSDP or Liger kernels, '
+                             'and needs a PEFT model or a separate ref_model.')
+        # The train set is precomputed in get_train_dataloader; eval computes reference log probs every step.
+        self._precomputed_train_ref_log_probs = self._precomputed_eval_ref_log_probs = True
         if hasattr(args, 'loss_type'):
             self.loss_type = args.loss_type
         else:
@@ -45,6 +70,36 @@ class KTOTrainer(RLHFTrainerMixin, SwiftMixin, HFKTOTrainer):
         if self.loss_type in ['apo_zero_unpaired']:
             self.calculate_KL = False
         super().__init__(model, ref_model, *_args, **kwargs)
+
+    def get_train_dataloader(self, *args, **kwargs):
+        if self.precompute_ref_log_probs and not isinstance(self.train_dataset, ReferenceLogpsDataset):
+            self.train_dataset = self._precompute_ref_logps(self.train_dataset)
+        return super().get_train_dataloader(*args, **kwargs)
+
+    @torch.no_grad()
+    def _precompute_ref_logps(self, dataset):
+        dataloader = self.accelerator.prepare(
+            DataLoader(
+                dataset,
+                batch_size=self.args.per_device_train_batch_size,
+                collate_fn=self.data_collator,
+                num_workers=self.args.dataloader_num_workers))
+        model = self.model if self.ref_model is None else self.ref_model
+        keys = {'completion_': 'reference_logps', 'KL_completion_': 'reference_KL_logps'}
+        if not self.calculate_KL:
+            keys.pop('KL_completion_')
+        columns = {key: [] for key in keys.values()}
+        # self.model is not prepared yet: apply the autocast and fp32 outputs of its prepared forward.
+        with self.null_ref_context() if self.ref_model is None else nullcontext(), self.accelerator.autocast():
+            for batch in tqdm(dataloader, desc='Reference log probs'):
+                for prefix, key in keys.items():
+                    model_kwargs, labels = self._get_model_kwargs(batch, prefix)
+                    logits = model(**model_kwargs).logits
+                    if self.accelerator.native_amp:
+                        logits = logits.float()
+                    logps = self.get_batch_logps(model_kwargs, logits, labels)[0]
+                    columns[key] += self.accelerator.gather_for_metrics(logps).tolist()
+        return ReferenceLogpsDataset(dataset, columns)
 
     # Code borrowed from huggingface/trl
     def forward(
