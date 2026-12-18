@@ -318,6 +318,7 @@ class HunyuanMoeLoader(ModelLoader):
     model_cls = 'transformers:AutoModelForCausalLM'
     architectures = ['HunYuanMoEV1ForCausalLM']
     template = 'hunyuan_moe'
+    trust_remote_code = True
     is_moe = True
     models = [('Tencent-Hunyuan/Hunyuan-A13B-Instruct', 'tencent/Hunyuan-A13B-Instruct')]
 
