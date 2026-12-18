@@ -290,3 +290,120 @@ def test_v4_effort_prompt_is_unchanged(make_template, monkeypatch):
     assert text.startswith(BOS + 'Reasoning Effort: Absolute maximum with no shortcuts permitted.\n')
     assert SYSTEM not in text
     assert text.endswith(USER + 'Hi' + ASSISTANT + '<think>')
+
+
+def test_ignore_empty_think_preserves_dsml_separator(make_template):
+    template = make_template(enable_thinking=False, loss_scale='default+ignore_empty_think')
+    template.set_mode('train')
+    text, contexts = render(
+        template, [
+            {
+                'role': 'user',
+                'content': 'Search'
+            },
+            {
+                'role': 'tool_call',
+                'content': {
+                    'name': 'search',
+                    'arguments': {}
+                }
+            },
+            {
+                'role': 'tool_response',
+                'content': 'Found'
+            },
+            {
+                'role': 'assistant',
+                'content': 'Done'
+            },
+        ],
+        tools=TOOLS)
+    assert ASSISTANT + '</think>\n\n<｜DSML｜ calls>' in text
+    assert ('</think>', 0.0) in contexts
+    assert any(context.startswith('\n\n<｜DSML｜ calls>') and scale == 1 for context, scale in contexts)
+    assert template.loss_scale.get_loss_scale('</think>\n\nDone') == (['</think>\n\n', 'Done'], [0.0, 1.0])
+
+
+@pytest.mark.parametrize('first_loss,first_weight', [({
+    'loss': False
+}, 0.0), ({
+    'loss_scale': 0.25
+}, 0.25), ({
+    'loss': True
+}, 1.0)])
+def test_adjacent_non_thinking_assistant_eos_supervision(make_template, first_loss, first_weight):
+    template = make_template(enable_thinking=False, loss_scale='default+ignore_empty_think')
+    template.set_mode('train')
+    text, contexts = render(template, [
+        {
+            'role': 'user',
+            'content': 'Question'
+        },
+        {
+            'role': 'assistant',
+            'content': 'First',
+            **first_loss
+        },
+        {
+            'role': 'assistant',
+            'content': 'Second'
+        },
+    ])
+    assert text == BOS + USER + 'Question' + ASSISTANT + '</think>First' + EOS + 'Second' + EOS
+    first_context = next((context, scale) for context, scale in contexts if 'First' in context)
+    assert first_context[0].endswith(EOS)
+    assert first_context[1] == first_weight
+
+
+def test_non_thinking_assistant_text_and_tool_call_share_turn(make_template):
+    template = make_template(enable_thinking=False, loss_scale='default+ignore_empty_think')
+    template.set_mode('train')
+    text, _ = render(
+        template, [
+            {
+                'role': 'user',
+                'content': 'Search'
+            },
+            {
+                'role': 'assistant',
+                'content': 'Checking'
+            },
+            {
+                'role': 'tool_call',
+                'content': {
+                    'name': 'search',
+                    'arguments': {}
+                }
+            },
+            {
+                'role': 'tool_response',
+                'content': 'Found'
+            },
+            {
+                'role': 'assistant',
+                'content': 'Done'
+            },
+        ],
+        tools=TOOLS)
+    assert ASSISTANT + '</think>Checking\n\n<｜DSML｜ calls>' in text
+    assert 'Checking' + EOS not in text
+
+
+def test_adjacent_thinking_assistant_behavior_unchanged(make_template):
+    template = make_template(enable_thinking=True)
+    template.set_mode('train')
+    text, _ = render(template, [
+        {
+            'role': 'user',
+            'content': 'Question'
+        },
+        {
+            'role': 'assistant',
+            'content': 'First'
+        },
+        {
+            'role': 'assistant',
+            'content': 'Second'
+        },
+    ])
+    assert 'FirstSecond' + EOS in text
