@@ -154,6 +154,8 @@ class KimiK2Loader(DeepseekV3Loader):
     model_type = 'kimi_k2'
     architectures = []
     template = 'kimi_k2'
+    # Kimi-K2 checkpoints ship remote DeepseekV3 code (auto_map), unlike native 5.x DeepSeek-V3.
+    trust_remote_code = True
     models = [
         ('moonshotai/Kimi-K2-Base', 'moonshotai/Kimi-K2-Base'),
         ('moonshotai/Kimi-K2-Instruct', 'moonshotai/Kimi-K2-Instruct'),
