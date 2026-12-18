@@ -734,7 +734,14 @@ class ModelLoader:
 
         def get_expanded_tied_weights_keys(self, all_submodels: bool = False):
             if isinstance(self._tied_weights_keys, list):
-                embedding = self.get_input_embeddings()
+                try:
+                    embedding = self.get_input_embeddings()
+                except TypeError:
+                    # Remote code may override get_input_embeddings with a non-standard signature
+                    # (Step3VL StepRoboticsModel.get_input_embeddings(input_ids)); fall back to the
+                    # embed_tokens module so tied-weight source derivation still works (M63).
+                    embedding = next(
+                        (m for name, m in self.named_modules() if name.rsplit('.', 1)[-1] == 'embed_tokens'), None)
                 weight = getattr(embedding, 'weight', None)
                 source = next(
                     (name for name, param in self.named_parameters(remove_duplicate=False) if param is weight), None)
