@@ -611,7 +611,22 @@ class Ovis2_5Loader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         self.compat_register_vision(config, model_dir)
         self.compat_parallelizable_flag()
+        self.compat_tied_weights_keys(model_dir)
         return super().build_model(model_dir, config, processor, **kwargs)
+
+    @staticmethod
+    def compat_tied_weights_keys(model_dir):
+        # transformers 5.x sets all_tied_weights_keys in PreTrainedModel.__init__; the remote Ovis2_5
+        # and Siglip2NavitModel __init__ skip super, so mark_tied_weights_as_initialized reads a
+        # missing attribute. Provide the empty default on the remote classes (no tied weights).
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        for ref in ('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'):
+            try:
+                cls = get_class_from_dynamic_module(ref, model_dir)
+            except Exception:
+                continue
+            if not hasattr(cls, 'all_tied_weights_keys'):
+                cls.all_tied_weights_keys = {}
 
     @staticmethod
     def compat_parallelizable_flag():
