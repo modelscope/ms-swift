@@ -537,6 +537,18 @@ class UnlimitedOCRLoader(ModelLoader):
                              f'its remote code imports. Load it in an environment pinned to transformers==4.46.3.')
         return super().build_config(model_dir, **kwargs)
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote UnlimitedOCRForCausalLM.__init__(self, config) takes no dtype kwarg, but transformers
+        # 4.46 from_pretrained forwards it -> TypeError. Carry dtype on the config and drop the kwarg.
+        dtype = kwargs.pop('dtype', None)
+        if dtype is None:
+            dtype = kwargs.pop('torch_dtype', None)
+        else:
+            kwargs.pop('torch_dtype', None)
+        if dtype is not None:
+            config.torch_dtype = dtype
+        return super().build_model(model_dir, config, processor, **kwargs)
+
     def process_config(self, config):
         # The remote config nests `language_config`, whose `torch_dtype` is a torch.dtype; the plain
         # `to_dict` writes it as `torch.bfloat16`, which the checkpoint's own loader cannot parse.
