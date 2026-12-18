@@ -35,7 +35,8 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
             model_type = candidates[0]
         elif config.model_type in MODEL_MAPPING:
             model_type = config.model_type
-    model_cls = get_model_loader(model_type).resolve_model_cls() if model_type else AutoModelForCausalLM
+    loader_cls = get_model_loader(model_type) if model_type else None
+    model_cls = loader_cls.resolve_model_cls() if loader_cls else AutoModelForCausalLM
     expected_config_cls = getattr(model_cls, 'config_class', None)
     if expected_config_cls is not None and not isinstance(config, expected_config_cls):
         model_cls = AutoModelForCausalLM
@@ -44,9 +45,12 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
     # meta tensors and raise; this meta model never holds weights (config-driven methods only).
     from transformers.modeling_utils import set_quantized_state
 
+    # Remote-code families (e.g. ovis2_5) need trust_remote_code to construct from auto_map; the
+    # dynamic module is already cached by the real model build, so this fetches no new code.
+    trust_remote_code = bool(loader_cls.trust_remote_code) if loader_cls else False
     with torch.device('meta'), set_quantized_state():
         if hasattr(model_cls, 'from_config'):  # HF Auto* classes (e.g. GLM text models).
-            model = model_cls.from_config(config, trust_remote_code=False, attn_implementation='eager')
+            model = model_cls.from_config(config, trust_remote_code=trust_remote_code, attn_implementation='eager')
         else:
             model = model_cls._from_config(config, attn_implementation='eager')
     expose_nested_multimodal_attrs(model)
