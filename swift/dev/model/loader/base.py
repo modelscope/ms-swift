@@ -1053,7 +1053,15 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
-        if not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
+        if not hasattr(DynamicCache, 'get_max_length'):
+            # 4.x DynamicCache has no get_max_length, but 4.x remote code calls it expecting the
+            # unbounded cap as None (any non-None value is treated as a real mask crop). Provide it.
+            def get_max_length(self, *args, **kwargs):
+                return None
+
+            get_max_length._swift_unbounded_none = True
+            DynamicCache.get_max_length = get_max_length
+        elif not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
             origin_get_max_length = DynamicCache.get_max_length
 
             def get_max_length(self, *args, **kwargs):
