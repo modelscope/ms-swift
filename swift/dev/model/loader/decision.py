@@ -15,8 +15,8 @@ from swift.dev.model.decision_branch import (OPT_CLOSE, OPT_OPEN, add_option_tok
                                              grad_ckpt_disabled, is_hybrid, kev_branch_enabled, kev_forward_branch,
                                              prefix_inputs, rope_positions, rows_from_ids)
 from swift.dev.model.decision_head import (ClefJointSchemaHead, D3ReadoutHead, H2OReadoutHead, JevVerbalizerHead,
-                                           KevPointerHead, LayaHead, OmniJevHead, ScoringHead, StartLuxLetterHead,
-                                           Thx02ReadoutHead, load_d3_config, load_h2o_labels,
+                                           KevPointerHead, LayaHead, OmniJevHead, ScoringHead, StartLuxInstantHead,
+                                           StartLuxLetterHead, Thx02ReadoutHead, load_d3_config, load_h2o_labels,
                                            load_thx02_decision_config, maybe_load_trained_scoring_head,
                                            resolve_h2o_two_way, validate_d3_weights)
 from swift.dev.utils import get_logger
@@ -1011,6 +1011,35 @@ class StartLuxLoader(ScoringLoader, Qwen3_5Loader):
     @classmethod
     def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
         return cls.head_cls.from_pretrained(model_dir, config=config, tokenizer=_tokenizer_of(processor))
+
+
+@register_model
+class StartLuxInstantLoader(StartLuxLoader):
+    model_type = 'startlux_instant'
+    head_cls = StartLuxInstantHead
+    models = [(f'StartLuxAI/StartLux-Decision-v1.1-{size}-Instant',
+               f'startlux-models/StartLux-Decision-v1.1-{size}-Instant') for size in ('0.8B', '2B', '4B', '9B', '27B')]
+    requires = ['transformers>=5.13.0', 'qwen_vl_utils>=0.0.14', 'decord']
+
+    def process_config(self, config: PretrainedConfig) -> PretrainedConfig:
+        from transformers.utils.versions import require_version
+
+        require_version(self.requires[0], 'StartLux Instant requires Qwen3.5 per-layer attention masks.')
+        return super().process_config(config)
+
+    @classmethod
+    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
+        raise NotImplementedError('StartLux Instant requires bidirectional full attention, which is unsupported '
+                                  'on Megatron. Use --mode local --backend hf.')
+
+    def task_head_loader(self) -> Tuple[str, str]:
+        self.build_task_head('', None, None)
+
+    def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
+        super().attach_scoring_head(model, head)
+        language_model = model.model.language_model
+        model.config.use_cache = language_model.config.use_cache = False
+        enable_noncausal_full_attention(language_model)
 
 
 @register_model
