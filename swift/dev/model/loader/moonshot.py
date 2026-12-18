@@ -38,7 +38,21 @@ class KimiK3Loader(ModelLoader):
             vision_tower='vision_tower',
         )
 
+    @staticmethod
+    def compat_output_recorder():
+        """kimi_k3 remote code imports ``OutputRecorder`` from ``transformers.utils.generic``; 5.x moved
+        it to ``transformers.utils.output_capturing``. Re-export so the vendored import resolves."""
+        import transformers.utils.generic as generic
+        if not hasattr(generic, 'OutputRecorder'):
+            from transformers.utils.output_capturing import OutputRecorder
+            generic.OutputRecorder = OutputRecorder
+
+    def build_config(self, model_dir, **kwargs):
+        self.compat_output_recorder()
+        return super().build_config(model_dir, **kwargs)
+
     def build_processor(self, model_dir, config, **kwargs):
+        self.compat_output_recorder()
         processor = super().build_processor(model_dir, config, **kwargs)
         _silence_remote_tokenizer_logger(processor)
         return processor
