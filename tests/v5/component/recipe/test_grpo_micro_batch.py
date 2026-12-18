@@ -315,6 +315,43 @@ def test_full_update_keeps_input_order_and_all_auxiliary_fields_aligned():
     assert state.saved == ['1']
 
 
+def test_prepare_policy_batch_replays_r3_on_old_and_reference_scoring_lanes():
+    from swift.dev.recipe.policy.run_policy import prepare_policy_batch
+
+    class RecordingModel:
+        def __init__(self):
+            self.device_mesh = SimpleNamespace(data_world_size=1)
+            self.calls = []
+
+        def forward_only(self, **kwargs):
+            self.calls.append(kwargs)
+            return {'logps': [[0.0]]}
+
+    model, reference = RecordingModel(), RecordingModel()
+    rows = [{'episode_id': 0, 'input_ids': [1], 'response_token_ids': [1]}]
+    resources = SimpleNamespace(
+        model=model,
+        critic=None,
+        reference=reference,
+        teacher=None,
+        sampling_params={'temperature': 0.8},
+        advantage=lambda *args, **kwargs: (rows, {}),
+        routing=SimpleNamespace(verify=lambda trajs: None),
+        traj_filter=None,
+    )
+    state = SimpleNamespace(global_step=0)
+    configs = SimpleNamespace(
+        rl=RLConfig(rl_type='grpo', router_replay_mode='R3', log_rollout_offpolicy_metrics=True))
+    batching = {'micro_batch_size': 1}
+
+    prepare_policy_batch(
+        resources, configs, state, rows, {'scores': [{}]}, train_batch_size=1, batching=batching)
+
+    assert model.calls[0]['router_replay_mode'] == 'R3'
+    assert reference.calls[0]['router_replay_mode'] == 'R3'
+    assert model.calls[0]['output_fields'] == ('logps', )
+
+
 def test_replays_share_update_windows_and_drop_only_the_final_tail():
     state = make_state()
     synced = []

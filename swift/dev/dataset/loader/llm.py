@@ -77,11 +77,38 @@ class MathRDistillLoader(DatasetLoader):
     tags = ['qa', 'math']
 
 
+class DapoMath17kPreprocessor(Preprocessor):
+    def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        source_prompt = row.get('source_prompt')
+        messages = None
+        if source_prompt is not None:
+            items = source_prompt.tolist() if hasattr(source_prompt, 'tolist') else list(source_prompt)
+            messages = [
+                {'role': item.get('role', 'user'), 'content': item.get('content', '')}
+                for item in items if isinstance(item, dict) and item.get('content')
+            ] or None
+        if not messages:
+            prompt = row.get('prompt') or row.get('query')
+            if not prompt:
+                return None
+            messages = [{'role': 'user', 'content': prompt}]
+        solution = row.get('solution')
+        if solution is None:
+            reward_model = row.get('reward_model')
+            if isinstance(reward_model, dict):
+                solution = reward_model.get('ground_truth')
+        converted = {'messages': messages}
+        if solution is not None:
+            converted['solution'] = str(solution)
+        return converted
+
+
 @register_dataset
 class DapoMath17kLoader(DatasetLoader):
     dataset_type = 'DAPO-Math-17k'
     datasets = [('open-r1/DAPO-Math-17k-Processed', 'open-r1/DAPO-Math-17k-Processed')]
     subsets = ['all']
+    preprocessor = DapoMath17kPreprocessor
     tags = ['math', 'rlvr']
 
 

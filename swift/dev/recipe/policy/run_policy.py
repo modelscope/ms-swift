@@ -261,6 +261,10 @@ def prepare_policy_batch(
         'temperature': temperature,
         'compute_loss': False
     }
+    if rl.router_replay_mode == 'R3':
+        # R3 replays the rollout's MoE routing on the policy and reference scoring lanes too;
+        # otherwise old_logps / ref_logps recompute native routing while the update replays it.
+        scoring['router_replay_mode'] = 'R3'
     if resources.reference is not None:
         ref = resources.reference.forward_only(
             inputs=lane,
@@ -362,6 +366,8 @@ _POLICY_HEAD_FIELDS = (
     ('advantage/zero_rows', 'zero_adv', '.0%'),
     ('value_loss', 'value_loss', '.4f'),
     ('train/total_reward', 'reward', '.4f'),
+    ('response/truncated_ratio', 'trunc', '.1%'),
+    ('train/completion_length', 'comp_len', '.0f'),
     ('train/explained_variance', 'explained_variance', '.4f'),
     ('rollout/spec_accept_rate', 'spec_accept', '.1%'),
     ('rollout/spec_accept_length', 'spec_len', '.2f'),

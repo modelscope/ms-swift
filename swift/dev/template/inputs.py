@@ -12,6 +12,69 @@ from .utils import Messages, Tool, get_last_user_round, messages_to_history, nor
 logger = get_logger()
 
 
+def normalize_content_blocks(messages: Messages) -> Messages:
+    """Fold OpenAI-style ``content_blocks`` into the message ``content`` text form.
+
+    DeepSeek-V4.1's 1214 template (and parts of the official encoding) accept ``content_blocks``
+    blocks for user/assistant/tool messages.  v5's template pipeline speaks the content-string /
+    content-parts form, so convert blocks once here while preserving the official ``\n\n`` join,
+    tool_result wrapper, image placeholders, and lifted media references.
+    """
+    normalized = []
+    for message in messages:
+        if not isinstance(message, dict) or 'content_blocks' not in message:
+            normalized.append(message)
+            continue
+        message = dict(message)
+        blocks = message.pop('content_blocks')
+        content = message.get('content')
+        if content is not None and not isinstance(content, list):
+            normalized.append(message)
+            continue
+        parts, media = [], []
+        for block in blocks or []:
+            if isinstance(block, str):
+                parts.append(block)
+                continue
+            if not isinstance(block, dict):
+                parts.append(str(block))
+                continue
+            block_type = block.get('type')
+            if block_type == 'text':
+                parts.append('' if block.get('text') is None else str(block.get('text')))
+            elif block_type in ('image', 'image_url'):
+                parts.append('<image>')
+                if block_type == 'image_url':
+                    value = block.get('image_url')
+                    ref = value.get('url') if isinstance(value, dict) else value
+                else:
+                    ref = block.get('source') or block.get('url') or block.get('data')
+                    if isinstance(ref, dict):
+                        ref = ref.get('url') or ref.get('path')
+                if ref:
+                    media.append(ref)
+            elif block_type == 'tool_result':
+                inner = block.get('content', '')
+                if isinstance(inner, list):
+                    texts = []
+                    for item in inner:
+                        if isinstance(item, dict) and item.get('type') == 'text':
+                            texts.append('' if item.get('text') is None else str(item.get('text')))
+                        elif isinstance(item, dict):
+                            texts.append(f"[Unsupported {item.get('type')}]")
+                        else:
+                            texts.append(str(item))
+                    inner = '\n\n'.join(texts)
+                parts.append(f'<tool_result>{inner}</tool_result>')
+            else:
+                parts.append(f'[Unsupported {block_type}]')
+        message['content'] = '\n\n'.join(parts)
+        if media:
+            message['images'] = list(message.get('images') or []) + media
+        normalized.append(message)
+    return normalized
+
+
 def _lift_leading_systems(messages: Messages) -> Optional[str]:
     """Pop every LEADING system message and join the blocks into one system string.
 
@@ -23,7 +86,8 @@ def _lift_leading_systems(messages: Messages) -> Optional[str]:
         return None
     blocks = []
     while messages and messages[0]['role'] == 'system':
-        blocks.append(messages.pop(0)['content'] or '')
+        content = messages.pop(0)['content']
+        blocks.append('' if content is None else content)
     return '\n\n'.join(block for block in blocks if block)
 
 
@@ -84,7 +148,7 @@ class StdTemplateInputs:
         for key in ['label', 'channel', 'margin']:
             if key in inputs:
                 kwargs[key] = inputs[key]
-        messages = inputs['messages']
+        messages = normalize_content_blocks(inputs['messages'])
         tools = inputs.get('tools')
         objects = inputs.get('objects') or {}
         chat_template_kwargs = inputs.get('chat_template_kwargs') or {}

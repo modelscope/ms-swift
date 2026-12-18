@@ -589,6 +589,7 @@ def build_ref_model(
     megatron_config: Optional[MegatronConfig] = None,
     moe_config: Optional['MoEConfig'] = None,
     train_config: Optional[TrainConfig] = None,
+    enable_router_replay: bool = False,
 ) -> Optional[Any]:
     """One frozen auxiliary (reference / teacher), as the BARE twinkle model (cookbook shape).
 
@@ -663,6 +664,7 @@ def build_ref_model(
         moe_config=moe_config if same_family else None,
         remote_group=name,
         instance_id=instance_id,
+        enable_router_replay=enable_router_replay,
     )
     # Freeze every parameter so mcore DDP skips the fp32 grad buffer entirely; must run before
     # the lazy DDP wrap at forward_only and before any optimizer construction.

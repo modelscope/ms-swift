@@ -31,6 +31,13 @@ def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
         assert row['messages'][0]['content'].startswith(source['query'])
 
 
+def test_solution_column_survives_as_reward_reference():
+    """A legacy dataset using ``solution`` as both response and reward reference keeps the column."""
+    got = convert_rows([{'problem': '1+1?', 'solution': '2'}])
+    assert got[0]['messages'][-1]['content'] == '2'
+    assert got[0]['solution'] == '2'
+
+
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 

@@ -23,8 +23,8 @@ class MegatronConfig(Config):
     # Folds grad accumulation into the weight-grad GEMM; the one fusion that can fail at import.
     gradient_accumulation_fusion: bool = True
     masked_softmax_fusion: bool = True
-    # Fuse the DeepSeek sparse-attention indexer kernels (only for models with that indexer).
-    apply_dsa_kernel_fusion: bool = False
+    # Legacy DeepSeek sparse-attention fusion switch; None leaves unset so dsa_kernel_backend can select.
+    apply_dsa_kernel_fusion: Optional[bool] = None
 
     # === Attention ===
     # fp32 softmax: where a long sequence's logits overflow first.

@@ -1,5 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import math
+import re
 import numpy as np
 import torch
 import torch.nn as nn
@@ -12,10 +14,10 @@ from typing import Any, Dict, List, Literal, Optional
 
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
-from ..inputs import StdTemplateInputs
+from ..inputs import StdTemplateInputs, normalize_content_blocks
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args, get_logger
-from ..utils import Context, Prompt, findall
+from ..utils import Context, Prompt, V41_TOKEN_SENTINELS, V41_SENTINEL_BY_TOKEN, findall
 
 logger = get_logger()
 
@@ -115,6 +117,7 @@ class DeepseekVLTemplate(Template):
             return {'inputs_embeds': inputs_embeds}
         else:
             return inputs
+
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
@@ -775,9 +778,160 @@ class DeepseekV41Template(DeepseekV3_1Template):
     jinja_enable_thinking_key = 'enable_thinking'
     # V4.1 shares V4's block placement and whitespace-preserving stripping.
     _is_add_non_thinking_round = Template._is_add_non_thinking_round
-    _remove_thinking_content = DeepseekV4Template._remove_thinking_content
 
     IMAGE_PLACEHOLDER = '<\uff5cdeepseek_image\uff5c>'
+    _GROUNDING_TOKENS = (
+        '<\uff5c/polygon\uff5c>',
+        '<\uff5cpolygon\uff5c>',
+        '<\uff5c/point\uff5c>',
+        '<\uff5cpoint\uff5c>',
+        '<\uff5c/box\uff5c>',
+        '<\uff5cbox\uff5c>',
+        '<\uff5c/ref\uff5c>',
+        '<\uff5cref\uff5c>',
+    )
+    _ASSISTANT_SPECIAL_TOKENS = tuple(V41_TOKEN_SENTINELS) + _GROUNDING_TOKENS
+    _ASSISTANT_SPECIAL_RE = re.compile(
+        '|'.join(re.escape(token) for token in sorted(_ASSISTANT_SPECIAL_TOKENS, key=len, reverse=True)))
+    _LITERAL_SPECIAL_RE = re.compile(
+        '|'.join(re.escape(token) for token in sorted(tuple(V41_TOKEN_SENTINELS) + (IMAGE_PLACEHOLDER,), key=len, reverse=True)))
+    _TOOL_CONTROL_MARKERS = frozenset({
+        '<\uff5cUser\uff5c>', '<\uff5cSystem\uff5c>', '<\uff5cAssistant\uff5c>', '<\uff5cend\u2581of\u2581sentence\uff5c>',
+        '<think>', '</think>', '\uff5cDSML\uff5c'
+    })
+
+    def _plain_backend(self):
+        plain = getattr(self, '_v41_plain_backend', None)
+        if plain is None:
+            backend = getattr(self.tokenizer, 'backend_tokenizer', None)
+            if backend is None:
+                plain = False
+            else:
+                data = json.loads(backend.to_str())
+                data['added_tokens'] = []
+                data['padding'] = None
+                data['truncation'] = None
+                plain = type(backend).from_str(json.dumps(data, ensure_ascii=False))
+            self._v41_plain_backend = plain
+        return plain
+
+    def _plain_encode(self, text: str):
+        if not text:
+            return []
+        plain = self._plain_backend()
+        if plain is False:
+            return list(self._tokenize(text, split_special_tokens=True))
+        return list(plain.encode(text, add_special_tokens=False).ids)
+
+    def _special_token_id(self, token: str) -> int:
+        token_id = self.tokenizer.convert_tokens_to_ids(token)
+        if not isinstance(token_id, int) or token_id < 0:
+            raise ValueError(f'Tokenizer does not define control token {token!r}')
+        return token_id
+
+    def _literal_encode(self, text: str):
+        if not text:
+            return []
+        tokens = []
+        cursor = 0
+        for match in self._LITERAL_SPECIAL_RE.finditer(text):
+            if match.start() > cursor:
+                tokens.extend(self._plain_encode(text[cursor:match.start()]))
+            token = match.group(0)
+            if token in V41_TOKEN_SENTINELS:
+                token = V41_TOKEN_SENTINELS[token]
+            tokens.append(self._special_token_id(token))
+            cursor = match.end()
+        if cursor < len(text):
+            tokens.extend(self._plain_encode(text[cursor:]))
+        return tokens
+
+    def _assistant_encode(self, text: str):
+        if not text:
+            return []
+        tokens = []
+        cursor = 0
+        for match in self._ASSISTANT_SPECIAL_RE.finditer(text):
+            if match.start() > cursor:
+                tokens.extend(self._plain_encode(text[cursor:match.start()]))
+            token = match.group(0)
+            token = V41_TOKEN_SENTINELS.get(token, token)
+            tokens.append(self._special_token_id(token))
+            cursor = match.end()
+        if cursor < len(text):
+            tokens.extend(self._plain_encode(text[cursor:]))
+        return tokens
+
+    @staticmethod
+    def _token_backed_parts(content):
+        ids = mask = None
+        if isinstance(content, list) and content and all(isinstance(token, int) for token in content):
+            ids = list(content)
+        elif isinstance(content, dict):
+            ids = content.get('token_ids', content.get('input_ids'))
+            mask = content.get('loss_scale')
+        if not isinstance(ids, list) or not all(isinstance(token, int) for token in ids):
+            return None, None
+        if mask is not None:
+            if not isinstance(mask, list) or len(mask) != len(ids):
+                raise ValueError('token-backed assistant content loss_scale must align with token_ids')
+            mask = [float(weight) for weight in mask]
+        return list(ids), mask
+
+    def _prepare_token_backed_response(self, content, thinking: bool):
+        ids, mask = self._token_backed_parts(content)
+        marker = [self._special_token_id('<think>')] if thinking else [self._special_token_id('</think>')]
+        if ids[:len(marker)] == marker:
+            ids = ids[len(marker):]
+            if mask is not None:
+                mask = mask[len(marker):]
+        if mask is None:
+            mask = [1.0] * len(ids)
+        return {'token_ids': marker + ids, 'loss_scale': [0.0] * len(marker) + mask}
+
+    @staticmethod
+    def _add_dynamic_eos(input_ids, labels, loss_scale, suffix_tokens_id):
+        # V4.1 suffix tokens already carry their loss weight; keep masked sampled EOS masked.
+        return
+
+    def _fold_reasoning_content(self, inputs) -> None:
+        if not self._get_enable_thinking(inputs):
+            for message in inputs.messages:
+                if message['role'] == 'assistant':
+                    message.pop('reasoning_content', None)
+            return
+        open_marker = V41_SENTINEL_BY_TOKEN['<think>']
+        close_marker = V41_SENTINEL_BY_TOKEN['</think>']
+        for message in inputs.messages:
+            if message['role'] != 'assistant':
+                continue
+            reasoning = message.pop('reasoning_content', None) or ''
+            content = message.get('content') or ''
+            if self._token_backed_parts(content)[0] is not None:
+                continue
+            if not isinstance(content, str):
+                raise ValueError(
+                    f'an assistant turn with reasoning_content must have text content, got {type(content)}.')
+            if self.template_meta.thinking_prefix in content or open_marker in content:
+                if reasoning:
+                    raise ValueError('an assistant turn carries both reasoning_content and inline think content; '
+                                     'keep the reasoning in one of the two.')
+                continue
+            message['content'] = f'{open_marker}{reasoning.strip(chr(10))}{close_marker}{content.lstrip(chr(10))}'
+
+    def _remove_thinking_content(self, content: str, thinking_suffix=None) -> str:
+        close_marker = V41_SENTINEL_BY_TOKEN['</think>']
+        if close_marker in content:
+            answer = content.rsplit(close_marker, 1)[1]
+        else:
+            answer = content
+        return close_marker + answer
+
+    def _remove_history_thinking(self, inputs) -> None:
+        if not self._get_enable_thinking(inputs):
+            return
+        DeepseekV4Template._remove_history_thinking(self, inputs)
+
     TEXT = -1
     IMAGE_START = 0
     IMAGE = 1
@@ -823,23 +977,17 @@ class DeepseekV41Template(DeepseekV3_1Template):
         return system
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
-        # The jinja keeps only the closing marker on assistant turns before the last query and writes
-        # the full empty block on the ones after it; a tool result counts as a query, and historical
-        # tool turns keep their reasoning, so they need the explicit delimiters too.
-        messages = inputs.messages
-        last_query = -1
-        for i, message in enumerate(messages):
-            if message['role'] in ('user', 'tool'):
-                last_query = i
+        open_marker = V41_SENTINEL_BY_TOKEN['<think>']
+        close_marker = V41_SENTINEL_BY_TOKEN['</think>']
         thinking = self._get_enable_thinking(inputs)
-        for i, message in enumerate(messages):
+        for message in inputs.messages:
             if message['role'] != 'assistant':
                 continue
             content = message['content']
             first = content[0] if isinstance(content, list) and content else content
-            if not isinstance(first, str) or first.startswith((thinking_prefix, '</think>')):
+            if not isinstance(first, str) or first.startswith((open_marker, close_marker)):
                 continue
-            prefix = '<think></think>' if thinking and i > last_query else '</think>'
+            prefix = (open_marker + close_marker) if thinking else close_marker
             if isinstance(content, list):
                 content[0] = prefix + first
             else:
@@ -868,7 +1016,124 @@ class DeepseekV41Template(DeepseekV3_1Template):
             messages.append(message)
         inputs.messages = messages
         self._add_non_thinking_prefix(inputs)
+        self._drop_sampled_eos_suffix(inputs)
         return super()._swift_encode(inputs)
+
+    def _drop_sampled_eos_suffix(self, inputs) -> None:
+        if not inputs.extra_kwargs.get('add_eos'):
+            return
+        for message in reversed(inputs.messages):
+            if message['role'] != 'assistant':
+                continue
+            ids, _ = self._token_backed_parts(message.get('content'))
+            stop_id = self.template_meta.stop_token_id
+            if ids and stop_id is not None and ids[-1] == stop_id:
+                inputs.extra_kwargs['add_eos'] = False
+            break
+
+    def encode(self, sample, *args, **kwargs):
+        if isinstance(sample, list):
+            sample = normalize_content_blocks(sample)
+        elif isinstance(sample, dict) and isinstance(sample.get('messages'), list):
+            sample = {**sample, 'messages': normalize_content_blocks(sample['messages'])}
+        return super().encode(sample, *args, **kwargs)
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if inputs.images:
+            for message in inputs.messages:
+                content = message.get('content')
+                if isinstance(content, str) and '<image>' in content:
+                    message['content'] = content.replace('<image>', self.IMAGE_PLACEHOLDER)
+
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        if self.template_backend != 'swift':
+            return
+        for message in inputs.messages:
+            role = message['role']
+            content = message.get('content')
+            if role == 'assistant':
+                if self._token_backed_parts(content)[0] is not None:
+                    message['content'] = self._prepare_token_backed_response(
+                        content, bool(self._get_enable_thinking(inputs)))
+                    continue
+                if isinstance(content, list):
+                    if all(isinstance(part, str) for part in content):
+                        content = ''.join(content)
+                    else:
+                        content = ''.join(part for part in content if isinstance(part, str))
+                message['content'] = self._assistant_encode('' if content is None else content)
+            elif role == 'user':
+                if content is None:
+                    content = ''
+                if not isinstance(content, str):
+                    content = ''.join(part for part in content if isinstance(part, str))
+                message['content'] = self._literal_encode(content)
+            elif role == 'tool':
+                if isinstance(content, list) and all(isinstance(token, int) for token in content):
+                    continue
+                items = content if isinstance(content, list) else [content]
+                tokens = []
+                buffer = []
+
+                def flush():
+                    if buffer:
+                        tokens.extend(self._literal_encode(''.join(buffer)))
+                        buffer.clear()
+
+                for item in items:
+                    if isinstance(item, int):
+                        flush()
+                        tokens.append(item)
+                    elif isinstance(item, str) and item in self._TOOL_CONTROL_MARKERS:
+                        flush()
+                        tokens.append(self._special_token_id(item))
+                    elif isinstance(item, str):
+                        buffer.append(item)
+                    elif item is not None:
+                        buffer.append(str(item))
+                flush()
+                message['content'] = [tokens]
+
+    def _system_ids(self, system: str):
+        ids = []
+        marker = '<\uff5cSystem\uff5c>'
+        if system.startswith(marker):
+            ids.append(self._special_token_id(marker))
+            system = system[len(marker):]
+        ids.extend(self._literal_encode(system))
+        return ids
+
+    def _concat_context_list(self, context_list, res_context_list, res_context_type, **kwargs):
+        system = kwargs.get('system')
+        query = kwargs.get('query')
+        if isinstance(query, list) or isinstance(system, str):
+            expanded = []
+            for context in context_list:
+                if isinstance(context, str) and isinstance(query, list) and '{{QUERY}}' in context:
+                    head, _, tail = context.partition('{{QUERY}}')
+                    if head:
+                        expanded.append(head)
+                    if query:
+                        expanded.append(query)
+                    if tail:
+                        expanded.append(tail)
+                elif isinstance(context, str) and isinstance(system, str) and '{{SYSTEM}}' in context:
+                    head, _, tail = context.partition('{{SYSTEM}}')
+                    if head:
+                        expanded.append(head)
+                    system_ids = self._system_ids(system)
+                    if system_ids:
+                        expanded.append(system_ids)
+                    if tail:
+                        expanded.append(tail)
+                else:
+                    expanded.append(context)
+            context_list = expanded
+            system = None
+            query = None
+        kwargs.update(system=system, query=query)
+        return super()._concat_context_list(context_list, res_context_list, res_context_type, **kwargs)
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
@@ -909,12 +1174,19 @@ class DeepseekV41Template(DeepseekV3_1Template):
                 role, content = message['role'], message['content']
                 if role == 'tool':
                     # The merged query gets one assistant header at the end.
-                    if content[-1:] == ['<\uff5cAssistant\uff5c>']:
+                    if isinstance(content, list) and content[-1:] == ['<\uff5cAssistant\uff5c>']:
                         content = content[:-1]
-                    prompt.extend(content)
+                    elif isinstance(content, str) and content.endswith('<\uff5cAssistant\uff5c>'):
+                        content = content[:-len('<\uff5cAssistant\uff5c>')]
+                    if isinstance(content, list):
+                        prompt.extend(content)
+                    else:
+                        prompt.append('' if content is None else content)
                 else:
                     prefix = '<\uff5cSystem\uff5c>' if role == 'system' else '<\uff5cUser\uff5c>'
-                    prompt.append(prefix + (content or ''))
+                    prompt.append(prefix)
+                    if content:
+                        prompt.append(content)
             prompt.append('<\uff5cAssistant\uff5c>')
             # A raw tool prompt keeps all query tokens masked during training.
             messages[start:end] = [{'role': 'tool', 'content': prompt}]

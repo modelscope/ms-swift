@@ -479,7 +479,8 @@ class RemoteWeightSync:
             if uri in self._snapshots:
                 self._unconfirmed.setdefault(uri, set()).add(request_id)
 
-    def sync_weights(self, merge_and_sync: bool = True) -> None:
+    def sync_weights(self, merge_and_sync: bool = True, skip_base_sync: bool = False) -> None:
+        # Remote publish always ships a full snapshot; the LoRA-only knobs have no wire meaning here.
         with self._publish_lock:
             if self._closed:
                 raise RuntimeError('Remote weight sync is closed.')

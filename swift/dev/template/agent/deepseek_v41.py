@@ -3,7 +3,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from ..utils import Prompt
+from ..utils import Prompt, V41_SENTINEL_BY_TOKEN
 from .base import BaseAgentTemplate
 from .protocol import Function
 
@@ -46,13 +46,23 @@ def _to_json(value: Any) -> str:
         return json.dumps(value, ensure_ascii=True)
 
 
+_S_DSML = V41_SENTINEL_BY_TOKEN['\uff5cDSML\uff5c']
+_S_THINK = V41_SENTINEL_BY_TOKEN['<think>']
+_S_ENDTHINK = V41_SENTINEL_BY_TOKEN['</think>']
+
+
 def _encode_arguments_to_dsml(arguments: Dict[str, Any]) -> str:
     lines = []
     for name, value in arguments.items():
         is_string = 'true' if isinstance(value, str) else 'false'
         value = value if isinstance(value, str) else _to_json(value)
-        lines.append(f'<｜DSML｜ parameter name="{name}" string="{is_string}">{value}</｜DSML｜ parameter>')
+        lines.append(f'<{_S_DSML} parameter name="{name}" string="{is_string}">{value}</{_S_DSML} parameter>')
     return '\n'.join(lines)
+
+
+def _mark_tool_template(text: str) -> str:
+    # Only the template's own control tokens are marked; token names inside tool schemas stay literal.
+    return (text.replace('｜DSML｜', _S_DSML).replace('<think>', _S_THINK).replace('</think>', _S_ENDTHINK))
 
 
 class DeepSeekV41AgentTemplate(BaseAgentTemplate):
@@ -101,8 +111,9 @@ class DeepSeekV41AgentTemplate(BaseAgentTemplate):
         return assistant_content, prompt
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
-        tool_schemas = [_to_json(self.unwrap_tool(tool)) for tool in tools]
-        tools_section = TOOLS_TEMPLATE.format(tool_schemas='\n'.join(tool_schemas))
+        tool_schemas = '\n'.join(_to_json(self.unwrap_tool(tool)) for tool in tools)
+        pre, _, post = TOOLS_TEMPLATE.partition('{tool_schemas}')
+        tools_section = _mark_tool_template(pre) + tool_schemas + _mark_tool_template(post)
         # V4.1 always separates tool schemas from system text, even when it is empty.
         return f'{system or ""}\n\n{tools_section}'
 
@@ -113,10 +124,20 @@ class DeepSeekV41AgentTemplate(BaseAgentTemplate):
             name = tool_call['name']
             arguments = tool_call['arguments']
             if not isinstance(arguments, dict):
-                # the jinja keeps a non-mapping payload as a single `arguments` parameter
-                arguments = {'arguments': arguments}
+                # Tolerate JSON strings, including double-encoded ones; a non-mapping payload
+                # stays a single `arguments` parameter, matching the official 1214 encoding.
+                for _ in range(2):
+                    if isinstance(arguments, str):
+                        try:
+                            arguments = json.loads(arguments)
+                        except Exception:
+                            break
+                    else:
+                        break
+                if not isinstance(arguments, dict):
+                    arguments = {'arguments': tool_call['arguments']}
             dsml_args = _encode_arguments_to_dsml(arguments)
-            invocations.append(f'<｜DSML｜ invoke name="{name}">\n{dsml_args}\n</｜DSML｜ invoke>')
+            invocations.append(f'<{_S_DSML} invoke name="{name}">\n{dsml_args}\n</{_S_DSML} invoke>')
 
         tool_calls = '\n'.join(invocations)
-        return f'<｜DSML｜ calls>\n{tool_calls}\n</｜DSML｜ calls>'
+        return f'<{_S_DSML} calls>\n{tool_calls}\n</{_S_DSML} calls>'
