@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from twinkle.processor import is_precollated_batch, precollated_sample_counts
+from twinkle.utils import uncollected
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -19,6 +20,11 @@ def _strip_preference_side(encoded: dict, prefix: str) -> dict:
     feature = {key[len(prefix) + 1:]: value for key, value in encoded.items() if key.startswith(prefix + '_')}
     feature.pop('length', None)
     return feature
+
+
+def is_pre_encoded_preference_row(row: dict) -> bool:
+    """Whether a paired preference row already carries both encoded sides."""
+    return 'chosen_input_ids' in row and 'rejected_input_ids' in row
 
 
 def _sample_slices(counts: List[int]) -> List[slice]:
@@ -79,7 +85,7 @@ class PreferenceBatchEncoder:
         """Raw/encoded rows -> interleaved features ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``."""
         features: List[dict] = []
         for row in rows:
-            if 'chosen_input_ids' in row and 'rejected_input_ids' in row:
+            if is_pre_encoded_preference_row(row):
                 features.extend(preference_row_transform([row]))
                 continue
             encoded = self.template.encode(row)
@@ -172,9 +178,7 @@ class PreferenceBatchEncoder:
             self.reference.reload_to_gpu()
         try:
             if sharded:
-                outputs = self.reference.forward_only_logps(**kwargs)
-                uncollected = getattr(outputs, 'uncollected', None)
-                return uncollected() if callable(uncollected) else outputs
+                return uncollected(self.reference.forward_only_logps(**kwargs))
             return self.reference.forward_only(**kwargs).get('logps')
         finally:
             if self.offload_ref_model:

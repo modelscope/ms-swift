@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from swift.dev.builder import build_dataloaders, build_dp_mesh
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.dataset.encoded_dataset import is_pre_encoded_columns
 from swift.dev.processor import InputProcessor, input_processor_kwargs
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.preparation import prepare_template, prepare_training_model
@@ -26,9 +27,7 @@ def _collate_worker_rows(processor: InputProcessor, rows: list, row_transform: O
     first = rows[0]
     while isinstance(first, (list, tuple)) and first:
         first = first[0]
-    encoded = any(
-        key in ('input_ids', 'input_embedding') or key.endswith(('_input_ids', '_input_embedding')) for key in first)
-    if not encoded:
+    if not is_pre_encoded_columns(first):
         rows = processor.template.batch_encode(rows)
     if row_transform is not None:
         rows = row_transform(rows)

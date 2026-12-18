@@ -9,8 +9,10 @@ __all__ = ['EncodedDataset', 'is_pre_encoded_columns']
 
 
 def is_pre_encoded_columns(columns) -> bool:
-    """Whether rows already carry tokenized sequences (standard or preference side)."""
-    return any(name == 'input_ids' or name.endswith('_input_ids') for name in columns)
+    """Whether rows already carry encoded model inputs (possibly side-prefixed)."""
+    return any(
+        name in ('input_ids', 'input_embedding') or name.endswith(('_input_ids', '_input_embedding'))
+        for name in columns)
 
 
 class EncodedDataset(SwiftDataset):

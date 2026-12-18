@@ -45,9 +45,8 @@ def build_preference_objects(
     uses_reference = rl_config.rl_type in _REF_TYPES and not rl_config.reference_free
     shared_reference = has_adapter(configs.tuner) and not rl_config.ref_adapters and not rl_config.sync_ref_model
     separate_reference = uses_reference and not shared_reference
-    colocate = configs.rollout is not None and configs.rollout.sampler_mode == 'colocate'
     if separate_reference:
-        parallel_spec, group_size = reference_layout(rl_config, configs.distributed, colocate=colocate)
+        parallel_spec, group_size, colocate = reference_layout(configs)
         auxiliary_groups = ((REF_GROUP, group_size, colocate), )
     else:
         parallel_spec, auxiliary_groups = None, ()

@@ -29,9 +29,9 @@ def needs_critic(rl: RLConfig) -> bool:
 
 
 def _uses_reference(rl: RLConfig) -> bool:
-    """Whether the policy recipe needs a reference forward lane."""
+    """Whether the policy recipe needs a reference forward lane for its KL term."""
     if needs_critic(rl):
-        return True
+        return rl.kl_coef != 0.0
     return bool(rl.beta and rl.calculate_KL is not False)
 
 
@@ -53,7 +53,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     if has_critic:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if _uses_reference(rl) and not _uses_shared_reference(configs):
-        parallel_spec, _ = reference_layout(rl, configs.distributed, colocate=False)
+        parallel_spec, _, _ = reference_layout(configs)
         requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
     requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
@@ -337,7 +337,7 @@ def build_policy_objects(
         if _uses_shared_reference(configs):
             reference = model
         else:
-            parallel_spec, _ = reference_layout(rl, configs.distributed, colocate=False)
+            parallel_spec, _, _ = reference_layout(configs)
             model_id = rl.ref_model or (configs.model.model if needs_critic(rl) else None)
             if model_id is None:
                 raise ValueError('A policy reference needs an explicit --ref_model (or a platform default derived '
