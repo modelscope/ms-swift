@@ -78,14 +78,47 @@ class Gemma3TextTemplateMeta(TemplateMeta):
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<end_of_turn>\n'])
     suffix: Prompt = field(default_factory=lambda: ['<end_of_turn>'])
 
+    def __post_init__(self):
+        default_system = self.default_system
+        self.default_system = None
+        super().__post_init__()
+        self.support_system = True
+        self.default_system = default_system
+
 
 class Gemma3Template(Template):
 
+    @staticmethod
+    def _prepend_system_to_message(message: Dict[str, Any], system: str) -> None:
+        content = message.get('content')
+        if content is None:
+            message['content'] = system + '\n\n'
+        elif isinstance(content, str):
+            message['content'] = system + '\n\n' + content
+        elif isinstance(content, list):
+            if (content and isinstance(content[0], dict) and content[0].get('type') == 'text'
+                    and isinstance(content[0].get('text'), str)):
+                message['content'] = [{**content[0], 'text': system + '\n\n' + content[0]['text']}, *content[1:]]
+            elif content and isinstance(content[0], str):
+                message['content'] = [system + '\n\n' + content[0], *content[1:]]
+            elif content and isinstance(content[0], dict):
+                message['content'] = [{'type': 'text', 'text': system + '\n\n'}, *content]
+            else:
+                message['content'] = system + '\n\n'
+        else:
+            message['content'] = system + '\n\n' + str(content)
+
+    def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
+        if not inputs.messages:
+            return None
+        if inputs.messages[0]['role'] == 'assistant':
+            inputs.messages.insert(0, {'role': 'user', 'content': ''})
+        system = super()._get_system(inputs)
+        if system:
+            self._prepend_system_to_message(inputs.messages[0], system)
+        return None
+
     def _swift_encode(self, inputs: StdTemplateInputs):
-        if inputs.system is not None:
-            system = inputs.system
-            inputs.system = None
-            inputs.messages[0]['content'] = system + '\n\n' + inputs.messages[0]['content']
         for message in inputs.messages:
             if message['role'] == 'assistant' and isinstance(message['content'], str):
                 message['content'] = message['content'].strip('\n')
