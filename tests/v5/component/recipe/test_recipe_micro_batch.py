@@ -25,10 +25,15 @@ class Model:
         self.calls, self.steps = [], 0
         self.saved = []
         self.metric_calls = 0
+        self.forward_only_calls = []
 
     def forward_backward(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
         self.calls.append(kwargs)
+
+    def forward_only(self, **kwargs):
+        self.forward_only_calls.append(kwargs)
+        return {'logps': [[0.0]]}
 
     def clip_grad_and_step(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
@@ -228,68 +233,44 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
 
     kwargs = encoder([batch], micro_batch_size=1)
 
-    assert kwargs['compute_reference'] is True
+    assert 'compute_reference' not in kwargs
+    assert model.forward_only_calls[0]['disable_lora'] is True
+    assert kwargs['ref_logps'] is not None
     assert kwargs['micro_batch_size'] is None
     assert is_precollated_batch(kwargs['inputs'][0])
     assert precollated_sample_counts(kwargs['inputs']) == [1]
 
 
-def test_preference_encoder_requires_the_complete_device_mesh_layout():
-    policy = DeviceMesh.from_sizes(world_size=2, dp_size=2)
-    assert policy == policy
-    different = DeviceMesh.from_sizes(world_size=2, dp_size=2, sequence_parallel=True)
-    assert policy != different
-    assert policy != None  # noqa: E711
-
-
-@pytest.mark.parametrize(('same_mesh', 'lazy_reference'), [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize('shared_reference', [False, True])
 @pytest.mark.parametrize('local_batch_count', [1, 2])
-def test_preference_encoder_preserves_reference_micro_batch_boundaries(same_mesh, lazy_reference, local_batch_count):
+def test_preference_encoder_preserves_reference_micro_batch_boundaries(local_batch_count, shared_reference):
     counts = [2, 1] * local_batch_count
     ref_logps = list(range(sum(counts)))
-    shards = [ref_logps[:sum(counts[:local_batch_count])], ref_logps[sum(counts[:local_batch_count]):]]
     calls = []
 
-    class Shard:
+    class Policy(Model):
 
-        def __init__(self, values):
-            self.values = values
-
-        def split(self, parts):
-            return [self.values[part] for part in parts]
-
-    class Handle:
-
-        def uncollected(self):
-            return [Shard(shard) for shard in shards]
+        def forward_only(self, **kwargs):
+            calls.append((kwargs['inputs'], kwargs['micro_batch_size'], kwargs.get('disable_lora')))
+            return {'logps': ref_logps}
 
     class Reference:
 
-        def __init__(self, mesh):
-            self.device_mesh = mesh
-
-        def forward_only_logps(self, *, inputs, micro_batch_size, **kwargs):
-            calls.append(('logps', inputs, micro_batch_size))
-            return Handle() if lazy_reference else ref_logps
-
         def forward_only(self, *, inputs, micro_batch_size, **kwargs):
-            calls.append(('forward_only', inputs, micro_batch_size))
+            calls.append((inputs, micro_batch_size, kwargs.get('disable_lora')))
             return {'logps': ref_logps}
 
     mesh = DeviceMesh.from_spec('dp2')
-    model = Model(2)
-    model.device_mesh = mesh
-    ref_mesh = mesh if same_mesh else DeviceMesh.from_spec('dp1')
-    encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=Reference(ref_mesh))
+    policy = Policy(2)
+    policy.device_mesh = mesh
+    reference = policy if shared_reference else Reference()
+    encoder = PreferenceBatchEncoder(policy, None, rl_type='dpo', reference=reference)
     batches = [make_precollated_batch({'input_ids': [index]}, count) for index, count in enumerate(counts)]
 
     kwargs = encoder(batches, micro_batch_size=1)
     dispatched = _dispatch_args(['p0', 'p1'], 'slice_dp', 'all', mesh, (), kwargs)
 
-    assert len(calls) == 1
-    assert calls[0][0] == ('logps' if same_mesh else 'forward_only')
-    assert calls[0][1] == batches
-    assert calls[0][2] is None
+    assert calls == [(batches, None, True if shared_reference else None)]
     assert [item[2]['inputs'] for item in dispatched
             ] == [batches[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)]
     expected = []

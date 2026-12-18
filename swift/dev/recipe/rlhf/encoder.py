@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from twinkle.processor import is_precollated_batch, precollated_sample_counts
-from twinkle.utils import uncollected
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -158,49 +157,42 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    def _ref_logps(self,
-                   features: List[dict],
-                   *,
-                   micro_batch_size: Optional[int],
-                   sharded: bool = False) -> Optional[Any]:
-        """Reference logps for ``features``; ``sharded`` returns the per-rank lazy handles instead.
+    def _ref_logps(self, features: List[dict], *, micro_batch_size: Optional[int]) -> Optional[Any]:
+        """Reference logps for ``features``.
 
         The reference is either the policy itself with LoRA disabled (shared weights) or a separate
-        frozen model, optionally moved to CPU between forwards. Same-mesh separate references use
-        ``forward_only_logps`` to keep the transport lazy; every other caller gets the logps channel.
+        frozen model, optionally moved to CPU between forwards.
         """
         if self.reference is None:
             return None
-        kwargs = {'inputs': features, 'compute_loss': False, 'micro_batch_size': micro_batch_size}
+        kwargs = {
+            'inputs': features,
+            'compute_loss': False,
+            'micro_batch_size': micro_batch_size,
+            'output_fields': ('logps', ),
+            'return_logits': False,
+        }
         if self.reference is self.model:
-            return self.model.forward_only(**kwargs, disable_lora=True).get('logps')
-        if self.offload_ref_model:
-            self.reference.reload_to_gpu()
-        try:
-            if sharded:
-                return uncollected(self.reference.forward_only_logps(**kwargs))
-            return self.reference.forward_only(**kwargs).get('logps')
-        finally:
+            output = self.model.forward_only(**kwargs, disable_lora=True)
+        else:
             if self.offload_ref_model:
-                self.reference.offload_to_cpu()
+                self.reference.reload_to_gpu()
+            try:
+                output = self.reference.forward_only(**kwargs)
+            finally:
+                if self.offload_ref_model:
+                    self.reference.offload_to_cpu()
+        if callable(getattr(output, 'result', None)):
+            output = output.result()
+        return output.get('logps')
 
-    def _split_precollated_logps(self, logps: Any, rows: List[dict], *, sharded: bool) -> Any:
+    def _split_precollated_logps(self, logps: Any, rows: List[dict]) -> Any:
         """Restore one reference-logps slice per indivisible PrecollatedBatch."""
         counts = precollated_sample_counts(rows)
         if logps is None or counts is None:
             return logps
-        if sharded and isinstance(logps, list) and all(callable(getattr(item, 'split', None)) for item in logps):
-            data_world_size = self.model.device_mesh.data_world_size
-            if len(rows) % data_world_size:
-                raise ValueError('The precollated micro-batch count must be divisible by model DP.')
-            if len(logps) != data_world_size:
-                raise ValueError('The reference must return one lazy handle per model data rank.')
-            local_count = len(rows) // data_world_size
-            split_handles = []
-            for rank, handle in enumerate(logps):
-                start = rank * local_count
-                split_handles.extend(handle.split(_sample_slices(counts[start:start + local_count])))
-            return split_handles
+        if hasattr(logps, 'dim'):
+            return list(logps.split(tuple(counts)))
         parts = _sample_slices(counts)
         split = getattr(logps, 'split', None)
         if callable(split):
@@ -208,16 +200,12 @@ class PreferenceBatchEncoder:
         return [logps[part] for part in parts]
 
     def _precollated_kwargs(self, rows: List[dict]) -> Dict[str, Any]:
-        """Forward kwargs for worker-precolated rows; same-mesh references keep lazy shard handles."""
+        """Forward kwargs for worker-precolated rows."""
         kwargs: Dict[str, Any] = {'inputs': rows, 'gradient_accumulation_steps': 1, 'micro_batch_size': None}
         if self._is_reward:
             kwargs['task'] = 'seq_cls'
-        elif self.reference is self.model:
-            kwargs['compute_reference'] = True
         elif self.reference is not None:
-            sharded = (self.model.device_mesh is not None and self.model.device_mesh == self.reference.device_mesh)
-            logps = self._split_precollated_logps(
-                self._ref_logps(rows, micro_batch_size=None, sharded=sharded), rows, sharded=sharded)
+            logps = self._split_precollated_logps(self._ref_logps(rows, micro_batch_size=None), rows)
             if logps is not None:
                 kwargs['ref_logps'] = logps
         return kwargs
