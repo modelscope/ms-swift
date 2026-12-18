@@ -29,10 +29,13 @@ class MediaGraphPath:
 
 class MultimodalGraphAdapter:
 
-    def __init__(self, paths: Sequence[MediaGraphPath], processor, image_token_id: int):
+    def __init__(self, paths: Sequence[MediaGraphPath], processor, image_token_id: int, make_dummy: Callable = None):
         self.paths = tuple(paths)
         self.processor = processor
         self.image_token_id = image_token_id
+        # Families whose image processor uses a non-Qwen schema (e.g. gemma4_unified soft tokens)
+        # supply their own dummy builder; the default assumes image_grid_thw.
+        self.make_dummy = make_dummy or self._make_image_dummy
 
     def _make_image_dummy(self) -> Dict:
         from PIL import Image
@@ -51,7 +54,7 @@ class MultimodalGraphAdapter:
             if path.media_type != 'image':
                 raise NotImplementedError(f'No dummy injector is registered for {path.media_type!r}.')
             if not any(batch.get(key) is not None for key in path.input_keys):
-                inject_dummy_media(batch, make_dummy=self._make_image_dummy, image_token_id=self.image_token_id)
+                inject_dummy_media(batch, make_dummy=self.make_dummy, image_token_id=self.image_token_id)
         return batch
 
 

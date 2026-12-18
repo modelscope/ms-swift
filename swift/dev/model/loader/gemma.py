@@ -241,6 +241,23 @@ class Gemma4UnifiedLoader(ModelLoader):
             aligner=['model.embed_vision', 'model.embed_audio'],
         )
 
+    def build_multimodal_graph_adapter(self, processor, config):
+        adapter = super().build_multimodal_graph_adapter(processor, config)
+        if adapter is None:
+            return None
+        # Gemma4Unified's image processor emits soft tokens (pixel_values / image_position_ids /
+        # num_soft_tokens_per_image), not image_grid_thw; the placeholder count is the soft-token count.
+        image_processor = processor.image_processor
+
+        def make_dummy():
+            from PIL import Image
+            dummy = dict(image_processor(images=[Image.new('RGB', (32, 32))], return_tensors='pt'))
+            dummy['num_tokens'] = int(dummy['num_soft_tokens_per_image'][0])
+            return dummy
+
+        adapter.make_dummy = make_dummy
+        return adapter
+
     models = [
         ('google/gemma-4-12B', 'google/gemma-4-12B'),
         ('google/gemma-4-12B-it', 'google/gemma-4-12B-it'),
