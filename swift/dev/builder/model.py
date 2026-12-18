@@ -654,7 +654,10 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
-    same_family = model_type is None
+    # process.py defaults ref_model_type to the policy's model_type for a full-tuner run with a reference,
+    # so an explicit model_type equal to the policy's is still the SAME family (share train_config etc.);
+    # only a genuinely different ref architecture opts out.
+    same_family = model_type is None or model_type == model_config.model_type
     frozen = build_model(
         config,
         dist,
