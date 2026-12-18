@@ -462,6 +462,8 @@ def _check_rl_advanced(
 
     normalize_advantage_estimator(rl_config)
     cfg = rl_config
+    _check_teacher_fsdp(cfg, distributed_config)
+    _check_ref_critic_fsdp(cfg, distributed_config)
     _check_policy_only_knobs(cfg)
     _check_distill_only_knobs(cfg)
     if reward_config is not None and reward_config.env_reward_weight < 0:
@@ -1320,6 +1322,15 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
             raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
                              f'({distributed_config.layout_spec}), got {ref_spec!r}. Leave '
                              f'ref_parallel_spec unset to inherit it, or describe the same layout.')
+    if cfg.ref_fsdp is not None and distributed_config is not None:
+        from .distributed_config import resolve_role_fsdp
+
+        ref_fsdp, ref_fsdp_config = resolve_role_fsdp(cfg.ref_fsdp, distributed_config)
+        if ref_fsdp != distributed_config.fsdp or (distributed_config.fsdp
+                                                    and ref_fsdp_config != distributed_config.fsdp_config):
+            raise ValueError('sync_ref_model paired EMA requires the reference FSDP selection to match the policy '
+                             f'FSDP configuration, got ref_fsdp={cfg.ref_fsdp!r}. Leave ref_fsdp unset to inherit '
+                             'the policy FSDP selection, or use the same FSDP configuration.')
 
 
 def _check_chord(cfg: 'RLConfig') -> None:
@@ -1523,6 +1534,47 @@ def _check_sdar(cfg: 'RLConfig') -> None:
         raise ValueError('SDAR and RLSD cannot be enabled together.')
 
 
+def _check_teacher_fsdp(cfg: 'RLConfig', distributed_config: Optional['DistributedConfig']) -> None:
+    from .distributed_config import is_role_fsdp_disabled
+
+    if cfg.teacher_fsdp is None:
+        return
+    if cfg.teacher_deepspeed:
+        raise ValueError('teacher_fsdp and teacher_deepspeed are mutually exclusive.')
+    if is_role_fsdp_disabled(cfg.teacher_fsdp):
+        return
+    if cfg.rl_type != 'gkd':
+        raise ValueError('teacher_fsdp is only supported for rl_type=gkd.')
+    if cfg.teacher_backend != 'model':
+        raise ValueError("teacher_fsdp requires teacher_backend='model'.")
+    if not cfg.teacher_model or cfg._teacher_use_disable_adapter:
+        raise ValueError('teacher_fsdp requires a separate frozen teacher_model.')
+    if distributed_config is not None and (
+        distributed_config.mode == 'remote' or distributed_config.backend in ('megatron', 'unsloth')
+    ):
+        raise ValueError('teacher_fsdp requires an in-process Transformers teacher.')
+
+
+def _check_ref_critic_fsdp(cfg: 'RLConfig', distributed_config: Optional['DistributedConfig']) -> None:
+    """Validate the reference/critic FSDP selectors against their role availability and backend."""
+    from .distributed_config import is_role_fsdp_disabled
+
+    for role, value in (('ref', cfg.ref_fsdp), ('critic', cfg.critic_fsdp)):
+        if value is None or is_role_fsdp_disabled(value):
+            continue
+        if distributed_config is not None and (
+            distributed_config.mode == 'remote' or distributed_config.backend in ('megatron', 'unsloth')
+        ):
+            raise ValueError(f'{role}_fsdp requires an in-process Transformers {role} model '
+                             '(mode=ray with the hf backend).')
+    if cfg.critic_fsdp is not None:
+        if cfg.rl_type not in POLICY_RL_TYPES:
+            raise ValueError(f'critic_fsdp is only supported by the policy recipes '
+                             f'{sorted(POLICY_RL_TYPES)}; got rl_type={cfg.rl_type!r}.')
+        if cfg.advantage_estimator != 'gae':
+            raise ValueError("critic_fsdp requires a critic (advantage_estimator='gae').")
+
+
 def _check_distillation(cfg: 'RLConfig', model_config: Optional['ModelConfig'] = None) -> None:
     """Validate the single GKD family shared by full-vocab, top-k and privileged views."""
     if cfg.rl_type != 'gkd':
@@ -1551,6 +1603,7 @@ def _check_teacher_config(
             'teacher_model_type',
             'teacher_model_revision',
             'teacher_deepspeed',
+            'teacher_fsdp',
             'offload_teacher_model',
             'teacher_tags',
             'teacher_tag_key',
@@ -1585,10 +1638,12 @@ def _check_teacher_config(
         if requested:
             raise ValueError(
                 f'{requested} require a teacher_model or dynamic self-teacher; this policy run has neither.')
-    if remote and cfg.teacher_backend == 'model' and teachers and (cfg.teacher_adapters or cfg.teacher_deepspeed
-                                                                   or cfg.offload_teacher_model):
-        raise ValueError('remote model teachers are server-owned; teacher_adapters, teacher_deepspeed and '
-                         'offload_teacher_model require mode=ray.')
+    from .distributed_config import is_role_fsdp_disabled
+    if remote and cfg.teacher_backend == 'model' and teachers and (
+            cfg.teacher_adapters or cfg.teacher_deepspeed or cfg.offload_teacher_model
+            or (cfg.teacher_fsdp and not is_role_fsdp_disabled(cfg.teacher_fsdp))):
+        raise ValueError('remote model teachers are server-owned; teacher_adapters, teacher_deepspeed, '
+                         'teacher_fsdp and offload_teacher_model require mode=ray.')
     if remote and cfg.teacher_backend == 'sampler' and cfg._teacher_use_disable_adapter:
         raise ValueError('remote sampler dynamic self-teacher cannot disable the policy adapter; run mode=ray '
                          'or use teacher_backend=model.')
@@ -1616,8 +1671,10 @@ def _check_teacher_config(
                              "teacher_backend='model' or choose a positive gkd_logits_topk.")
         if cfg.teacher_model_parallel_spec is not None:
             raise ValueError("teacher_model_parallel_spec is only valid with teacher_backend='model'.")
-        if cfg.teacher_deepspeed or cfg.offload_teacher_model:
-            raise ValueError("teacher_deepspeed/offload_teacher_model require teacher_backend='model'.")
+        if (cfg.teacher_deepspeed or cfg.offload_teacher_model
+                or (cfg.teacher_fsdp and not is_role_fsdp_disabled(cfg.teacher_fsdp))):
+            raise ValueError("teacher_deepspeed/teacher_fsdp/offload_teacher_model require "
+                             "teacher_backend='model'.")
         if cfg.teacher_sampler_parallel_spec is not None:
             axes = DeviceMesh.parse_spec(cfg.teacher_sampler_parallel_spec)
             rejected = sorted(set(axes) - {'tp_size', 'dp_size'})
@@ -3038,13 +3095,16 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Option
                 f'forwards, but rl_type={rl_type!r} with tuner={tuner!r} builds none: LoRA without '
                 '--ref_adapters reads the reference off the policy itself, and the other algorithms fold the '
                 'reference into their loss. Remove --offload_ref_model.')
+    # A beta=0 policy algorithm drops its KL term, so it needs no reference even under full tuning.
+    if rl_type in RL_TYPES_DROPPING_REF_AT_BETA_ZERO and rl_config.beta == 0.0:
+        uses_ref = False
+    if rl_config.ref_fsdp is not None and not (uses_ref and not rl_config.reference_free):
+        raise ValueError(f'RLConfig.ref_fsdp={rl_config.ref_fsdp!r} is not used by rl_type={rl_type!r}'
+                         f' with tuner={tuner!r}: ref_fsdp only configures a separately built frozen reference.')
     if rl_config.ref_model is None:
         if rl_config.ref_adapters:
             raise ValueError('ref_adapters requires a reference model; call process_configs or set ref_model.')
         return
-    # A beta=0 policy algorithm drops its KL term, so it needs no reference even under full tuning.
-    if rl_type in RL_TYPES_DROPPING_REF_AT_BETA_ZERO and rl_config.beta == 0.0:
-        uses_ref = False
     if not uses_ref:
         raise ValueError(f'RLConfig.ref_model={rl_config.ref_model!r} is not used by rl_type={rl_type!r}'
                          f' with tuner={tuner!r}: a separate reference is loaded only by '

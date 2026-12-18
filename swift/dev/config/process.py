@@ -365,6 +365,15 @@ def _resolve_model(model_config: 'ModelConfig', dataset_config: Optional['Datase
     # Preserve the user-passed id before overwriting with the local dir (args.json records the
     # portable id); the FIRST id wins -- it is the one actually typed by the user.
     model_config._model_id_or_path = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    # Record the resolved hub scheme too, so a role reference like hf://same-id cannot be mistaken
+    # for the policy's checkpoint when the policy was resolved from the other hub.
+    if not getattr(model_config, '_model_scheme', None):
+        from swift.dev.utils.hub import use_hf_hub
+
+        effective_hf = use_hf if use_hf is not None else (scheme_hf if scheme_hf is not None else use_hf_hub())
+        _, kind, _ = model_config._split_model_ref(model_config._model_id_or_path)
+        if kind == 'id' and '://' not in str(model_config._model_id_or_path):
+            model_config._model_scheme = 'hf' if effective_hf else 'ms'
     model_config.model = safe_snapshot_download(
         model_config.model, revision=model_config.model_revision, use_hf=use_hf, hub_token=hub_token)
 
@@ -741,7 +750,9 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if distributed_config.world_size is None:
         return
-    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+    # The sampler engine has no fsdp/cp/ep training axis (and defaults to one replica per card):
+    # copy the trainer's card count, not its layout.
+    rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
@@ -902,8 +913,10 @@ def _derive_rl_ref_model(model_config: 'ModelConfig', tuner_config: Optional['Tu
         rl_config.ref_model = None
     elif rl_type in RL_TYPES_USING_REF_MODEL and (tuner == 'full' or rl_config.ref_adapters):
         rl_config.ref_model = rl_config.ref_model or model_config.model
-        rl_config.ref_model_type = rl_config.ref_model_type or model_config.model_type
-        rl_config.ref_model_revision = rl_config.ref_model_revision or model_config.model_revision
+        if model_config._is_same_checkpoint(
+                rl_config.ref_model, model_revision=rl_config.ref_model_revision):
+            rl_config.ref_model_type = rl_config.ref_model_type or model_config.model_type
+            rl_config.ref_model_revision = rl_config.ref_model_revision or model_config.model_revision
     if (getattr(rl_config, 'sync_ref_model', False) and rl_type in POLICY_RL_TYPES and tuner != 'full'
             and not rl_config.ref_adapters and not rl_config.ref_model):
         # A LoRA run's default reference is the policy actor (disable_adapter), but sync_ref_model

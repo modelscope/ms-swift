@@ -259,6 +259,120 @@ def test_prm_channel_and_scorer_knobs():
     _check_prm(RLConfig(rl_type='dpo'), _explicit(RewardConfig(), 'prm_orm_mix'))  # early-return, no PRM
 
 
+@pytest.mark.parametrize(
+    'overrides, distributed, message',
+    [
+        ({
+            'teacher_deepspeed': 'zero3'
+        }, None, 'mutually exclusive'),
+        ({
+            'teacher_model': None
+        }, None, 'requires a separate frozen teacher_model'),
+        ({
+            'rl_type': 'grpo'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'rl_type': 'mopd'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'teacher_backend': 'sampler',
+            'gkd_logits_topk': 4
+        }, None, "requires teacher_backend='model'"),
+        ({}, DistributedConfig(mode='remote'), 'requires an in-process Transformers teacher'),
+        ({}, DistributedConfig(backend='megatron'), 'requires an in-process Transformers teacher'),
+        ({}, DistributedConfig(backend='unsloth'), 'requires an in-process Transformers teacher'),
+    ],
+)
+def test_teacher_fsdp_refuses_unsupported_configs(overrides, distributed, message):
+    options = {'rl_type': 'gkd', 'teacher_model': ['teacher'], 'teacher_backend': 'model', 'teacher_fsdp': 'fsdp2'}
+    options.update(overrides)
+    cfg = RLConfig(**options)
+
+    with pytest.raises(ValueError, match=message):
+        _check_rl_advanced(TrainConfig(), cfg, distributed_config=distributed)
+
+
+def test_teacher_fsdp_disabled_still_conflicts_with_teacher_deepspeed():
+    cfg = RLConfig(
+        rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', teacher_fsdp='none',
+        teacher_deepspeed='zero2')
+    with pytest.raises(ValueError, match='mutually exclusive'):
+        _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend='hf'))
+
+
+def test_teacher_fsdp_accepts_a_frozen_gkd_model_teacher():
+    cfg = RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', teacher_fsdp='fsdp2')
+
+    _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend='hf'))
+
+
+def test_role_fsdp_validates_remote_megatron_and_critic_availability():
+    hf = DistributedConfig(backend='hf')
+    with pytest.raises(ValueError, match='ref_fsdp requires an in-process'):
+        _check_rl_advanced(
+            TrainConfig(),
+            RLConfig(rl_type='grpo', ref_fsdp='fsdp2'),
+            RewardConfig(orm=['accuracy']),
+            distributed_config=DistributedConfig(mode='remote', server_base_url='http://x'))
+    with pytest.raises(ValueError, match='critic_fsdp requires an in-process'):
+        _check_rl_advanced(
+            TrainConfig(),
+            RLConfig(rl_type='ppo', critic_fsdp='fsdp2'),
+            RewardConfig(orm=['accuracy']),
+            distributed_config=DistributedConfig(backend='megatron'))
+    with pytest.raises(ValueError, match='critic_fsdp requires an in-process'):
+        _check_rl_advanced(
+            TrainConfig(),
+            RLConfig(rl_type='ppo', critic_fsdp='fsdp2'),
+            RewardConfig(orm=['accuracy']),
+            distributed_config=DistributedConfig(backend='unsloth'))
+    with pytest.raises(ValueError, match='critic_fsdp requires a critic'):
+        _check_rl_advanced(
+            TrainConfig(),
+            RLConfig(rl_type='grpo', advantage_estimator='grpo', critic_fsdp='fsdp2'),
+            RewardConfig(orm=['accuracy']),
+            distributed_config=hf)
+    with pytest.raises(ValueError, match='critic_fsdp is only supported by the policy recipes'):
+        _check_rl_advanced(
+            TrainConfig(),
+            RLConfig(rl_type='dpo', critic_fsdp='fsdp2'),
+            distributed_config=hf)
+    # enabled critic_fsdp on a real critic passes; 'none' is a valid explicit disable
+    _check_rl_advanced(
+        TrainConfig(),
+        RLConfig(rl_type='grpo', advantage_estimator='gae', critic_fsdp='fsdp2'),
+        RewardConfig(orm=['accuracy']),
+        distributed_config=hf)
+    _check_rl_advanced(
+        TrainConfig(),
+        RLConfig(rl_type='grpo', advantage_estimator='gae', critic_fsdp='none'),
+        RewardConfig(orm=['accuracy']),
+        distributed_config=hf)
+
+
+def test_sync_ref_model_ref_fsdp_must_match_policy_fsdp():
+    cfg = RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_fsdp='fsdp2')
+    with pytest.raises(ValueError, match='reference FSDP selection to match the policy'):
+        _check_reference_sync(cfg, DistributedConfig(fsdp='custom.json'))
+    with pytest.raises(ValueError, match='reference FSDP selection to match the policy'):
+        _check_reference_sync(cfg, DistributedConfig(fsdp=None))
+    _check_reference_sync(cfg, DistributedConfig(fsdp='fsdp2', fsdp_config={'repeat': 1}))
+    _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_fsdp='none'),
+                          DistributedConfig(fsdp=None))
+
+
+def test_ref_fsdp_requires_a_separately_built_reference():
+    from swift.dev.config import TunerConfig
+
+    lora = TunerConfig(tuner='lora')
+    with pytest.raises(ValueError, match='ref_fsdp.*is not used'):
+        _check_rl_ref_model(lora, RLConfig(rl_type='dpo', ref_fsdp='fsdp2'))
+    with pytest.raises(ValueError, match='ref_fsdp.*is not used'):
+        _check_rl_ref_model(None, RLConfig(rl_type='cpo', ref_fsdp='fsdp2'))
+    _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_fsdp='fsdp2'))
+    _check_rl_ref_model(lora, RLConfig(rl_type='dpo', ref_model='m', ref_adapters=['a'], ref_fsdp='fsdp2'))
+
+
 def test_distillation_family_and_self_distill():
     """GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD needs ORM."""
     with pytest.raises(ValueError, match='lmbda'):

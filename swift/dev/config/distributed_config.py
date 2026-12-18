@@ -9,6 +9,35 @@ from .base import Config
 
 CARD_COUNT_RULE = 'a bare card count must be a positive integer (4 means dp4: 4 cards, data parallel only).'
 
+#: Role FSDP values that explicitly turn FSDP off for one role while the trainer keeps its own.
+_ROLE_FSDP_DISABLED = frozenset({'none', 'off'})
+
+
+def is_role_fsdp_disabled(value: Optional[str]) -> bool:
+    return isinstance(value, str) and value.strip().lower() in _ROLE_FSDP_DISABLED
+
+
+def resolve_role_fsdp(
+    role_fsdp: Optional[str],
+    distributed_config: 'DistributedConfig',
+    *,
+    deepspeed: Optional[str] = None,
+) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Resolve one role's ``(fsdp, fsdp_config)`` from the trainer's engine settings.
+
+    Unset (``None``) inherits the trainer's ``--fsdp`` and ``--fsdp_config``; ``'none'``/``'off'``
+    disables FSDP for the role; any other value selects the role's own FSDP preset/config file while
+    keeping the trainer's ``fsdp_config`` override. An explicit role ``deepspeed`` wins over an
+    inherited FSDP selection so the role never carries both engines.
+    """
+    if deepspeed:
+        return None, None
+    if role_fsdp is None:
+        return distributed_config.fsdp, distributed_config.fsdp_config
+    if is_role_fsdp_disabled(role_fsdp):
+        return None, None
+    return role_fsdp, distributed_config.fsdp_config
+
 
 def bare_card_count(value: Any) -> Optional[int]:
     """The card count a bare layout value names; ``None`` for a named layout, left to the DeviceMesh
