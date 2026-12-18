@@ -24,7 +24,12 @@ def shrink(config: PretrainedConfig, dims: Dict[str, Any]) -> PretrainedConfig:
     already has (``num_experts`` must not be grafted onto a dense config; a vision tower has no
     ``vocab_size``)."""
     old_layers = getattr(config, 'num_hidden_layers', None)
+    # Heterogeneity configs expose some fields only per layer; reading them globally raises
+    # AmbiguousGlobalPerLayerAttributeError. They have no single global value to shrink.
+    per_layer = set(getattr(config, 'per_layer_attributes', ()) or ())
     for key, value in dims.items():
+        if key in per_layer:
+            continue
         if not hasattr(config, key):
             continue
         # Derived read-only properties (e.g. an audio tower's hidden_size computed from other

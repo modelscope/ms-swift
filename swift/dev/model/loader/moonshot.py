@@ -18,7 +18,9 @@ def _silence_remote_tokenizer_logger(processor):
 @register_model
 class KimiK3Loader(ModelLoader):
     model_type = 'kimi_k3'
-    model_cls = 'transformers:AutoModelForImageTextToText'
+    # The checkpoint's auto_map registers AutoModel/AutoModelForCausalLM (not
+    # AutoModelForImageTextToText); loading must use an Auto class the remote code actually maps.
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
     architectures = ['KimiK3ForConditionalGeneration']
     template = 'kimi_k3'
