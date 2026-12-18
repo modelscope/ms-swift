@@ -66,6 +66,36 @@ class InternLM3Loader(ModelLoader):
     requires = ['transformers>=4.48']
     models = [('Shanghai_AI_Laboratory/internlm3-8b-instruct', 'internlm/internlm3-8b-instruct')]
 
+    @staticmethod
+    def compat_loss_kwargs():
+        """internlm3 remote code imports ``LossKwargs`` from ``transformers.utils``; 5.x removed this
+        4.x loss-kwargs TypedDict. Re-provide it so the vendored import (and its TypedDict subclassing
+        alongside FlashAttentionKwargs) resolves."""
+        import transformers.utils as utils
+        if hasattr(utils, 'LossKwargs'):
+            return
+        from typing import Optional, TypedDict
+
+        class LossKwargs(TypedDict, total=False):
+            num_items_in_batch: Optional[int]
+
+        utils.LossKwargs = LossKwargs
+        import transformers.utils.generic as generic
+        if not hasattr(generic, 'LossKwargs'):
+            generic.LossKwargs = LossKwargs
+
+    def build_config(self, model_dir, **kwargs):
+        self.compat_loss_kwargs()
+        return super().build_config(model_dir, **kwargs)
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        self.compat_loss_kwargs()
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    def build_processor(self, model_dir, config, **kwargs):
+        self.compat_loss_kwargs()
+        return super().build_processor(model_dir, config, **kwargs)
+
 
 @register_model
 class InternVLLoader(ModelLoader):
