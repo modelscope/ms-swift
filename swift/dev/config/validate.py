@@ -3126,6 +3126,17 @@ def _check_rl_padding_side(template_config: 'TemplateConfig', rl_config: Optiona
 _RL_SP_WIRED_TYPES = tuple(sorted(POLICY_RL_TYPES | {'dpo', 'rft'}))
 
 
+def _on_npu() -> bool:
+    """Whether this run executes on Ascend NPU: a helper (not inline code) so tests can
+    monkeypatch the platform gate and exercise the NPU-only SP guard on any device."""
+    try:
+        from transformers.utils import is_torch_npu_available
+
+        return is_torch_npu_available()
+    except Exception:
+        return False
+
+
 def _check_sp_hf_feasibility(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -3155,13 +3166,38 @@ def _check_sp_hf_feasibility(
                          f'{template_config.padding_side!r}): the SP collator injects per-row position_ids that '
                          'assume right padding. legacy asserts the same at collate time; dev refuses up front.')
 
+    # The kernel the build will REALLY run: attn_impl when set, else the model_kwargs
+    # attn_implementation the build keeps. Sharing the builder's resolver keeps the two from
+    # disagreeing -- a FA2 task configured via model_kwargs alone must not read as non-flash here
+    # while the build happily runs flash (review: attn_impl-only reads misreject that config).
+    from swift.dev.builder.model import resolve_effective_attn_impl
+
+    attn_impl = resolve_effective_attn_impl(model_config)
+
     if template_config.padding_free or dataset_config.packing:
-        if model_config.attn_impl not in _SP_PADDING_FREE_ATTN_IMPLS:
+        if attn_impl not in _SP_PADDING_FREE_ATTN_IMPLS:
             raise ValueError(f'sequence_parallel_size={sp} with padding_free requires a flash attention kernel: '
                              f"twinkle's SP strategy rejects the variable-length layout under "
-                             f'attn_impl={model_config.attn_impl!r}. Use one of '
+                             f'attn_impl={attn_impl!r}. Use one of '
                              f"{', '.join(repr(i) for i in _SP_PADDING_FREE_ATTN_IMPLS)}, or set padding_free=False "
                              '(packing implies padding_free, so drop packing too).')
+    else:
+        # Non-packed (padding-mask) layout: on NPU (HCCL), sdpa/eager crash with a vector-core
+        # exception (507035: IndexCheckKernel bounds=local_seq_len vs global position ids) inside
+        # the SP attention path -- the sharded attention mask / position ids are not reconstructed
+        # correctly for non-flash kernels. Flash-attention backends take the varlen path and are
+        # unaffected. Gate the rejection on NPU so CUDA behavior (unvalidated there, but not
+        # known-broken) is unchanged.
+        if _on_npu() and attn_impl not in _SP_PADDING_FREE_ATTN_IMPLS:
+            raise ValueError(
+                f'sequence_parallel_size={sp} with packing=False (padding-mask layout) requires a flash attention '
+                f'kernel on NPU: under attn_impl={attn_impl!r} the SP attention path crashes with an NPU '
+                f'vector-core exception (507035). Two configurations that work:\n'
+                f'1. keep sequence parallelism: set --attn_impl flash_attention_2 (twinkle SP runs FA2 on NPU; FA3 '
+                f'is CUDA-only and FA4 is not wired for Ulysses SP, so they are not offered here).\n'
+                f'2. keep the current non-packed sdpa/eager config: set --sequence_parallel_size 1. (Enabling '
+                f'packing is NOT an alternative for a non-flash kernel: packing implies padding_free, which the '
+                f'SP padding_free guard above rejects for the same reason.)')
 
 
 def _check_rl_sequence_parallel(
