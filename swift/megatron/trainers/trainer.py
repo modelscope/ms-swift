@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from swift.utils import get_current_device, get_logger
 from .base import BaseMegatronTrainer
+from .utils import get_local_cu_seqlens_cp
 
 logger = get_logger()
 
@@ -80,7 +81,9 @@ class MegatronTrainer(BaseMegatronTrainer):
         metrics = defaultdict(lambda: torch.tensor([0.0, 0.0], dtype=torch.float32, device=torch.cuda.current_device()))
         if args.padding_free:
             num_samples = packed_seq_params.seq_lens.shape[0]
-            cu_seqlens = packed_seq_params.cu_seqlens_q[:num_samples + 1] // args.context_parallel_size
+            cu_seqlens = get_local_cu_seqlens_cp(packed_seq_params.cu_seqlens_q[:num_samples + 1], losses.shape[1],
+                                                 args.context_parallel_size, mpu.get_context_parallel_rank(),
+                                                 getattr(args, 'cp_partition_mode', 'zigzag'))
             device = losses.device
             total_len = int(cu_seqlens[-1])
             uniq_channels = [None] if channels is None else list(dict.fromkeys(channels))
