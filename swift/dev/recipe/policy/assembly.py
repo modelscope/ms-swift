@@ -279,6 +279,12 @@ def build_policy_objects(
             device_mesh=auxiliary_mesh(CRITIC_GROUP, rl.critic_parallel_spec, auxiliary_meshes),
         ) if needs_critic(rl) else None)
     colocate = effective_colocate(rollout_config, resource_plan)
+    if colocate:
+        # vLLM checks free GPU memory at engine init; the policy still resident would leave too little
+        # for large models (N26m/N27m/N28m). Offload it first — the sampler loads weights from the
+        # checkpoint, and the training loop reloads/syncs the policy before each step.
+        from swift.dev.builder.streaming import offload_kwargs
+        model.offload_to_cpu(**offload_kwargs(rollout_config))
     sampler = build_rl_sampler(
         model_config=configs.model,
         rollout_config=rollout_config,
