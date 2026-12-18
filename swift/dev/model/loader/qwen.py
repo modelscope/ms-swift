@@ -617,7 +617,6 @@ class Ovis2_5Loader(ModelLoader):
     def compat_parallelizable_flag():
         # Remote Ovis2_5.__init__ reads sub-model .is_parallelizable, a legacy flag transformers 5.x
         # removed. Restore it so the remote model constructs; 5.x internals no longer use it.
-        from transformers import PreTrainedModel
         if not hasattr(PreTrainedModel, 'is_parallelizable'):
             PreTrainedModel.is_parallelizable = True
 
