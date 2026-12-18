@@ -72,3 +72,17 @@ class Step3VLLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         kwargs.setdefault('key_mapping', self.key_mapping)
         return super().build_model(model_dir, config, processor, **kwargs)
+
+    def process_model(self, model):
+        model = super().process_model(model)
+        from types import MethodType
+
+        # Remote Step3VL10BForCausalLM.get_input_embeddings() delegates to StepRoboticsModel's
+        # get_input_embeddings(input_ids, ...) -- a non-standard signature that computes embeddings
+        # rather than returning the module. twinkle calls the standard no-arg accessor (NEFTune /
+        # tie_weights) -> TypeError missing input_ids (M63). Bind it to the real embed_tokens module.
+        def get_input_embeddings(self):
+            return self.model.language_model.embed_tokens
+
+        model.get_input_embeddings = MethodType(get_input_embeddings, model)
+        return model
