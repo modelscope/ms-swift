@@ -270,6 +270,7 @@ class InputProcessor(TwinkleInputProcessor):
                    inputs: List[InputFeature],
                    micro_batch_size: Optional[int] = None,
                    variable_seq_lengths=False,
+                   to_device: bool = True,
                    **kwargs) -> List[InputFeature]:
         """twinkle's text collate plus each micro-batch's payload batched by the template family."""
         if self._external_collate_fn is not None:
@@ -284,11 +285,11 @@ class InputProcessor(TwinkleInputProcessor):
                                "grouping below no longer mirrors twinkle's collate_fn.")
         if self.template is None:
             return outputs
-        device = Platform.get_local_device()
+        device = Platform.get_local_device() if to_device else None
         for output, indices in zip(outputs, groups):
             batched = self.template.collate_media([media[i] for i in indices])
             for key, value in batched.items():
-                output[key] = value.to(device) if isinstance(value, torch.Tensor) else value
+                output[key] = value.to(device) if to_device and isinstance(value, torch.Tensor) else value
             finalize_batch = getattr(self.template, 'finalize_batch', None)
             if finalize_batch is not None:
                 finalized = finalize_batch(output)

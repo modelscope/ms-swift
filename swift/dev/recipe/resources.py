@@ -30,6 +30,7 @@ class OfflineResources:
     total_opt_steps: int
     task_type: Optional[str]
     forward_task: str
+    input_data_world_size: int
 
 
 @dataclass(kw_only=True)

@@ -2,14 +2,51 @@
 # The offline RLHF family's batch encoder + console line: raw rows -> forward kwargs.
 from __future__ import annotations
 
+from twinkle.processor import is_precollated_batch, precollated_sample_counts
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
+from swift.dev.utils.scoring import sequence_logps
 
 if TYPE_CHECKING:
     from swift.dev.model import TrainableModel
 
 logger = get_logger()
+
+
+def _strip_preference_side(encoded: dict, prefix: str) -> dict:
+    """Extract one ``<prefix>_*`` side of an encoded preference row."""
+    feature = {key[len(prefix) + 1:]: value for key, value in encoded.items() if key.startswith(prefix + '_')}
+    feature.pop('length', None)
+    return feature
+
+
+def is_pre_encoded_preference_row(row: dict) -> bool:
+    """Whether a paired preference row already carries both encoded sides."""
+    return 'chosen_input_ids' in row and 'rejected_input_ids' in row
+
+
+def _sample_slices(counts: List[int]) -> List[slice]:
+    parts, offset = [], 0
+    for count in counts:
+        parts.append(slice(offset, offset + count))
+        offset += count
+    return parts
+
+
+def preference_row_transform(rows: List[dict]) -> List[dict]:
+    """Flatten already-encoded preference rows into the interleaved DPO layout."""
+    features: List[dict] = []
+    for row in rows:
+        for encoded in row if isinstance(row, (list, tuple)) else [row]:
+            for prefix in ('chosen', 'rejected'):
+                feature = _strip_preference_side(encoded, prefix)
+                # The processor re-derives the model-specific position layout from media/input ids.
+                feature.pop('position_ids', None)
+                if 'input_ids' not in feature:
+                    raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids).')
+                features.append(feature)
+    return features
 
 
 class PreferenceBatchEncoder:
@@ -27,7 +64,7 @@ class PreferenceBatchEncoder:
                  rl_type: str,
                  reference: Optional[Any] = None,
                  calculate_kl: bool = True,
-                 data_parallel_size: int = 1,
+                 input_data_world_size: int = 1,
                  offload_ref_model: bool = False):
         self.model = model
         self.template = template
@@ -39,43 +76,24 @@ class PreferenceBatchEncoder:
         #: KTO only: whether to estimate the z_KL reference point from a mismatched KL batch. Off
         #: (``calculate_KL=False``) anchors the KTO loss at z_KL=0 and skips the two extra KL forwards.
         self.calculate_kl = calculate_kl
-        self.data_parallel_size = data_parallel_size
+        self.input_data_world_size = input_data_world_size
         #: RM scores a num_labels=1 seq_cls head (no labels, no logps); the rest read per-token labels.
         self._is_reward = rl_type == 'rm'
 
-    @staticmethod
-    def _strip_side(encoded: dict, prefix: str) -> dict:
-        """Extract one ``<prefix>_*`` side of an encoded preference row into a standalone InputFeature.
-
-        ``length`` is per-side bookkeeping the collator does not consume; drop it so the feature is
-        just the model inputs (input_ids [+ labels/loss_scale]).
-        """
-        feature = {k[len(prefix) + 1:]: v for k, v in encoded.items() if k.startswith(prefix + '_')}
-        feature.pop('length', None)
-        return feature
-
-    def _encode_pair(self, row: dict) -> List[dict]:
-        """Encode one raw preference row into ``[chosen_feature, rejected_feature]``.
-
-        The template (mode rlhf) yields a single dict with ``chosen_*`` / ``rejected_*`` keys; we
-        strip the prefixes back into two standalone InputFeatures. RM (seq_cls) has no labels, so
-        only input_ids survive -- RewardLoss scores the head's logits, not logps.
-        """
-        encoded = self.template.encode(row)
-        pair = []
-        for prefix in ('chosen', 'rejected'):
-            feature = self._strip_side(encoded, prefix)
-            if 'input_ids' not in feature:
-                raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids). '
-                                 f'rl_type={self.rl_type} needs paired chosen/rejected data.')
-            pair.append(feature)
-        return pair
-
     def _interleave(self, rows: List[dict]) -> List[dict]:
-        """Raw rows -> interleaved feature list ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``."""
+        """Raw/encoded rows -> interleaved features ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``."""
         features: List[dict] = []
         for row in rows:
-            features.extend(self._encode_pair(row))
+            if is_pre_encoded_preference_row(row):
+                features.extend(preference_row_transform([row]))
+                continue
+            encoded = self.template.encode(row)
+            for prefix in ('chosen', 'rejected'):
+                feature = _strip_preference_side(encoded, prefix)
+                if 'input_ids' not in feature:
+                    raise ValueError(f'preference row did not encode a {prefix!r} sequence (no {prefix}_input_ids). '
+                                     f'rl_type={self.rl_type} needs paired chosen/rejected data.')
+                features.append(feature)
         return features
 
     def _encode_kto_batch(self, rows: List[dict]) -> Tuple[List[dict], List[dict], List[bool]]:
@@ -87,32 +105,22 @@ class PreferenceBatchEncoder:
         ``rejected_response`` reuses the template's kto encode (``chosen_*`` / ``rejected_*`` /
         ``label`` in one pass).
         """
-        from swift.dev.template.preference import last_assistant_content, mismatched_completions
+        from swift.dev.template.preference import encode_kto_pair, last_assistant_content, mismatched_completions
         completions = [last_assistant_content(row) for row in rows]
         completion_features: List[dict] = []
         kl_features: List[dict] = []
         labels: List[bool] = []
         for row, kl_completion in zip(rows, mismatched_completions(completions)):
-            encoded = self._encode_kto_pair(row, kl_completion)
-            completion = self._strip_side(encoded, 'chosen')
+            pair = {**row, 'rejected_response': kl_completion}
+            encoded = encode_kto_pair(self.template, lambda: self.template.encode(pair),
+                                      lambda: self.template.encode(row))
+            completion = _strip_preference_side(encoded, 'chosen')
             if 'input_ids' not in completion:
                 raise ValueError('KTO row did not encode a completion (no chosen_input_ids).')
             completion_features.append(completion)
-            kl_features.append(self._strip_side(encoded, 'rejected'))
+            kl_features.append(_strip_preference_side(encoded, 'rejected'))
             labels.append(bool(encoded['label']))
         return completion_features, kl_features, labels
-
-    def _encode_kto_pair(self, row: dict, kl_completion: str) -> dict:
-        """Encode one (chosen, mismatched-KL) pair; the truncation policy is the shared
-        ``template.preference.encode_kto_pair`` (this class only supplies the legacy-mode rows)."""
-        from swift.dev.template.preference import encode_kto_pair
-        pair = {**row, 'rejected_response': kl_completion}
-        return encode_kto_pair(self.template, lambda: self.template.encode(pair), lambda: self.template.encode(row))
-
-    def _sequence_logps(self, logps: Any, features: List[dict]) -> Any:
-        """Per-feature summed sequence logps; the shared reduction lives in ``utils.scoring``."""
-        from swift.dev.utils.scoring import sequence_logps
-        return sequence_logps(logps, features)
 
     def _kto_kl_term(self, kl_features: List[dict], *, micro_batch_size: int) -> Optional[float]:
         """z_KL: the detached, clamped KL(pi||pi_ref) estimate over the mismatched KL batch.
@@ -128,8 +136,8 @@ class PreferenceBatchEncoder:
         ref_logps = self._ref_logps(kl_features, micro_batch_size=micro_batch_size)
         if policy_logps is None or ref_logps is None:
             return None
-        policy_seq = self._sequence_logps(policy_logps, kl_features)
-        ref_seq = self._sequence_logps(ref_logps, kl_features)
+        policy_seq = sequence_logps(policy_logps, kl_features)
+        ref_seq = sequence_logps(ref_logps, kl_features)
         return float((policy_seq - ref_seq).mean().clamp(min=0).detach())
 
     def _kto_step_kwargs(self, rows: List[dict], kwargs: Dict[str, Any], *, micro_batch_size: int) -> List[dict]:
@@ -149,48 +157,66 @@ class PreferenceBatchEncoder:
         kwargs['label'] = labels
         return completion_features
 
-    def _ref_logps(self, features: List[dict], *, micro_batch_size: int) -> Optional[Any]:
-        """Per-token reference logps for this batch, or None when the type is reference-free.
+    def _ref_logps(self, features: List[dict], *, micro_batch_size: Optional[int]) -> Optional[Any]:
+        """Reference logps for ``features``.
 
-        The shared-weights LoRA view IS the policy with its adapter disabled (no second model); the
-        full fine-tuning reference is the separate frozen model. Both are read with forward_only,
-        which fills ``outputs['logps']`` for a logps-consuming loss.
+        The reference is either the policy itself with LoRA disabled (shared weights) or a separate
+        frozen model, optionally moved to CPU between forwards.
         """
         if self.reference is None:
             return None
+        kwargs = {
+            'inputs': features,
+            'compute_loss': False,
+            'micro_batch_size': micro_batch_size,
+            'output_fields': ('logps', ),
+            'return_logits': False,
+        }
         if self.reference is self.model:
-            outputs = self.model.forward_only(
-                inputs=features,
-                disable_lora=True,
-                compute_loss=False,
-                micro_batch_size=micro_batch_size,
-            )
+            output = self.model.forward_only(**kwargs, disable_lora=True)
         else:
             if self.offload_ref_model:
-                # A no-op until the first offload below has moved something.
                 self.reference.reload_to_gpu()
             try:
-                outputs = self.reference.forward_only(
-                    inputs=features,
-                    compute_loss=False,
-                    micro_batch_size=micro_batch_size,
-                )
+                output = self.reference.forward_only(**kwargs)
             finally:
                 if self.offload_ref_model:
                     self.reference.offload_to_cpu()
-        return outputs.get('logps')
+        if callable(getattr(output, 'result', None)):
+            output = output.result()
+        return output.get('logps')
+
+    def _split_precollated_logps(self, logps: Any, rows: List[dict]) -> Any:
+        """Restore one reference-logps slice per indivisible PrecollatedBatch."""
+        counts = precollated_sample_counts(rows)
+        if logps is None or counts is None:
+            return logps
+        if hasattr(logps, 'dim'):
+            return list(logps.split(tuple(counts)))
+        parts = _sample_slices(counts)
+        split = getattr(logps, 'split', None)
+        if callable(split):
+            return split(parts)
+        return [logps[part] for part in parts]
+
+    def _precollated_kwargs(self, rows: List[dict]) -> Dict[str, Any]:
+        """Forward kwargs for worker-precolated rows."""
+        kwargs: Dict[str, Any] = {'inputs': rows, 'gradient_accumulation_steps': 1, 'micro_batch_size': None}
+        if self._is_reward:
+            kwargs['task'] = 'seq_cls'
+        elif self.reference is not None:
+            logps = self._split_precollated_logps(self._ref_logps(rows, micro_batch_size=None), rows)
+            if logps is not None:
+                kwargs['ref_logps'] = logps
+        return kwargs
 
     def __call__(self, unit: Any, *, micro_batch_size: int) -> Dict[str, Any]:
-        """Encode raw preference rows into ``forward_backward``/``forward_only`` args.
-
-        ``unit`` is a flat iterable of raw rows, encoded identically for training and val-loss
-        evaluation. KTO is unpaired (:meth:`_kto_step_kwargs` assembles its layout / ``label`` /
-        ``z_kl``); the paired types interleave chosen/rejected and add reference logps when needed.
-        Their micro-batch size of B original records becomes 2B sequences, preserving pairs.
-        """
+        """Encode raw preference rows into ``forward_backward``/``forward_only`` args."""
         rows = list(unit)
-        if self.rl_type != 'kto' and len(rows) % self.data_parallel_size:
-            raise ValueError(f'Preference updates need a record count divisible by DP={self.data_parallel_size}; '
+        if rows and all(is_precollated_batch(item) for item in rows):
+            return self._precollated_kwargs(rows)
+        if self.rl_type != 'kto' and len(rows) % self.input_data_world_size:
+            raise ValueError(f'Preference updates need a record count divisible by DP={self.input_data_world_size}; '
                              f'got {len(rows)} records. Each rank must receive whole chosen/rejected pairs.')
         # Convert records to sequences once; every forward uses this call's micro-batch size.
         micro_batch_size *= 1 if self.rl_type == 'kto' else 2
