@@ -718,7 +718,11 @@ class ModelLoader:
         # from the instance's own input embeddings rather than guessing a parameter path.
         from transformers.modeling_utils import PreTrainedModel
 
-        origin = PreTrainedModel.get_expanded_tied_weights_keys
+        # Only newer 5.x reads _tied_weights_keys as a dict via this method; versions without it
+        # (e.g. 5.16.1) keep the 4.x list behavior, so there is nothing to coerce.
+        origin = getattr(PreTrainedModel, 'get_expanded_tied_weights_keys', None)
+        if origin is None:
+            return
         if getattr(origin, '_swift_tied_list_compat', False):
             return
 
