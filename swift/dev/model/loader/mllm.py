@@ -211,6 +211,9 @@ class DotsOCRLoader(ModelLoader):
     trust_remote_code = True
     architectures = ['DotsOCRForCausalLM']
     template = 'dots_ocr'
+    # The remote model instantiates native Qwen2 layers; their 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
     requires = ['transformers>=4.51.0']
     is_multimodal = True
     tags = ['vision']
