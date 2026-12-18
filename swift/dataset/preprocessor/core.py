@@ -364,7 +364,8 @@ class RowPreprocessor:
             if not load_from_cache_file and is_dist() and not is_master():
                 load_from_cache_file = True
             map_kwargs.update({
-                'num_proc': num_proc,
+                # datasets can spawn a subprocess even when num_proc is 1.
+                'num_proc': None if num_proc == 1 else num_proc,
                 'load_from_cache_file': load_from_cache_file,
             })
         # compat GRPO: The solution field will be retained.
