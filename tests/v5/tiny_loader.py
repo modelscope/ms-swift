@@ -25,8 +25,14 @@ def shrink(config: PretrainedConfig, dims: Dict[str, Any]) -> PretrainedConfig:
     ``vocab_size``)."""
     old_layers = getattr(config, 'num_hidden_layers', None)
     for key, value in dims.items():
-        if hasattr(config, key):
-            setattr(config, key, value)
+        if not hasattr(config, key):
+            continue
+        # Derived read-only properties (e.g. an audio tower's hidden_size computed from other
+        # fields) have no setter; writing them raises. They resize via their own underlying fields.
+        prop = getattr(type(config), key, None)
+        if isinstance(prop, property) and prop.fset is None:
+            continue
+        setattr(config, key, value)
     new_layers = getattr(config, 'num_hidden_layers', None)
     if old_layers and new_layers and new_layers < old_layers:
         _truncate_per_layer(config, old_layers, new_layers)
