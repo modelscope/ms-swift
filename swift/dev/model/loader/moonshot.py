@@ -49,24 +49,8 @@ class KimiK3Loader(ModelLoader):
 
     @staticmethod
     def compat_tie_weights(config, model_dir):
-        """The remote ``tie_weights(self)`` predates 5.x's ``missing_keys``/``recompute_mapping`` args;
-        ``post_init`` calls it with ``recompute_mapping=False`` and raises TypeError. Widen the signature
-        on the remote class (delegation to ``language_model.tie_weights`` is unchanged)."""
-        auto_map = getattr(config, 'auto_map', None) or {}
-        ref = auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModel')
-        if not ref:
-            return
-        from transformers.dynamic_module_utils import get_class_from_dynamic_module
-        cls = get_class_from_dynamic_module(ref, model_dir)
-        origin = cls.tie_weights
-        if getattr(origin, '_swift_tie_compat', False):
-            return
-
-        def tie_weights(self, missing_keys=None, recompute_mapping=True):
-            return origin(self)
-
-        tie_weights._swift_tie_compat = True
-        cls.tie_weights = tie_weights
+        """Widen the remote 4.x ``tie_weights`` signature for 5.x post_init (shared base compat)."""
+        ModelLoader.compat_tie_weights(config, model_dir)
 
     def build_config(self, model_dir, **kwargs):
         self.compat_output_recorder()

@@ -739,6 +739,30 @@ class ModelLoader:
         PreTrainedModel.get_expanded_tied_weights_keys = get_expanded_tied_weights_keys
 
     @staticmethod
+    def compat_tie_weights(config, model_dir) -> None:
+        # 4.x remote ``tie_weights(self)`` predates 5.x's ``missing_keys``/``recompute_mapping`` args;
+        # post_init calls it with recompute_mapping=False and raises TypeError. Widen the signature on
+        # the remote class (delegation to the original is unchanged).
+        auto_map = getattr(config, 'auto_map', None) or {}
+        ref = (auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
+               or auto_map.get('AutoModel'))
+        if not ref:
+            return
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        if isinstance(ref, (tuple, list)):
+            ref = ref[-1]
+        cls = get_class_from_dynamic_module(ref, model_dir)
+        origin = cls.tie_weights
+        if getattr(origin, '_swift_tie_compat', False):
+            return
+
+        def tie_weights(self, missing_keys=None, recompute_mapping=True):
+            return origin(self)
+
+        tie_weights._swift_tie_compat = True
+        cls.tie_weights = tie_weights
+
+    @staticmethod
     def compat_torch_fx_flag() -> None:
         # 4.x-era remote modeling files import is_torch_fx_available at module scope and transformers
         # 5.x removed it. Every entry that can resolve a dynamic module needs the shim in its OWN
