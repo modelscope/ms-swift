@@ -31,6 +31,23 @@ class MegatronDPOTrainer(MegatronRLHFTrainer):
     def __init__(self, args, template):
         super().__init__(args, template)
         self.dummy_dpo_trainer = DummyDPOTrainer(args)
+        # Average number of pairs per packed sequence, set in `setup_training` when packing is used.
+        self.pairs_per_pack = None
+
+    def setup_training(self, train_dataset, val_dataset):
+        packed_idx = getattr(train_dataset, 'packed_idx', None)
+        if packed_idx:
+            # With packing, a micro-batch holds a variable number of pairs. Averaging the loss inside each
+            # micro-batch would give a pair in a pack of N pairs a weight of 1/N. Instead, `loss_func` sums
+            # the per-pair losses and divides by the average number of pairs per pack, so every pair gets the
+            # same weight and the loss scale stays close to the per-pair mean.
+            self.pairs_per_pack = sum(len(idx) for idx in packed_idx) / len(packed_idx)
+            logger.info(f'DPO packing: {self.pairs_per_pack:.2f} pairs per pack on average; '
+                        'the loss of each pack is the sum of its pair losses divided by this value.')
+        elif self.args.packing:
+            logger.warning('DPO packing: the number of pairs per pack is unknown (e.g. streaming), '
+                           'falling back to the mean loss of each pack, which weights pairs unevenly.')
+        return super().setup_training(train_dataset, val_dataset)
 
     def loss_func(self, output_tensor: torch.Tensor, *, labels: torch.Tensor, packed_seq_params):
         ref_output_tensor = output_tensor[:output_tensor.shape[0] // 2].detach()
@@ -46,7 +63,15 @@ class MegatronDPOTrainer(MegatronRLHFTrainer):
             ref_logps[:num_samples // 2],
             ref_logps[num_samples // 2:],
         )
-        if args.rpo_alpha:
+        pairs_per_pack = self.pairs_per_pack
+        if args.rpo_alpha and pairs_per_pack is not None:
+            # NLL of each chosen response, averaged over its own tokens, so it is weighted per pair like the DPO
+            # term. `get_logps` of a tensor of -1 counts the label tokens of each sequence.
+            loss_mask = labels != -100
+            num_tokens = self.get_logps(-loss_mask.to(output_tensor.dtype), labels, packed_seq_params)
+            nll_loss = -logps[:num_samples // 2] / num_tokens[:num_samples // 2].clamp(min=1)
+            loss = loss + args.rpo_alpha * nll_loss
+        elif args.rpo_alpha:
             loss_mask = labels != -100
             if args.padding_free:
                 num_tokens = packed_seq_params.cu_seqlens_q[num_samples // 2] // args.context_parallel_size
@@ -58,9 +83,13 @@ class MegatronDPOTrainer(MegatronRLHFTrainer):
                 nll_loss = all_reduce(nll_loss, group=mpu.get_context_parallel_group())
             nll_loss = nll_loss[0] / nll_loss[1]
             loss = loss + args.rpo_alpha * nll_loss
-        loss = loss.mean()
+        loss_mean = loss.mean()
+        if pairs_per_pack is not None:
+            loss = loss.sum() / pairs_per_pack
+        else:
+            loss = loss_mean
         metric = {
-            'loss': loss.detach().clone(),
+            'loss': loss_mean.detach().clone(),
             'logps/chosen': logps[:num_samples // 2].mean(),
             'logps/rejected': logps[num_samples // 2:].mean(),
             'rewards/chosen': chosen_rewards.mean(),
@@ -69,7 +98,7 @@ class MegatronDPOTrainer(MegatronRLHFTrainer):
             'rewards/margins': (chosen_rewards - rejected_rewards).mean(),
         }
         if args.rpo_alpha:
-            metric['nll_loss'] = nll_loss.detach()
+            metric['nll_loss'] = nll_loss.detach().mean()
         metric = self._all_reduce_metric(metric)
         # fix megatron-lm bug
         loss = loss / mpu.get_context_parallel_world_size()
