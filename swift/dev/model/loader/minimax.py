@@ -102,6 +102,15 @@ class MiniMaxVLLoader(ModelLoader):
         with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
 
+    def process_config(self, config):
+        config = super().process_config(config)
+        # The remote class exposes _supports_sdpa as a property reading self.language_model, which is
+        # unset during 5.x PreTrainedModel.__init__'s attn dispatch probe; eager skips that probe.
+        # An explicit flash request still wins (postprocess_load_config writes it after this).
+        if getattr(config, '_attn_implementation', None) in (None, 'sdpa'):
+            config._attn_implementation = 'eager'
+        return config
+
     def build_processor(self, model_dir: str, config, **kwargs):
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
