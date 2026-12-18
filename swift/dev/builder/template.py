@@ -48,6 +48,8 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
     # Remote-code families (e.g. ovis2_5) need trust_remote_code to construct from auto_map; the
     # dynamic module is already cached by the real model build, so this fetches no new code.
     trust_remote_code = bool(loader_cls.trust_remote_code) if loader_cls else False
+    if loader_cls is not None:
+        loader_cls.compat_meta_model(config, model_dir)
     with torch.device('meta'), set_quantized_state():
         if hasattr(model_cls, 'from_config'):  # HF Auto* classes (e.g. GLM text models).
             model = model_cls.from_config(config, trust_remote_code=trust_remote_code, attn_implementation='eager')

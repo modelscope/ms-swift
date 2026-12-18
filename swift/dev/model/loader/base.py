@@ -682,6 +682,12 @@ class ModelLoader:
             self.compat_tied_weights_keys_read()
             self.compat_rope_init_default()
 
+    @classmethod
+    def compat_meta_model(cls, config, model_dir) -> None:
+        """Compat shims a remote-code family needs before the template's meta shape/position model
+        is constructed (its __init__ runs the same remote code as build_model). Default: no-op."""
+        return None
+
     @staticmethod
     def compat_rope_init_default() -> None:
         # 4.x remote code does ``ROPE_INIT_FUNCTIONS[rope_type]`` with rope_type='default'; 5.x moved

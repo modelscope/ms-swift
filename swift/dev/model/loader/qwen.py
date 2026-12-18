@@ -609,16 +609,22 @@ class Ovis2_5Loader(ModelLoader):
         return model
 
     def build_model(self, model_dir, config, processor, **kwargs):
-        self.compat_register_vision(config, model_dir)
-        self.compat_parallelizable_flag()
-        self.compat_tied_weights_keys(model_dir)
+        self.compat_meta_model(config, model_dir)
         return super().build_model(model_dir, config, processor, **kwargs)
+
+    @classmethod
+    def compat_meta_model(cls, config, model_dir):
+        # The remote Ovis2_5 code targets transformers 4.x; 5.x construction (both the real build and
+        # the template meta model) needs these shims. Run them in either path.
+        cls.compat_register_vision(config, model_dir)
+        cls.compat_parallelizable_flag()
+        cls.compat_tied_weights_keys(model_dir)
 
     @staticmethod
     def compat_tied_weights_keys(model_dir):
-        # transformers 5.x sets all_tied_weights_keys in PreTrainedModel.__init__; the remote Ovis2_5
-        # and Siglip2NavitModel __init__ skip super, so mark_tied_weights_as_initialized reads a
-        # missing attribute. Provide the empty default on the remote classes (no tied weights).
+        # transformers 5.x sets all_tied_weights_keys in PreTrainedModel.__init__ and calls
+        # tie_weights(missing_keys=...); the remote Ovis2_5/Siglip2NavitModel __init__ skip super and
+        # tie_weights(self) takes no kwargs. Provide the empty default and a kwargs-tolerant wrapper.
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
         for ref in ('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'):
             try:
@@ -627,6 +633,12 @@ class Ovis2_5Loader(ModelLoader):
                 continue
             if not hasattr(cls, 'all_tied_weights_keys'):
                 cls.all_tied_weights_keys = {}
+            orig_tie = cls.tie_weights
+            if not getattr(orig_tie, '_ovis_kwargs_tolerant', False):
+                def tie_weights(self, *args, _orig=orig_tie, **kwargs):
+                    return _orig(self)
+                tie_weights._ovis_kwargs_tolerant = True
+                cls.tie_weights = tie_weights
 
     @staticmethod
     def compat_parallelizable_flag():
