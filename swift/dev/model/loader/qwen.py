@@ -608,6 +608,24 @@ class Ovis2_5Loader(ModelLoader):
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         return model
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        self.compat_register_vision(config, model_dir)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    @staticmethod
+    def compat_register_vision(config, model_dir):
+        # The remote model builds its vision tower via AutoModel.from_config(config.vit_config). The
+        # vit_config's remote class can carry a different dynamic-module hash than the modeling import
+        # that ran AutoModel.register, so AutoModel rejects it. Register the actual vit_config class.
+        vit_config = getattr(config, 'vit_config', None)
+        if vit_config is None:
+            return
+        from transformers import AutoModel
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        ModelLoader.compat_torch_fx_flag()
+        vit_model_cls = get_class_from_dynamic_module('modeling_ovis2_5.Siglip2NavitModel', model_dir)
+        AutoModel.register(type(vit_config), vit_model_cls, exist_ok=True)
+
 
 # Qwen text families: per-architecture bases own reverse-lookup; template variants keep
 # architectures=[] (dense Qwen3 owns the bare template names; moe/next variants are family-qualified).
