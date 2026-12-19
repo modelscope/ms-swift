@@ -19,6 +19,7 @@ from .reward_config import RewardConfig
 from .rl_config import (DISTILL_RL_TYPES, ONLINE_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES, STREAMING_RL_TYPES,
                         RLConfig)
 from .rollout_config import RolloutConfig
+from .rsi_config import RsiConfig
 from .runtime_config import RuntimeConfig
 from .template_config import TemplateConfig
 from .train_config import TrainConfig
@@ -47,6 +48,7 @@ __all__ = [
     'STREAMING_RL_TYPES',
     'RewardConfig',
     'RolloutConfig',
+    'RsiConfig',
     'RuntimeConfig',
     'TemplateConfig',
     'TrainConfig',
