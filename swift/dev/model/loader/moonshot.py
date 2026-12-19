@@ -69,6 +69,25 @@ class KimiK3Loader(ModelLoader):
         _silence_remote_tokenizer_logger(processor)
         return processor
 
+    def process_model(self, model):
+        # The remote Learnable2DInterpPosEmbDivided_fixed computes the non-persistent ``time_weight``
+        # buffer in __init__ from get_1d_sincos_pos_embed(dim, num_frames); 5.x meta loading leaves it
+        # uninitialized, so compat_non_persistent_buffers (run by super().process_model) would raise
+        # on the non-finite buffer. Recompute it through the remote initializer first (M31).
+        import importlib
+        import torch
+        for module in model.modules():
+            buf = getattr(module, 'time_weight', None)
+            if not isinstance(buf, torch.Tensor) or buf.device.type == 'meta' or torch.isfinite(buf).all():
+                continue
+            remote = importlib.import_module(type(module).__module__)
+            fn = getattr(remote, 'get_1d_sincos_pos_embed', None)
+            if fn is None or not hasattr(module, 'dim') or not hasattr(module, 'num_frames'):
+                continue
+            time_weight = torch.from_numpy(fn(module.dim, module.num_frames)).float().unsqueeze(1)
+            module.register_buffer('time_weight', time_weight.to(device=buf.device, dtype=buf.dtype), persistent=False)
+        return super().process_model(model)
+
 
 @register_model
 class KimiK25Loader(ModelLoader):

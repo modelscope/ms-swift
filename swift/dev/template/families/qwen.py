@@ -142,7 +142,9 @@ QWEN3_GUARD_TAIL_ASSISTANT = (
 
 class Qwen3GuardTemplate(Template):
     """The official jinja folds the conversation into one assessment block, picking the variant
-    from the last message's role and ending with the assistant opener plus an empty think block."""
+    from the last message's role and ending with the assistant opener plus an empty think block.
+    The jinja is generation-only: in SFT the last assistant turn is the assessment target and
+    must stay the response, so only the preceding conversation folds into the prompt."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
@@ -152,6 +154,10 @@ class Qwen3GuardTemplate(Template):
             inputs.system = None
         if not messages:
             raise ValueError('qwen3_guard needs at least one message')
+        response = None
+        if self.is_training and len(messages) > 1 and messages[-1]['role'] == 'assistant':
+            # Folding the training target into the prompt would mask every label (zero loss).
+            response = messages.pop()
         user_variant = messages[-1]['role'] == 'user'
         head = QWEN3_GUARD_HEAD_USER if user_variant else QWEN3_GUARD_HEAD_ASSISTANT
         tail = QWEN3_GUARD_TAIL_USER if user_variant else QWEN3_GUARD_TAIL_ASSISTANT
@@ -170,7 +176,7 @@ class Qwen3GuardTemplate(Template):
         inputs.messages = [{
             'role': 'user',
             'content': head + ''.join(parts) + tail
-        }, {
+        }, response if response is not None else {
             'role': 'assistant',
             'content': ''
         }]

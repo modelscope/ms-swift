@@ -362,17 +362,15 @@ class Step3VLTemplate(Template):
             # [image embedding or concatenation of image embedding and patch image embedding]
             img_embeddings = base_model.model._process_image_input(img_inputs)
 
-            is_multimodal = input_ids == self.image_token_id
-            is_multimodal = is_multimodal.to(inputs_embeds.device)
+            is_multimodal = (input_ids == self.image_token_id).to(inputs_embeds.device)
             bs = is_multimodal.shape[0]
             for i in range(bs):
                 assert is_multimodal[i].sum() == img_embeddings[i].shape[0]
-            B, L, D = inputs_embeds.shape
             flat_img_embeds = torch.cat(img_embeddings, dim=0)
-            flat_mask = is_multimodal.view(-1)
-            flat_inputs_embeds = inputs_embeds.view(-1, D)
-            flat_inputs_embeds[flat_mask] = flat_img_embeds
-            inputs_embeds = flat_inputs_embeds.view(B, L, D)
+            # Out-of-place scatter: gradient checkpointing's enable_input_require_grads makes the
+            # frozen embed output a requires-grad leaf, which forbids in-place index assignment (M63).
+            image_mask = is_multimodal.unsqueeze(-1).expand_as(inputs_embeds)
+            inputs_embeds = inputs_embeds.masked_scatter(image_mask, flat_img_embeds)
         return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:

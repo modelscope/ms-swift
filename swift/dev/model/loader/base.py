@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -678,8 +679,16 @@ class ModelLoader:
                 type(self).__name__,
             )
         if kwargs.get('trust_remote_code'):
+            # Auto-fallback hub kernels keep allow_all_kernels=False and verify publisher trust over
+            # the network; propagate trust so trusted remote-code families can load them.
+            # allow_all_kernels is a transformers>=5 from_pretrained kwarg; on 4.x it is forwarded to
+            # the remote-code model __init__, which rejects it (e.g. MiMoV2ForCausalLM).
+            import transformers
+            if int(transformers.__version__.split('.')[0]) >= 5:
+                kwargs.setdefault('allow_all_kernels', True)
             self.compat_torch_fx_flag()
             self.compat_tied_weights_keys_read()
+            self.compat_all_tied_weights_keys_default()
             self.compat_rope_init_default()
 
     @classmethod
@@ -757,8 +766,9 @@ class ModelLoader:
         # post_init calls it with recompute_mapping=False and raises TypeError. Widen the signature on
         # the remote class (delegation to the original is unchanged).
         auto_map = getattr(config, 'auto_map', None) or {}
-        ref = (auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
-               or auto_map.get('AutoModel'))
+        ref = (
+            auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
+            or auto_map.get('AutoModel'))
         if not ref:
             return
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
@@ -784,6 +794,77 @@ class ModelLoader:
 
         if not hasattr(import_utils, 'is_torch_fx_available'):
             import_utils.is_torch_fx_available = lambda: True
+
+    @staticmethod
+    def compat_all_tied_weights_keys_default() -> None:
+        # transformers 5.x assigns all_tied_weights_keys in PreTrainedModel.__init__ and then reads it
+        # unguarded (tie_weights, _finalize_model_loading). Remote classes whose __init__ skips
+        # super().__init__ (MiniCPMV, Ovis2_5, the navit Siglip towers, MonkeyOCRv2's vision tower) never
+        # get that instance attribute; the empty class default reads as "no tied weights" at every site.
+        if not hasattr(PreTrainedModel, 'all_tied_weights_keys'):
+            PreTrainedModel.all_tied_weights_keys = {}
+
+    @staticmethod
+    def compat_carry_dtype_on_config(config: PretrainedConfig, kwargs: Dict[str, Any]) -> None:
+        # Remote ``__init__(self, config)`` constructors take no dtype kwarg, but from_pretrained forwards
+        # one (either spelling) and the constructor raises TypeError. Carry the dtype on the config instead.
+        dtype = kwargs.pop('dtype', None)
+        if dtype is None:
+            dtype = kwargs.pop('torch_dtype', None)
+        else:
+            kwargs.pop('torch_dtype', None)
+        if dtype is not None:
+            config.torch_dtype = dtype
+
+    @staticmethod
+    def compat_cast_module_inputs(modules, dtype) -> None:
+        """Forward pre-hooks casting the modules' floating tensor arguments to ``dtype``.
+
+        Remote submodules that sit outside the transformers cast path (a fused MoE block, a resampler,
+        a LoRA base layer) receive activations in another dtype than their weights and raise.
+        """
+        import torch
+
+        def pre_hook(module, args, kwargs=None):
+            cast = (
+                lambda arg: arg.to(dtype) if torch.is_tensor(arg) and arg.is_floating_point()
+                and arg.dtype != dtype else arg)
+            return tuple(cast(arg) for arg in args), kwargs or {}
+
+        for module in modules:
+            module.register_forward_pre_hook(pre_hook, with_kwargs=True)
+
+    @staticmethod
+    def compat_legacy_flash_attn_flag(model_dir: str, config: PretrainedConfig) -> None:
+        # transformers 5.16 renamed the FA2 capability flag _supports_flash_attn_2 -> _supports_flash_attn
+        # and its attention gate reads only the new name. Remote checkpoints declaring just the legacy
+        # flag (Ling-3's BailingMoeV3 base, MiniCPM-V's navit SiglipVisionTransformer, Kimi-K2) are refused
+        # at load with "does not support Flash Attention 2 yet". Mirror the legacy declaration onto the new
+        # name on the declaring remote class, scanning the auto-map leaf's MRO and its module globals (which
+        # hold imported sibling vision towers). Only when the checkpoint claims the legacy flag and the new
+        # one is unset there; never invent support, never touch native classes. Idempotent.
+        import sys
+
+        auto_map = getattr(config, 'auto_map', None) or {}
+        reference = auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModel')
+        if not reference:
+            return
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        try:
+            model_cls = get_class_from_dynamic_module(reference, model_dir, local_files_only=True)
+        except Exception:  # noqa: BLE001
+            # Best effort: the real load below fails on the same cause and reports it.
+            return
+        candidates = list(model_cls.__mro__)
+        module = sys.modules.get(model_cls.__module__)
+        if module is not None:
+            candidates += [v for v in vars(module).values() if isinstance(v, type) and issubclass(v, PreTrainedModel)]
+        for klass in candidates:
+            if not klass.__module__.startswith('transformers_modules'):
+                continue
+            if klass.__dict__.get('_supports_flash_attn_2',
+                                  False) and not klass.__dict__.get('_supports_flash_attn', False):
+                klass._supports_flash_attn = True
 
     def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
         from swift.dev.utils.hf_config import make_remote_code_config_picklable
@@ -1128,6 +1209,7 @@ class ModelLoader:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
         model_cls = self._resolve_load_model_cls(config)
+        self.compat_legacy_flash_attn_flag(model_dir, config)
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
@@ -1146,10 +1228,22 @@ class ModelLoader:
                              'with the same construction adaptations before enabling memory_efficient_init.')
         model_cls = self._resolve_load_model_cls(config)
         self._apply_trust_remote_code(kwargs)
-        if hasattr(model_cls, 'from_config'):
-            model = model_cls.from_config(config, **kwargs)
+        # _from_config only READS allow_all_kernels and never pops it, so the flag would also reach the
+        # remote model's __init__, which rejects unknown kwargs. Enter the hub-kernel trust here instead.
+        allow_all_kernels = kwargs.pop('allow_all_kernels', False)
+        if allow_all_kernels:
+            from transformers.integrations.hub_kernels import allow_all_hub_kernels
+
+            kernel_trust = allow_all_hub_kernels()
         else:
-            model = model_cls._from_config(config, **kwargs)
+            kernel_trust = contextlib.nullcontext()
+        if self._model_info is not None:
+            self.compat_legacy_flash_attn_flag(self._model_info.model_dir, config)
+        with kernel_trust:
+            if hasattr(model_cls, 'from_config'):
+                model = model_cls.from_config(config, **kwargs)
+            else:
+                model = model_cls._from_config(config, **kwargs)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
@@ -1295,11 +1389,26 @@ class ModelLoader:
         for module in model.modules():
             cache = getattr(module, 'freqs_cache', None)
             builder = getattr(module, '_compute_2d_freqs', None)
-            if (cache is None or builder is None or cache.device.type == 'meta'
-                    or torch.isfinite(cache).all()):
+            if (cache is None or builder is None or cache.device.type == 'meta' or torch.isfinite(cache).all()):
                 continue
-            module.register_buffer('freqs_cache', builder().to(device=cache.device, dtype=model.dtype),
-                                   persistent=False)
+            module.register_buffer(
+                'freqs_cache', builder().to(device=cache.device, dtype=model.dtype), persistent=False)
+        # Vision towers register integer position_ids as a non-persistent buffer (CLIP's
+        # arange(num_positions)). 5.x meta loading leaves it uninitialized garbage that the float-only
+        # guard below misses, so the position-embedding gather indexes out of bounds. Rebuild it from
+        # the embedding's row count, matching the remote __init__.
+        for module in model.modules():
+            if 'position_ids' not in getattr(module, '_non_persistent_buffers_set', set()):
+                continue
+            pid = getattr(module, 'position_ids', None)
+            emb = getattr(module, 'position_embedding', None)
+            if pid is None or emb is None or pid.device.type == 'meta' or torch.is_floating_point(pid):
+                continue
+            if pid.numel() == emb.num_embeddings:
+                module.register_buffer(
+                    'position_ids',
+                    torch.arange(emb.num_embeddings, device=pid.device, dtype=pid.dtype),
+                    persistent=False)
         left = [
             name for name, buf in model.named_buffers()
             if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()

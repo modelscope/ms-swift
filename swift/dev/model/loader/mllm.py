@@ -391,10 +391,6 @@ class MonkeyOCRv2Loader(ModelLoader):
     def model_arch(self) -> ModelArch:
         return ModelArch(vision_tower=['', 'head'])
 
-    def build_config(self, model_dir: str, **kwargs):
-        self._patch_tied_weights(model_dir)
-        return super().build_config(model_dir, **kwargs)
-
     def build_processor(self, model_dir: str, config, **kwargs):
         from transformers import AutoImageProcessor
 
@@ -446,18 +442,6 @@ class MonkeyOCRv2Loader(ModelLoader):
 
         model.forward = MethodType(forward, model)
         return model
-
-    @staticmethod
-    def _patch_tied_weights(model_dir: str):
-        from transformers.dynamic_module_utils import get_class_from_dynamic_module
-
-        try:
-            model_cls = get_class_from_dynamic_module('modeling_monkeyocrv2_vision.MonkeyOCRv2VisionTransformer',
-                                                      model_dir)
-        except Exception:
-            return
-        if not hasattr(model_cls, 'all_tied_weights_keys'):
-            model_cls.all_tied_weights_keys = {}
 
 
 @register_model

@@ -5,6 +5,7 @@ import torch
 import torch.utils.checkpoint
 from collections import OrderedDict
 from contextlib import contextmanager
+from types import MethodType
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
@@ -27,9 +28,22 @@ def expand_cache(cache, K):
         l2 = copy.copy(layer)
         for k, v in list(vars(layer).items()):
             setattr(l2, k, _rep(v, K))
+        # The branch runs a grad-enabled forward that saves recurrent_states[0] as the fla initial_state.
+        # The stock update_recurrent_state copy_'s into that same tensor in place (static cudagraph address),
+        # bumping its autograd version and breaking backward. Bind an assigning update on the branch-local
+        # copy so the saved initial_state is never mutated; values and grad flow are unchanged (M74).
+        if hasattr(l2, 'recurrent_states'):
+            l2.update_recurrent_state = MethodType(_out_of_place_recurrent_update, l2)
         layers.append(l2)
     new.layers = layers
     return new
+
+
+def _out_of_place_recurrent_update(self, recurrent_states, state_idx=0, **kwargs):
+    if not self.is_recurrent_states_initialized[state_idx]:
+        self.lazy_initialization(recurrent_states=recurrent_states, state_idx=state_idx)
+    self.recurrent_states[state_idx] = recurrent_states
+    return self.recurrent_states[state_idx]
 
 
 @contextmanager

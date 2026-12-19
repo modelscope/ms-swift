@@ -27,6 +27,10 @@ class MiniCPMVLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         model = super().build_model(model_dir, config, processor, **kwargs)
         model.resampler.to(model.dtype)
+        # The navit Siglip tower emits fp32 last_hidden_state while the resampler is force-aligned to
+        # the model dtype; cast its input to the resampler weight dtype so kv_proj does not mix fp32
+        # activations with bf16 weights (N32t).
+        self.compat_cast_module_inputs([model.resampler], next(model.resampler.parameters()).dtype)
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         if hasattr(model, 'get_slice_image_placeholder'):
             from types import MethodType
@@ -122,15 +126,8 @@ class MiniCPMOLoader(MiniCPMVLoader):
         return ModelArch(language_model='llm', aligner='resampler', vision_tower=['vpm', 'apm'])
 
     def build_model(self, model_dir, config, processor, **kwargs):
-        # Remote MiniCPMO.__init__(self, config) takes no dtype kwarg, but transformers 4.51
-        # from_pretrained forwards it -> TypeError. Carry dtype on the config and drop the kwarg.
-        dtype = kwargs.pop('dtype', None)
-        if dtype is None:
-            dtype = kwargs.pop('torch_dtype', None)
-        else:
-            kwargs.pop('torch_dtype', None)
-        if dtype is not None:
-            config.torch_dtype = dtype
+        # Remote MiniCPMO.__init__(self, config) takes no dtype kwarg (transformers 4.51 forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_config(self, config):

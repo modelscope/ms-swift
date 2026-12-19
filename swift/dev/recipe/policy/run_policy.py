@@ -559,6 +559,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         logging_config=configs.logging,
         output_dir=output_dir,
         save_steps=checkpoint.save_steps,
+        save_on_epoch_end=checkpoint.save_strategy == 'epoch',
         manual_gc=bool(configs.megatron and configs.megatron.manual_gc),
         manual_gc_steps=configs.megatron.manual_gc_steps if configs.megatron else 0,
         empty_cache_steps=train.torch_empty_cache_steps,
@@ -764,6 +765,11 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 colocate=resources.colocate,
                 companion_models=(),
                 train_batch=train_batch,
+                save=save,
+                # One pass over the prompt pool delivers num_prompts x num_generations rows; the
+                # restored driver's handed count is in deliveries of batch_size rows.
+                epoch_rows=len(prompt_rows) * rl.num_generations,
+                resumed_rows=int((state.resume_driver_state or {}).get('handed') or 0) * batch_size,
             )
         state.handler.on_train_end()
         if _save_final:

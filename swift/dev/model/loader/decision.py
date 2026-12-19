@@ -264,13 +264,14 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']
     tags = ['vision', 'decision']
 
-    def process_tokenizer(self, tokenizer):
-        tokenizer = super().process_tokenizer(tokenizer)
+    def process_tokenizer(self, processor):
+        processor = super().process_tokenizer(processor)
         # The driver-side encoding tokenizer must know the option markers as atomic special tokens;
         # otherwise they BPE-split and OmniJevTemplate._find_subseq desyncs the open/close spans (M74).
-        # Embedding resize stays in build_model/_prepare_option_tokens.
-        tokenizer.add_special_tokens({'additional_special_tokens': [OPT_OPEN, OPT_CLOSE]})
-        return tokenizer
+        # Embedding resize stays in build_model/_prepare_option_tokens. process_tokenizer receives the
+        # built processor (Qwen3VLProcessor), so reach its .tokenizer for the special-token registration.
+        processor.tokenizer.add_special_tokens({'additional_special_tokens': [OPT_OPEN, OPT_CLOSE]})
+        return processor
 
     @staticmethod
     def _prepare_option_tokens(model, processor, model_dir: str) -> None:

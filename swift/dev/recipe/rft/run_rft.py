@@ -258,6 +258,7 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
     from swift.dev.utils.scoring import copy_inputs
 
     round_save_due = False
+    trained = False
     update_batch_size = train_batch_size * state.ga
     dropped = len(trajs) % update_batch_size
     if dropped:
@@ -287,11 +288,14 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
         # the callback's one-shot request before the tail clears it.
         wanted = state.handler.control.should_save
         state.step_tail()
+        trained = True
         if wanted or (save_steps and state.global_step % save_steps == 0):
             round_save_due = True
         if state.reached_max():
             break
-    return round_save_due
+    # One RFT round IS one pass over the prompt pool, so save_strategy='epoch' saves at every
+    # round that trained something; a round that kept too few samples to fill a batch saves nothing.
+    return round_save_due or (bool(state.save_on_epoch_end) and trained)
 
 
 def run_rft(
@@ -426,6 +430,7 @@ def run_rft(
         logging_config=logging_config,
         output_dir=output_dir,
         save_steps=checkpoint_config.save_steps,
+        save_on_epoch_end=checkpoint_config.save_strategy == 'epoch',
         manual_gc=bool(megatron_config and megatron_config.manual_gc),
         manual_gc_steps=megatron_config.manual_gc_steps if megatron_config else 0,
         empty_cache_steps=train_config.torch_empty_cache_steps,

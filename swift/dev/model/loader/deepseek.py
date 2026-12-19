@@ -291,6 +291,22 @@ class DeepseekOCR2Loader(ModelLoader):
             vision_tower=['model.sam_model', 'model.qwen2_model'],
         )
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote DeepseekOCR2ForCausalLM.__init__(config) takes no dtype kwarg, but transformers 4.46
+        # from_pretrained forwards it -> TypeError. Carry dtype on the config and drop the kwarg (M26).
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    def process_model(self, model):
+        # The remote DeepseekV2MoE dispatch does ``y = torch.empty_like(hidden_states)`` then
+        # ``y[mask] = expert(hidden_states[mask])``. Under fp32-storage + bf16 autocast the MoE input is
+        # fp32 (LayerNorm keeps fp32) while the expert linear runs bf16, so index_put raises a dtype
+        # mismatch. Cast the MoE input to the compute dtype so empty_like matches the expert output (M26).
+        import torch
+        dtype = getattr(model.config, 'torch_dtype', None) or torch.bfloat16
+        self.compat_cast_module_inputs([m for m in model.modules() if type(m).__name__ == 'DeepseekV2MoE'], dtype)
+        return super().process_model(model)
+
 
 @register_model
 class DeepseekV4FlashLoader(DeepseekV4Loader):
@@ -540,13 +556,7 @@ class UnlimitedOCRLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         # Remote UnlimitedOCRForCausalLM.__init__(self, config) takes no dtype kwarg, but transformers
         # 4.46 from_pretrained forwards it -> TypeError. Carry dtype on the config and drop the kwarg.
-        dtype = kwargs.pop('dtype', None)
-        if dtype is None:
-            dtype = kwargs.pop('torch_dtype', None)
-        else:
-            kwargs.pop('torch_dtype', None)
-        if dtype is not None:
-            config.torch_dtype = dtype
+        self.compat_carry_dtype_on_config(config, kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_config(self, config):

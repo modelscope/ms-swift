@@ -97,6 +97,7 @@ def validate_configs(
     _check_tp_comm_overlap(distributed_config, is_megatron)
     _check_sequence_parallel_tp(distributed_config, is_megatron)
     _check_checkpoint_runtime(
+        train_config,
         checkpoint_config,
         distributed_config,
         tuner_config,
@@ -2337,10 +2338,10 @@ def _check_attn_impl_availability(model_config: 'ModelConfig') -> None:
     if probe_name is None:
         return
     from transformers.utils import is_flash_attn_2_available as _fa2  # noqa: N813
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     if probe_name == 'flash_attention_2':
-        available = is_torch_npu_available() or _fa2()
+        available = torch_util.is_npu_available() or _fa2()
     elif probe_name == 'flash_attention_3':
         from transformers.utils import is_flash_attn_3_available as probe
 
@@ -2913,6 +2914,7 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
 
 
 def _check_checkpoint_runtime(
+    train_config: 'TrainConfig',
     checkpoint_config: Optional['CheckpointConfig'],
     distributed_config: 'DistributedConfig',
     tuner_config: Optional['TunerConfig'],
@@ -2929,10 +2931,6 @@ def _check_checkpoint_runtime(
 
     normalize_advantage_estimator(rl_config)
     changed = set(_changed_fields(checkpoint_config))
-    if checkpoint_config.save_strategy != 'steps':
-        raise NotImplementedError(
-            f'save_strategy={checkpoint_config.save_strategy!r} is not implemented by the Twinkle training loop. '
-            'Use --save_strategy steps with --save_steps, or use the legacy CLI.')
     # ``resume_only_model=False`` on the CLI is an explicit full-resume request (the legacy --finetune
     # false spelling folds onto it), so without a resume point the run would silently start from scratch.
     if ('resume_only_model' in changed and not checkpoint_config.resume_only_model
@@ -2953,6 +2951,17 @@ def _check_checkpoint_runtime(
     if online and logging_config is not None and logging_config.logging_strategy == 'epoch':
         raise ValueError("logging_strategy='epoch' has no epoch boundary in the online RL family, so the run would "
                          'never log. Use logging_strategy steps (with logging_steps), or no.')
+    # 'best' fires from the offline eval's best-metric tracking; the online streaming family has no
+    # eval pass at all (so there is no improvement to save on), and with eval disabled the offline
+    # family has none either.
+    if online and checkpoint_config.save_strategy == 'best':
+        raise ValueError("save_strategy='best' saves on an eval improvement, but the online RL family runs no "
+                         'evaluation pass. Use save_strategy steps (with --save_steps), epoch, or no.')
+    if checkpoint_config.save_strategy == 'best' and train_config.eval_strategy == 'no':
+        raise ValueError("save_strategy='best' saves only when an evaluation improves metric_for_best_model, but "
+                         "eval_strategy='no' means no evaluation runs, so nothing would ever be saved. Provide "
+                         'validation data (val_dataset / split_dataset_ratio / eval_dataset), or use another '
+                         'save_strategy.')
     # The online family reads save_steps as a raw step count: a fractional value makes ``step %
     # save_steps`` hit every step, and a non-integer one silently misaligns the cadence.
     if (online and checkpoint_config.save_steps

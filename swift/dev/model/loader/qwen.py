@@ -622,17 +622,14 @@ class Ovis2_5Loader(ModelLoader):
 
     @staticmethod
     def compat_tied_weights_keys(model_dir):
-        # transformers 5.x sets all_tied_weights_keys in PreTrainedModel.__init__ and calls
-        # tie_weights(missing_keys=...); the remote Ovis2_5/Siglip2NavitModel __init__ skip super and
-        # tie_weights(self) takes no kwargs. Provide the empty default and a kwargs-tolerant wrapper.
+        # transformers 5.x calls tie_weights(missing_keys=...); the remote Ovis2_5/Siglip2NavitModel
+        # __init__ skip super and their tie_weights(self) takes no kwargs. Wrap it to be kwargs-tolerant.
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
         for ref in ('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'):
             try:
                 cls = get_class_from_dynamic_module(ref, model_dir)
             except Exception:
                 continue
-            if not hasattr(cls, 'all_tied_weights_keys'):
-                cls.all_tied_weights_keys = {}
             orig_tie = cls.tie_weights
             if not getattr(orig_tie, '_ovis_kwargs_tolerant', False):
                 def tie_weights(self, *args, _orig=orig_tie, **kwargs):

@@ -64,9 +64,9 @@ def policy_clip_range(rl_config: 'RLConfig') -> float:
 
 
 def _apply_npu_patches() -> None:
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
-    if not is_torch_npu_available():
+    if not torch_util.is_npu_available():
         return
     # swift.model runs apply_all_patches() on first import. Environment and Accelerate
     # patches still apply when Twinkle handles the model kernels.
@@ -154,6 +154,7 @@ def process_configs(
     _derive_packing(dataset_config, template_config)
     _derive_split_dataset_ratio(dataset_config)
     _derive_eval_schedule(train_config, dataset_config, checkpoint_config)
+    _derive_save_schedule(train_config, checkpoint_config)
     _derive_streaming_dataloader_workers(dataset_config)
     _derive_bnb_compute_dtype(model_config, quantize_config)
     _derive_rl_task_type(model_config, rl_config)
@@ -626,6 +627,9 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
     """
     if train_config.eval_strategy is not None:
         train_config.eval_strategy = train_config.eval_strategy.lower()
+        # 'best' is a SAVE trigger, not an eval cadence: evaluate on the step interval instead.
+        if train_config.eval_strategy == 'best':
+            train_config.eval_strategy = 'steps'
     if train_config.predict_with_generate:
         has_eval_data = bool(train_config.eval_dataset)
     else:
@@ -635,7 +639,13 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
     if not has_eval_data:
         train_config.eval_strategy = 'no'
     elif checkpoint_config is not None and train_config.eval_strategy is None:
-        train_config.eval_strategy = checkpoint_config.save_strategy
+        # 'best' saves on eval improvement, so its eval cadence follows the steps rule below
+        # (eval_steps inherits save_steps); the other strategies mirror themselves.
+        train_config.eval_strategy = ('steps' if checkpoint_config.save_strategy == 'best' else
+                                      checkpoint_config.save_strategy)
+        if train_config.eval_strategy == 'no':
+            logger.info("Setting eval_strategy='no' because save_strategy='no' (the eval cadence inherits the save "
+                        'cadence). Pass --eval_strategy steps with --eval_steps to evaluate without saving.')
     if train_config.eval_strategy == 'no':
         train_config.eval_steps = None
         if dataset_config.split_dataset_ratio > 0:
@@ -646,6 +656,31 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
         return
     if train_config.eval_strategy == 'steps' and train_config.eval_steps is None:
         train_config.eval_steps = checkpoint_config.save_steps
+
+
+def _derive_save_schedule(train_config: 'TrainConfig', checkpoint_config: Optional['CheckpointConfig']) -> None:
+    """Non-steps strategies replace the interval cadence, so no step interval remains.
+
+    Runs AFTER _derive_eval_schedule: under 'best' the interval was already inherited into
+    eval_steps (the eval cadence), and epoch/no/best saves fire from the epoch boundary, never,
+    or an eval improvement respectively -- none reads save_steps. The online loops read the
+    field raw, so the nulling must happen here in the shared layer, not in the offline-only
+    resolve_step_intervals.
+    """
+    if checkpoint_config is None or checkpoint_config.save_strategy == 'steps':
+        return
+    # metric_for_best_model stays None here on purpose: _derive_best_model_metric (below in
+    # process_configs) fills the key the eval actually publishes (eval_loss / rouge-l / reward);
+    # a bare 'loss' here would shadow it and never match.
+    from .validate import _changed_fields
+    # An explicit --save_steps is dead under epoch/no, and under best when the eval cadence was
+    # set explicitly (eval_steps then wins over the inheritance). Say so before dropping it.
+    dead = checkpoint_config.save_strategy in ('epoch', 'no') or (
+        checkpoint_config.save_strategy == 'best' and 'eval_steps' in _changed_fields(train_config))
+    if dead and checkpoint_config.save_steps is not None and 'save_steps' in _changed_fields(checkpoint_config):
+        logger.warning(f'save_strategy={checkpoint_config.save_strategy} does not save on a step interval; '
+                       f'the explicit --save_steps {checkpoint_config.save_steps} is ignored.')
+    checkpoint_config.save_steps = None
 
 
 def _derive_streaming_dataloader_workers(dataset_config: 'DatasetConfig') -> None:

@@ -488,9 +488,9 @@ class Olmo3Loader(ModelLoader):
 
     @classmethod
     def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False):
-        from transformers.utils import is_torch_npu_available
+        from twinkle.utils import torch_util
 
-        if is_torch_npu_available():
+        if torch_util.is_npu_available():
             # HF's NPU FlashAttention wrapper does not implement window_size; using it would silently
             # turn Olmo3's sliding-attention layers into full attention. SDPA/eager construct both
             # masks in the native Olmo3 forward instead.

@@ -738,6 +738,7 @@ class StepState:
         logging_config: Optional['LoggingConfig'],
         output_dir: str,
         save_steps: Optional[int] = None,
+        save_on_epoch_end: bool = False,
         eval_steps: Optional[int] = None,
         eval_delay: int = 0,
         manual_gc: bool = False,
@@ -761,6 +762,7 @@ class StepState:
         self.max_steps = max_steps
         self.max_grad_norm = max_grad_norm
         self.save_steps = save_steps
+        self.save_on_epoch_end = save_on_epoch_end
         self.eval_steps = eval_steps
         self.eval_delay = int(eval_delay or 0)
         self.manual_gc = manual_gc
@@ -788,6 +790,10 @@ class StepState:
             logger.info(f'Run logs for {output_dir} are written locally to {self._output_dir}.')
         self.tracker = RunTracker(logging_config, self._output_dir)
         self.handler = CallbackHandler(build_callbacks(train_config), output_dir=output_dir)
+        from swift.dev.utils.console import ConsoleDisplay
+
+        # The live panel and the training.log mirror; a no-op off the console.
+        self.display = ConsoleDisplay(self._output_dir, train_config=train_config, max_steps=max_steps)
 
     def reached_max(self) -> bool:
         return self.max_steps > 0 and self.global_step >= self.max_steps
@@ -874,9 +880,11 @@ class StepState:
             if should_log:
                 # A recipe's own head signal (PPO's value_loss / reward / explained_variance line).
                 line = self._log_formatter(record, loss) if self._log_formatter is not None else _log_line(record, loss)
-                logger.info(f'{line}{self._progress_suffix()}')
+                self.display.step_line(f'{line}{self._progress_suffix()}')
                 self.handler.on_log(logs=record)
                 self._write_metrics_jsonl(record)
+            # The panel shows every step, logged or not; the log file only gets the logged ones.
+            self.display.update(self.global_step, record)
         return record
 
     def _write_metrics_jsonl(self, record: Dict[str, Any]) -> None:
@@ -978,6 +986,7 @@ class StepState:
                     'loop_status': status
                 },
             ))
+        self.display.finish(status)
 
 
 class RolloutStepState(StepState):
@@ -1225,6 +1234,7 @@ class RolloutStepState(StepState):
                     'loop_status': status
                 },
             ))
+        self.display.finish(status)
 
 
 # Optimizer updates each derived rollout batch covers; colocate pays a sleep/wake + weight-sync
@@ -2234,7 +2244,9 @@ def resolve_step_intervals(train_config: 'TrainConfig', checkpoint_config: Optio
                            total_steps: int) -> None:
     """Resolve the eval/save intervals into the concrete optimizer-step counts the loop uses."""
     train_config.eval_steps = _resolve_eval_steps(train_config, total_steps)
-    if checkpoint_config is not None:
+    # Only 'steps' keeps an interval cadence; process_configs already nulled save_steps for
+    # epoch/no/best (epoch boundary / never / eval improvement).
+    if checkpoint_config is not None and checkpoint_config.save_strategy == 'steps':
         checkpoint_config.save_steps = _resolve_step_interval(checkpoint_config.save_steps, total_steps, 'save_steps')
 
 

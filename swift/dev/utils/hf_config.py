@@ -334,6 +334,12 @@ def make_remote_code_config_picklable(config: PretrainedConfig,
     def __reduce__(self):
         source = getattr(self, '_swift_remote_code_dir', None) or self._name_or_path
         state = {k: v for k, v in self.to_dict().items() if not k.startswith('_swift_remote_code_')}
+        # transformers' to_dict() overwrites model_type with the CLASS attribute; a remote-code
+        # config class declares '' while the instance carries the checkpoint's real model_type
+        # (e.g. bailing_hybrid). Preserve the instance value or the actor rebuilds model_type=''
+        # and mcore-bridge cannot resolve the family.
+        if 'model_type' in self.__dict__:
+            state['model_type'] = self.__dict__['model_type']
         return (_rebuild_remote_code_config, (source, getattr(self, '_swift_remote_code_revision', None), state))
 
     def __deepcopy__(self, memo):

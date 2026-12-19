@@ -461,6 +461,16 @@ class DiffusionGemmaTemplate(Gemma4Template):
     unsupported_capabilities = frozenset({TemplateCapability.CUSTOM_SFT_LOSS})
     skip_prompt = True
 
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        encoded = super()._encode(inputs)
+        # _update_inputs recomputes the prompt/response split from the combined input_ids/labels, so the
+        # encoder-decoder split keys are unused intermediates; drop them so they do not leak into the
+        # media payload contract (M44).
+        for key in ('prompt_input_ids', 'answer_input_ids', 'prompt_labels', 'answer_labels', 'prompt_loss_scale',
+                    'answer_loss_scale'):
+            encoded.pop(key, None)
+        return encoded
+
     @property
     def loss_scale(self):
         loss_scale = super().loss_scale

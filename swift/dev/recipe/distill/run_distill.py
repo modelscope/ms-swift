@@ -183,6 +183,7 @@ def run_distill(
         logging_config=logging_config,
         output_dir=output_dir,
         save_steps=checkpoint_config.save_steps,
+        save_on_epoch_end=checkpoint_config.save_strategy == 'epoch',
         manual_gc=bool(megatron_config and megatron_config.manual_gc),
         manual_gc_steps=megatron_config.manual_gc_steps if megatron_config else 0,
         empty_cache_steps=train_config.torch_empty_cache_steps,
@@ -348,6 +349,11 @@ def run_distill(
             colocate=cluster.colocate,
             train_batch=train_batch,
             before_rollout=train_off_policy,
+            save=ckpts.save,
+            # One pass over the prompt pool delivers num_prompts x num_generations rows; the
+            # restored driver's handed count is in deliveries of batch_size rows.
+            epoch_rows=len(raw_rows) * rl_config.num_generations,
+            resumed_rows=int((state.resume_driver_state or {}).get('handed') or 0) * batch_size,
         )
         state.handler.on_train_end()
         ckpts.final(enabled=_save_final)

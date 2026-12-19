@@ -4,21 +4,45 @@ from functools import partial
 from .base import ModelArch, ModelLoader, register_model
 
 
+def _mark_fp32_modules(model, dequantize_release):
+    # transformers keeps the router gate, short convs and input/gate projections in fp32
+    # (_keep_in_fp32_modules_strict) inside otherwise-bf16 decoder layers; FSDP parameter groups require
+    # a uniform storage dtype. Downcast dequantized release experts to the compute dtype, then mark the
+    # topmost uniform-fp32 subtrees keep_fp32 so twinkle's _shard_fp32_modules shards them in their own
+    # fp32 group (mp_policy='no') instead of failing the bf16 layer group (M61).
+    import torch
+
+    compute_dtype = model.dtype
+    if compute_dtype == torch.float32:
+        return
+    if dequantize_release:
+        for name, param in model.named_parameters():
+            if '.mlp.experts.' in name and param.dtype == torch.float32:
+                param.data = param.data.to(compute_dtype)
+
+    parent = {}
+    for module in model.modules():
+        for child in module.children():
+            parent[child] = module
+
+    def uniform_fp32(m):
+        params = list(m.parameters())
+        return bool(params) and all(p.dtype == torch.float32 for p in params)
+
+    for module in model.modules():
+        if not uniform_fp32(module):
+            continue
+        ancestor = parent.get(module)
+        if ancestor is not None and uniform_fp32(ancestor):
+            continue  # a topmost fp32 ancestor already covers this subtree
+        module.keep_fp32 = True
+
+
 def _align_adapter_dtypes(model):
     """Cast adapter inputs to the adapter dtype: the router emits FP32 activations by design."""
     import torch
 
     armed = {'done': False}
-
-    def cast(dtype):
-
-        def pre_hook(module, args, kwargs=None):
-            new_args = tuple(
-                arg.to(dtype) if torch.is_tensor(arg) and arg.is_floating_point() and arg.dtype != dtype else arg
-                for arg in args)
-            return new_args, kwargs or {}
-
-        return pre_hook
 
     def install(module, args):
         if armed['done']:
@@ -31,9 +55,8 @@ def _align_adapter_dtypes(model):
             weight = getattr(next(iter(adapters.values())), 'weight', None)
             if weight is None:
                 continue
-            for target in (sub, getattr(sub, 'base_layer', None)):
-                if target is not None:
-                    target.register_forward_pre_hook(cast(weight.dtype), with_kwargs=True)
+            ModelLoader.compat_cast_module_inputs(
+                [target for target in (sub, getattr(sub, 'base_layer', None)) if target is not None], weight.dtype)
 
     model.register_forward_pre_hook(install)
 
@@ -136,4 +159,5 @@ class Inkling2LoopLoader(ModelLoader):
         _set_wrap_classes(model)
         _align_adapter_dtypes(model)
         _autocast_forward(model)
+        _mark_fp32_modules(model, getattr(self, '_dequantize_release', False))
         return model

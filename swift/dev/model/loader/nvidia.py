@@ -63,3 +63,29 @@ class NemoSpeechLMLoader(ModelLoader):
             language_model=['model.language_model', 'lm_head'],
             vision_tower='model.audio_tower',
             aligner='model.multi_modal_projector')
+
+    def build_model(self, model_dir: str, config, processor, **kwargs):
+        self._register_gqa_qkv_mapping()
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    def build_model_from_config(self, config, processor, **kwargs):
+        self._register_gqa_qkv_mapping()
+        return super().build_model_from_config(config, processor, **kwargs)
+
+    @staticmethod
+    def _register_gqa_qkv_mapping() -> None:
+        # The audio encoders are GQA: q/v span num_attention_heads*head_dim while k spans
+        # num_key_value_heads*head_dim, so the fused `attn.w_qkv` rows are uneven. The stock
+        # nemo_speechlm mapping splits them into equal thirds (Chunk), which mismatches every
+        # q/k/v projection. Use the shape-aware Split so each piece matches its target parameter.
+        from transformers.conversion_mapping import (get_checkpoint_conversion_mapping,
+                                                     register_checkpoint_conversion_mapping)
+        from transformers.core_model_loading import Split, WeightConverter
+
+        mapping = get_checkpoint_conversion_mapping('nemo_speechlm')
+        if mapping is None:
+            return
+        for transform in mapping:
+            if isinstance(transform, WeightConverter) and any('w_qkv' in p for p in transform.source_patterns):
+                transform.operations = [Split(dim=0)]
+        register_checkpoint_conversion_mapping('nemo_speechlm', mapping, overwrite=True)

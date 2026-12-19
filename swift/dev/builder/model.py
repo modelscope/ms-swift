@@ -658,6 +658,10 @@ def build_ref_model(
     # so an explicit model_type equal to the policy's is still the SAME family (share train_config etc.);
     # only a genuinely different ref architecture opts out.
     same_family = model_type is None or model_type == model_config.model_type
+    if same_family and train_config is not None and train_config.neftune_noise_alpha:
+        # NEFTune perturbs the embeddings of the model being trained; the frozen reference must score
+        # the same samples against the unperturbed embeddings, so it drops this one flag only.
+        train_config = dataclasses.replace(train_config, neftune_noise_alpha=None)
     frozen = build_model(
         config,
         dist,
@@ -714,6 +718,13 @@ def frozen_auxiliary_distributed_config(
     )
 
 
+def _seq_cls_mapping_covers(config) -> bool:
+    """Whether transformers' seq_cls auto-mapping can build a head for this config's model_type."""
+    from transformers.models.auto.modeling_auto import MODEL_FOR_SEQUENCE_CLASSIFICATION_MAPPING_NAMES
+
+    return getattr(config, 'model_type', None) in MODEL_FOR_SEQUENCE_CLASSIFICATION_MAPPING_NAMES
+
+
 def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
     """The class a seq_cls / reranker checkpoint builds with, by name, and whether it is the
     checkpoint's own (remote-code) class.
@@ -721,6 +732,10 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
     A remote-code reward checkpoint may map only AutoModel in its auto_map and bring its own
     head; honor the family loader's declared class when it resolves the auto_map, and the caller
     then loads with trust_remote_code.
+
+    A config transformers' seq_cls mapping does not cover (e.g. Qwen3VL) cannot build
+    AutoModelForSequenceClassification; fall back to the family generation class (the v4 seam) and
+    let the caller attach a twinkle SeqClsHead before wrap instead of an in-model HF head.
     """
     model_cls_name = 'AutoModelForSequenceClassification'
     auto_map = getattr(config, 'auto_map', None)
@@ -728,6 +743,8 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
         loader_cls = model_loader.resolve_model_cls(config)
         if getattr(loader_cls, '__name__', '') in auto_map:
             return loader_cls.__name__, True
+    if model_loader is not None and not _seq_cls_mapping_covers(config):
+        return model_loader.resolve_model_cls(config).__name__, False
     return model_cls_name, False
 
 
@@ -771,6 +788,12 @@ def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_l
         kwargs['trust_remote_code'] = True
     kwargs['model_cls'] = model_cls_name
     kwargs['config'] = config
+    if not remote_code and model_cls_name != 'AutoModelForSequenceClassification':
+        # The generation-class fallback carries no classification head; twinkle attaches a
+        # SeqClsHead before wrap (full-tuner path) so the forward readout yields the num_labels
+        # score. The in-mapping *ForSequenceClassification path builds its own head, no task here.
+        kwargs['task'] = model_config.task_type
+        kwargs['num_labels'] = num_labels
 
 
 def _apply_unsloth_kwargs(
@@ -1176,6 +1199,14 @@ def _build_transformers_model(
         else:
             gc_on = train_config.gradient_checkpointing if train_config is not None else False
             find_unused = not gc_on
+        # The seq_cls/reranker generation-class fallback reads out hidden states, so the trainable
+        # lm_head's vocab logits are discarded (and a text batch skips the vision tower): those
+        # params receive no gradient, so DDP must detect unused parameters even with checkpointing.
+        # Decision readouts are the same class: the scoring head's submodules fire per question kind
+        # (OmniJev's ordinal/abstain/option scorers), so a dp rank whose batch lacks a kind leaves them
+        # gradient-free and DDP deadlocks at the first backward unless unused parameters are detected.
+        if kwargs.get('task') in ('seq_cls', 'reranker') or model_config.task_type == 'decision':
+            find_unused = True
     kwargs['ddp_config'] = {'find_unused_parameters': bool(find_unused)}
     if distributed_config.ddp_broadcast_buffers is not None:
         kwargs['ddp_config']['broadcast_buffers'] = distributed_config.ddp_broadcast_buffers
@@ -1839,6 +1870,12 @@ def _build_megatron_model(
             extra_kwargs[name] = value
         if _field_was_requested(model_config, name):
             strict_model_kwargs.add(name)
+
+    # The loader's declared bridge key is authoritative: a variant whose hf model_type maps to the
+    # base family (qwen3_emb -> 'qwen3', ling3 -> 'bailing_hybrid') otherwise lands on the wrong
+    # bridge and KeyErrors on the checkpoint's weight prefixes. The export path already honors it.
+    if model_loader is not None and getattr(model_loader, 'mcore_model_type', None):
+        extra_kwargs['mcore_model_type'] = model_loader.mcore_model_type
 
     _apply_mtp_kwargs(extra_kwargs, model_config, strict_model_kwargs)
     _apply_fp4_kwargs(extra_kwargs, model_config, strict_model_kwargs)
