@@ -132,8 +132,7 @@ def build_tiny_multimodal(
     loader = tiny_loader_cls(model_type, _dims)(
         LoaderModelInfo(model_type=model_type, model_dir=snapshot, torch_dtype=torch.bfloat16))
     config = loader.process_config(loader.build_config(snapshot))
-    loader.postprocess_load_config(
-        config, torch_dtype=torch.bfloat16, trust_remote_code=bool(loader.trust_remote_code))
+    loader.postprocess_load_config(config, torch_dtype=torch.bfloat16, trust_remote_code=bool(loader.trust_remote_code))
     processor = loader.build_processor(snapshot, config)
     model = loader.process_model(loader.build_model(snapshot, config, processor, torch_dtype=torch.bfloat16))
     model.save_pretrained(dest)

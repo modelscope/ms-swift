@@ -826,9 +826,8 @@ class ModelLoader:
         import torch
 
         def pre_hook(module, args, kwargs=None):
-            cast = (
-                lambda arg: arg.to(dtype) if torch.is_tensor(arg) and arg.is_floating_point()
-                and arg.dtype != dtype else arg)
+            cast = (lambda arg: arg.to(dtype)
+                    if torch.is_tensor(arg) and arg.is_floating_point() and arg.dtype != dtype else arg)
             return tuple(cast(arg) for arg in args), kwargs or {}
 
         for module in modules:

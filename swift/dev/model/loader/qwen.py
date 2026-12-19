@@ -632,8 +632,10 @@ class Ovis2_5Loader(ModelLoader):
                 continue
             orig_tie = cls.tie_weights
             if not getattr(orig_tie, '_ovis_kwargs_tolerant', False):
+
                 def tie_weights(self, *args, _orig=orig_tie, **kwargs):
                     return _orig(self)
+
                 tie_weights._ovis_kwargs_tolerant = True
                 cls.tie_weights = tie_weights
 

@@ -96,19 +96,19 @@ def reclaim_training_devices(
 
 
 def fit_rollout(  # noqa: C901
-        state: RolloutStepState,
-        driver: StreamingDriver,
-        sampler: RolloutSampler,
-        engine: WeightSync,
-        rollout_config: RolloutConfig,
-        *,
-        colocate: bool,
-        train_batch: Callable[[TrainingRows, dict], None],
-        companion_models: Sequence[TrainingModel] = (),
-        before_rollout: Optional[Callable[[], bool]] = None,
-        save: Optional[Callable[[str], Any]] = None,
-        epoch_rows: Optional[int] = None,
-        resumed_rows: int = 0,
+    state: RolloutStepState,
+    driver: StreamingDriver,
+    sampler: RolloutSampler,
+    engine: WeightSync,
+    rollout_config: RolloutConfig,
+    *,
+    colocate: bool,
+    train_batch: Callable[[TrainingRows, dict], None],
+    companion_models: Sequence[TrainingModel] = (),
+    before_rollout: Optional[Callable[[], bool]] = None,
+    save: Optional[Callable[[str], Any]] = None,
+    epoch_rows: Optional[int] = None,
+    resumed_rows: int = 0,
 ) -> None:
     """Train delivered batches and publish by delivery count, not optimizer-step count.
 
@@ -178,8 +178,7 @@ def fit_rollout(  # noqa: C901
             batches += 1
             if state.save_on_epoch_end and save is not None and epoch_rows:
                 consumed_rows += len(rows)
-                if consumed_rows // epoch_rows > epochs_passed and not (state.reached_max()
-                                                                        or state.should_stop()):
+                if consumed_rows // epoch_rows > epochs_passed and not (state.reached_max() or state.should_stop()):
                     # A run ending here is covered by the final save (same weights, no best-model
                     # reload in this family), so only an epoch completed before the end saves.
                     epochs_passed = consumed_rows // epoch_rows

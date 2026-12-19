@@ -149,8 +149,8 @@ class ConsoleDisplay:
         try:
             self._build(train_config)
         except Exception:  # noqa: BLE001 -- a terminal that cannot host the panel falls back to lines
-            logger.warning('The live console panel is unavailable on this terminal; using plain step lines.',
-                           exc_info=True)
+            logger.warning(
+                'The live console panel is unavailable on this terminal; using plain step lines.', exc_info=True)
             self.enabled = False
 
     # ----------------------------------------------------------------- construction
@@ -159,7 +159,8 @@ class ConsoleDisplay:
         from rich.console import Console, Group
         from rich.live import Live
         from rich.logging import RichHandler
-        from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+        from rich.progress import (BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn,
+                                   TimeRemainingColumn)
         from rich.table import Table
 
         console = Console(file=sys.stderr, soft_wrap=False)
@@ -180,8 +181,7 @@ class ConsoleDisplay:
         for name, value in (
             ('steps', f'{self.max_steps}'),
             ('epochs', f'{train_config.num_train_epochs:g}'),
-            ('batch',
-             f'{train_config.per_device_train_batch_size} x GA {train_config.gradient_accumulation_steps}'),
+            ('batch', f'{train_config.per_device_train_batch_size} x GA {train_config.gradient_accumulation_steps}'),
             ('lr', f'{train_config.learning_rate:g}'),
             ('scheduler', str(train_config.lr_scheduler)),
         ):
@@ -249,4 +249,4 @@ class ConsoleDisplay:
             self._live = None
         if self.enabled:
             self._console.print(f'[bold green]run {status}[/bold green]  '
-                                 f'{self._step} steps in {_format_duration(time.monotonic() - self._start)}')
+                                f'{self._step} steps in {_format_duration(time.monotonic() - self._start)}')

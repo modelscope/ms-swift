@@ -29,10 +29,7 @@ class MediaGraphPath:
 
 class MultimodalGraphAdapter:
 
-    def __init__(self,
-                 paths: Sequence[MediaGraphPath],
-                 processor,
-                 image_token_id: int):
+    def __init__(self, paths: Sequence[MediaGraphPath], processor, image_token_id: int):
         self.paths = tuple(paths)
         self.processor = processor
         self.image_token_id = image_token_id

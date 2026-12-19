@@ -394,9 +394,15 @@ def _qwen3_guard_task_cases(tokenizer):
     history_ids = list(tokenizer.apply_chat_template(history, tokenize=True)['input_ids'])
     target_ids = list(tokenizer(assessment, add_special_tokens=False)['input_ids'])
     return [
-        ('task_prompt_moderation', {'messages': one}, 'INFER', prompt_ids),
-        ('task_sft_assessment', {'messages': one + [_asst(assessment)]}, 'TRAIN', prompt_ids + target_ids),
-        ('task_sft_multi', {'messages': history + [_asst(assessment)]}, 'TRAIN', history_ids + target_ids),
+        ('task_prompt_moderation', {
+            'messages': one
+        }, 'INFER', prompt_ids),
+        ('task_sft_assessment', {
+            'messages': one + [_asst(assessment)]
+        }, 'TRAIN', prompt_ids + target_ids),
+        ('task_sft_multi', {
+            'messages': history + [_asst(assessment)]
+        }, 'TRAIN', history_ids + target_ids),
     ]
 
 

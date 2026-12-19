@@ -641,8 +641,8 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
     elif checkpoint_config is not None and train_config.eval_strategy is None:
         # 'best' saves on eval improvement, so its eval cadence follows the steps rule below
         # (eval_steps inherits save_steps); the other strategies mirror themselves.
-        train_config.eval_strategy = ('steps' if checkpoint_config.save_strategy == 'best' else
-                                      checkpoint_config.save_strategy)
+        train_config.eval_strategy = ('steps'
+                                      if checkpoint_config.save_strategy == 'best' else checkpoint_config.save_strategy)
         if train_config.eval_strategy == 'no':
             logger.info("Setting eval_strategy='no' because save_strategy='no' (the eval cadence inherits the save "
                         'cadence). Pass --eval_strategy steps with --eval_steps to evaluate without saving.')
@@ -673,10 +673,11 @@ def _derive_save_schedule(train_config: 'TrainConfig', checkpoint_config: Option
     # process_configs) fills the key the eval actually publishes (eval_loss / rouge-l / reward);
     # a bare 'loss' here would shadow it and never match.
     from .validate import _changed_fields
+
     # An explicit --save_steps is dead under epoch/no, and under best when the eval cadence was
     # set explicitly (eval_steps then wins over the inheritance). Say so before dropping it.
-    dead = checkpoint_config.save_strategy in ('epoch', 'no') or (
-        checkpoint_config.save_strategy == 'best' and 'eval_steps' in _changed_fields(train_config))
+    dead = checkpoint_config.save_strategy in ('epoch', 'no') or (checkpoint_config.save_strategy == 'best'
+                                                                  and 'eval_steps' in _changed_fields(train_config))
     if dead and checkpoint_config.save_steps is not None and 'save_steps' in _changed_fields(checkpoint_config):
         logger.warning(f'save_strategy={checkpoint_config.save_strategy} does not save on a step interval; '
                        f'the explicit --save_steps {checkpoint_config.save_steps} is ignored.')

@@ -90,6 +90,7 @@ class Step3VLLoader(ModelLoader):
         # signature, so bind the standard accessor on it too (its embed_tokens is the same module).
         inner = getattr(model, 'model', None)
         if inner is not None and hasattr(inner, 'language_model'):
+
             def inner_get_input_embeddings(self):
                 return self.language_model.embed_tokens
 
