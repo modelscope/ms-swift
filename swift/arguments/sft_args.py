@@ -13,6 +13,7 @@ from .base_args import BaseArguments
 from .tuner_args import TunerArguments
 
 logger = get_logger()
+_FSDP2_SYNC_EACH_BATCH_MODEL_TYPES = frozenset({'qwen4', 'qwen4_moe', 'qwen4_exp'})
 
 
 @dataclass
@@ -237,6 +238,7 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
 
         if getattr(self, 'accelerator_config', None) is None:
             self.accelerator_config = {'dispatch_batches': False}
+        self._init_fsdp2_accelerator_config()
         if not (self.eval_dataset or self._val_dataset_exists):
             self.eval_strategy = 'no'
         self.training_args = TrainerFactory.get_training_args(self)
@@ -346,6 +348,67 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
         self._check_fsdp2_compatibility()
 
         logger.info(f'Using FSDP2: fsdp={self.fsdp}, fsdp_config={self.fsdp_config}')
+
+    def _is_fsdp2_enabled(self) -> bool:
+        if self.fsdp:
+            fsdp_config = getattr(self, 'fsdp_config', None) or {}
+            return str(fsdp_config.get('fsdp_version', 2)) == '2'
+        return (not self.deepspeed and os.environ.get('ACCELERATE_USE_FSDP', '').lower() == 'true'
+                and os.environ.get('FSDP_VERSION') == '2')
+
+    def _init_fsdp2_accelerator_config(self) -> None:
+        """Default ``sync_each_batch=True`` for Qwen4 models under FSDP2 gradient accumulation.
+
+        Under ``accelerate`` FSDP2, ``_find_final_norm`` misses Qwen4's nested
+        ``hyper_connection_mixer`` (``Qwen4*TextGatedResidual``), leaving it in the root
+        FSDP parameter group (``reshard_after_forward=False``). Skipping gradient sync with
+        ``no_sync`` (``set_requires_gradient_sync(False)``) across accumulated microbatches
+        can corrupt ``hyper_connection_mixer`` forward outputs on subsequent microbatches,
+        whereas syncing each microbatch stays bit-exact. Respects any explicit user
+        ``sync_each_batch`` setting.
+        """
+        if not self._is_fsdp2_enabled():
+            return
+        if getattr(self, 'model_type', None) not in _FSDP2_SYNC_EACH_BATCH_MODEL_TYPES:
+            return
+
+        acc_cfg = self.accelerator_config
+        if isinstance(acc_cfg, str):
+            acc_cfg = json_parse_to_dict(acc_cfg, strict=False)
+            if not isinstance(acc_cfg, dict):
+                return
+        elif hasattr(acc_cfg, 'to_dict'):
+            acc_cfg = acc_cfg.to_dict()
+        elif isinstance(acc_cfg, dict):
+            acc_cfg = dict(acc_cfg)
+        else:
+            return
+
+        raw_grad_acc_kwargs = acc_cfg.get('gradient_accumulation_kwargs')
+        if raw_grad_acc_kwargs is not None and not isinstance(raw_grad_acc_kwargs, dict):
+            return
+        grad_acc_kwargs = dict(raw_grad_acc_kwargs or {})
+
+        has_grad_accum = (
+            self.gradient_accumulation_steps is None or self.gradient_accumulation_steps > 1
+            or (grad_acc_kwargs.get('num_steps') or 1) > 1 or getattr(self, 'sequence_parallel_size', 1) > 1)
+        if not has_grad_accum:
+            return
+
+        if 'sync_each_batch' in grad_acc_kwargs:
+            if grad_acc_kwargs['sync_each_batch'] is False:
+                logger.warning('Explicit accelerator_config.gradient_accumulation_kwargs.sync_each_batch=False '
+                               f'is set for model_type={self.model_type!r} under FSDP2. '
+                               'Disabling per-microbatch gradient sync with FSDP2 no_sync can corrupt '
+                               'hyper_connection_mixer forward outputs on accumulated microbatches.')
+            return
+
+        grad_acc_kwargs['sync_each_batch'] = True
+        acc_cfg['gradient_accumulation_kwargs'] = grad_acc_kwargs
+        self.accelerator_config = acc_cfg
+        logger.info('Setting accelerator_config.gradient_accumulation_kwargs.sync_each_batch=True '
+                    f'for model_type={self.model_type!r} under FSDP2 to avoid FSDP2 no_sync '
+                    'forward corruption on hyper_connection_mixer.')
 
     def _check_fsdp2_compatibility(self):
         """Check for incompatible argument combinations with FSDP2.
