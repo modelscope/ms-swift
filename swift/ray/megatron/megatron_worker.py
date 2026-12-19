@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from swift.rl_core.data import GRPOBatch
-from swift.utils import gc_collect, get_current_device, get_logger
+from swift.utils import empty_cache, gc_collect, get_current_device, get_logger
 from .checkpoint_engine import CheckpointEngineMixin
 from .worker_group import dispatch_collect
 
@@ -217,6 +217,7 @@ class MegatronWorker(CheckpointEngineMixin):
             if teacher_output is not None:
                 mi['teacher_output'] = teacher_output.to_device(device)
             moved.append(mi)
+        mi = grpo_batch = teacher_output = None
         micro_batches = moved
         data_iterator = iter(micro_batches)
         assert len(micro_batches) == args.num_microbatches, (
@@ -234,8 +235,8 @@ class MegatronWorker(CheckpointEngineMixin):
             if need_routing_replay:
                 RouterReplay.clear_global_indices()
                 RouterReplay.clear_global_router_replay_action()
-        del data_iterator
-        gc_collect()
+        del data_iterator, micro_batches, moved
+        empty_cache()
         return self._extract_step_metrics(megatron)
 
     def _inject_extra_metrics(self, extra_metrics) -> None:
