@@ -788,6 +788,10 @@ class Qwen3_5Template(Qwen3VLTemplate):
         if any(inputs.get(key) is not None
                for key in ('image_grid_thw', 'video_grid_thw')) or (mm_types is not None and torch.any(mm_types != 0)):
             return super()._get_position_ids(inputs)
+        # Text-only checkpoints (qwen3_5_moe_text, no vision tower) use ordinary RoPE, not mRoPE;
+        # emitting the 3-axis mRoPE layout would fail the packed-RoPE batch-1 position_ids contract.
+        if getattr(self.config, 'vision_config', None) is None:
+            return {}
         # With no media all three mRoPE axes are ordinary token positions.
         mask = inputs.get('attention_mask_2d')
         if mask is None:
