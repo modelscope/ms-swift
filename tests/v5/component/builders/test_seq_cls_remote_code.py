@@ -38,24 +38,24 @@ def _apply(auto_map, loader):
     return kwargs
 
 
-def test_defect123_remote_code_automodel_only_honors_loader():
+def test_remote_code_automodel_only_honors_loader():
     kwargs = _apply({'AutoConfig': 'c.C', 'AutoModel': 'm.M'}, _StubLoader(AutoModel))
     assert kwargs['model_cls'] == 'AutoModel'
     assert kwargs['trust_remote_code'] is True
 
 
-def test_defect123_native_config_keeps_seq_cls():
+def test_native_config_keeps_seq_cls():
     kwargs = _apply(None, _StubLoader(AutoModel))
     assert kwargs['model_cls'] == 'AutoModelForSequenceClassification'
     assert 'trust_remote_code' not in kwargs
 
 
-def test_defect123_remote_code_maps_seq_cls_keeps_seq_cls():
+def test_remote_code_maps_seq_cls_keeps_seq_cls():
     kwargs = _apply({'AutoConfig': 'c.C', 'AutoModelForSequenceClassification': 'm.M'}, _StubLoader(AutoModel))
     assert kwargs['model_cls'] == 'AutoModelForSequenceClassification'
     assert 'trust_remote_code' not in kwargs
 
 
-def test_defect123_no_loader_keeps_seq_cls():
+def test_no_loader_keeps_seq_cls():
     kwargs = _apply({'AutoConfig': 'c.C', 'AutoModel': 'm.M'}, None)
     assert kwargs['model_cls'] == 'AutoModelForSequenceClassification'
