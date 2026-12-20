@@ -111,6 +111,7 @@ def _rollout_state():
     state.observe_rollout_batch = lambda facts: None
     state.fold_iteration_metrics = lambda **kwargs: None
     state.resume_driver_state, state.final_driver_state = None, None
+    state.save_on_epoch_end = False
     return state
 
 
@@ -252,3 +253,48 @@ def test_a_plain_step_state_is_refused_before_the_driver_is_touched(loop):
     with pytest.raises(AssertionError, match='RolloutStepState'):
         _fit(state, driver, loop)
     assert loop == [] and not driver.closed
+
+
+class _EpochDriver(_Driver):
+    """One delivery whose facts say it hands out the last group of an epoch."""
+
+    def __iter__(self):
+        self.log.append('batch')
+        yield [], {'epoch_end': 0}
+
+
+def _fit_with_epoch_save(state, driver, log):
+
+    def train_batch(rows, facts):
+        state.global_step += 1
+
+    online.fit_rollout(
+        state,
+        driver,
+        sampler=None,
+        engine=None,
+        rollout_config=SimpleNamespace(parameter_sync_step=1),
+        colocate=False,
+        train_batch=train_batch,
+        save=lambda name: log.append(f'save:{name}'))
+
+
+def test_an_epoch_end_delivery_saves_unless_the_run_ends_there(loop):
+    """The driver's ``epoch_end`` fact saves at that delivery; a delivery that ends the run leaves
+    it to the final save; a delivery without the fact saves nothing."""
+    state = _rollout_state()
+    state.save_on_epoch_end, state.max_steps = True, 2
+    _fit_with_epoch_save(state, _EpochDriver(loop, []), loop)
+    assert loop == ['publish', 'batch', 'save:checkpoint-1', 'publish', 'state', 'close']
+
+    loop.clear()
+    state = _rollout_state()
+    state.save_on_epoch_end = True
+    _fit_with_epoch_save(state, _EpochDriver(loop, []), loop)
+    assert loop == ['publish', 'batch', 'state', 'close']
+
+    loop.clear()
+    state = _rollout_state()
+    state.save_on_epoch_end = True
+    _fit_with_epoch_save(state, _Driver(loop, []), loop)
+    assert loop == ['publish', 'batch', 'state', 'close']

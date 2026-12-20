@@ -766,10 +766,6 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 companion_models=(),
                 train_batch=train_batch,
                 save=save,
-                # One pass over the prompt pool delivers num_prompts x num_generations rows; the
-                # restored driver's handed count is in deliveries of batch_size rows.
-                epoch_rows=len(prompt_rows) * rl.num_generations,
-                resumed_rows=int((state.resume_driver_state or {}).get('handed') or 0) * batch_size,
             )
         state.handler.on_train_end()
         if _save_final:

@@ -117,17 +117,12 @@ def fit_rollout(  # noqa: C901
     companion_models: Sequence[TrainingModel] = (),
     before_rollout: Optional[Callable[[], bool]] = None,
     save: Optional[Callable[[str], Any]] = None,
-    epoch_rows: Optional[int] = None,
-    resumed_rows: int = 0,
 ) -> None:
     """Train delivered batches and publish by delivery count, not optimizer-step count.
 
-    ``epoch_rows`` (rows one pass over the prompt pool delivers, for ``save_strategy='epoch'``)
-    turns the delivery loop into an epoch-aware one: a save fires at the first delivery boundary
-    at or past each multiple. The driver delivers lcm-quantized batches that can straddle an
-    epoch boundary, so the save is bounded late by one delivery, never early. ``resumed_rows``
-    seeds the row counter with what the restored driver had already handed, so a resumed run
-    keeps its epoch cadence instead of restarting the count.
+    With ``save_strategy='epoch'`` the driver marks the delivery that hands out the last group
+    of an epoch (``facts['epoch_end']``); the save fires there, so it is bounded late by one
+    delivery and never early, whatever the driver dropped or regenerated along the way.
     """
     from twinkle.perf import span as perf_span
 
@@ -164,9 +159,6 @@ def fit_rollout(  # noqa: C901
     if initial_outside:
         sync()
     batches = 0
-    epoch_rows = int(epoch_rows) if epoch_rows else None
-    consumed_rows = int(resumed_rows or 0)
-    epochs_passed = consumed_rows // epoch_rows if epoch_rows else 0
     try:
         if not initial_outside:
             sync()
@@ -188,13 +180,11 @@ def fit_rollout(  # noqa: C901
             state.observe_rollout_batch(facts)
             train_batch(rows, facts)
             batches += 1
-            if state.save_on_epoch_end and save is not None and epoch_rows:
-                consumed_rows += len(rows)
-                if consumed_rows // epoch_rows > epochs_passed and not (state.reached_max() or state.should_stop()):
-                    # A run ending here is covered by the final save (same weights, no best-model
-                    # reload in this family), so only an epoch completed before the end saves.
-                    epochs_passed = consumed_rows // epoch_rows
-                    save(f'checkpoint-{state.global_step}')
+            if (state.save_on_epoch_end and save is not None and facts.get('epoch_end') is not None
+                    and not (state.reached_max() or state.should_stop())):
+                # A run ending here is covered by the final save (same weights, no best-model
+                # reload in this family), so only an epoch completed before the end saves.
+                save(f'checkpoint-{state.global_step}')
             if before_rollout is not None and not before_rollout():
                 break
             finished = state.reached_max() or state.should_stop()
