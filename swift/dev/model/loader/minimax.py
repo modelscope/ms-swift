@@ -98,15 +98,12 @@ class MiniMaxVLLoader(ModelLoader):
             vision_tower=['vision_tower'],
         )
 
-    def build_config(self, model_dir: str, **kwargs):
-        self.compat_torch_fx_flag()
-        config = super().build_config(model_dir, **kwargs)
-        self.compat_tie_weights(config, model_dir)
-        return config
+    @classmethod
+    def compat_meta_model(cls, config, model_dir):
+        cls.compat_torch_fx_flag()
+        cls.compat_tie_weights(config, model_dir)
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
-        self.compat_torch_fx_flag()
-        self.compat_tie_weights(config, model_dir)
         with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
 

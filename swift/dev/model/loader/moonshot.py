@@ -47,24 +47,12 @@ class KimiK3Loader(ModelLoader):
             from transformers.utils.output_capturing import OutputRecorder
             generic.OutputRecorder = OutputRecorder
 
-    @staticmethod
-    def compat_tie_weights(config, model_dir):
-        """Widen the remote 4.x ``tie_weights`` signature for 5.x post_init (shared base compat)."""
-        ModelLoader.compat_tie_weights(config, model_dir)
-
-    def build_config(self, model_dir, **kwargs):
-        self.compat_output_recorder()
-        config = super().build_config(model_dir, **kwargs)
-        self.compat_tie_weights(config, model_dir)
-        return config
-
-    def build_model(self, model_dir, config, processor, **kwargs):
-        self.compat_output_recorder()
-        self.compat_tie_weights(config, model_dir)
-        return super().build_model(model_dir, config, processor, **kwargs)
+    @classmethod
+    def compat_meta_model(cls, config, model_dir):
+        cls.compat_output_recorder()
+        cls.compat_tie_weights(config, model_dir)
 
     def build_processor(self, model_dir, config, **kwargs):
-        self.compat_output_recorder()
         processor = super().build_processor(model_dir, config, **kwargs)
         _silence_remote_tokenizer_logger(processor)
         return processor

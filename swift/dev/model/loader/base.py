@@ -687,9 +687,11 @@ class ModelLoader:
             # Auto-fallback hub kernels keep allow_all_kernels=False and verify publisher trust over
             # the network; propagate trust so trusted remote-code families can load them.
             # allow_all_kernels is a transformers>=5 from_pretrained kwarg; on 4.x it is forwarded to
-            # the remote-code model __init__, which rejects it (e.g. MiMoV2ForCausalLM).
-            import transformers
-            if int(transformers.__version__.split('.')[0]) >= 5:
+            # the remote-code model __init__, which rejects it (e.g. MiMoV2ForCausalLM). Probe the
+            # hub-kernels module (the feature that reads it) instead of the version string.
+            from importlib.util import find_spec
+
+            if find_spec('transformers.integrations.hub_kernels') is not None:
                 kwargs.setdefault('allow_all_kernels', True)
             self.compat_torch_fx_flag()
             self.compat_tied_weights_keys_read()
@@ -698,8 +700,10 @@ class ModelLoader:
 
     @classmethod
     def compat_meta_model(cls, config, model_dir) -> None:
-        """Compat shims a remote-code family needs before the template's meta shape/position model
-        is constructed (its __init__ runs the same remote code as build_model). Default: no-op."""
+        """Compat shims a remote-code family needs before transformers imports any of its modules.
+
+        Runs once on every build path (config, processor, model; the template's meta model calls it
+        too). ``config`` is None on the config path, where it does not exist yet. Default: no-op."""
         return None
 
     @staticmethod
@@ -766,29 +770,33 @@ class ModelLoader:
         PreTrainedModel.get_expanded_tied_weights_keys = get_expanded_tied_weights_keys
 
     @staticmethod
-    def compat_tie_weights(config, model_dir) -> None:
+    def compat_tie_weights(config, model_dir, refs: Sequence[str] = ()) -> None:
         # 4.x remote ``tie_weights(self)`` predates 5.x's ``missing_keys``/``recompute_mapping`` args;
         # post_init calls it with recompute_mapping=False and raises TypeError. Widen the signature on
-        # the remote class (delegation to the original is unchanged).
+        # the remote class (delegation to the original is unchanged). ``refs`` names the classes to
+        # patch (``module.Class``); the default is the auto-map model class.
         auto_map = getattr(config, 'auto_map', None) or {}
-        ref = (
+        refs = list(refs) or [
             auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
-            or auto_map.get('AutoModel'))
-        if not ref:
-            return
+            or auto_map.get('AutoModel')
+        ]
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
-        if isinstance(ref, (tuple, list)):
-            ref = ref[-1]
-        cls = get_class_from_dynamic_module(ref, model_dir)
-        origin = cls.tie_weights
-        if getattr(origin, '_swift_tie_compat', False):
-            return
 
-        def tie_weights(self, missing_keys=None, recompute_mapping=True):
-            return origin(self)
+        for ref in refs:
+            if not ref:
+                continue
+            if isinstance(ref, (tuple, list)):
+                ref = ref[-1]
+            cls = get_class_from_dynamic_module(ref, model_dir)
+            origin = cls.tie_weights
+            if getattr(origin, '_swift_tie_compat', False):
+                continue
 
-        tie_weights._swift_tie_compat = True
-        cls.tie_weights = tie_weights
+            def tie_weights(self, missing_keys=None, recompute_mapping=True, _origin=origin):
+                return _origin(self)
+
+            tie_weights._swift_tie_compat = True
+            cls.tie_weights = tie_weights
 
     @staticmethod
     def compat_torch_fx_flag() -> None:
@@ -874,6 +882,8 @@ class ModelLoader:
         from swift.dev.utils.hf_config import make_remote_code_config_picklable
 
         self._apply_trust_remote_code(kwargs)
+        # Shims the remote code needs before any of its modules import; the config does not exist yet.
+        self.compat_meta_model(None, model_dir)
         if self.config_cls:
             config = _import_candidates(self.config_cls, type(self), 'config_cls').from_pretrained(model_dir, **kwargs)
         else:
@@ -889,6 +899,7 @@ class ModelLoader:
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
         self._apply_trust_remote_code(kwargs)
+        self.compat_meta_model(config, model_dir)
         if self.processor_cls:
             processor_cls = _import_candidates(self.processor_cls, type(self), 'processor_cls')
         elif os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
@@ -1195,6 +1206,7 @@ class ModelLoader:
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
+        self.compat_meta_model(config, model_dir)
         import transformers
         from packaging.version import Version
         if Version(transformers.__version__) >= Version('5.25'):
@@ -1385,18 +1397,6 @@ class ModelLoader:
             seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
                                                                              None) or cached.shape[0]
             setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
-        # Derived rotary caches (e.g. Step3-VL EncoderRope2D.freqs_cache) are computed in __init__
-        # from inv_freq, not stored in the checkpoint; meta loading leaves them uninitialized too.
-        # Recompute through the module's own no-arg builder so the exact grid/scaling is used. Cast to
-        # the model's compute dtype: a float32 cache would upcast the bf16 tower's hidden states and
-        # mismatch the downstream bf16 conv weights (M63 vit_downsampler).
-        for module in model.modules():
-            cache = getattr(module, 'freqs_cache', None)
-            builder = getattr(module, '_compute_2d_freqs', None)
-            if (cache is None or builder is None or cache.device.type == 'meta' or torch.isfinite(cache).all()):
-                continue
-            module.register_buffer(
-                'freqs_cache', builder().to(device=cache.device, dtype=model.dtype), persistent=False)
         # Vision towers register integer position_ids as a non-persistent buffer (CLIP's
         # arange(num_positions)). 5.x meta loading leaves it uninitialized garbage that the float-only
         # guard below misses, so the position-embedding gather indexes out of bounds. Rebuild it from

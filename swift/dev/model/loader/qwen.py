@@ -608,36 +608,16 @@ class Ovis2_5Loader(ModelLoader):
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         return model
 
-    def build_model(self, model_dir, config, processor, **kwargs):
-        self.compat_meta_model(config, model_dir)
-        return super().build_model(model_dir, config, processor, **kwargs)
-
     @classmethod
     def compat_meta_model(cls, config, model_dir):
-        # The remote Ovis2_5 code targets transformers 4.x; 5.x construction (both the real build and
-        # the template meta model) needs these shims. Run them in either path.
+        # The remote Ovis2_5 code targets transformers 4.x; 5.x construction (config, processor, model
+        # and the template meta model alike) needs these shims. Run them on every path.
         cls.compat_register_vision(config, model_dir)
         cls.compat_parallelizable_flag()
-        cls.compat_tied_weights_keys(model_dir)
-
-    @staticmethod
-    def compat_tied_weights_keys(model_dir):
-        # transformers 5.x calls tie_weights(missing_keys=...); the remote Ovis2_5/Siglip2NavitModel
-        # __init__ skip super and their tie_weights(self) takes no kwargs. Wrap it to be kwargs-tolerant.
-        from transformers.dynamic_module_utils import get_class_from_dynamic_module
-        for ref in ('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'):
-            try:
-                cls = get_class_from_dynamic_module(ref, model_dir)
-            except Exception:
-                continue
-            orig_tie = cls.tie_weights
-            if not getattr(orig_tie, '_ovis_kwargs_tolerant', False):
-
-                def tie_weights(self, *args, _orig=orig_tie, **kwargs):
-                    return _orig(self)
-
-                tie_weights._ovis_kwargs_tolerant = True
-                cls.tie_weights = tie_weights
+        # The remote Ovis2_5/Siglip2NavitModel __init__ skip super and their tie_weights(self) takes
+        # no kwargs; the vision tower is not the auto-map leaf, so name both classes explicitly.
+        cls.compat_tie_weights(
+            config, model_dir, refs=('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'))
 
     @staticmethod
     def compat_parallelizable_flag():
@@ -1317,6 +1297,21 @@ class Qwen3ASRLoader(ModelLoader):
         return model
 
 
+def register_qwen3_tts_auto() -> None:
+    """Wire the vendored ``qwen_tts`` classes into the Auto* registries (idempotent).
+
+    ``build_config`` calls it on the driver. A Ray worker receives the pickled config and skips
+    ``build_config``, so the family's ``worker_setup_hooks`` runs it there before the config is
+    deserialised.
+    """
+    from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
+    from transformers import AutoConfig, AutoModel, AutoProcessor
+
+    AutoConfig.register('qwen3_tts', Qwen3TTSConfig, exist_ok=True)
+    AutoModel.register(Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, exist_ok=True)
+    AutoProcessor.register(Qwen3TTSConfig, Qwen3TTSProcessor, exist_ok=True)
+
+
 @register_model
 class Qwen3TTSLoader(ModelLoader):
     """Qwen3-TTS: the ``qwen-tts`` package does not self-register, so ``build_config`` wires its
@@ -1342,6 +1337,7 @@ class Qwen3TTSLoader(ModelLoader):
     requires = ['qwen-tts']
     tags = ['audio', 'tts']
     is_multimodal = True
+    worker_setup_hooks = (f'{__name__}:register_qwen3_tts_auto', )
     models = [
         'Qwen/Qwen3-TTS-12Hz-1.7B-Base',
         'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice',
@@ -1422,27 +1418,12 @@ class Qwen3TTSLoader(ModelLoader):
                 __init__._swift_compat = True
                 cls.__init__ = __init__
 
-    @staticmethod
-    def compat_register_auto():
-        """Wire the vendored ``qwen_tts`` classes into the Auto* registries (idempotent).
-
-        Must run in every process that constructs the config/processor/model: the driver builds the
-        config and hands it to the Ray actor via ``config=``, so the actor skips ``build_config`` and
-        would otherwise call ``AutoModel.from_pretrained`` with an unregistered ``Qwen3TTSConfig``.
-        """
-        from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
-        from transformers import AutoConfig, AutoModel, AutoProcessor
-
-        AutoConfig.register('qwen3_tts', Qwen3TTSConfig, exist_ok=True)
-        AutoModel.register(Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, exist_ok=True)
-        AutoProcessor.register(Qwen3TTSConfig, Qwen3TTSProcessor, exist_ok=True)
-
     def build_config(self, model_dir: str, **kwargs):
         ModelLoader.compat_check_model_inputs()
         self.compat_rope_init_default()
         self.compat_rope_buffer_init()
         self.compat_config_special_tokens()
-        self.compat_register_auto()
+        register_qwen3_tts_auto()
         return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
@@ -1450,7 +1431,6 @@ class Qwen3TTSLoader(ModelLoader):
         self.compat_rope_init_default()
         self.compat_rope_buffer_init()
         self.compat_config_special_tokens()
-        self.compat_register_auto()
         from qwen_tts import Qwen3TTSTokenizer
 
         from swift.dev.utils import get_env_args, safe_snapshot_download

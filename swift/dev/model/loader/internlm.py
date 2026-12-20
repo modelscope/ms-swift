@@ -84,17 +84,9 @@ class InternLM3Loader(ModelLoader):
         if not hasattr(generic, 'LossKwargs'):
             generic.LossKwargs = LossKwargs
 
-    def build_config(self, model_dir, **kwargs):
-        self.compat_loss_kwargs()
-        return super().build_config(model_dir, **kwargs)
-
-    def build_model(self, model_dir, config, processor, **kwargs):
-        self.compat_loss_kwargs()
-        return super().build_model(model_dir, config, processor, **kwargs)
-
-    def build_processor(self, model_dir, config, **kwargs):
-        self.compat_loss_kwargs()
-        return super().build_processor(model_dir, config, **kwargs)
+    @classmethod
+    def compat_meta_model(cls, config, model_dir):
+        cls.compat_loss_kwargs()
 
 
 @register_model
