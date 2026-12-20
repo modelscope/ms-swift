@@ -622,6 +622,11 @@ class ModelLoader:
     # ``(attn_impl, torch_dtype)`` pairs known NOT to train correctly on transformers; config validation
     # refuses a matching run. ``attn_impl=None`` also matches an unset config value; Megatron ignores this.
     unsupported_attn_dtypes: Sequence[Tuple[Optional[str], str]] = ()
+    # ``module:attr`` worker-startup hooks (``swift.dev.utils.plugin.publish_worker_setup_hook``): the
+    # process-local Auto* registrations a ``build_config`` performs on the driver, which a Ray worker
+    # receiving the pickled config skips, so they run once in every worker process before the config is
+    # deserialised. ``process_configs`` publishes them before Ray starts.
+    worker_setup_hooks: Sequence[str] = ()
 
     # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
     # Each may be an ordered spec sequence: the first that resolves wins (see `_import_candidates`).
