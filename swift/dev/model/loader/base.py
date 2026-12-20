@@ -159,6 +159,9 @@ class LoaderModelInfo:
     task_type: Optional[str] = None
     num_labels: Optional[int] = None
     problem_type: Optional[str] = None
+    #: Loss name the family's training forward computes itself (its model patch publishes
+    #: ``outputs['loss']``); the SFT recipe defaults ``--loss`` to it and refuses another choice.
+    loss_type: Optional[str] = None
 
     # -- declared by the family ----------------------------------------------------------------
     template: Optional[str] = None

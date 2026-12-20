@@ -4,7 +4,6 @@ import json
 import numpy as np
 import os
 import re
-import shutil
 import sys
 import torch
 import torch.nn.functional as F
@@ -2114,7 +2113,6 @@ register_template(
 
 class Qwen3TTSTemplate(Template):
     # ref: https://github.com/QwenLM/Qwen3-TTS/tree/main/finetuning
-    unsupported_capabilities = frozenset({TemplateCapability.CUSTOM_COLLATOR, TemplateCapability.CUSTOM_SFT_LOSS})
     support_padding_free = False
     media_requires_text = True
     use_model = True
@@ -2123,7 +2121,6 @@ class Qwen3TTSTemplate(Template):
     def init_env_args(self) -> None:
         super().init_env_args()
         self._config_initialized = False
-        self.target_speaker_embedding = None
         # Cache TTS config values for data collation
         config = self.config
         self._tts_pad_token_id = config.tts_pad_token_id
@@ -2196,61 +2193,12 @@ class Qwen3TTSTemplate(Template):
             'tts_ref_mel': ref_mel,  # [1, mel_len, 128]
         }
 
-    def compute_sft_loss(self, model, inputs, num_items_in_batch=None, trainer=None):
-        """Compute the TTS-native loss."""
-        self.require_capabilities(TemplateCapability.CUSTOM_SFT_LOSS)
-        # Extract speaker_embedding from ref_mels and cache for checkpoint post-processing
-        if 'ref_mels' in inputs:
-            base_model = model.module if hasattr(model, 'module') else model
-            with torch.no_grad():
-                speaker_embedding = base_model.speaker_encoder(inputs['ref_mels'].to(base_model.device).to(
-                    base_model.dtype)).detach()
-            if self.target_speaker_embedding is None:
-                self.target_speaker_embedding = speaker_embedding.cpu()
-            inputs.pop('ref_mels')
-            inputs['speaker_embedding'] = speaker_embedding
-        outputs = model(**inputs)
-        return outputs
-
-    def save_callback(self, model, output_dir):
-        """Custom save: drop speaker_encoder weights and inject target_speaker_embedding
-        into codec_embedding.weight[3000]."""
-        shutil.copytree(model.config.name_or_path, output_dir, dirs_exist_ok=True)
-        with open(os.path.join(model.config.name_or_path, 'config.json'), 'r', encoding='utf-8') as f:
-            config_dict = json.load(f)
-        speaker_name = get_env_args('speaker_name', str, 'speaker_test')
-        config_dict['tts_model_type'] = 'custom_voice'
-        config_dict['talker_config']['spk_id'] = {speaker_name: 3000}
-        config_dict['talker_config']['spk_is_dialect'] = {speaker_name: False}
-        from safetensors.torch import save_file
-        from transformers.modeling_utils import unwrap_model
-
-        base_model = unwrap_model(model)
-        state_dict = {k: v.detach().cpu() for k, v in base_model.state_dict().items()}
-
-        # 1. Drop speaker_encoder keys
-        keys_to_drop = [k for k in state_dict if k.startswith('speaker_encoder')]
-        for k in keys_to_drop:
-            del state_dict[k]
-
-        # 2. Inject target_speaker_embedding into codec_embedding.weight[3000]
-        emb_key = 'talker.model.codec_embedding.weight'
-        if self.target_speaker_embedding is not None and emb_key in state_dict:
-            weight = state_dict[emb_key]
-            state_dict[emb_key][3000] = self.target_speaker_embedding[0].to(weight.dtype)
-
-        save_file(state_dict, os.path.join(output_dir, 'model.safetensors'))
-        # Save config
-        with open(os.path.join(output_dir, 'config.json'), 'w', encoding='utf-8') as f:
-            json.dump(config_dict, f, indent=2, ensure_ascii=False)
-
     @staticmethod
     def _prepare_media_row(row: Dict[str, Any], media: Dict[str, Any]) -> None:
         media['_text_input_ids'] = list(row['input_ids'])
 
     def data_collator(self, batch: List[Dict[str, Any]], *, padding_to=None) -> Dict[str, Any]:
         """Build the TTS dual-channel batch."""
-        self.require_capabilities(TemplateCapability.CUSTOM_COLLATOR)
         item_length = [len(b['input_ids']) + b['tts_audio_codes'].shape[0] for b in batch]
         max_length = max(item_length) + 8
         b_size, t = len(batch), max_length

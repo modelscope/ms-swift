@@ -1318,10 +1318,12 @@ class Qwen3TTSLoader(ModelLoader):
     config/model/processor classes into the Auto* registries under ``qwen3_tts`` (idempotent).
 
     Training behaviour: ``Qwen3TTSTrainingPatch`` is the dual-channel training step itself (splits
-    text/codec channels, injects the speaker embedding at codec position 6, folds in the sub-talker
-    codec embeddings and adds a sub-talker loss); ``speaker_encoder`` is frozen; the external
-    ``Qwen3TTSTokenizer`` (``tts_tokenizer_path`` env knob) is attached to the processor as
-    ``tts_tokenizer``; embeddings/gradient-checkpointing calls delegate to ``talker``.
+    text/codec channels, derives the speaker embedding from the reference audio with the frozen
+    ``speaker_encoder`` and injects it at codec position 6, folds in the sub-talker codec embeddings
+    and adds a sub-talker loss); its forward publishes the summed objective as ``outputs['loss']``
+    (``loss_type='model_output'``) and its ``save_pretrained`` writes the custom-voice layout; the
+    external ``Qwen3TTSTokenizer`` (``tts_tokenizer_path`` env knob) is attached to the processor
+    as ``tts_tokenizer``; embeddings/gradient-checkpointing calls delegate to ``talker``.
 
     Three transformers 4.x/5.x gaps are bridged before importing the package:
     ``compat_check_model_inputs`` (the 4.x ``@deco()`` factory spelling would raise at import),
@@ -1331,6 +1333,7 @@ class Qwen3TTSLoader(ModelLoader):
     """
 
     model_type = 'qwen3_tts'
+    loss_type = 'model_output'
     model_cls = 'transformers:AutoModel'
     architectures = ['Qwen3TTSForConditionalGeneration']
     template = 'qwen3_tts'

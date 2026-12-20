@@ -49,6 +49,24 @@ def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
     return micro_step_kwargs
 
 
+def _sft_loss_type(model_config: 'ModelConfig', train_config: 'TrainConfig') -> str:
+    """``--loss``; else the loss the family's forward computes itself; else the text default."""
+    from swift.dev.loss import liger_fused_ce_enabled
+    from swift.dev.model.loader.base import get_model_loader, match_model_type
+
+    model_type = model_config.model_type or match_model_type(model_config.model)
+    required = getattr(get_model_loader(model_type), 'loss_type', None) if model_type else None
+    if required is None:
+        return train_config.loss or 'cross_entropy'
+    if train_config.loss not in (None, required):
+        raise ValueError(f'--loss {train_config.loss!r} is not supported by model_type {model_type!r}: its '
+                         f'training forward computes the {required!r} loss.')
+    if liger_fused_ce_enabled(train_config):
+        raise ValueError(f'model_type {model_type!r} computes the {required!r} loss in its forward; the fused '
+                         'linear cross-entropy does not apply to it.')
+    return required
+
+
 def run_sft(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -74,11 +92,12 @@ def run_sft(
     # Liger's fused-linear-CE is a loss choice, nothing more: the loss declares ``fused_lm_head``
     # and twinkle's forward skips the lm_head GEMM whenever that loss is the only logits consumer.
     fused_ce = liger_fused_ce_enabled(train_config)
+    loss_type = _sft_loss_type(model_config, train_config)
 
     def sft_loss(model) -> None:
         configure_loss(
             model,
-            loss_type=train_config.loss or 'cross_entropy',
+            loss_type=loss_type,
             enable_channel_loss=train_config.enable_channel_loss,
             dft=train_config.enable_dft_loss,
             fused_linear_cross_entropy=fused_ce,
