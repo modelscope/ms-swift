@@ -61,21 +61,34 @@ def build_policy_stream(
 def publish_policy(
         engine: WeightSync,
         rollout_config: RolloutConfig,
+        model: TrainingModel,
+        sampler: RolloutSampler,
         *,
         colocate: bool,
         companion_models: Sequence[TrainingModel] = (),
         on_lend: Optional[Callable[[], None]] = None,
 ) -> None:
-    """Offload companion models before publishing only the policy's weights."""
-    from swift.dev.builder.streaming import offload_kwargs
+    """Hand the policy's weights to the sampler; under colocate, swap the shared devices around it.
 
-    if colocate and companion_models:
-        for model in companion_models:
-            model.offload_to_cpu(**offload_kwargs(rollout_config))
-        if on_lend is not None:
-            on_lend()
-    engine.sync_weights()
-    if colocate and on_lend is not None:
+    The sync engine only moves weights. The device hand-off lives in the training loop, next to the
+    half it already owns after the rollout (:func:`reclaim_training_devices`):
+    :func:`~swift.dev.recipe.offload.sync_weights_on_shared_devices` runs the transfer between the
+    trainer coming back on the device and leaving it again. Companion models are offloaded first
+    so only the policy holds the shared devices while it publishes.
+    """
+    from swift.dev.builder.streaming import offload_kwargs
+    from swift.dev.recipe.offload import sync_weights_on_shared_devices
+
+    if not colocate:
+        engine.sync_weights()
+        return
+    for companion in companion_models:
+        companion.offload_to_cpu(**offload_kwargs(rollout_config))
+    if companion_models and on_lend is not None:
+        on_lend()
+    sync_weights_on_shared_devices(
+        engine, model, sampler, offload_kwargs=offload_kwargs(rollout_config), sleep_level=rollout_config.sleep_level)
+    if on_lend is not None:
         on_lend()
 
 
@@ -87,12 +100,9 @@ def reclaim_training_devices(
         companion_models: Sequence[TrainingModel] = (),
 ) -> None:
     """Sleep the sampler before restoring the policy and its trainable companions."""
-    from swift.dev.recipe.offload import sleep_for_rollout
+    from swift.dev.recipe.offload import reclaim_shared_devices
 
-    sleep_for_rollout(sampler, rollout_config.sleep_level)
-    model.reload_to_gpu()
-    for companion in companion_models:
-        companion.reload_to_gpu()
+    reclaim_shared_devices(model, sampler, sleep_level=rollout_config.sleep_level, companion_models=companion_models)
 
 
 def fit_rollout(  # noqa: C901
@@ -137,6 +147,8 @@ def fit_rollout(  # noqa: C901
             publish_policy(
                 engine,
                 rollout_config,
+                state.model,
+                sampler,
                 colocate=colocate,
                 companion_models=companion_models,
                 on_lend=mark_lent,

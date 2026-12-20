@@ -2325,6 +2325,7 @@ def build_generative_eval(
     from twinkle.checkpoint_engine import CheckpointEngineManager
 
     from swift.dev.builder import build_dp_mesh, build_sampler
+    from swift.dev.recipe.offload import reclaim_shared_devices, sync_weights_on_shared_devices
 
     # The hand-over sleeps the engine to free the GPU for the trainer, which each backend permits
     # only with its own memory-saver flag on (vLLM: enable_sleep_mode, sglang: enable_memory_saver).
@@ -2339,23 +2340,17 @@ def build_generative_eval(
         device_mesh=build_dp_mesh(distributed_config, template_config.sequence_parallel_size),
         remote_group='model',
     )
-    # Eval has no RolloutConfig; sleep level 1 gives the device back, and the manager's colocate
-    # sync follows the RL rollout's own wake/push/offload sequence.
-    manager = CheckpointEngineManager(
-        model=model,
-        sampler=sampler,
-        mode='colocate',
-        sleep_level=1,
-        offload_kwargs={
-            'offload_model': True,
-            'offload_optimizer': True
-        },
-    )
+    # Eval has no RolloutConfig: the trainer and the sampler share the trainer's devices, sleep level 1
+    # gives the device back, and every eval entry runs the same wake/push/offload hand-off as RL.
+    manager = CheckpointEngineManager(model=model, sampler=sampler, transport='ipc')
+    offload_kwargs = {'offload_model': True, 'offload_optimizer': True}
+
+    def enter_eval() -> Any:
+        return sync_weights_on_shared_devices(manager, model, sampler, offload_kwargs=offload_kwargs, sleep_level=1)
 
     def exit_eval() -> None:
         """Take the device back for the trainer: sleep the engine, then reload the trainer."""
-        sampler.sleep(level=1)
-        model.reload_to_gpu()
+        reclaim_shared_devices(model, sampler, sleep_level=1)
 
     return GenerativeEval(
         sampler=sampler,
@@ -2363,7 +2358,7 @@ def build_generative_eval(
         datasets=eval_datasets,
         model_id=eval_model_id,
         task_config=task_config,
-        enter=manager.sync_weights,
+        enter=enter_eval,
         exit=exit_eval,
     )
 

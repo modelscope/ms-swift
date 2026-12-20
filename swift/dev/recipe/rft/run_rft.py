@@ -213,7 +213,7 @@ def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, d
 
     rollout_config, reward_config = configs.rollout, configs.reward
     assert rollout_config is not None and reward_config is not None
-    publish_policy(cluster.engine, rollout_config, colocate=cluster.colocate)
+    publish_policy(cluster.engine, rollout_config, cluster.model, cluster.sampler, colocate=cluster.colocate)
     driver = build_rft_driver(
         configs, cluster=cluster, prompt_dataloader=dataloader, num_samples=num_samples, window=window)
     trajs, orm_rows, lengths = [], [], []
