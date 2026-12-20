@@ -224,6 +224,7 @@ class VLLMClient(VLLMInferClient):
             raise ValueError('group_port must be int or list of length num_servers')
 
         self.pynccl_comms = []
+        self.lora_dtype = None
 
     def init_communicator(self, device: Union[int, str] = 0):
         self.pynccl_comms = []
@@ -530,6 +531,7 @@ class VLLMClient(VLLMInferClient):
         self.enable_multi_turn = result.get('enable_multi_turn', False)
         self.use_gym_env = result.get('use_gym_env', False)
         self.enable_lora = result.get('enable_lora', False)
+        self.lora_dtype = result.get('lora_dtype')
         return result
 
     def get_model_state_keys(self):
