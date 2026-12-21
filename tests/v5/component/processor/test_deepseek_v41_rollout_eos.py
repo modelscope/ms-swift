@@ -110,3 +110,37 @@ def test_token_backed_response_preserves_eos_mask(thinking, content, add_eos, ex
     assert [token for token in encoded['labels'] if token != -100] == expected
     response_ids = content if isinstance(content, list) else content['token_ids']
     assert encoded['input_ids'].count(_EOS) == int(_EOS in expected or _EOS in response_ids)
+    marker = 5 if thinking else 6
+    marker_positions = [i for i, token in enumerate(encoded['input_ids']) if token == marker]
+    assert marker_positions
+    # Labels are shifted left: labels[p - 1] supervises input_ids[p].
+    assert all(encoded['labels'][position - 1] == -100 for position in marker_positions if position > 0)
+
+
+def test_text_multiturn_keeps_intermediate_eos_supervision():
+    template = _make_template(False)
+    row = {
+        'messages': [
+            {
+                'role': 'user',
+                'content': 'q1'
+            },
+            {
+                'role': 'assistant',
+                'content': 'r1'
+            },
+            {
+                'role': 'user',
+                'content': 'q2'
+            },
+            {
+                'role': 'assistant',
+                'content': 'r2'
+            },
+        ],
+        'add_eos': True,
+    }
+    encoded = template.encode(row)
+    eos_positions = [i for i, token in enumerate(encoded['input_ids']) if token == _EOS]
+    assert len(eos_positions) == 2
+    assert [encoded['labels'][position - 1] for position in eos_positions] == [_EOS, _EOS]

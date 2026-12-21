@@ -889,11 +889,6 @@ class DeepseekV41Template(DeepseekV3_1Template):
             mask = [1.0] * len(ids)
         return {'token_ids': marker + ids, 'loss_scale': [0.0] * len(marker) + mask}
 
-    @staticmethod
-    def _add_dynamic_eos(input_ids, labels, loss_scale, suffix_tokens_id):
-        # V4.1 suffix tokens already carry their loss weight; keep masked sampled EOS masked.
-        return
-
     def _fold_reasoning_content(self, inputs) -> None:
         if not self._get_enable_thinking(inputs):
             for message in inputs.messages:
@@ -926,11 +921,6 @@ class DeepseekV41Template(DeepseekV3_1Template):
         else:
             answer = content
         return close_marker + answer
-
-    def _remove_history_thinking(self, inputs) -> None:
-        if not self._get_enable_thinking(inputs):
-            return
-        DeepseekV4Template._remove_history_thinking(self, inputs)
 
     TEXT = -1
     IMAGE_START = 0
