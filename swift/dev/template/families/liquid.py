@@ -55,18 +55,31 @@ class LFM3VLTemplate(LFM3Template):
         # `<t seconds>` timestamps the processor writes before every temporal patch.
         self.fps = get_env_args('fps', float, None)
 
+    @staticmethod
+    def _build_vllm_video_metadata(metadata, num_frames: int, do_sample_frames: bool) -> dict:
+        meta = dict(metadata)
+        frames_indices = meta.get('frames_indices')
+        if frames_indices is None:
+            meta['frames_indices'] = list(range(num_frames))
+        elif hasattr(frames_indices, 'tolist'):
+            meta['frames_indices'] = frames_indices.tolist()
+        else:
+            meta['frames_indices'] = list(frames_indices)
+        meta['do_sample_frames'] = do_sample_frames
+        return meta
+
     def replace_tag(self, media_type, index, inputs: StdTemplateInputs):
         if media_type == 'image':
             inputs.images[index] = self._load_image(inputs.images[index], True)
             return ['<|vision_start|><|image|><|vision_end|>']
         if media_type == 'video':
-            if self.mode == 'vllm':
-                raise NotImplementedError('LFM3-VL video inputs are supported with the transformers backend only.')
+            if self.mode in {'lmdeploy', 'sglang'}:
+                raise NotImplementedError(f'LFM3-VL video inputs are not supported with the {self.mode} backend.')
             video = inputs.videos[index]
             if isinstance(video, (list, tuple)):
                 # A list of frames: kept as is (no resampling) and timestamped at `fps`.
                 frames = np.stack([np.asarray(self._load_image(frame, True)) for frame in video])
-                fps = self.fps or self.processor.video_processor.fps
+                fps = float(self.fps or self.processor.video_processor.fps)
                 num_frames = len(frames)
                 metadata = {
                     'fps': fps,
@@ -81,12 +94,26 @@ class LFM3VLTemplate(LFM3Template):
                 videos, video_metadata = load_video_hf([video])
                 frames, metadata = videos[0], video_metadata[0]
                 do_sample_frames = True
-            inputs.videos[index] = {
-                'video': torch.from_numpy(frames).permute(0, 3, 1, 2),
-                'video_metadata': metadata,
-                'do_sample_frames': do_sample_frames,
-            }
-            # Same text as the official chat template; `_encode` expands `<|video|>`.
+            if self.mode == 'vllm':
+                # vLLM's Lfm3VlMultiModalProcessor (Qwen3VL subclass) requires (frames, metadata) tuples
+                # with per-video `do_sample_frames` in metadata and expands `<|video|>` itself.
+                inputs.videos[index] = (
+                    frames,
+                    self._build_vllm_video_metadata(metadata, len(frames), do_sample_frames),
+                )
+                if do_sample_frames and self.fps is not None:
+                    videos_kwargs = inputs.mm_processor_kwargs.get('videos_kwargs') or {}
+                    if not any(
+                            k in scope for scope in (inputs.mm_processor_kwargs, videos_kwargs)
+                            for k in ('fps', 'num_frames')):
+                        inputs.mm_processor_kwargs['fps'] = self.fps
+            else:
+                inputs.videos[index] = {
+                    'video': torch.from_numpy(frames).permute(0, 3, 1, 2),
+                    'video_metadata': metadata,
+                    'do_sample_frames': do_sample_frames,
+                }
+            # Same text as the official chat template; `_encode` (or vLLM) expands `<|video|>`.
             return ['<|vision_start|><|video|><|vision_end|>']
         raise NotImplementedError(f'LFM3-VL does not support {media_type} inputs.')
 
