@@ -319,6 +319,7 @@ def test_prepare_policy_batch_replays_r3_on_old_and_reference_scoring_lanes():
     from swift.dev.recipe.policy.run_policy import prepare_policy_batch
 
     class RecordingModel:
+
         def __init__(self):
             self.device_mesh = SimpleNamespace(data_world_size=1)
             self.calls = []
@@ -340,12 +341,10 @@ def test_prepare_policy_batch_replays_r3_on_old_and_reference_scoring_lanes():
         traj_filter=None,
     )
     state = SimpleNamespace(global_step=0)
-    configs = SimpleNamespace(
-        rl=RLConfig(rl_type='grpo', router_replay_mode='R3', log_rollout_offpolicy_metrics=True))
+    configs = SimpleNamespace(rl=RLConfig(rl_type='grpo', router_replay_mode='R3', log_rollout_offpolicy_metrics=True))
     batching = {'micro_batch_size': 1}
 
-    prepare_policy_batch(
-        resources, configs, state, rows, {'scores': [{}]}, train_batch_size=1, batching=batching)
+    prepare_policy_batch(resources, configs, state, rows, {'scores': [{}]}, train_batch_size=1, batching=batching)
 
     assert model.calls[0]['router_replay_mode'] == 'R3'
     assert 'router_replay_mode' not in reference.calls[0]

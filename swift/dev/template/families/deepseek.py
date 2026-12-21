@@ -1,8 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import math
-import re
 import numpy as np
+import re
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -17,7 +17,7 @@ from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
 from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args, get_logger
-from ..utils import Context, Prompt, ResponseTokens, V41_TOKEN_SENTINELS, V41_SENTINEL_BY_TOKEN, findall
+from ..utils import V41_SENTINEL_BY_TOKEN, V41_TOKEN_SENTINELS, Context, Prompt, ResponseTokens, findall
 
 logger = get_logger()
 
@@ -117,7 +117,6 @@ class DeepseekVLTemplate(Template):
             return {'inputs_embeds': inputs_embeds}
         else:
             return inputs
-
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
@@ -791,13 +790,15 @@ class DeepseekV41Template(DeepseekV3_1Template):
         '<\uff5cref\uff5c>',
     )
     _ASSISTANT_SPECIAL_TOKENS = tuple(V41_TOKEN_SENTINELS) + _GROUNDING_TOKENS
-    _ASSISTANT_SPECIAL_RE = re.compile(
-        '|'.join(re.escape(token) for token in sorted(_ASSISTANT_SPECIAL_TOKENS, key=len, reverse=True)))
-    _LITERAL_SPECIAL_RE = re.compile(
-        '|'.join(re.escape(token) for token in sorted(tuple(V41_TOKEN_SENTINELS) + (IMAGE_PLACEHOLDER,), key=len, reverse=True)))
+    _ASSISTANT_SPECIAL_PATTERN = '|'.join(
+        re.escape(token) for token in sorted(_ASSISTANT_SPECIAL_TOKENS, key=len, reverse=True))
+    _ASSISTANT_SPECIAL_RE = re.compile(_ASSISTANT_SPECIAL_PATTERN)
+    _LITERAL_SPECIAL_PATTERN = '|'.join(
+        re.escape(token) for token in sorted(tuple(V41_TOKEN_SENTINELS) + (IMAGE_PLACEHOLDER, ), key=len, reverse=True))
+    _LITERAL_SPECIAL_RE = re.compile(_LITERAL_SPECIAL_PATTERN)
     _TOOL_CONTROL_MARKERS = frozenset({
-        '<\uff5cUser\uff5c>', '<\uff5cSystem\uff5c>', '<\uff5cAssistant\uff5c>', '<\uff5cend\u2581of\u2581sentence\uff5c>',
-        '<think>', '</think>', '\uff5cDSML\uff5c'
+        '<\uff5cUser\uff5c>', '<\uff5cSystem\uff5c>', '<\uff5cAssistant\uff5c>',
+        '<\uff5cend\u2581of\u2581sentence\uff5c>', '<think>', '</think>', '\uff5cDSML\uff5c'
     })
 
     def _plain_backend(self):
@@ -1043,8 +1044,8 @@ class DeepseekV41Template(DeepseekV3_1Template):
             content = message.get('content')
             if role == 'assistant':
                 if self._token_backed_parts(content)[0] is not None:
-                    message['content'] = self._prepare_token_backed_response(
-                        content, bool(self._get_enable_thinking(inputs)))
+                    message['content'] = self._prepare_token_backed_response(content,
+                                                                             bool(self._get_enable_thinking(inputs)))
                     continue
                 if isinstance(content, list):
                     if all(isinstance(part, str) for part in content):
@@ -1281,12 +1282,38 @@ class DeepseekV41Template(DeepseekV3_1Template):
         return encoded
 
 
+class DeepseekV41LegacyTemplate(DeepseekV41Template):
+    """DeepSeek-V4.1 base / 1017 prompt protocol.
+
+    Their official encoder runs ``tokenizer.encode`` over the whole prompt, so added control
+    tokens are recognized even when they appear literally in user/system/tool text. The 1214
+    encoder keeps only template-generated spans as control tokens.
+    """
+
+    def _plain_encode(self, text: str):
+        if not text:
+            return []
+        return list(self._tokenize(text))
+
+
 register_template(
     DeepseekV2_5TemplateMeta(
         MLLMTemplateType.deepseek_v41,
         agent_template='deepseek_v41',
         is_thinking=True,
         template_cls=DeepseekV41Template,
+        thinking_prefix='<think>',
+        non_thinking_prefix='</think>',
+        default_enable_thinking=True,
+        history_thinking_prefix='</think>',
+    ))
+
+register_template(
+    DeepseekV2_5TemplateMeta(
+        MLLMTemplateType.deepseek_v41_1017,
+        agent_template='deepseek_v41',
+        is_thinking=True,
+        template_cls=DeepseekV41LegacyTemplate,
         thinking_prefix='<think>',
         non_thinking_prefix='</think>',
         default_enable_thinking=True,

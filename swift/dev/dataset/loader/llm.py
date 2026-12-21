@@ -78,15 +78,16 @@ class MathRDistillLoader(DatasetLoader):
 
 
 class DapoMath17kPreprocessor(Preprocessor):
+
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         source_prompt = row.get('source_prompt')
         messages = None
         if source_prompt is not None:
             items = source_prompt.tolist() if hasattr(source_prompt, 'tolist') else list(source_prompt)
-            messages = [
-                {'role': item.get('role', 'user'), 'content': item.get('content', '')}
-                for item in items if isinstance(item, dict) and item.get('content')
-            ] or None
+            messages = [{
+                'role': item.get('role', 'user'),
+                'content': item.get('content', '')
+            } for item in items if isinstance(item, dict) and item.get('content')] or None
         if not messages:
             prompt = row.get('prompt') or row.get('query')
             if not prompt:

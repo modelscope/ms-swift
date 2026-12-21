@@ -3,7 +3,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from ..utils import Prompt, V41_SENTINEL_BY_TOKEN
+from ..utils import V41_SENTINEL_BY_TOKEN, Prompt
 from .base import BaseAgentTemplate
 from .protocol import Function
 

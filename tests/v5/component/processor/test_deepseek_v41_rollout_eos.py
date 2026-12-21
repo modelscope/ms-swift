@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """DeepSeek-V4.1 token-backed rollout supervision, without a model download."""
 import copy
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.template.families.deepseek import DeepseekV41Template
 from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
@@ -88,10 +87,22 @@ def _make_template(thinking=False):
 
 @pytest.mark.parametrize('thinking', [False, True])
 @pytest.mark.parametrize('content,add_eos,expected', [
-    ({'token_ids': [101, 102], 'loss_scale': [1, 1]}, False, [101, 102]),
-    ({'token_ids': [101, 102, _EOS], 'loss_scale': [1, 1, 0]}, False, [101, 102]),
-    ({'token_ids': [101, 102, _EOS], 'loss_scale': [1, 1, 1]}, False, [101, 102, _EOS]),
-    ({'token_ids': [101, 102, _EOS], 'loss_scale': [1, 1, 0]}, True, [101, 102]),
+    ({
+        'token_ids': [101, 102],
+        'loss_scale': [1, 1]
+    }, False, [101, 102]),
+    ({
+        'token_ids': [101, 102, _EOS],
+        'loss_scale': [1, 1, 0]
+    }, False, [101, 102]),
+    ({
+        'token_ids': [101, 102, _EOS],
+        'loss_scale': [1, 1, 1]
+    }, False, [101, 102, _EOS]),
+    ({
+        'token_ids': [101, 102, _EOS],
+        'loss_scale': [1, 1, 0]
+    }, True, [101, 102]),
     ([101, 102], False, [101, 102]),
 ])
 def test_token_backed_response_preserves_eos_mask(thinking, content, add_eos, expected):
@@ -138,7 +149,8 @@ def test_text_multiturn_keeps_intermediate_eos_supervision():
                 'content': 'r2'
             },
         ],
-        'add_eos': True,
+        'add_eos':
+        True,
     }
     encoded = template.encode(row)
     eos_positions = [i for i, token in enumerate(encoded['input_ids']) if token == _EOS]

@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import List, Optional
-
 from huggingface_hub.dataclasses import strict
 from transformers import AutoConfig, PretrainedConfig
 from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
+from typing import List, Optional
 
 from .base import ModelArch, ModelLoader, register_model
 
@@ -422,11 +421,7 @@ class DeepseekV41Loader(ModelLoader):
     template = 'deepseek_v41'
     tags = ['vision']
     is_multimodal = True
-    models = [
-        ('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash'),
-        ('deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'),
-        ('deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1214'),
-    ]
+    models = [('deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1214')]
 
     @property
     def model_arch(self) -> ModelArch:
@@ -455,6 +450,19 @@ class DeepseekV41Loader(ModelLoader):
 
         # Rollout requires vLLM's native DeepSeek-V4.1 implementation.
         return super().build_config(model_dir, **kwargs)
+
+
+@register_model
+class DeepseekV411017Loader(DeepseekV41Loader):
+    """DeepSeek-V4.1 base / 1017: same weights layout as 1214, older tokenizer boundary semantics."""
+
+    model_type = 'deepseek_v41_1017'
+    template = 'deepseek_v41_1017'
+    architectures = []  # template variant of deepseek_v41
+    models = [
+        ('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash'),
+        ('deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'),
+    ]
 
 
 @register_model
