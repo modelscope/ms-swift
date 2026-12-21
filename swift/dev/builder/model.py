@@ -740,7 +740,10 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
         loader_cls = model_loader.resolve_model_cls(config)
         if getattr(loader_cls, '__name__', '') in auto_map:
             return loader_cls.__name__, True
-    if model_loader is not None and not _seq_cls_mapping_covers(config):
+    if (model_loader is not None and not _seq_cls_mapping_covers(config)
+            and getattr(config, 'model_type', None) is not None and not (auto_map and model_cls_name in auto_map)):
+        # Only a real, uncovered model_type (e.g. Qwen3VL) needs the generation-class fallback; a
+        # native config with no model_type, or remote code that maps seq_cls itself, keeps seq_cls.
         return model_loader.resolve_model_cls(config).__name__, False
     return model_cls_name, False
 
@@ -1177,6 +1180,12 @@ def _build_transformers_model(
             frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
             if frozen_towers:
                 kwargs['fsdp_config']['ignored_modules'] = frozen_towers
+    if strategy == 'accelerate':
+        # DDP (no FSDP) still freezes the vision tower; pass its paths so the accelerate strategy can
+        # settle the tower's compute dtype (a fp32 frozen tower otherwise mismatches a bf16 conv).
+        frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
+        if frozen_towers:
+            kwargs.setdefault('fsdp_config', {})['ignored_modules'] = frozen_towers
     kwargs['strategy'] = resolve_strategy(strategy)
     # The transformers strategies read the process-group timeout from this env var (not a ctor arg),
     # so --ddp_timeout reaches them through it; None leaves twinkle's own default.
