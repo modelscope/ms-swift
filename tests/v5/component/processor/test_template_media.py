@@ -194,6 +194,42 @@ def test_worker_collate_splits_dp_batches_contiguously():
     assert [batch['input_ids'].tolist() for batch in batches] == [[[0], [1], [2]], [[3], [4]]]
 
 
+def test_worker_collate_counts_expanded_packed_and_reranker_rows():
+    packing = InputProcessor(framework='megatron', padding_free=True)
+    groups = [
+        [{
+            'input_ids': [1, 2],
+            'labels': [1, 2]
+        }, {
+            'input_ids': [3, 4, 5],
+            'labels': [3, 4, 5]
+        }],
+        [{
+            'input_ids': [6, 7],
+            'labels': [6, 7]
+        }, {
+            'input_ids': [8, 9],
+            'labels': [8, 9]
+        }],
+    ]
+    batches = packing.precollate_rows(copy.deepcopy(groups))
+    assert precollated_sample_counts(batches) == [4]
+
+    reranker = InputProcessor(task_type='reranker')
+    rows = [
+        {
+            'input_ids': [[1, 2], [3, 4]],
+            'labels': [1, 0]
+        },
+        {
+            'input_ids': [[5, 7], [6, 8]],
+            'labels': [1, 0]
+        },
+    ]
+    batches = reranker.precollate_rows(copy.deepcopy(rows))
+    assert precollated_sample_counts(batches) == [4]
+
+
 def _gemma_rows():
     return [
         {

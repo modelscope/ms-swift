@@ -64,7 +64,7 @@ def state(model=None, max_steps=100):
     )
     result.tracker = SimpleNamespace(log=lambda *args, **kwargs: None)
 
-    def record(extra_metrics=None):
+    def record(metrics=None, extra_metrics=None):
         result.global_step += 1
 
     result.record = record
@@ -242,23 +242,31 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
 
 
 @pytest.mark.parametrize('shared_reference', [False, True])
+@pytest.mark.parametrize('nested_reference', [False, True])
 @pytest.mark.parametrize('local_batch_count', [1, 2])
-def test_preference_encoder_preserves_reference_micro_batch_boundaries(local_batch_count, shared_reference):
+def test_preference_encoder_preserves_reference_micro_batch_boundaries(local_batch_count, shared_reference,
+                                                                         nested_reference):
     counts = [2, 1] * local_batch_count
     ref_logps = list(range(sum(counts)))
+    nested = []
+    offset = 0
+    for count in counts:
+        nested.append(ref_logps[offset:offset + count])
+        offset += count
+    returned_logps = [nested] if nested_reference else ref_logps
     calls = []
 
     class Policy(Model):
 
         def forward_only(self, **kwargs):
             calls.append((kwargs['inputs'], kwargs['micro_batch_size'], kwargs.get('disable_lora')))
-            return {'logps': ref_logps}
+            return {'logps': returned_logps}
 
     class Reference:
 
         def forward_only(self, *, inputs, micro_batch_size, **kwargs):
             calls.append((inputs, micro_batch_size, kwargs.get('disable_lora')))
-            return {'logps': ref_logps}
+            return {'logps': returned_logps}
 
     mesh = DeviceMesh.from_spec('dp2')
     policy = Policy(2)
@@ -328,8 +336,12 @@ def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
     batches = _collate_in_worker(
         Processor(), [rows[:2], rows[2:]], data_world_size=data_world_size, row_transform=preference_row_transform)
 
-    assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
-    assert precollated_sample_counts(batches) == [4, 2]
+    if data_world_size == 1:
+        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1, 2, -2]]
+        assert precollated_sample_counts(batches) == [6]
+    else:
+        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
+        assert precollated_sample_counts(batches) == [4, 2]
 
 
 def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
@@ -407,21 +419,38 @@ def test_paired_preference_data_mode_respects_streaming_and_packing(monkeypatch,
     assert configs.dataset.lazy_tokenize is lazy_tokenize
 
 
-def test_offline_sft_does_not_install_dpo_worker_collate(monkeypatch):
+def test_offline_sft_installs_worker_collate_without_preference_transform(monkeypatch):
     offline = import_module('swift.dev.recipe.offline')
     captured = {}
-    monkeypatch.setattr(offline, '_build_worker_collate', lambda *args: (_ for _ in ()).throw(AssertionError('called')))
+    collate_args = []
+
+    def build_worker_collate(*args):
+        collate_args.extend(args)
+        return 'worker_collate'
+
+    monkeypatch.setattr(offline, '_build_worker_collate', build_worker_collate)
     monkeypatch.setattr(offline, 'build_dataloaders', lambda *args, **kwargs: captured.update(kwargs))
     configs = SimpleNamespace(
         model=None,
         template=None,
         train=None,
         distributed=SimpleNamespace(mode='local'),
-        dataset=None,
+        dataset=SimpleNamespace(streaming=False),
     )
 
     offline._build_offline_dataloader(configs, None, None, encode=True, validate_raw=False, row_transform=None)
 
+    assert captured['collate_fn'] == 'worker_collate'
+    assert collate_args[-1] is None
+
+    captured.clear()
+    offline._build_offline_dataloader(
+        configs,
+        SimpleNamespace(task_type='reranker'),
+        None,
+        encode=True,
+        validate_raw=False,
+        row_transform=None)
     assert captured['collate_fn'] is None
 
 

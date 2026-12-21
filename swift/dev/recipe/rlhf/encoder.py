@@ -182,9 +182,8 @@ class PreferenceBatchEncoder:
             finally:
                 if self.offload_ref_model:
                     self.reference.offload_to_cpu()
-        if callable(getattr(output, 'result', None)):
-            output = output.result()
-        return output.get('logps')
+        field = getattr(output, 'field', None)
+        return field('logps') if callable(field) else output.get('logps')
 
     def _split_precollated_logps(self, logps: Any, rows: List[dict]) -> Any:
         """Restore one reference-logps slice per indivisible PrecollatedBatch."""
@@ -193,6 +192,11 @@ class PreferenceBatchEncoder:
             return logps
         if hasattr(logps, 'dim'):
             return list(logps.split(tuple(counts)))
+        if isinstance(logps, (list, tuple)):
+            while len(logps) == 1 and isinstance(logps[0], (list, tuple)):
+                logps = logps[0]
+            if len(logps) == len(counts):
+                return list(logps)
         parts = _sample_slices(counts)
         split = getattr(logps, 'split', None)
         if callable(split):

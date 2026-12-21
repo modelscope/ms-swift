@@ -58,7 +58,15 @@ def _collate_in_worker(processor: InputProcessor,
         return _collate_worker_rows(processor, rows, row_transform, precollate_kwargs)
 
     if packed_preference_groups:
-        return [collate([group]) for group in inputs]
+        # Each packing group is distributed whole to one rank, but all groups assigned to that
+        # rank ride in one packed micro-batch instead of one micro-batch per group.
+        batches = []
+        count, remainder = divmod(len(inputs), data_world_size)
+        for rank in range(data_world_size):
+            start = rank * count + min(rank, remainder)
+            end = (rank + 1) * count + min(rank + 1, remainder)
+            batches.append(collate(inputs[start:end]))
+        return batches
     if data_world_size == 1:
         return [collate(inputs)]
     batches = []
@@ -93,7 +101,10 @@ def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, enco
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config = configs.distributed
     collate_fn = None
-    if row_transform is not None and distributed_config.mode != 'remote':
+    worker_collate = row_transform is not None or (
+        encode and getattr(template, 'task_type', None) not in ('reranker', 'generative_reranker'))
+    if worker_collate and distributed_config.mode != 'remote' and not (
+            configs.dataset is not None and configs.dataset.streaming):
         data_world_size = 1
         if distributed_config.mode == 'ray':
             data_mesh = build_dp_mesh(distributed_config, template_config.sequence_parallel_size)
