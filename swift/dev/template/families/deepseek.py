@@ -14,10 +14,10 @@ from typing import Any, Dict, List, Literal, Optional
 
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
-from ..inputs import StdTemplateInputs, normalize_content_blocks
+from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args, get_logger
-from ..utils import Context, Prompt, V41_TOKEN_SENTINELS, V41_SENTINEL_BY_TOKEN, findall
+from ..utils import Context, Prompt, ResponseTokens, V41_TOKEN_SENTINELS, V41_SENTINEL_BY_TOKEN, findall
 
 logger = get_logger()
 
@@ -865,21 +865,24 @@ class DeepseekV41Template(DeepseekV3_1Template):
     @staticmethod
     def _token_backed_parts(content):
         ids = mask = None
+        raw_ids = None
         if isinstance(content, list) and content and all(isinstance(token, int) for token in content):
-            ids = list(content)
+            raw_ids = content
         elif isinstance(content, dict):
-            ids = content.get('token_ids', content.get('input_ids'))
+            raw_ids = content.get('token_ids', content.get('input_ids'))
             mask = content.get('loss_scale')
-        if not isinstance(ids, list) or not all(isinstance(token, int) for token in ids):
+        if not isinstance(raw_ids, list) or not all(isinstance(token, int) for token in raw_ids):
             return None, None
+        ids = ResponseTokens(raw_ids) if isinstance(raw_ids, ResponseTokens) else list(raw_ids)
         if mask is not None:
             if not isinstance(mask, list) or len(mask) != len(ids):
                 raise ValueError('token-backed assistant content loss_scale must align with token_ids')
             mask = [float(weight) for weight in mask]
-        return list(ids), mask
+        return ids, mask
 
     def _prepare_token_backed_response(self, content, thinking: bool):
         ids, mask = self._token_backed_parts(content)
+        wrapped = isinstance(ids, ResponseTokens)
         marker = [self._special_token_id('<think>')] if thinking else [self._special_token_id('</think>')]
         if ids[:len(marker)] == marker:
             ids = ids[len(marker):]
@@ -887,7 +890,10 @@ class DeepseekV41Template(DeepseekV3_1Template):
                 mask = mask[len(marker):]
         if mask is None:
             mask = [1.0] * len(ids)
-        return {'token_ids': marker + ids, 'loss_scale': [0.0] * len(marker) + mask}
+        token_ids = marker + list(ids)
+        if wrapped:
+            token_ids = ResponseTokens(token_ids)
+        return {'token_ids': token_ids, 'loss_scale': [0.0] * len(marker) + mask}
 
     def _fold_reasoning_content(self, inputs) -> None:
         if not self._get_enable_thinking(inputs):
@@ -1020,13 +1026,6 @@ class DeepseekV41Template(DeepseekV3_1Template):
             if ids and stop_id is not None and ids[-1] == stop_id:
                 inputs.extra_kwargs['add_eos'] = False
             break
-
-    def encode(self, sample, *args, **kwargs):
-        if isinstance(sample, list):
-            sample = normalize_content_blocks(sample)
-        elif isinstance(sample, dict) and isinstance(sample.get('messages'), list):
-            sample = {**sample, 'messages': normalize_content_blocks(sample['messages'])}
-        return super().encode(sample, *args, **kwargs)
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)

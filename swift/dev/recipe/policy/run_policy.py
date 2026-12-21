@@ -261,10 +261,6 @@ def prepare_policy_batch(
         'temperature': temperature,
         'compute_loss': False
     }
-    if rl.router_replay_mode == 'R3':
-        # R3 replays the rollout's MoE routing on the policy and reference scoring lanes too;
-        # otherwise old_logps / ref_logps recompute native routing while the update replays it.
-        scoring['router_replay_mode'] = 'R3'
     if resources.reference is not None:
         ref = resources.reference.forward_only(
             inputs=lane,
@@ -277,7 +273,10 @@ def prepare_policy_batch(
     teacher = resources.teacher.score_logps(lane) if resources.teacher is not None else None
     old = None
     if rl.rollout_importance_sampling_mode or rl.log_rollout_offpolicy_metrics:
-        old = resources.model.forward_only(inputs=lane, **scoring, **batching)
+        old_scoring = scoring
+        if rl.router_replay_mode == 'R3':
+            old_scoring = {**scoring, 'router_replay_mode': 'R3'}
+        old = resources.model.forward_only(inputs=lane, **old_scoring, **batching)
     targets, summary = resources.advantage(
         lane,
         ref_out=ref,

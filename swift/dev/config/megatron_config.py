@@ -22,10 +22,9 @@ class MegatronConfig(Config):
     cross_entropy_fusion_impl: Literal['native', 'te'] = 'native'
     # Folds grad accumulation into the weight-grad GEMM; the one fusion that can fail at import.
     gradient_accumulation_fusion: bool = True
-    # None defers to the bridge/model default (V4.1 requires False); an explicit value is forwarded.
-    masked_softmax_fusion: Optional[bool] = None
-    # Legacy DeepSeek sparse-attention fusion switch; None leaves unset so dsa_kernel_backend can select.
-    apply_dsa_kernel_fusion: Optional[bool] = None
+    masked_softmax_fusion: bool = True
+    # Fuse the DeepSeek sparse-attention indexer kernels (only for models with that indexer).
+    apply_dsa_kernel_fusion: bool = False
 
     # === Attention ===
     # fp32 softmax: where a long sequence's logits overflow first.

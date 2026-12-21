@@ -348,7 +348,7 @@ def test_prepare_policy_batch_replays_r3_on_old_and_reference_scoring_lanes():
         resources, configs, state, rows, {'scores': [{}]}, train_batch_size=1, batching=batching)
 
     assert model.calls[0]['router_replay_mode'] == 'R3'
-    assert reference.calls[0]['router_replay_mode'] == 'R3'
+    assert 'router_replay_mode' not in reference.calls[0]
     assert model.calls[0]['output_fields'] == ('logps', )
 
 

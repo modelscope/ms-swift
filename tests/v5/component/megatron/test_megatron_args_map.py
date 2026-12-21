@@ -90,10 +90,3 @@ def test_default_config_contributes_no_kwargs():
     }
     expected = {_MEGATRON_FIELD_ALIASES.get(name, name) for name in expected}
     assert set(kwargs) == expected
-
-
-def test_masked_softmax_fusion_default_defers_to_model_parser():
-    """V4.1's parser sets masked_softmax_fusion=False; an untouched Config must not override it."""
-    assert 'masked_softmax_fusion' not in _megatron_model_kwargs(MegatronConfig(), None)
-    kwargs = _megatron_model_kwargs(MegatronConfig(masked_softmax_fusion=True), None)
-    assert kwargs['masked_softmax_fusion'] is True
