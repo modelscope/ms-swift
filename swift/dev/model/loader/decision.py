@@ -266,10 +266,8 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
 
     def process_tokenizer(self, processor):
         processor = super().process_tokenizer(processor)
-        # The driver-side encoding tokenizer must know the option markers as atomic special tokens;
-        # otherwise they BPE-split and OmniJevTemplate._find_subseq desyncs the open/close spans (M74).
-        # Embedding resize stays in build_model/_prepare_option_tokens. process_tokenizer receives the
-        # built processor (Qwen3VLProcessor), so reach its .tokenizer for the special-token registration.
+        # The encoding tokenizer must know the option markers as atomic special tokens or they BPE-split and
+        # the open/close spans desync; process_tokenizer gets the built processor, so reach its .tokenizer.
         processor.tokenizer.add_special_tokens({'additional_special_tokens': [OPT_OPEN, OPT_CLOSE]})
         return processor
 

@@ -15,9 +15,8 @@ class MegatronConfig(Config):
     # === Kernel fusion ===
     # Each folds ops into one kernel: less memory traffic, different last-bit numerics.
     apply_rope_fusion: bool = False
-    # None = let the bridge choose: the backend defaults these to True, but a model-specific
-    # compatibility constraint (e.g. gpt_oss bias_dropout_fusion=False with TEGroupedMLP+bias,
-    # gemma4 gated-gelu bias_activation_fusion=False) must not be overridden by a generic True.
+    # None = let the bridge choose: the backend defaults these to True, but a model-specific constraint
+    # (gpt_oss bias_dropout_fusion, gemma4 bias_activation_fusion) must not be overridden by a generic True.
     bias_activation_fusion: Optional[bool] = None
     bias_dropout_fusion: Optional[bool] = None
     cross_entropy_loss_fusion: bool = True

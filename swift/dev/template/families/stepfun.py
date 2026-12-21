@@ -368,7 +368,7 @@ class Step3VLTemplate(Template):
                 assert is_multimodal[i].sum() == img_embeddings[i].shape[0]
             flat_img_embeds = torch.cat(img_embeddings, dim=0)
             # Out-of-place scatter: gradient checkpointing's enable_input_require_grads makes the
-            # frozen embed output a requires-grad leaf, which forbids in-place index assignment (M63).
+            # frozen embed output a requires-grad leaf, which forbids in-place index assignment.
             image_mask = is_multimodal.unsqueeze(-1).expand_as(inputs_embeds)
             inputs_embeds = inputs_embeds.masked_scatter(image_mask, flat_img_embeds)
         return {'inputs_embeds': inputs_embeds}

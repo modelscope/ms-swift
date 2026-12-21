@@ -127,10 +127,8 @@ class Qwen3TTSTrainingPatch(Patch):
             # (``state_dict=None``) gets the plain weights.
             if kwargs.get('state_dict') is not None:
                 kwargs['state_dict'] = custom_voice_state_dict(module, kwargs['state_dict'])
-            # transformers 4.57.3 recursive_diff_dict indexes a sub-config's class default with a key
-            # only present in the checkpoint dict (the talker's ``dtype: null``): ``default[key]``
-            # raises KeyError. Temporarily swap in a copy that uses ``default.get(key)`` so the diff
-            # still drops default-valued fields (a full to_dict() would leak non-serializable attrs).
+            # transformers 4.57.3 recursive_diff_dict indexes the class default with a checkpoint-only key
+            # (the talker's ``dtype``) and raises KeyError; swap in a copy using ``default.get(key)`` while saving.
             import transformers.configuration_utils as _cfg_utils
             from transformers import PretrainedConfig
 
@@ -203,11 +201,8 @@ def write_custom_voice_config(save_directory):
     config_dict['talker_config']['spk_id'] = {speaker_name: _CUSTOM_VOICE_SPEAKER_ID}
     config_dict['talker_config']['spk_is_dialect'] = {speaker_name: False}
 
-    # transformers 4.57.3 save_pretrained stamps transient ``dtype`` and ``model_type`` onto the
-    # config and its sub-configs. ``Qwen3TTSSpeakerEncoderConfig.__init__`` takes no ``**kwargs``, so
-    # either key raises on reload; drop them from nested sub-configs (``torch_dtype`` carries the
-    # compute dtype, and each sub-config class owns its ``model_type``). The top-level ``model_type``
-    # is kept: AutoConfig dispatches on it.
+    # 4.57.3 save_pretrained stamps transient ``dtype``/``model_type`` onto sub-configs whose __init__ takes no
+    # **kwargs, so drop them there; the top-level ``model_type`` stays because AutoConfig dispatches on it.
     def _strip_transient(d, root=True):
         if isinstance(d, dict):
             d.pop('dtype', None)

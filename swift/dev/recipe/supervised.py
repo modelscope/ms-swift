@@ -278,9 +278,8 @@ def fit_supervised(
         updates = 0
         exhausted = True
         for group, batch_count in grouped_training_batches(dataloader, state.ga):
-            # Check the budget BEFORE consuming the batch: a budget that lands exactly on the
-            # epoch's last batch then exhausts the iterator naturally (a completed boundary),
-            # while a mid-epoch cut finds a further batch and breaks incomplete.
+            # Check the budget BEFORE consuming the batch: a budget landing on the epoch's last batch exhausts
+            # the iterator naturally (a completed boundary), while a mid-epoch cut finds a further batch.
             if state.reached_max() or state.should_stop():
                 exhausted = False
                 break
@@ -297,11 +296,8 @@ def fit_supervised(
             # re-emission for the epoch-boundary fan-out only.
             state.tracker.log(state.history[-1], state.global_step, epoch_end=True, persist=False)
         if state.save_on_epoch_end and save is not None and updates and exhausted:
-            # save_strategy='epoch': one checkpoint per completed epoch. A completed epoch counts
-            # even when it lands on the step budget -- under load_best_model_at_end the final save
-            # holds the BEST weights, so the last epoch's own weights need their own checkpoint.
-            # An epoch cut short by the budget or an early stop is not a boundary (the final save
-            # covers it), and a replayed resume tail trained nothing new.
+            # save_strategy='epoch': one checkpoint per completed epoch, including one that lands on the step
+            # budget (load_best_model_at_end makes the final save hold the BEST weights, not the last epoch's).
             save(f'checkpoint-{state.global_step}')
         if state.should_stop():
             break

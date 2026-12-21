@@ -136,9 +136,8 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     if distributed_config.mode == 'ray':
-        # Before Ray starts, so every worker process inherits the hooks: the families register their
-        # Auto* classes on the driver while building the config, and a worker that receives the pickled
-        # config skips that build but still resolves the classes itself.
+        # Before Ray starts, so every worker inherits the hooks: families register their Auto* classes while
+        # building the config on the driver, and a worker receiving the pickled config resolves them itself.
         from swift.dev.model.loader import MODEL_MAPPING
         for loader_cls in set(MODEL_MAPPING.values()):
             for target in loader_cls.worker_setup_hooks:
@@ -677,9 +676,8 @@ def _derive_save_schedule(train_config: 'TrainConfig', checkpoint_config: Option
     """
     if checkpoint_config is None or checkpoint_config.save_strategy == 'steps':
         return
-    # metric_for_best_model stays None here on purpose: _derive_best_model_metric (below in
-    # process_configs) fills the key the eval actually publishes (eval_loss / rouge-l / reward);
-    # a bare 'loss' here would shadow it and never match.
+    # metric_for_best_model stays None here on purpose: _derive_best_model_metric fills the key the eval
+    # actually publishes (eval_loss / rouge-l / reward); a bare 'loss' would shadow it and never match.
     from .validate import _changed_fields
 
     # An explicit --save_steps is dead under epoch/no, and under best when the eval cadence was

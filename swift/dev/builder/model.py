@@ -654,9 +654,8 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
-    # process.py defaults ref_model_type to the policy's model_type for a full-tuner run with a reference,
-    # so an explicit model_type equal to the policy's is still the SAME family (share train_config etc.);
-    # only a genuinely different ref architecture opts out.
+    # process.py defaults ref_model_type to the policy's model_type, so an explicit model_type equal to the
+    # policy's is still the SAME family (share train_config etc.); only a different ref architecture opts out.
     same_family = model_type is None or model_type == model_config.model_type
     if same_family and train_config is not None and train_config.neftune_noise_alpha:
         # NEFTune perturbs the embeddings of the model being trained; the frozen reference must score
@@ -665,10 +664,8 @@ def build_ref_model(
     frozen = build_model(
         config,
         dist,
-        # A same-family frozen auxiliary shares the policy's train_config on BOTH backends so model-build
-        # flags reach it: --gradient_checkpointing false must disable gc on the reference too (the HF path
-        # previously passed None, leaving twinkle's gc=True default to crash remote code that rejects gc,
-        # M33 mimo_v2_6). Megatron additionally needs it for logp comparability.
+        # A same-family frozen auxiliary shares the policy's train_config on BOTH backends so build flags reach
+        # it (--gradient_checkpointing false must disable gc on the reference too, and megatron needs logp parity).
         train_config if same_family else None,
         device_mesh=device_mesh,
         megatron_config=megatron_config if same_family else None,
@@ -789,9 +786,8 @@ def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_l
     kwargs['model_cls'] = model_cls_name
     kwargs['config'] = config
     if not remote_code and model_cls_name != 'AutoModelForSequenceClassification':
-        # The generation-class fallback carries no classification head; twinkle attaches a
-        # SeqClsHead before wrap (full-tuner path) so the forward readout yields the num_labels
-        # score. The in-mapping *ForSequenceClassification path builds its own head, no task here.
+        # The generation-class fallback carries no classification head; twinkle attaches a SeqClsHead before
+        # wrap so the readout yields the num_labels score. The in-mapping *ForSequenceClassification builds its own.
         kwargs['task'] = model_config.task_type
         kwargs['num_labels'] = num_labels
 
@@ -1199,12 +1195,8 @@ def _build_transformers_model(
         else:
             gc_on = train_config.gradient_checkpointing if train_config is not None else False
             find_unused = not gc_on
-        # The seq_cls/reranker generation-class fallback reads out hidden states, so the trainable
-        # lm_head's vocab logits are discarded (and a text batch skips the vision tower): those
-        # params receive no gradient, so DDP must detect unused parameters even with checkpointing.
-        # Decision readouts are the same class: the scoring head's submodules fire per question kind
-        # (OmniJev's ordinal/abstain/option scorers), so a dp rank whose batch lacks a kind leaves them
-        # gradient-free and DDP deadlocks at the first backward unless unused parameters are detected.
+        # The seq_cls/reranker fallback and decision readouts discard the vocab logits (and skip the vision
+        # tower on text batches), so DDP must detect unused parameters even with checkpointing to avoid a hang.
         if kwargs.get('task') in ('seq_cls', 'reranker') or model_config.task_type == 'decision':
             find_unused = True
     kwargs['ddp_config'] = {'find_unused_parameters': bool(find_unused)}
@@ -1871,9 +1863,8 @@ def _build_megatron_model(
         if _field_was_requested(model_config, name):
             strict_model_kwargs.add(name)
 
-    # The loader's declared bridge key is authoritative: a variant whose hf model_type maps to the
-    # base family (qwen3_emb -> 'qwen3', ling3 -> 'bailing_hybrid') otherwise lands on the wrong
-    # bridge and KeyErrors on the checkpoint's weight prefixes. The export path already honors it.
+    # The loader's declared bridge key is authoritative: a variant whose hf model_type maps to the base family
+    # (qwen3_emb -> 'qwen3') otherwise lands on the wrong bridge and KeyErrors on the checkpoint's prefixes.
     if model_loader is not None and getattr(model_loader, 'mcore_model_type', None):
         extra_kwargs['mcore_model_type'] = model_loader.mcore_model_type
 

@@ -23,9 +23,8 @@ class ModelOutputLoss(CrossEntropyLoss):
     require_logps = False
 
     def __init__(self, ignore_index: int = -100, reduction: str = 'mean', **kwargs):
-        # The builder always forwards the supervised defaults (dft=False, label_smoothing=0); those
-        # are no-ops here. Only an *enabled* per-token option would be silently swallowed, so refuse
-        # those rather than the mere presence of a disabled default.
+        # The builder always forwards the supervised defaults (dft=False, label_smoothing=0), which are no-ops
+        # here; only an enabled per-token option would be silently swallowed, so refuse those.
         enabled = sorted(name for name, value in kwargs.items() if value)
         if enabled:
             raise ValueError('model_output loss reduces the loss the model computed itself and takes no '

@@ -625,10 +625,8 @@ class ModelLoader:
     # ``(attn_impl, torch_dtype)`` pairs known NOT to train correctly on transformers; config validation
     # refuses a matching run. ``attn_impl=None`` also matches an unset config value; Megatron ignores this.
     unsupported_attn_dtypes: Sequence[Tuple[Optional[str], str]] = ()
-    # ``module:attr`` worker-startup hooks (``swift.dev.utils.plugin.publish_worker_setup_hook``): the
-    # process-local Auto* registrations a ``build_config`` performs on the driver, which a Ray worker
-    # receiving the pickled config skips, so they run once in every worker process before the config is
-    # deserialised. ``process_configs`` publishes them before Ray starts.
+    # ``module:attr`` worker-startup hooks: the process-local Auto* registrations build_config performs on the
+    # driver, run once in every worker before the pickled config is deserialised (published before Ray starts).
     worker_setup_hooks: Sequence[str] = ()
 
     # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
@@ -687,11 +685,8 @@ class ModelLoader:
                 type(self).__name__,
             )
         if kwargs.get('trust_remote_code'):
-            # Auto-fallback hub kernels keep allow_all_kernels=False and verify publisher trust over
-            # the network; propagate trust so trusted remote-code families can load them.
-            # allow_all_kernels is a transformers>=5 from_pretrained kwarg; on 4.x it is forwarded to
-            # the remote-code model __init__, which rejects it (e.g. MiMoV2ForCausalLM). Probe the
-            # hub-kernels module (the feature that reads it) instead of the version string.
+            # Auto-fallback hub kernels verify publisher trust over the network; propagate trust so trusted
+            # remote-code families can load them. allow_all_kernels is a 5.x kwarg, so probe the module instead.
             from importlib.util import find_spec
 
             if find_spec('transformers.integrations.hub_kernels') is not None:
@@ -758,9 +753,8 @@ class ModelLoader:
                 try:
                     embedding = self.get_input_embeddings()
                 except TypeError:
-                    # Remote code may override get_input_embeddings with a non-standard signature
-                    # (Step3VL StepRoboticsModel.get_input_embeddings(input_ids)); fall back to the
-                    # embed_tokens module so tied-weight source derivation still works (M63).
+                    # Remote code may override get_input_embeddings with a non-standard signature (Step3VL takes
+                    # input_ids); fall back to the embed_tokens module so tied-weight source derivation works.
                     embedding = next(
                         (m for name, m in self.named_modules() if name.rsplit('.', 1)[-1] == 'embed_tokens'), None)
                 weight = getattr(embedding, 'weight', None)
@@ -774,10 +768,8 @@ class ModelLoader:
 
     @staticmethod
     def compat_tie_weights(config, model_dir, refs: Sequence[str] = ()) -> None:
-        # 4.x remote ``tie_weights(self)`` predates 5.x's ``missing_keys``/``recompute_mapping`` args;
-        # post_init calls it with recompute_mapping=False and raises TypeError. Widen the signature on
-        # the remote class (delegation to the original is unchanged). ``refs`` names the classes to
-        # patch (``module.Class``); the default is the auto-map model class.
+        # 4.x remote tie_weights(self) predates 5.x's missing_keys/recompute_mapping args, which post_init passes;
+        # widen the signature on the classes named by ``refs`` (``module.Class``), default the auto-map model class.
         auto_map = getattr(config, 'auto_map', None) or {}
         refs = list(refs) or [
             auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
@@ -813,10 +805,8 @@ class ModelLoader:
 
     @staticmethod
     def compat_all_tied_weights_keys_default() -> None:
-        # transformers 5.x assigns all_tied_weights_keys in PreTrainedModel.__init__ and then reads it
-        # unguarded (tie_weights, _finalize_model_loading). Remote classes whose __init__ skips
-        # super().__init__ (MiniCPMV, Ovis2_5, the navit Siglip towers, MonkeyOCRv2's vision tower) never
-        # get that instance attribute; the empty class default reads as "no tied weights" at every site.
+        # transformers 5.x reads all_tied_weights_keys unguarded, but remote classes skipping super().__init__
+        # never get the instance attribute; an empty class default reads as "no tied weights" at every site.
         if not hasattr(PreTrainedModel, 'all_tied_weights_keys'):
             PreTrainedModel.all_tied_weights_keys = {}
 
@@ -851,13 +841,8 @@ class ModelLoader:
 
     @staticmethod
     def compat_legacy_flash_attn_flag(model_dir: str, config: PretrainedConfig) -> None:
-        # transformers 5.16 renamed the FA2 capability flag _supports_flash_attn_2 -> _supports_flash_attn
-        # and its attention gate reads only the new name. Remote checkpoints declaring just the legacy
-        # flag (Ling-3's BailingMoeV3 base, MiniCPM-V's navit SiglipVisionTransformer, Kimi-K2) are refused
-        # at load with "does not support Flash Attention 2 yet". Mirror the legacy declaration onto the new
-        # name on the declaring remote class, scanning the auto-map leaf's MRO and its module globals (which
-        # hold imported sibling vision towers). Only when the checkpoint claims the legacy flag and the new
-        # one is unset there; never invent support, never touch native classes. Idempotent.
+        # transformers 5.16 reads only _supports_flash_attn, so remote checkpoints declaring just the legacy
+        # _supports_flash_attn_2 are refused FA2; mirror the declaration onto the new name, never invent support.
         import sys
 
         auto_map = getattr(config, 'auto_map', None) or {}
@@ -1400,10 +1385,8 @@ class ModelLoader:
             seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
                                                                              None) or cached.shape[0]
             setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
-        # Vision towers register integer position_ids as a non-persistent buffer (CLIP's
-        # arange(num_positions)). 5.x meta loading leaves it uninitialized garbage that the float-only
-        # guard below misses, so the position-embedding gather indexes out of bounds. Rebuild it from
-        # the embedding's row count, matching the remote __init__.
+        # Vision towers register integer position_ids as a non-persistent buffer (CLIP's arange); 5.x meta
+        # loading leaves it garbage the float-only guard misses, so rebuild it from the embedding's row count.
         for module in model.modules():
             if 'position_ids' not in getattr(module, '_non_persistent_buffers_set', set()):
                 continue

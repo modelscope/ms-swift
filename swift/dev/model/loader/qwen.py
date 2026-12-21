@@ -628,9 +628,8 @@ class Ovis2_5Loader(ModelLoader):
 
     @staticmethod
     def compat_register_vision(config, model_dir):
-        # The remote model builds its vision tower via AutoModel.from_config(config.vit_config). The
-        # vit_config's remote class can carry a different dynamic-module hash than the modeling import
-        # that ran AutoModel.register, so AutoModel rejects it. Register the actual vit_config class.
+        # The remote model builds its vision tower via AutoModel.from_config(config.vit_config), whose remote
+        # class can carry a different dynamic-module hash than the registered one; register the actual class.
         vit_config = getattr(config, 'vit_config', None)
         if vit_config is None:
             return
@@ -1307,9 +1306,8 @@ def register_qwen3_tts_auto() -> None:
     try:
         from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
     except ImportError as err:
-        # process_configs publishes every family's hooks to every worker; qwen_tts is an optional
-        # dependency, so non-TTS runs in environments without it must not die in the setup hook. Only
-        # the package itself being absent is that case: a broken qwen_tts install must surface here.
+        # Every worker gets every family's hooks and qwen_tts is optional, so a non-TTS run must not die here;
+        # only the package itself being absent counts, a broken qwen_tts install must surface.
         if err.name != 'qwen_tts':
             raise
         return

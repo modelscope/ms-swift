@@ -513,19 +513,15 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
         return encoded
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        # Gradient checkpointing's enable_input_require_grads marks the frozen embedding output as a
-        # requires-grad leaf; the remote get_vllm_embedding/get_omni_embedding scatter media features
-        # in-place, which autograd forbids on such a leaf (M38). Lift the embedding forward hooks for
-        # the scatter, restore them after, then mark the result requiring grad so checkpointing still
-        # propagates gradients to the trainable layers.
+        # Checkpointing marks the frozen embedding output as a requires-grad leaf, which the remote in-place media
+        # scatter cannot touch; lift the embedding hooks for the scatter, then mark the result requiring grad.
         embed = model.llm.model.embed_tokens
         saved_hooks = embed._forward_hooks
         embed._forward_hooks = OrderedDict()
         try:
             inputs_embeds, _ = model.get_vllm_embedding(inputs)
-            # The remote get_omni_embedding always runs the audio tower (dummy audio for training
-            # stability). For audio-free batches skip it: the frozen audio tower's fp32 autocast path
-            # otherwise mismatches its bf16 weights, and a frozen tower needs no dummy grad (M38).
+            # The remote get_omni_embedding always runs the audio tower with dummy audio; skip it for audio-free
+            # batches, whose frozen fp32 autocast path would mismatch its bf16 weights and needs no dummy grad.
             audio_features = inputs.get('audio_features')
             if audio_features is not None and len(audio_features) > 0:
                 inputs_embeds = model.get_omni_embedding(

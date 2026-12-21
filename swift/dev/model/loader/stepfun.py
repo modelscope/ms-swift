@@ -75,11 +75,8 @@ class Step3VLLoader(ModelLoader):
 
     @staticmethod
     def compat_non_persistent_buffers(model) -> None:
-        # The remote EncoderRope2D derives ``freqs_cache`` from inv_freq in __init__ instead of storing
-        # it in the checkpoint; 5.x meta loading leaves it uninitialized, and the generic non-finite
-        # guard in the base pass would then raise. Recompute it through the module's own no-arg builder
-        # first and cast to the model's compute dtype (a float32 cache would upcast the bf16 tower's
-        # hidden states and mismatch the bf16 conv weights downstream, M63 vit_downsampler).
+        # The remote EncoderRope2D derives ``freqs_cache`` in __init__ instead of storing it, so 5.x meta loading
+        # leaves it uninitialized; recompute it and cast to the compute dtype or the bf16 tower sees fp32 states.
         import torch
 
         for module in model.modules():
@@ -95,17 +92,14 @@ class Step3VLLoader(ModelLoader):
         model = super().process_model(model)
         from types import MethodType
 
-        # Remote Step3VL10BForCausalLM.get_input_embeddings() delegates to StepRoboticsModel's
-        # get_input_embeddings(input_ids, ...) -- a non-standard signature that computes embeddings
-        # rather than returning the module. twinkle calls the standard no-arg accessor (NEFTune /
-        # tie_weights) -> TypeError missing input_ids (M63). Bind it to the real embed_tokens module.
+        # Remote Step3VL10BForCausalLM.get_input_embeddings() delegates to a signature that computes embeddings
+        # rather than returning the module, so twinkle's no-arg accessor fails; bind it to the real embed_tokens.
         def get_input_embeddings(self):
             return self.model.language_model.embed_tokens
 
         model.get_input_embeddings = MethodType(get_input_embeddings, model)
-        # transformers 5.x enable_input_require_grads walks EVERY PreTrainedModel submodule and calls
-        # its no-arg get_input_embeddings(); the inner StepRoboticsModel carries the same non-standard
-        # signature, so bind the standard accessor on it too (its embed_tokens is the same module).
+        # transformers 5.x enable_input_require_grads walks every PreTrainedModel submodule and calls its no-arg
+        # get_input_embeddings(); the inner StepRoboticsModel has the same non-standard signature, so bind it too.
         inner = getattr(model, 'model', None)
         if inner is not None and hasattr(inner, 'language_model'):
 

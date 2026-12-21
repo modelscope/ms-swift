@@ -28,10 +28,8 @@ def expand_cache(cache, K):
         l2 = copy.copy(layer)
         for k, v in list(vars(layer).items()):
             setattr(l2, k, _rep(v, K))
-        # The branch runs a grad-enabled forward that saves recurrent_states[0] as the fla initial_state.
-        # The stock update_recurrent_state copy_'s into that same tensor in place (static cudagraph address),
-        # bumping its autograd version and breaking backward. Bind an assigning update on the branch-local
-        # copy so the saved initial_state is never mutated; values and grad flow are unchanged (M74).
+        # The stock update_recurrent_state copy_'s in place into the tensor saved as the fla initial_state,
+        # bumping its autograd version; bind an assigning update on the branch-local copy so backward survives.
         if hasattr(l2, 'recurrent_states'):
             l2.update_recurrent_state = MethodType(_out_of_place_recurrent_update, l2)
         layers.append(l2)

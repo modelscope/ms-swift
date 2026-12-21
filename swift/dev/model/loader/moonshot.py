@@ -58,10 +58,8 @@ class KimiK3Loader(ModelLoader):
         return processor
 
     def process_model(self, model):
-        # The remote Learnable2DInterpPosEmbDivided_fixed computes the non-persistent ``time_weight``
-        # buffer in __init__ from get_1d_sincos_pos_embed(dim, num_frames); 5.x meta loading leaves it
-        # uninitialized, so compat_non_persistent_buffers (run by super().process_model) would raise
-        # on the non-finite buffer. Recompute it through the remote initializer first (M31).
+        # The remote positional embedding computes the non-persistent ``time_weight`` buffer in __init__; 5.x
+        # meta loading leaves it uninitialized, so recompute it through the remote initializer before the base pass.
         import importlib
         import torch
         for module in model.modules():

@@ -73,8 +73,8 @@ def test_g3_asr_build_config_runs_compat_first(tmp_path):
             'factor': 2.0,
             'rope_type': 'linear'
         }, None),
-        # native (no auto_map) default dict stays a dict: kills the qwen2 rope_parameters['rope_type']
-        # NoneType-subscript regression (transformers-native rope init needs the dict).
+        # native (no auto_map) default dict stays a dict: guards the qwen2 rope_parameters['rope_type']
+        # NoneType subscript (transformers-native rope init needs the dict).
         (None, {
             'rope_type': 'default',
             'rope_theta': 1000000.0

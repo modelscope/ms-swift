@@ -94,7 +94,7 @@ class HunYuanVLTemplate(Template):
         pixel_values = inputs.get('pixel_values')
         image_grid_thw = inputs.get('image_grid_thw')
         base_model = self.get_base_model(model)
-        # N25t: native HunYuanVL arch nests the text model under .model.language_model
+        # The native HunYuanVL arch nests the text model under .model.language_model
         # and the vision tower under .model.vision_tower (not the remote-code .vit/.embed_tokens).
         inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
 

@@ -74,10 +74,8 @@ class NemoSpeechLMLoader(ModelLoader):
 
     @staticmethod
     def _register_gqa_qkv_mapping() -> None:
-        # The audio encoders are GQA: q/v span num_attention_heads*head_dim while k spans
-        # num_key_value_heads*head_dim, so the fused `attn.w_qkv` rows are uneven. The stock
-        # nemo_speechlm mapping splits them into equal thirds (Chunk), which mismatches every
-        # q/k/v projection. Use the shape-aware Split so each piece matches its target parameter.
+        # The audio encoders are GQA, so the fused attn.w_qkv rows are uneven (q/v span more heads than k); the
+        # stock mapping splits them into equal thirds, so use the shape-aware Split to match each target parameter.
         from transformers.conversion_mapping import (get_checkpoint_conversion_mapping,
                                                      register_checkpoint_conversion_mapping)
         from transformers.core_model_loading import Split, WeightConverter

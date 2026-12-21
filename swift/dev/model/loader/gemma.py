@@ -157,9 +157,8 @@ class Gemma3nLoader(ModelLoader):
         )
 
     def build_model(self, model_dir, config, processor, **kwargs):
-        # The vision/audio towers are timm wrappers (sdpa only); transformers 5.x applies a scalar
-        # attn_implementation to every sub-config, so FA2 is refused by the timm tower at init. Route
-        # per-subconfig via the 5.x dict form: the LLM keeps FA2, vision/audio fall back to sdpa (N35t).
+        # The vision/audio towers are timm wrappers (sdpa only) and 5.x applies a scalar attn_implementation to
+        # every sub-config; route per-subconfig via the dict form so the LLM keeps FA2 and the towers use sdpa.
         import transformers
         from packaging.version import Version
         attn = kwargs.get('attn_implementation')
@@ -270,10 +269,8 @@ class Gemma4UnifiedLoader(ModelLoader):
         )
 
     def build_multimodal_graph_adapter(self, processor, config):
-        # No vision keep-alive: Gemma4Unified.forward runs get_image_features only when pixel_values
-        # is present, so a text-only batch skips the vision path naturally (frozen aligner is FSDP-
-        # ignored). Injecting a dummy would force the vision path and trip transformers'
-        # get_image_features return_dict propagation bug (embed_vision gets a non-ModelOutput).
+        # No vision keep-alive: Gemma4Unified.forward runs get_image_features only when pixel_values is present,
+        # so a text batch skips the vision path; a dummy would trip transformers' return_dict propagation bug.
         return None
 
     models = [

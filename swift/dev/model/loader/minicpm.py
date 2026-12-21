@@ -27,9 +27,8 @@ class MiniCPMVLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         model = super().build_model(model_dir, config, processor, **kwargs)
         model.resampler.to(model.dtype)
-        # The navit Siglip tower emits fp32 last_hidden_state while the resampler is force-aligned to
-        # the model dtype; cast its input to the resampler weight dtype so kv_proj does not mix fp32
-        # activations with bf16 weights (N32t).
+        # The navit Siglip tower emits fp32 last_hidden_state while the resampler is aligned to the model dtype;
+        # cast its input to the resampler weight dtype so kv_proj does not mix fp32 activations with bf16 weights.
         self.compat_cast_module_inputs([model.resampler], next(model.resampler.parameters()).dtype)
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         if hasattr(model, 'get_slice_image_placeholder'):

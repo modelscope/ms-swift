@@ -2951,9 +2951,8 @@ def _check_checkpoint_runtime(
     if online and logging_config is not None and logging_config.logging_strategy == 'epoch':
         raise ValueError("logging_strategy='epoch' has no epoch boundary in the online RL family, so the run would "
                          'never log. Use logging_strategy steps (with logging_steps), or no.')
-    # 'best' fires from the offline eval's best-metric tracking; the online streaming family has no
-    # eval pass at all (so there is no improvement to save on), and with eval disabled the offline
-    # family has none either.
+    # 'best' fires from the offline eval's best-metric tracking; the online streaming family runs no eval pass
+    # at all, and with eval disabled the offline family has none either.
     if online and checkpoint_config.save_strategy == 'best':
         raise ValueError("save_strategy='best' saves on an eval improvement, but the online RL family runs no "
                          'evaluation pass. Use save_strategy steps (with --save_steps), epoch, or no.')

@@ -27,9 +27,8 @@ class HunyuanOcrLoader(ModelLoader):
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_processor(self, model_dir, config, **kwargs):
-        # The checkpoint tokenizer_config ships no image-token mapping; HunYuanVLProcessor requires
-        # image_token/image_token_id (and start/end/newline) on the tokenizer. Derive them from the
-        # config ids and hand the prepared tokenizer to AutoProcessor.
+        # The checkpoint tokenizer_config ships no image-token mapping, which HunYuanVLProcessor requires; derive
+        # the tokens and ids from the config and hand the prepared tokenizer to AutoProcessor.
         from transformers import AutoProcessor, AutoTokenizer
         kwargs.setdefault('trust_remote_code', True)
         tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=kwargs['trust_remote_code'])

@@ -11,10 +11,8 @@ class CheckpointConfig(Config):
 
     # === Save Strategy ===
     output_dir: str = 'output'
-    # HF/v4 value set: 'steps' saves every save_steps; 'epoch' at each epoch boundary (offline: the
-    # epoch loop; online RL: one pass over the prompt pool, saved at the next delivery boundary);
-    # 'no' never during training (the final checkpoint is still written); 'best' only when an eval
-    # improves metric_for_best_model (offline family only: online RL runs no eval pass).
+    # 'steps' saves every save_steps; 'epoch' at each epoch boundary (online RL: the next delivery boundary);
+    # 'no' only the final checkpoint; 'best' on an eval improvement (offline family only, online RL runs no eval).
     save_strategy: Literal['steps', 'epoch', 'no', 'best'] = 'steps'
     # Integer interval, or a ratio in (0, 1) resolved against total optimizer steps in plan_steps.
     # Only read by 'steps'; under 'best' it is inherited as the eval cadence instead.

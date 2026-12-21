@@ -367,9 +367,8 @@ class DeepseekOCR(Template):
         images = self.gather_list(batch, 'pixel_values')
         res = super()._data_collator_mm_data(batch)
         if images:
-            # Carry the OCR payload under a non-reserved key: ``images`` is a raw-media Trajectory field
-            # that twinkle's processor strips as metadata, so it never reaches the model. _post_encode
-            # maps it back to the model's ``images`` forward argument (M26).
+            # ``images`` is a raw-media Trajectory field that twinkle's processor strips as metadata, so carry the
+            # OCR payload under a non-reserved key; _post_encode maps it back to the model's ``images`` argument.
             res['ocr_images'] = images
         images_seq_mask = [x['images_seq_mask'] for x in batch if x.get('images_seq_mask') is not None]
         images_spatial_crop = self.concat_tensor(batch, 'images_spatial_crop', 0)

@@ -5,11 +5,8 @@ from .base import ModelArch, ModelLoader, register_model
 
 
 def _mark_fp32_modules(model, dequantize_release):
-    # transformers keeps the router gate, short convs and input/gate projections in fp32
-    # (_keep_in_fp32_modules_strict) inside otherwise-bf16 decoder layers; FSDP parameter groups require
-    # a uniform storage dtype. Downcast dequantized release experts to the compute dtype, then mark the
-    # topmost uniform-fp32 subtrees keep_fp32 so twinkle's _shard_fp32_modules shards them in their own
-    # fp32 group (mp_policy='no') instead of failing the bf16 layer group (M61).
+    # transformers keeps the router gate, short convs and input/gate projections in fp32 inside bf16 layers, but
+    # FSDP groups need a uniform dtype: downcast release experts and mark uniform-fp32 subtrees keep_fp32.
     import torch
 
     compute_dtype = model.dtype
