@@ -585,7 +585,7 @@ class Ovis2_5Loader(ModelLoader):
     trust_remote_code = True
     architectures = ['Ovis2_5']
     template = 'ovis2_5'
-    requires = ['transformers>=4.46.2', 'moviepy<2']
+    requires = ['transformers>=4.51.3,<5', 'moviepy<2']
     tags = ['vision']
     is_multimodal = True
     models = [
@@ -601,43 +601,35 @@ class Ovis2_5Loader(ModelLoader):
             vision_tower=['visual_tokenizer.vit', 'vte'],
         )
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Carry dtype on the config so torch_dtype does not leak into GenerationConfig.from_pretrained,
+        # whose 4.51.3 __repr__ logging cannot JSON-serialize a torch.dtype object.
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    @staticmethod
+    def _require_ovis_transformers():
+        import transformers
+        from packaging.version import Version
+        v = Version(transformers.__version__)
+        if not (Version('4.51.3') <= v < Version('5')):
+            raise ValueError(f'Ovis2.5 requires transformers>=4.51.3,<5 (found {transformers.__version__}). '
+                             "Install it in a dedicated environment: pip install 'transformers>=4.51.3,<5'.")
+
+    def build_config(self, model_dir, **kwargs):
+        self._require_ovis_transformers()
+        return super().build_config(model_dir, **kwargs)
+
+    def build_processor(self, model_dir, config, **kwargs):
+        self._require_ovis_transformers()
+        return super().build_processor(model_dir, config, **kwargs)
+
     def process_model(self, model):
         model = super().process_model(model)
         model.visual_tokenizer.to(model.dtype)
         model.vte.to(model.dtype)
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         return model
-
-    @classmethod
-    def compat_meta_model(cls, config, model_dir):
-        # The remote Ovis2_5 code targets transformers 4.x; 5.x construction (config, processor, model
-        # and the template meta model alike) needs these shims. Run them on every path.
-        cls.compat_register_vision(config, model_dir)
-        cls.compat_parallelizable_flag()
-        # The remote Ovis2_5/Siglip2NavitModel __init__ skip super and their tie_weights(self) takes
-        # no kwargs; the vision tower is not the auto-map leaf, so name both classes explicitly.
-        cls.compat_tie_weights(
-            config, model_dir, refs=('modeling_ovis2_5.Ovis2_5', 'modeling_ovis2_5.Siglip2NavitModel'))
-
-    @staticmethod
-    def compat_parallelizable_flag():
-        # Remote Ovis2_5.__init__ reads sub-model .is_parallelizable, a legacy flag transformers 5.x
-        # removed. Restore it so the remote model constructs; 5.x internals no longer use it.
-        if not hasattr(PreTrainedModel, 'is_parallelizable'):
-            PreTrainedModel.is_parallelizable = True
-
-    @staticmethod
-    def compat_register_vision(config, model_dir):
-        # The remote model builds its vision tower via AutoModel.from_config(config.vit_config), whose remote
-        # class can carry a different dynamic-module hash than the registered one; register the actual class.
-        vit_config = getattr(config, 'vit_config', None)
-        if vit_config is None:
-            return
-        from transformers import AutoModel
-        from transformers.dynamic_module_utils import get_class_from_dynamic_module
-        ModelLoader.compat_torch_fx_flag()
-        vit_model_cls = get_class_from_dynamic_module('modeling_ovis2_5.Siglip2NavitModel', model_dir)
-        AutoModel.register(type(vit_config), vit_model_cls, exist_ok=True)
 
 
 # Qwen text families: per-architecture bases own reverse-lookup; template variants keep
@@ -1255,9 +1247,8 @@ class Qwen3ASRLoader(ModelLoader):
     ``build_config`` imports it first, and a process without it keeps the native registration
     (sampler only -- an HF build fails in ``resolve_model_cls`` because the native layout differs).
 
-    The ``transformers==4.57.6`` pin is relaxed via ``compat_check_model_inputs`` (the package uses
-    the 4.x ``@check_model_inputs()`` factory spelling). Caveat: the shim only restores the calling
-    convention; whether every auxiliary output lands where the package expects is unverified.
+    The ``transformers==4.57.6`` pin is explicit: the package uses the 4.x
+    ``@check_model_inputs()`` factory spelling and is only validated on that version.
     ``process_model`` proxies the wrapper's calls to ``thinker``.
     """
 
@@ -1267,7 +1258,7 @@ class Qwen3ASRLoader(ModelLoader):
     model_cls = 'qwen_asr.core.transformers_backend.modeling_qwen3_asr:Qwen3ASRForConditionalGeneration'
     architectures = ['Qwen3ASRForConditionalGeneration']
     template = 'qwen3_asr'
-    requires = ['qwen-asr']
+    requires = ['qwen-asr', 'transformers==4.57.6']
     tags = ['audio']
     is_multimodal = True
     models = [('Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-1.7B'), ('Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-0.6B')]
@@ -1284,7 +1275,6 @@ class Qwen3ASRLoader(ModelLoader):
         # Import the package first so its class is the one transformers resolves; without the package
         # an HF build fails loudly in resolve_model_cls rather than loading a mismatched native layout.
         try:
-            ModelLoader.compat_check_model_inputs()
             import qwen_asr  # noqa: F401
         except ImportError:
             pass
@@ -1325,25 +1315,25 @@ class Qwen3TTSLoader(ModelLoader):
 
     Training behaviour: ``Qwen3TTSTrainingPatch`` is the dual-channel training step itself (splits
     text/codec channels, derives the speaker embedding from the reference audio with the frozen
-    ``speaker_encoder`` and injects it at codec position 6, folds in the sub-talker codec embeddings
-    and adds a sub-talker loss); its forward publishes the summed objective as ``outputs['loss']``
-    (``loss_type='model_output'``) and its ``save_pretrained`` writes the custom-voice layout; the
-    external ``Qwen3TTSTokenizer`` (``tts_tokenizer_path`` env knob) is attached to the processor
+    ``speaker_encoder`` and injects it at codec position 6, folds in the sub-talker codec embeddings);
+    its forward publishes ``talker_loss`` / ``sub_talker_logits`` / ``sub_talker_labels`` for twinkle's
+    ``qwen3_tts`` loss, which needs one utterance per micro-batch (``micro_batch_size=1``) for equal
+    weighting, and its ``save_pretrained`` writes the custom-voice layout; the external
+    ``Qwen3TTSTokenizer`` (``tts_tokenizer_path`` env knob) is attached to the processor
     as ``tts_tokenizer``; embeddings/gradient-checkpointing calls delegate to ``talker``.
 
-    Three transformers 4.x/5.x gaps are bridged before importing the package:
-    ``compat_check_model_inputs`` (the 4.x ``@deco()`` factory spelling would raise at import),
-    ``compat_rope_init_default`` (5.x removed ``ROPE_INIT_FUNCTIONS['default']``, which the vendored
-    rotary classes index), and ``compat_rope_buffer_init`` (5.x meta loading leaves the vendored
-    rotary ``inv_freq`` uninitialized -- silent numeric corruption, not an exception).
+    ``qwen-tts`` is a transformers 4.x-only package: ``requires`` pins ``transformers<5`` and
+    ``_require_transformers_4`` rejects a 5.x process at build time with an explicit error pointing
+    at a dedicated 4.x environment. Load it there (e.g. ``/root/envs/m26_tts``); the 5.x main
+    environment is not supported.
     """
 
     model_type = 'qwen3_tts'
-    loss_type = 'model_output'
+    loss_type = 'qwen3_tts'
     model_cls = 'transformers:AutoModel'
     architectures = ['Qwen3TTSForConditionalGeneration']
     template = 'qwen3_tts'
-    requires = ['qwen-tts']
+    requires = ['qwen-tts', 'transformers<5']
     tags = ['audio', 'tts']
     is_multimodal = True
     worker_setup_hooks = (f'{__name__}:register_qwen3_tts_auto', )
@@ -1359,87 +1349,20 @@ class Qwen3TTSLoader(ModelLoader):
         return ModelArch(language_model=['talker'], generator=['speaker_encoder'])
 
     @staticmethod
-    def compat_rope_buffer_init():
-        """Restore the vendored 4.x rotary buffers after transformers 5.x meta-device loading.
-
-        5.x materializes non-persistent buffers with ``torch.empty_like`` and relies on
-        ``_init_weights`` to recompute them; ``qwen_tts``'s 4.x-era overrides do not handle rotary
-        modules (the tokenizer's class is even named ``...RotatoryEmbedding``, missing the base
-        name-match), leaving ``inv_freq`` uninitialized -- silent numeric corruption. Wrap each
-        vendored ``_init_weights`` to recompute any module carrying the 4.x rotary pattern
-        (``rope_init_fn`` + ``inv_freq`` buffer). Idempotent; value-identical no-op on 4.x.
-        """
+    def _require_transformers_4():
         import transformers
-        from qwen_tts.core.models import modeling_qwen3_tts
-        from qwen_tts.core.tokenizer_12hz import modeling_qwen3_tts_tokenizer_v2
-
-        for modeling_module in (modeling_qwen3_tts, modeling_qwen3_tts_tokenizer_v2):
-            for cls in vars(modeling_module).values():
-                if not (isinstance(cls, type) and issubclass(cls, transformers.PreTrainedModel)
-                        and cls.__module__ == modeling_module.__name__):
-                    continue
-                origin = cls._init_weights
-                if getattr(origin, '_swift_compat', False):
-                    continue
-
-                def _init_weights(self, module, _origin=origin):
-                    _origin(self, module)
-                    if hasattr(module, 'rope_init_fn') and hasattr(module, 'inv_freq'):
-                        inv_freq, attention_scaling = module.rope_init_fn(module.config, module.inv_freq.device)
-                        module.inv_freq.copy_(inv_freq)
-                        if hasattr(module, 'original_inv_freq'):
-                            module.original_inv_freq.copy_(inv_freq)
-                        module.attention_scaling = attention_scaling
-
-                _init_weights._swift_compat = True
-                cls._init_weights = _init_weights
-
-    @staticmethod
-    def compat_config_special_tokens():
-        """Restore the transformers 4.x special-token attribute guarantee on vendored configs.
-
-        5.x raises ``AttributeError`` for absent ``pad/bos/eos_token_id`` where 4.x defaulted them
-        to None; ``qwen_tts`` reads them directly and the Base checkpoint's talker config omits
-        pad_token_id. Wrap the vendored config classes' ``__init__`` to re-establish the three
-        attributes when absent. Idempotent; a no-op on 4.x.
-        """
-        import transformers
-        from qwen_tts.core.models import configuration_qwen3_tts
-        from qwen_tts.core.tokenizer_12hz import configuration_qwen3_tts_tokenizer_v2
-
-        for config_module in (configuration_qwen3_tts, configuration_qwen3_tts_tokenizer_v2):
-            for cls in vars(config_module).values():
-                if not (isinstance(cls, type) and issubclass(cls, transformers.PretrainedConfig)
-                        and cls.__module__ == config_module.__name__):
-                    continue
-                origin = cls.__init__
-                if getattr(origin, '_swift_compat', False):
-                    continue
-
-                def __init__(self, *args, _origin=origin, **kwargs):
-                    _origin(self, *args, **kwargs)
-                    for attr in ('pad_token_id', 'bos_token_id', 'eos_token_id'):
-                        try:
-                            getattr(self, attr)
-                        except AttributeError:
-                            setattr(self, attr, None)
-
-                __init__._swift_compat = True
-                cls.__init__ = __init__
+        if int(transformers.__version__.split('.')[0]) >= 5:
+            raise ValueError(f'Qwen3-TTS requires transformers 4.x (found {transformers.__version__}). Load it in a '
+                             'dedicated transformers<5 environment (e.g. /root/envs/m26_tts); the qwen-tts package '
+                             'is 4.x-only and is not supported on transformers 5.x.')
 
     def build_config(self, model_dir: str, **kwargs):
-        ModelLoader.compat_check_model_inputs()
-        self.compat_rope_init_default()
-        self.compat_rope_buffer_init()
-        self.compat_config_special_tokens()
+        self._require_transformers_4()
         register_qwen3_tts_auto()
         return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
-        ModelLoader.compat_check_model_inputs()
-        self.compat_rope_init_default()
-        self.compat_rope_buffer_init()
-        self.compat_config_special_tokens()
+        self._require_transformers_4()
         from qwen_tts import Qwen3TTSTokenizer
 
         from swift.dev.utils import get_env_args, safe_snapshot_download

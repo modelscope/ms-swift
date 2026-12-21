@@ -85,6 +85,7 @@ class MiniMaxVLLoader(ModelLoader):
     trust_remote_code = True
     architectures = ['MiniMaxVL01ForConditionalGeneration']
     template = 'minimax_vl'
+    requires = ['transformers<5']
     tags = ['vision']
     is_multimodal = True
     is_moe = True
@@ -97,29 +98,6 @@ class MiniMaxVLLoader(ModelLoader):
             aligner=['multi_modal_projector'],
             vision_tower=['vision_tower'],
         )
-
-    @classmethod
-    def compat_meta_model(cls, config, model_dir):
-        cls.compat_torch_fx_flag()
-        cls.compat_tie_weights(config, model_dir)
-
-    @staticmethod
-    def compat_non_persistent_buffers(model) -> None:
-        # The remote text model sets self.slopes as a plain tensor attribute, so 5.x meta loading leaves it meta
-        # and forward's slopes.to(device) raises; rebuild it through the class's own ALiBi slope builder.
-        import torch
-
-        for module in model.modules():
-            slopes = getattr(module, 'slopes', None)
-            builder = getattr(type(module), '_build_slope_tensor', None)
-            if not isinstance(slopes, torch.Tensor) or slopes.device.type != 'meta' or builder is None:
-                continue
-            n_heads = getattr(getattr(module, 'config', None), 'num_attention_heads', None)
-            if n_heads is None:
-                continue
-            device = next((p.device for p in module.parameters() if p.device.type != 'meta'), torch.device('cpu'))
-            module.slopes = builder(n_heads).to(device)
-        ModelLoader.compat_non_persistent_buffers(model)
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
         with apply_context(None, TransformersIgnoreCheckImportsPatch()):

@@ -4,42 +4,6 @@ import os
 import pytest
 
 
-def test_g3_compat_is_idempotent_and_accepts_both_spellings():
-    import transformers.utils.generic as generic
-
-    from swift.dev.model.loader.base import ModelLoader
-
-    ModelLoader.compat_check_model_inputs()
-    first = generic.check_model_inputs
-    assert getattr(first, '_swift_compat', False) is True
-    ModelLoader.compat_check_model_inputs()  # idempotent: no double wrap
-    assert generic.check_model_inputs is first
-
-    def original(self, x=None):
-        return x
-
-    bare = generic.check_model_inputs(original)  # 5.x spelling
-    factory = generic.check_model_inputs()(original)  # 4.57 spelling
-    for decorated in (bare, factory):
-        assert callable(decorated)
-        assert decorated.__wrapped__ is original
-
-
-def test_g3_asr_build_config_runs_compat_first(tmp_path):
-    import transformers.utils.generic as generic
-
-    from swift.dev.model.loader.qwen import Qwen3ASRLoader
-
-    loader = Qwen3ASRLoader(model_info=None)
-    try:
-        loader.build_config(str(tmp_path))
-    except Exception:
-        # the downstream config build needs the qwen_asr package / a real config; the compat
-        # side effect under test happens BEFORE that (it is the first statement of build_config).
-        pass
-    assert getattr(generic.check_model_inputs, '_swift_compat', False) is True
-
-
 @pytest.mark.parametrize(
     'auto_map,rope_scaling,rope_theta,expected_scaling,expected_theta',
     [

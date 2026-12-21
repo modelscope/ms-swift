@@ -1,8 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The Qwen3-TTS training forward hands out ``talker_sum + w * sub_sum`` for the ``model_output``
-loss to divide by the codec-0 position count; v4 combined the two mean cross-entropies instead.
-The sub-talker term covers every code-predictor layer per position, so the same inputs must give
-the v4 total after that division."""
+"""The Qwen3-TTS training forward hands out ``talker_loss`` / ``sub_talker_logits`` /
+``sub_talker_labels`` and twinkle's ``qwen3_tts`` loss combines the two mean cross-entropies,
+exactly the v4 objective. The sub-talker head i already predicts codebook i+1 inside
+``forward_sub_talker_finetune``, so the published labels are the codebook rows shifted by one."""
 import pytest
 import torch
 import torch.nn as nn
@@ -83,10 +83,11 @@ def _inputs():
 
 @pytest.mark.parametrize('weight', [0.3, 1.5])
 def test_total_loss_matches_the_mean_cross_entropy_combination(weight):
-    from swift.dev.loss.model_output import ModelOutputLoss
+    from twinkle.loss import Qwen3TTSLoss
+
     from swift.dev.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
 
-    model = Qwen3TTSTrainingPatch(sub_talker_loss_weight=weight)(_VoiceModel())
+    model = Qwen3TTSTrainingPatch()(_VoiceModel())
     inputs = _inputs()
     outputs = model(**inputs)
 
@@ -101,9 +102,11 @@ def test_total_loss_matches_the_mean_cross_entropy_combination(weight):
         sub_logits.reshape(-1, sub_logits.shape[-1]), inputs['codec_ids'][rows][:, 1:].reshape(-1))
     expected = talker_mean + weight * sub_mean
 
-    num_positions = int(inputs['codec_0_labels'].ne(-100).sum())
-    torch.testing.assert_close(outputs['loss'] / num_positions, expected)
+    # The published tensors must carry the same alignment the oracle computed by hand.
+    torch.testing.assert_close(outputs['talker_loss'], talker_mean)
+    torch.testing.assert_close(outputs['sub_talker_logits'], sub_logits)
+    torch.testing.assert_close(outputs['sub_talker_labels'], inputs['codec_ids'][rows][:, 1:])
 
-    # The trainer applies exactly that division through the model_output loss.
-    reduced = ModelOutputLoss(reduction='mean')(inputs, outputs)
+    # The trainer combines them through the registered qwen3_tts loss.
+    reduced = Qwen3TTSLoss(sub_talker_loss_weight=weight)(inputs, outputs)
     torch.testing.assert_close(reduced['loss'], expected)

@@ -63,30 +63,8 @@ class InternLM3Loader(ModelLoader):
     trust_remote_code = True
     architectures = ['InternLM3ForCausalLM']
     template = 'internlm2'
-    requires = ['transformers>=4.48']
+    requires = ['transformers>=4.48,<5']
     models = [('Shanghai_AI_Laboratory/internlm3-8b-instruct', 'internlm/internlm3-8b-instruct')]
-
-    @staticmethod
-    def compat_loss_kwargs():
-        """internlm3 remote code imports ``LossKwargs`` from ``transformers.utils``; 5.x removed this
-        4.x loss-kwargs TypedDict. Re-provide it so the vendored import (and its TypedDict subclassing
-        alongside FlashAttentionKwargs) resolves."""
-        import transformers.utils as utils
-        if hasattr(utils, 'LossKwargs'):
-            return
-        from typing import Optional, TypedDict
-
-        class LossKwargs(TypedDict, total=False):
-            num_items_in_batch: Optional[int]
-
-        utils.LossKwargs = LossKwargs
-        import transformers.utils.generic as generic
-        if not hasattr(generic, 'LossKwargs'):
-            generic.LossKwargs = LossKwargs
-
-    @classmethod
-    def compat_meta_model(cls, config, model_dir):
-        cls.compat_loss_kwargs()
 
 
 @register_model

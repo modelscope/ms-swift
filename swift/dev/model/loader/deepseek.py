@@ -297,6 +297,22 @@ class DeepseekOCR2Loader(ModelLoader):
         self.compat_carry_dtype_on_config(config, kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
+    @staticmethod
+    def _require_deepseek_ocr_transformers():
+        import transformers
+        if transformers.__version__ != '4.46.3':
+            raise ValueError(
+                f'DeepSeek-OCR-2 requires transformers==4.46.3 (found {transformers.__version__}); its remote '
+                'code targets that era. Install it in a dedicated environment: pip install transformers==4.46.3.')
+
+    def build_config(self, model_dir, **kwargs):
+        self._require_deepseek_ocr_transformers()
+        return super().build_config(model_dir, **kwargs)
+
+    def build_processor(self, model_dir, config, **kwargs):
+        self._require_deepseek_ocr_transformers()
+        return super().build_processor(model_dir, config, **kwargs)
+
     def process_model(self, model):
         # The remote MoE dispatch does y = torch.empty_like(hidden_states) then y[mask] = expert(...); under
         # fp32 storage + bf16 autocast the input stays fp32 while the expert runs bf16, so cast it to compute dtype.
@@ -547,15 +563,15 @@ class UnlimitedOCRLoader(ModelLoader):
 
     def build_config(self, model_dir: str, **kwargs):
         # The remote code imports transformers 4.x internals at module import time
-        # (`modeling_deepseekv2.py` reads `is_torch_fx_available`, which 5.x removed), so a 5.x
-        # install dies inside `AutoConfig.from_pretrained` with an ImportError that names neither the
-        # family nor the fix. `_check_requires` only warns, so refuse here with the reason.
+        # (`modeling_deepseekv2.py` reads `is_torch_fx_available`, which 5.x removed), so a wrong
+        # install dies inside `AutoConfig.from_pretrained` with an ImportError naming neither family
+        # nor fix. `_check_requires` only warns, so refuse here with the version and install command.
         import transformers
 
         if not transformers.__version__.startswith('4.'):
-            raise ValueError(f'Unlimited-OCR needs transformers 4.x (this family declares {self.requires}); the '
-                             f'installed transformers {transformers.__version__} no longer exports the internals '
-                             f'its remote code imports. Load it in an environment pinned to transformers==4.46.3.')
+            raise ValueError(f'Unlimited-OCR requires transformers 4.x (this family declares {self.requires}; '
+                             f'found {transformers.__version__}); its remote code imports internals 5.x removed. '
+                             'Install a pinned 4.x environment, e.g. pip install transformers==4.46.3.')
         return super().build_config(model_dir, **kwargs)
 
     def build_model(self, model_dir, config, processor, **kwargs):

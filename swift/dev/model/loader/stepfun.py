@@ -43,7 +43,7 @@ class Step3VLLoader(ModelLoader):
     trust_remote_code = True
     architectures = ['StepVLForConditionalGeneration']
     template = 'step3_vl'
-    requires = ['transformers>=4.57.0']
+    requires = ['transformers>=4.57.0,<5']
     tags = ['vision']
     is_multimodal = True
     models = [
@@ -72,21 +72,6 @@ class Step3VLLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         kwargs.setdefault('key_mapping', self.key_mapping)
         return super().build_model(model_dir, config, processor, **kwargs)
-
-    @staticmethod
-    def compat_non_persistent_buffers(model) -> None:
-        # The remote EncoderRope2D derives ``freqs_cache`` in __init__ instead of storing it, so 5.x meta loading
-        # leaves it uninitialized; recompute it and cast to the compute dtype or the bf16 tower sees fp32 states.
-        import torch
-
-        for module in model.modules():
-            cache = getattr(module, 'freqs_cache', None)
-            builder = getattr(module, '_compute_2d_freqs', None)
-            if cache is None or builder is None or cache.device.type == 'meta' or torch.isfinite(cache).all():
-                continue
-            module.register_buffer(
-                'freqs_cache', builder().to(device=cache.device, dtype=model.dtype), persistent=False)
-        ModelLoader.compat_non_persistent_buffers(model)
 
     def process_model(self, model):
         model = super().process_model(model)

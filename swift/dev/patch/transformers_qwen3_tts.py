@@ -3,9 +3,10 @@
 
 ``input_ids`` is dual-channel ``[B, T, 2]`` (channel 0 text, channel 1 codec), embedded separately,
 masked and summed, with the speaker embedding injected at codec position 6 and the sub-talker
-codec embeddings added; a sub-talker cross-entropy is added to the talker loss with weight
-``sub_talker_loss_weight``. Both terms are summed over the supervised codec positions and handed
-out as ``outputs['loss']`` for the ``model_output`` loss to reduce.
+codec embeddings added. The forward publishes ``talker_loss`` (mean codec-0 cross-entropy),
+``sub_talker_logits`` and ``sub_talker_labels`` for twinkle's ``qwen3_tts`` loss to combine; the
+residual head i already predicts codebook i+1 inside ``forward_sub_talker_finetune``, so the labels
+are the codebook rows shifted by one with no further shift.
 
 ``save_pretrained`` writes the custom-voice layout: the speaker encoder is dropped and the speaker
 embedding of the first trained sample is stored at codec row 3000. Reversible via ``unpatch``.
@@ -32,12 +33,9 @@ _SPEAKER_ENCODER_PREFIX = 'speaker_encoder'
 class Qwen3TTSTrainingPatch(Patch):
     """Swap Qwen3-TTS ``model.forward`` for a dual-channel training forward and its save layout.
     Reversible via ``unpatch``.
-
-    ``sub_talker_loss_weight`` scales the auxiliary sub-talker cross-entropy added to the main loss.
     """
 
-    def __init__(self, sub_talker_loss_weight: float = 0.3):
-        self.sub_talker_loss_weight = sub_talker_loss_weight
+    def __init__(self):
         self._model = None
         self._origin_forward = None
         self._origin_save_pretrained = None
@@ -47,12 +45,12 @@ class Qwen3TTSTrainingPatch(Patch):
             return module
         import torch
         import torch.nn.functional as F
+        from transformers.utils import ModelOutput
 
         # Save the original bound methods BEFORE mutation so unpatch restores them verbatim.
         self._model = module
         self._origin_forward = module.forward
         self._origin_save_pretrained = module.save_pretrained
-        sub_talker_loss_weight = self.sub_talker_loss_weight
 
         def tts_forward(self,
                         input_ids=None,
@@ -97,30 +95,29 @@ class Qwen3TTSTrainingPatch(Patch):
             )
 
             # The talker loss predicts each codec-0 code from the position before it, like the model's
-            # own causal-LM loss; both terms are sums so the trainer reduces them by its token count.
-            # The sub-talker sum covers all 15 code-predictor layers per codec position, so it is
-            # divided by the layer count first: the trainer's token count is the codec-0 position
-            # count, and without this the sub-talker weight would be scaled 15x against v4's mean.
+            # own causal-LM loss; the mean keeps it on the same scale as the residual mean the
+            # qwen3_tts loss adds. The sub-talker rows are the hidden states one position before each
+            # supervised codec position; forward_sub_talker_finetune already pairs head i with
+            # codebook i+1, so the labels are the codebook rows shifted by one, no further shift.
             logits = outputs.logits
             talker_loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, logits.shape[-1]).float(),
                 codec_0_labels[:, 1:].reshape(-1).to(logits.device),
-                reduction='sum',
             )
 
-            # Compute sub_talker_loss from hidden states at codec positions.
             hidden_states = outputs.hidden_states[0][-1][:, :-1, :]
             talker_hidden_states = hidden_states[codec_mask[:, 1:]]
             talker_codec_ids = codec_ids[codec_mask]
             sub_talker_logits, _ = self.talker.forward_sub_talker_finetune(talker_codec_ids, talker_hidden_states)
-            sub_talker_loss = F.cross_entropy(
-                sub_talker_logits.reshape(-1, sub_talker_logits.shape[-1]).float(),
-                talker_codec_ids[:, 1:].reshape(-1).to(sub_talker_logits.device),
-                reduction='sum',
-            ) / len(_SUB_TALKER_LAYERS)
 
-            outputs['loss'] = talker_loss + sub_talker_loss_weight * sub_talker_loss
-            return outputs
+            # The talker's dataclass output rejects undeclared channels in DDP's pytree unflatten
+            # (__init__(**keys)); base ModelOutput takes arbitrary kwargs and round-trips them.
+            return ModelOutput(
+                **dict(outputs),
+                talker_loss=talker_loss,
+                sub_talker_logits=sub_talker_logits,
+                sub_talker_labels=talker_codec_ids[:, 1:],
+            )
 
         module.forward = MethodType(tts_forward, module)
         origin_save_pretrained = self._origin_save_pretrained

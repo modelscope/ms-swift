@@ -3,19 +3,23 @@ from __future__ import annotations
 
 from twinkle.loss import (ChannelLoss, ContrastiveLoss, CosineSimilarityLoss, CrossEntropyLoss, EmbeddingLoss, GRPOLoss,
                           InfonceLoss, ListwiseRerankerLoss, Loss, OnlineContrastiveLoss, PointwiseRerankerLoss,
-                          SeqClsLoss)
+                          Qwen3TTSLoss, SeqClsLoss)
 
+from swift.dev.utils.naming import register_loss
 from .configure import (DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES, PROBLEM_TYPES, RERANKER_LOSS_TYPES,
                         configure_decision_loss, configure_decision_metric, configure_embedding_loss,
                         configure_embedding_metric, configure_loss, configure_ppo_value_loss,
                         configure_ppo_value_metric, configure_reranker_loss, configure_rl_loss, configure_rl_metrics,
                         configure_seq_cls_loss, liger_fused_ce_enabled)
 from .decision import CERPSLoss, DistillRPSLoss, ScoringLoss, SmoothBrierLoss
-from .model_output import ModelOutputLoss
+
+# The class lives in twinkle; registering the name here whitelists it for supervised --loss
+# resolution (resolve_supervised_loss only accepts builtins and dev-registered names).
+register_loss('qwen3_tts')(Qwen3TTSLoss)
 
 __all__ = [
     'Loss', 'CrossEntropyLoss', 'ChannelLoss', 'GRPOLoss', 'configure_loss', 'EmbeddingLoss', 'InfonceLoss',
-    'ModelOutputLoss', 'CosineSimilarityLoss', 'ContrastiveLoss', 'OnlineContrastiveLoss', 'configure_embedding_loss',
+    'CosineSimilarityLoss', 'ContrastiveLoss', 'OnlineContrastiveLoss', 'configure_embedding_loss',
     'EMBEDDING_LOSS_TYPES', 'PointwiseRerankerLoss', 'ListwiseRerankerLoss', 'SeqClsLoss', 'configure_reranker_loss',
     'configure_seq_cls_loss', 'RERANKER_LOSS_TYPES', 'PROBLEM_TYPES', 'configure_rl_loss', 'configure_ppo_value_loss',
     'liger_fused_ce_enabled', 'configure_rl_metrics', 'configure_ppo_value_metric', 'configure_embedding_metric',

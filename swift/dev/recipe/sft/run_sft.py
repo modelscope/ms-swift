@@ -50,7 +50,7 @@ def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
 
 
 def _sft_loss_type(model_config: 'ModelConfig', train_config: 'TrainConfig') -> str:
-    """``--loss``; else the loss the family's forward computes itself; else the text default."""
+    """``--loss``; else the loss the family requires; else the text default."""
     from swift.dev.loss import liger_fused_ce_enabled
     from swift.dev.model.loader.base import get_model_loader, match_model_type
 
@@ -59,10 +59,10 @@ def _sft_loss_type(model_config: 'ModelConfig', train_config: 'TrainConfig') -> 
     if required is None:
         return train_config.loss or 'cross_entropy'
     if train_config.loss not in (None, required):
-        raise ValueError(f'--loss {train_config.loss!r} is not supported by model_type {model_type!r}: its '
-                         f'training forward computes the {required!r} loss.')
+        raise ValueError(f'--loss {train_config.loss!r} is not supported by model_type {model_type!r}: the '
+                         f'family requires the {required!r} loss.')
     if liger_fused_ce_enabled(train_config):
-        raise ValueError(f'model_type {model_type!r} computes the {required!r} loss in its forward; the fused '
+        raise ValueError(f'model_type {model_type!r} requires the {required!r} loss; the fused '
                          'linear cross-entropy does not apply to it.')
     return required
 

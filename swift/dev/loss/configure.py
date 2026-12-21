@@ -82,7 +82,23 @@ def configure_loss(
         return
     loss_cls = resolve_loss('channel') if enable_channel_loss else resolve_supervised_loss(
         loss_type, ('cross_entropy', ))
-    model.set_loss(loss_cls(reduction=reduction, dft=dft, **kwargs))
+    # A loss with a fixed objective contract (e.g. qwen3_tts) may not take the supervised knobs.
+    # Pass only what its constructor accepts: a user-enabled option it cannot honor is an error,
+    # while ``reduction`` is internal GA bookkeeping -- such a loss declares its own ``reduction``.
+    parameters = signature(loss_cls.__init__).parameters
+    accepts_var_kwargs = any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+
+    def accepts(name):
+        return accepts_var_kwargs or name in parameters
+
+    options = {'dft': dft, **kwargs}
+    dropped = sorted(name for name, value in options.items() if value and not accepts(name))
+    if dropped:
+        raise ValueError(f'loss {loss_type!r} does not accept the enabled options {dropped}.')
+    call_kwargs = {name: value for name, value in options.items() if accepts(name)}
+    if accepts('reduction'):
+        call_kwargs['reduction'] = reduction
+    model.set_loss(loss_cls(**call_kwargs))
 
 
 def configure_embedding_loss(model: TrainableModel,
