@@ -169,7 +169,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             if auto_model_cls is not None:
                 model_cls = auto_model_cls
             elif info.task_type in ('seq_cls', 'reranker'):
-                model_cls_name, _ = _seq_cls_model_cls(config, loader)
+                model_cls_name = _seq_cls_plain_load_cls(config, loader, info.task_type)
                 import transformers
 
                 model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
@@ -746,6 +746,23 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
         # native config with no model_type, or remote code that maps seq_cls itself, keeps seq_cls.
         return model_loader.resolve_model_cls(config).__name__, False
     return model_cls_name, False
+
+
+def _seq_cls_plain_load_cls(config, model_loader, task_type) -> str:
+    """The class a plain seq_cls load may build: an in-mapping seq_cls class or remote code.
+
+    The generation-class fallback of :func:`_seq_cls_model_cls` carries no classification head;
+    only the training build attaches a twinkle ``SeqClsHead`` before wrap, so a plain load (export,
+    quantize, merge) of that fallback would hand out a headless model.
+    """
+    model_cls_name, remote_code = _seq_cls_model_cls(config, model_loader)
+    if model_cls_name != 'AutoModelForSequenceClassification' and not remote_code:
+        raise ValueError(f'task_type={task_type!r} for model_type={config.model_type!r} has no '
+                         '*ForSequenceClassification class and cannot be loaded as a plain model: the '
+                         'classification head is attached by the training build (build_model), not by this '
+                         'load path. Build the trained model through the training builder to export, quantize '
+                         'or merge it.')
+    return model_cls_name
 
 
 def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_loader=None) -> None:

@@ -98,6 +98,9 @@ class Qwen3TTSTrainingPatch(Patch):
 
             # The talker loss predicts each codec-0 code from the position before it, like the model's
             # own causal-LM loss; both terms are sums so the trainer reduces them by its token count.
+            # The sub-talker sum covers all 15 code-predictor layers per codec position, so it is
+            # divided by the layer count first: the trainer's token count is the codec-0 position
+            # count, and without this the sub-talker weight would be scaled 15x against v4's mean.
             logits = outputs.logits
             talker_loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, logits.shape[-1]).float(),
@@ -114,7 +117,7 @@ class Qwen3TTSTrainingPatch(Patch):
                 sub_talker_logits.reshape(-1, sub_talker_logits.shape[-1]).float(),
                 talker_codec_ids[:, 1:].reshape(-1).to(sub_talker_logits.device),
                 reduction='sum',
-            )
+            ) / len(_SUB_TALKER_LAYERS)
 
             outputs['loss'] = talker_loss + sub_talker_loss_weight * sub_talker_loss
             return outputs

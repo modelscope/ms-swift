@@ -20,7 +20,9 @@ class HunyuanOcrLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        return ModelArch(language_model='model', aligner='vit.perceive', vision_tower='vit')
+        # The native HunYuanVL arch nests both towers under ``model``: there is no separate
+        # aligner module (the vision tower's pooled output is scattered into the embeddings).
+        return ModelArch(language_model='model.language_model', vision_tower='model.vision_tower')
 
     def build_model(self, model_dir, config, processor, **kwargs):
         kwargs.setdefault('attn_implementation', 'eager')

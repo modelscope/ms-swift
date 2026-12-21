@@ -59,3 +59,29 @@ def test_remote_code_maps_seq_cls_keeps_seq_cls():
 def test_no_loader_keeps_seq_cls():
     kwargs = _apply({'AutoConfig': 'c.C', 'AutoModel': 'm.M'}, None)
     assert kwargs['model_cls'] == 'AutoModelForSequenceClassification'
+
+
+def _uncovered_cfg():
+    cfg = _cfg(None)
+    cfg.model_type = 'qwen3_vl'  # no *ForSequenceClassification mapping; the training build falls back
+    return cfg
+
+
+def test_plain_load_refuses_the_headless_generation_fallback():
+    import pytest
+
+    from swift.dev.builder.model import _seq_cls_plain_load_cls
+
+    with pytest.raises(ValueError, match='cannot be loaded as a plain model'):
+        _seq_cls_plain_load_cls(_uncovered_cfg(), _StubLoader(AutoModel), 'seq_cls')
+
+
+def test_plain_load_keeps_in_mapping_and_remote_code_seq_cls():
+    from swift.dev.builder.model import _seq_cls_plain_load_cls
+
+    covered = _cfg(None)
+    covered.model_type = 'bert'
+    assert _seq_cls_plain_load_cls(covered, _StubLoader(AutoModel), 'seq_cls') == 'AutoModelForSequenceClassification'
+    remote = _cfg({'AutoConfig': 'c.C', 'AutoModel': 'm.M'})
+    remote.model_type = 'qwen3_vl'
+    assert _seq_cls_plain_load_cls(remote, _StubLoader(AutoModel), 'seq_cls') == 'AutoModel'
