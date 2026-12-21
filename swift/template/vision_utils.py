@@ -204,12 +204,19 @@ def load_video_hf(videos: List[str]):
             video = np.stack(video)
             metadata = None
         else:
-            # Case b: Video is provided as a single file path or URL or decoded frames in a np.ndarray or torch.tensor
+            # Case b: Video is provided as a single file path, URL, data URI, base64, bytes, or decoded frames
             video_load_backend = get_env_args('video_load_backend', str, 'pyav')
-            video, metadata = load_video(
-                video,
-                backend=video_load_backend,
-            )
+            if isinstance(video, (str, bytes)):
+                with local_video_path(video) as local_path:
+                    video, metadata = load_video(
+                        local_path,
+                        backend=video_load_backend,
+                    )
+            else:
+                video, metadata = load_video(
+                    video,
+                    backend=video_load_backend,
+                )
         res.append(video)
         video_metadata.append(metadata)
     return res, video_metadata
