@@ -102,6 +102,13 @@ class ScoringLoader(ModelLoader):
 
     task_type = 'decision'
     head_cls = None  # subclasses declare
+    #: Attention implementations allowed under packing / padding_free (None = no extra restriction).
+    packing_attn_impls: Optional[Tuple[str, ...]] = None
+
+    @classmethod
+    def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
+        """Family-specific validation hook run when packing / padding_free is enabled."""
+        return None
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         model = self.build_backbone(model_dir, config, processor, **kwargs)
@@ -484,6 +491,12 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
         # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
         self.build_task_head('', None, None)
 
+    @classmethod
+    def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
+        if kev_branch_enabled():
+            raise ValueError('Kev branch mode (KEV_BRANCH=1) is incompatible with packing / padding_free; '
+                             'disable KEV_BRANCH (set KEV_BRANCH=0) or disable packing / padding_free.')
+
     @staticmethod
     def _kev_forward(self, *args, head: ScoringHead, origin_forward, backbone_model, **kwargs):
         meta = kwargs.pop('decision_meta', None)
@@ -493,6 +506,10 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
         kwargs.pop('labels', None)
         kwargs['return_dict'] = True
         if kev_branch_enabled():
+            if meta.get('packed_lengths') is not None:
+                raise ValueError(
+                    'Kev branch mode (KEV_BRANCH=1) is incompatible with packing / padding_free '
+                    '(got packed_lengths in decision_meta); disable KEV_BRANCH or disable packing / padding_free.')
             out = kev_forward_branch(origin_forward, head, backbone_model, kwargs, meta)
             if out is not None:
                 return out
@@ -1020,6 +1037,11 @@ class StartLuxInstantLoader(StartLuxLoader):
     models = [(f'StartLuxAI/StartLux-Decision-v1.1-{size}-Instant',
                f'startlux-models/StartLux-Decision-v1.1-{size}-Instant') for size in ('0.8B', '2B', '4B', '9B', '27B')]
     requires = ['transformers>=5.13.0', 'qwen_vl_utils>=0.0.14', 'decord']
+
+    @classmethod
+    def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
+        raise ValueError(
+            'StartLux Instant uses bidirectional full attention and does not support packing / padding_free yet.')
 
     def process_config(self, config: PretrainedConfig) -> PretrainedConfig:
         from transformers.utils.versions import require_version

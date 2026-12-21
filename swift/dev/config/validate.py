@@ -77,6 +77,7 @@ def validate_configs(
     _check_megatron_recompute(train_config, distributed_config, is_megatron)
     _check_megatron_microbatch_schedule(train_config, distributed_config, is_megatron)
     _check_eval_iters(train_config)
+    _check_decision_packing(model_config, template_config, dataset_config, is_megatron)
     _check_megatron_attn_backend(model_config, template_config, is_megatron)
     _check_attn_impl_availability(model_config)
     _check_attn_dtype_support(model_config, is_megatron)
@@ -2411,6 +2412,57 @@ def _check_wd_qk_layernorm(model_config: 'ModelConfig', train_config: 'TrainConf
     if model_type not in supported:
         raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {sorted(supported)}; '
                          f'got model_type={model_type!r}.')
+
+
+def _check_decision_packing(model_config: 'ModelConfig', template_config: 'TemplateConfig',
+                            dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
+    """Validate packing / padding_free declaratively for decision families via MODEL_MAPPING."""
+    if not (template_config.padding_free or dataset_config.packing):
+        return
+    from swift.dev.model.loader import MODEL_MAPPING, match_model_type
+    from swift.dev.model.loader.decision import ScoringLoader
+
+    loader_cls = None
+    if model_config.model_type:
+        loader_cls = MODEL_MAPPING.get(model_config.model_type)
+    elif model_config.model:
+        matched = match_model_type(model_config.model)
+        loader_cls = MODEL_MAPPING.get(matched) if matched else None
+
+    is_decision = (
+        model_config.task_type == 'decision' or (loader_cls is not None and issubclass(loader_cls, ScoringLoader)))
+    if not is_decision:
+        return
+
+    feature = 'packing' if dataset_config.packing else 'padding_free'
+    if is_megatron:
+        raise ValueError(f'task_type="decision" does not support {feature} on the Megatron backend; '
+                         'use the transformers backend or disable packing / padding_free.')
+    if template_config.sequence_parallel_size > 1:
+        raise ValueError(
+            f'task_type="decision" does not support {feature} with sequence_parallel_size='
+            f'{template_config.sequence_parallel_size}; set sequence_parallel_size=1 or disable {feature}.')
+
+    template_type = template_config.template or getattr(loader_cls, 'template', None)
+    if template_type:
+        from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
+
+        _ensure_registered()
+        template_meta = TEMPLATE_MAPPING.get(template_type)
+        template_cls = getattr(template_meta, 'template_cls', None) if template_meta is not None else None
+        if template_cls is not None and getattr(template_cls, 'support_padding_free', None) is False:
+            raise ValueError(
+                f'Template {template_cls.__name__} (template={template_type!r}) does not support {feature} '
+                '(support_padding_free=False).')
+
+    if loader_cls is not None and issubclass(loader_cls, ScoringLoader):
+        allowed_attn = loader_cls.packing_attn_impls
+        if allowed_attn is not None:
+            normalized_attn = 'flash_attention_2' if model_config.attn_impl == 'flash_attn' else model_config.attn_impl
+            if model_config.attn_impl not in allowed_attn and normalized_attn not in allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} with {feature} requires attn_impl in '
+                                 f'{list(allowed_attn)}, got attn_impl={model_config.attn_impl!r}.')
+        loader_cls.validate_packing_config(model_config, template_config, dataset_config)
 
 
 def _check_padding_free_attn(model_config: 'ModelConfig', template_config: 'TemplateConfig',

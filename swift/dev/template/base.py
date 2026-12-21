@@ -1420,7 +1420,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
             length.append(r['length'])
         for key in keys:
             if key == 'position_ids' and is_3d_position_ids or key in {'mm_token_type_ids'}:
-                packed[key] = torch.cat([x.get(key) for x in row], dim=-1)
+                tensors = [
+                    v if torch.is_tensor(v) else torch.as_tensor(v, dtype=torch.long) for v in (x.get(key) for x in row)
+                ]
+                packed[key] = torch.cat(tensors, dim=-1)
             elif key in {'input_ids', 'labels', 'loss_scale', 'position_ids', 'token_type_ids'}:
                 packed[key] = sum((x.get(key) or [] for x in row), start=[])
             elif key == 'channel':
@@ -2981,20 +2984,16 @@ class Template(ProcessorMixin, TwinkleTemplate):
             res['labels'] = labels
         return res
 
-    def _decision_data_collator(self,
-                                batch: List[Dict[str, Any]],
-                                *,
-                                padding_to: Optional[int] = None) -> Dict[str, Any]:
-        """Legacy HF-side collator for the decision task type (export tools / raw HF batches).
-
-        The dev training path batches the same flattening through the family's media hooks;
-        this keeps the pre-dev contract for callers handing plain rows to ``data_collator``.
-        """
-        record_metas = [b.pop('decision_meta', None) for b in batch]
-        record_targets = [b.pop('target_probs', None) for b in batch]
-        res = self._data_collator(batch, padding_to=padding_to)
-
-        # -- flatten per-record decision_meta into batched flat lists (len == total_q) --
+    def _assemble_decision_batch(
+        self,
+        metas: List[Optional[Dict[str, Any]]],
+        targets: Optional[List[Any]],
+        *,
+        seq_lens: Optional[List[int]],
+        left_padding: bool,
+        packed_lengths: Optional[List[int]] = None,
+    ) -> Tuple[Dict[str, Any], Optional[torch.Tensor]]:
+        """Build the shared ``decision_meta`` dict and ``[total_q, max_opt]`` labels tensor."""
         flat: Dict[str, Any] = {
             'record_index': [],
             'n_options': [],
@@ -3004,7 +3003,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
             'counts': [],
         }
         max_opt = 0
-        for rec_i, meta in enumerate(record_metas):
+        for rec_i, meta in enumerate(metas):
             self._extract_extra_decision_meta(meta, rec_i, flat)
             if meta is None:
                 continue
@@ -3020,28 +3019,90 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 max_opt = max(max_opt, max(n_options))
         flat['max_opt'] = max_opt
 
-        padding_side = self.padding_side if self.is_training else 'left'
-        flat['left_padding'] = padding_side == 'left'
-        attention_mask = res.get('attention_mask')
-        if isinstance(attention_mask, torch.Tensor):
-            flat['seq_lens'] = attention_mask.sum(dim=-1).tolist()
+        if packed_lengths is not None:
+            lengths = [int(s) for s in packed_lengths]
+            if len(lengths) != len(metas) or any(s <= 0 for s in lengths):
+                raise ValueError(
+                    f'Decision packed_lengths must contain {len(metas)} positive lengths, got {lengths!r}.')
+            flat['packed_lengths'] = lengths
+            flat['seq_lens'] = list(lengths)
+            flat['left_padding'] = False
         else:
-            flat['seq_lens'] = None
-        res['decision_meta'] = flat
+            flat['left_padding'] = bool(left_padding)
+            flat['seq_lens'] = [int(s) for s in seq_lens] if seq_lens else None
 
-        # -- flatten + pad target_probs into [total_q, max_opt] labels tensor --
-        if not all(t is None for t in record_targets) and max_opt > 0:
+        labels = None
+        if not all(t is None for t in (targets or [])) and max_opt > 0:
             rows: List[List[float]] = []
-            for targets in record_targets:
-                if targets is None:
+            for meta, target in zip(metas, targets):
+                if meta is None:
                     continue
-                for q in targets:
+                # Unlabeled records keep their questions in decision_meta: emit all-zero rows
+                # to hold the [total_q, max_opt] labels aligned.
+                for q in target if target is not None else [None] * len(meta.get('n_options') or []):
                     row = [0.0] * max_opt
-                    n = min(len(q), max_opt)
-                    row[:n] = [float(x) for x in q[:n]]
+                    if q is not None:
+                        n = min(len(q), max_opt)
+                        row[:n] = [float(x) for x in q[:n]]
                     rows.append(row)
             if rows:
-                res['labels'] = torch.tensor(rows, dtype=torch.float32)
+                labels = torch.tensor(rows, dtype=torch.float32)
+        return flat, labels
+
+    def _decision_data_collator(self,
+                                batch: List[Dict[str, Any]],
+                                *,
+                                padding_to: Optional[int] = None) -> Dict[str, Any]:
+        """Legacy HF-side collator for the decision task type (export tools / raw HF batches).
+
+        The dev training path batches the same flattening through the family's media hooks;
+        this keeps the pre-dev contract for callers handing plain rows to ``data_collator``.
+        """
+        record_metas = [b.pop('decision_meta', None) for b in batch]
+        record_targets = [b.pop('target_probs', None) for b in batch]
+        packed_lengths = None
+        if self.padding_free:
+            if self.support_padding_free is False:
+                raise NotImplementedError(
+                    f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
+            if not batch:
+                raise ValueError('Decision packing / padding_free requires a non-empty batch.')
+            packed_lengths = [
+                int(b['input_ids'].shape[-1]) if torch.is_tensor(b['input_ids']) else len(b['input_ids']) for b in batch
+            ]
+            padding_side = self.padding_side if self.is_training else 'left'
+            if padding_to is not None and padding_to > sum(packed_lengths) and padding_side != 'right':
+                raise ValueError(f'Decision padding_free with padding_to={padding_to} requires right padding, got '
+                                 f'padding_side={padding_side!r}.')
+            for b, seq_len in zip(batch, packed_lengths):
+                b.setdefault('length', seq_len)
+        res = self._data_collator(batch, padding_to=padding_to)
+
+        if self.padding_free:
+            input_ids = res.get('input_ids')
+            if isinstance(input_ids, torch.Tensor) and sum(packed_lengths) > int(input_ids.shape[-1]):
+                raise ValueError(f'Decision sum(packed_lengths)={sum(packed_lengths)} exceeds collated input_ids '
+                                 f'length {int(input_ids.shape[-1])}.')
+            flat, labels = self._assemble_decision_batch(
+                record_metas,
+                record_targets,
+                seq_lens=packed_lengths,
+                left_padding=False,
+                packed_lengths=packed_lengths,
+            )
+        else:
+            padding_side = self.padding_side if self.is_training else 'left'
+            attention_mask = res.get('attention_mask')
+            seq_lens = attention_mask.sum(dim=-1).tolist() if isinstance(attention_mask, torch.Tensor) else None
+            flat, labels = self._assemble_decision_batch(
+                record_metas,
+                record_targets,
+                seq_lens=seq_lens,
+                left_padding=(padding_side == 'left'),
+            )
+        res['decision_meta'] = flat
+        if labels is not None:
+            res['labels'] = labels
 
         return res
 
