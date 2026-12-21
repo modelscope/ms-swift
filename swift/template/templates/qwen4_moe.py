@@ -291,6 +291,9 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         return parts
 
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs) -> None:
+        if not self.use_chat_template:
+            Template._swift_prepare_inputs(self, inputs)
+            return
         effort = self._get_effort(inputs)
         preserve_thinking = bool(self._get_preserve_thinking(inputs))
         messages = self._merge_tool_calls(inputs.messages)
@@ -351,6 +354,8 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         return turns
 
     def _swift_encode(self, inputs: StdTemplateInputs):
+        if not self.use_chat_template:
+            return Template._swift_encode(self, inputs)
         effort = self._get_effort(inputs)
         messages = inputs.messages
         context_list: List[Context] = []
@@ -436,7 +441,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         response = super().decode_generate_ids(generate_ids, **kwargs)
         template_inputs = kwargs.get('template_inputs')
         messages = None if template_inputs is None else template_inputs.messages
-        if (kwargs.get('first_token', True) and isinstance(response, str)
+        if (self.use_chat_template and kwargs.get('first_token', True) and isinstance(response, str)
                 and (not messages or messages[-1]['role'] != 'assistant') and self._get_effort(template_inputs) != 'off'
                 and not self._get_response_prefix(template_inputs)):
             # The base `decode_generate_ids` already prepends `thinking_prefix` whenever it is
