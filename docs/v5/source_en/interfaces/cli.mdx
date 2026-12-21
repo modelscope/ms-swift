@@ -411,7 +411,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - extra_eval_args: extra evaluation arguments, json string. Default: None.
 - eval_sampler_backend: [v5] engine used by `predict_with_generate`. Options are `transformers` (in-process), `vllm`, `sglang` (deploy an engine on the same GPUs and sync weights, ray mode only). Default: `transformers`.
 - early_stop_interval: early stopping interval. Training stops when `metric_for_best_model` does not improve over this many periods (based on `save_steps`). Default: None.
-- callbacks: names of custom trainer callbacks. Default: `[]`. For GPU/NPU traces in v4 scripts, see [Training Profiling (v4)](./profiling.mdx).
+- callbacks: names of custom trainer callbacks. Default: `[]`. For GPU/NPU traces in v5 and v4, see [Training Profiling](./profiling.mdx).
 
 ## Distributed arguments
 

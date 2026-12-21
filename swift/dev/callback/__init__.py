@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from swift.dev.callback.base import CALLBACK, CallbackControl, CallbackState, TrainCallback
-from swift.dev.callback.builtins import EarlyStopCallback, GracefulExitCallback, PerfLogCallback
+from swift.dev.callback.builtins import EarlyStopCallback, GracefulExitCallback, PerfLogCallback, ProfilerCallback
 from swift.dev.callback.decision_checkpoint import DecisionCheckpointCallback
 from swift.dev.callback.handler import CallbackHandler
 from swift.dev.callback.temperature_calibration import TemperatureCalibrationCallback
@@ -9,7 +9,7 @@ from swift.dev.utils.plugin import PluginRegistry
 __all__ = [
     'CALLBACK', 'TrainCallback', 'CallbackState', 'CallbackControl', 'CallbackHandler', 'EarlyStopCallback',
     'PerfLogCallback', 'GracefulExitCallback', 'build_callbacks', 'TemperatureCalibrationCallback',
-    'DecisionCheckpointCallback'
+    'DecisionCheckpointCallback', 'ProfilerCallback'
 ]
 
 

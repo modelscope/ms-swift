@@ -1,5 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared profiling session for the built-in Transformers and Megatron callbacks."""
+"""Shared profiling session for the built-in v4 and v5 training callbacks."""
 
 import atexit
 import importlib
@@ -154,7 +154,7 @@ class ProfilerSession:
     def _log(self, message):
         print(f'[SwiftProfiler] rank={self.rank} {message}', flush=True)
 
-    def begin_step(self, completed_steps):
+    def begin_step(self, completed_steps, *, output_dir=None):
         if not self.selected or self.finished or self.prof is not None:
             return
         trigger = self.config.start_step - self.config.warmup_steps - 1
@@ -166,12 +166,12 @@ class ProfilerSession:
             self._log(f'skipped: requested window begins after {trigger} completed steps; '
                       f'already completed={completed_steps}. Set a future START_STEP.')
             return
-        self._start()
+        self._start(output_dir)
 
-    def _start(self):
+    def _start(self, output_dir):
         cfg = self.config
         device, api = _resolve_device(cfg.device, self.args)
-        root = cfg.output_dir or str(Path(self.args.output_dir) / 'profiling')
+        root = cfg.output_dir or str(Path(output_dir or self.args.output_dir) / 'profiling')
         run_name = f'{socket.gethostname()}_{os.getpid()}_{time.time_ns()}'
         self.trace_dir = Path(root) / f'profile_step_{cfg.start_step}' / f'rank_{self.rank}' / run_name
         self.trace_dir.mkdir(parents=True, exist_ok=True)
@@ -204,11 +204,11 @@ class ProfilerSession:
             **extra,
         )
         # Fallback for Python exception exits; normal cleanup happens in callbacks.
-        atexit.register(self._exit_cleanup)
+        atexit.register(self.safe_close)
         try:
             self.prof.start()
         except BaseException:
-            self.close()
+            self.safe_close()
             raise
         self._log(f'started: device={device}, output={self.trace_dir}')
 
@@ -219,7 +219,7 @@ class ProfilerSession:
             self.prof.step()
             self.steps += 1
         except BaseException:
-            self.close()
+            self.safe_close()
             raise
         if self.steps >= self.config.warmup_steps + self.config.active_steps:
             self.close()
@@ -229,18 +229,16 @@ class ProfilerSession:
             return
         prof, self.prof = self.prof, None
         self.finished = True
-        atexit.unregister(self._exit_cleanup)
-        try:
-            prof.stop()
-        finally:
-            self._log(f'stopped: completed_window_steps={self.steps}, output={self.trace_dir}')
+        atexit.unregister(self.safe_close)
+        prof.stop()
+        self._log(f'stopped: completed_window_steps={self.steps}, output={self.trace_dir}')
 
     def train_end(self):
         if self.selected and not self.finished and self.prof is None:
             self._log('training ended before requested collection window')
         self.close()
 
-    def _exit_cleanup(self):
+    def safe_close(self):
         try:
             self.close()
         except Exception as exc:

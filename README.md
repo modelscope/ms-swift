@@ -260,7 +260,7 @@ StreamingDriver schedules multi-turn sampling and sandbox interactions per sampl
 
 The tables and command templates below cover training, inference, deployment and export. Each command starts with `USE_SWIFT_V5=1`, so no `export` is required. Replace model and dataset IDs with supported resources, and fill in task-specific options where `...` appears. For complete scripts, see [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/ms-swift-space/en/).
 
-For GPU/NPU traces in v4 scripts, see [Training Profiling (v4)](docs/v5/source_en/interfaces/profiling.mdx).
+For GPU/NPU traces in v5 and v4, see [Training Profiling](docs/v5/source_en/interfaces/profiling.mdx).
 
 ### Training
 

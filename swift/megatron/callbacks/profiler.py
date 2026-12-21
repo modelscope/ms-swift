@@ -1,5 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from swift.utils.profiler import ProfilerSession
+from swift._profiler import ProfilerSession
 from .base import MegatronCallback
 
 

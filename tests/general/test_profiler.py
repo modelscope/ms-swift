@@ -14,7 +14,7 @@ from unittest.mock import Mock
 
 @pytest.fixture
 def profiler(monkeypatch):
-    from swift.utils import profiler
+    import swift._profiler as profiler
 
     for name in list(os.environ):
         if name.startswith('SWIFT_PROFILER_'):
@@ -177,11 +177,14 @@ def test_builtin_registration_is_inactive_and_does_not_import_optional_backends(
 import sys
 import torch
 from unittest.mock import patch
+# PyTorch can autoload device extensions before Swift is imported.
+optional = {'swift.megatron', 'megatron', 'mindspeed', 'torch_npu'}
+loaded = optional.intersection(sys.modules)
 with patch.object(torch.profiler, 'profile', side_effect=AssertionError('profiler started during import')):
     from swift.callbacks import callbacks_map
     from swift.callbacks.profiler import SwiftProfilerCallback
     assert callbacks_map['profiler'] is SwiftProfilerCallback
-assert not any(name in sys.modules for name in ('swift.megatron', 'megatron', 'mindspeed', 'torch_npu'))
+assert optional.intersection(sys.modules) == loaded
 """
     env = dict(os.environ, SWIFT_PROFILER_START_STEP='invalid-unless-enabled')
     result = subprocess.run([sys.executable, '-c', script],

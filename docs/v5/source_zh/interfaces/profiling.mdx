@@ -1,16 +1,17 @@
 ---
-title: 训练性能采集（v4）
-description: 在 v4 的 Transformers 和 Megatron-SWIFT 训练中按步采集 GPU 或 NPU 性能数据。
+title: 训练性能采集
+description: 在 v5 和 v4 训练中按步采集 GPU 和 NPU 性能数据。
 ---
 
-> 本页适用于 v4 训练脚本。v5 的回调注册表尚未包含 `profiler`。若已启用 v5，请在运行以下示例前设置 `USE_SWIFT_V5=0`。
+v5 命令请设置 `USE_SWIFT_V5=1`。已有 v4 脚本可继续使用 `USE_SWIFT_V5=0`。两个版本共用以下采集配置。
 
 ms-swift 提供内置 `profiler` callback，用于在指定训练步采集性能数据。默认 Transformers 后端和 Megatron-SWIFT 使用相同的 callback 名称与环境变量，通过 `--callbacks profiler` 启用，无需额外加载插件脚本。
 
 | 训练后端 | CUDA GPU | Ascend NPU |
 | --- | --- | --- |
-| 默认 Transformers 后端（`swift sft/pt/rlhf`） | `torch.profiler` | `torch_npu.profiler` |
-| Megatron-SWIFT（`megatron sft/pt/rlhf`） | `torch.profiler` | `torch_npu.profiler` |
+| v5 (`USE_SWIFT_V5=1 swift sft`, Transformers / Megatron) | `torch.profiler` | `torch_npu.profiler` |
+| v4 默认 Transformers 后端（`swift sft/pt/rlhf`） | `torch.profiler` | `torch_npu.profiler` |
+| v4 Megatron-SWIFT（`megatron sft/pt/rlhf`） | `torch.profiler` | `torch_npu.profiler` |
 
 callback 只采集启用它的训练进程；RLHF 中独立部署的 vLLM 等 rollout 服务需要单独配置采集。Ray 等自定义启动方式也需要向实际训练进程传递 callback 选择和环境变量。
 
@@ -33,7 +34,6 @@ callback 只采集启用它的训练进程；RLHF 中独立部署的 vLLM 等 ro
 设置正式采集窗口：
 
 ```bash
-export USE_SWIFT_V5=0
 export SWIFT_PROFILER_DEVICE=auto
 export SWIFT_PROFILER_START_STEP=1000
 export SWIFT_PROFILER_WARMUP_STEPS=1
@@ -62,16 +62,15 @@ export SWIFT_PROFILER_RANKS=all
 建议先在目标机器上小步数验证加载、采集和导出，再设置正式窗口：
 
 ```bash
-export USE_SWIFT_V5=0
 export SWIFT_PROFILER_START_STEP=3
 export SWIFT_PROFILER_WARMUP_STEPS=1
 export SWIFT_PROFILER_ACTIVE_STEPS=2
 
-CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen2.5-0.5B-Instruct \
     --dataset swift/self-cognition \
-    --tuner_type lora \
+    --tuner lora \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
     --per_device_train_batch_size 1 \
@@ -83,6 +82,8 @@ swift sft \
     --output_dir output/profiling-sft \
     --callbacks profiler
 ```
+
+在已有的 v5 Megatron 训练命令中保留 `--backend megatron` 和并行参数，追加 `--callbacks profiler`。v4 继续使用 `megatron sft` 入口。
 
 第 2 步预热，第 3～4 步正式采集，训练继续到第 6 步。模型和数据集需要下载，也可以换为本地路径。设备需支持示例中的 `bfloat16`，否则按已有训练配置调整精度。
 
@@ -121,7 +122,8 @@ ValueError: SWIFT_PROFILER_WARMUP_STEPS (10) must be smaller than SWIFT_PROFILER
 
 采集步数与训练日志中的训练步对应，不是 dataloader batch 或梯度累积 microbatch：
 
-- 默认后端在 `on_step_begin` 读取 `state.global_step`，Megatron 读取 `state.iteration`；它们在步开始时表示已完成的训练步数。
+- v5 在 `on_step_begin` 读取已完成的 `state.global_step`，在 `on_optimizer_step` 推进采集。最后一步会在定期保存和评估前停止采集，连续采集时仍可能包含中间步骤之间的保存和评估。
+- v4 默认后端在 `on_step_begin` 读取 `state.global_step`，Megatron 读取 `state.iteration`；它们在步开始时表示已完成的训练步数。
 - `START_STEP=1000` 在已完成 999 步时开始第 1000 步的正式采集。如果原 callback 的条件是 `global_step == 1000`，要保持原来的窗口，应设置 `START_STEP=1001`。
 - 一个采集步覆盖该训练更新/iteration 中的全部梯度累积 microbatch。发生梯度溢出等情况时，计数遵循各训练后端本身的行为。
 - 含预热的窗口在已完成 `START_STEP - WARMUP_STEPS - 1` 步时启动 profiler。
