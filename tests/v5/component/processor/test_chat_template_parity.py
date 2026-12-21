@@ -648,7 +648,10 @@ def _decision_refusal_match(template):
     """Each decision family's own refusal text: most name the missing extra_kwargs fields;
     H2O names the empty `questions` list it read out of them. Branching on the template keeps a
     generic `questions` mention from satisfying H2O's pin."""
-    return r'H2O expects exactly one question' if template == 'h2o' else r'extra_kwargs'
+    if template == 'h2o':
+        return r'H2O expects exactly one question'
+    # d3 refuses the dialogue's system prompt before it reads the record fields.
+    return r'extra_kwargs|fixed decision system prompt'
 
 
 def test_decision_templates_refuse_a_dialogue_sample():
