@@ -49,6 +49,7 @@ from swift.rlhf_trainers.utils import (VLLM_LORA_INT_ID, VLLM_LORA_NAME, VLLM_LO
 from swift.rollout import RolloutScheduler, multi_turns
 from swift.utils import (gc_collect, get_logger, get_physical_device_count, get_seed, ipc_collect, is_torch_rocm,
                          is_vllm_ascend_available, is_vllm_kunlun_available, is_vllm_metax_available, synchronize)
+from swift.utils.import_utils import ensure_vllm_metax_patch
 from ..base import SwiftPipeline
 
 try:
@@ -66,7 +67,7 @@ try:
         from vllm_kunlun.distributed.py_kunlun_communicator import PyKunlunCommunicator as PyNcclCommunicator  # noqa
 
     if is_vllm_metax_available():
-        import vllm_metax.patch
+        ensure_vllm_metax_patch()
 except ImportError:
     pass
 """
