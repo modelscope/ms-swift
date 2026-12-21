@@ -214,7 +214,7 @@ def main() -> None:
     def sync() -> None:
         # WEIGHT PUBLICATION: push the policy weights to the sampler. Under colocate the publication
         # wakes the sampler and it takes the GPUs; the trainer stays offloaded until reclaim().
-        publish_policy(resources.engine, rollout, colocate=resources.colocate, on_lend=mark_lent)
+        publish_policy(resources.engine, rollout, model, resources.sampler, colocate=resources.colocate, on_lend=mark_lent)
 
     def reclaim() -> None:
         # COLOCATE HANDOVER: sleep the sampler and reload the trainer for the update.

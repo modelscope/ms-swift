@@ -1304,7 +1304,15 @@ def register_qwen3_tts_auto() -> None:
     ``build_config``, so the family's ``worker_setup_hooks`` runs it there before the config is
     deserialised.
     """
-    from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
+    try:
+        from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
+    except ImportError as err:
+        # process_configs publishes every family's hooks to every worker; qwen_tts is an optional
+        # dependency, so non-TTS runs in environments without it must not die in the setup hook. Only
+        # the package itself being absent is that case: a broken qwen_tts install must surface here.
+        if err.name != 'qwen_tts':
+            raise
+        return
     from transformers import AutoConfig, AutoModel, AutoProcessor
 
     AutoConfig.register('qwen3_tts', Qwen3TTSConfig, exist_ok=True)

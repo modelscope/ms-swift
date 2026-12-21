@@ -127,10 +127,35 @@ class Qwen3TTSTrainingPatch(Patch):
             # (``state_dict=None``) gets the plain weights.
             if kwargs.get('state_dict') is not None:
                 kwargs['state_dict'] = custom_voice_state_dict(module, kwargs['state_dict'])
-            result = origin_save_pretrained(*args, **kwargs)
+            # transformers 4.57.3 recursive_diff_dict indexes a sub-config's class default with a key
+            # only present in the checkpoint dict (the talker's ``dtype: null``): ``default[key]``
+            # raises KeyError. Temporarily swap in a copy that uses ``default.get(key)`` so the diff
+            # still drops default-valued fields (a full to_dict() would leak non-serializable attrs).
+            import transformers.configuration_utils as _cfg_utils
+            from transformers import PretrainedConfig
+
+            origin_diff = _cfg_utils.recursive_diff_dict
+
+            def _safe_diff(dict_a, dict_b, config_obj=None):
+                diff = {}
+                default = config_obj.__class__().to_dict() if config_obj is not None else {}
+                for key, value in dict_a.items():
+                    obj_value = getattr(config_obj, str(key), None)
+                    if isinstance(obj_value, PretrainedConfig) and key in dict_b and isinstance(dict_b[key], dict):
+                        diff[key] = _cfg_utils.recursive_diff_dict(value, dict_b[key], config_obj=obj_value)
+                    elif key not in dict_b or (value != default.get(key)):
+                        diff[key] = value
+                return diff
+
+            _cfg_utils.recursive_diff_dict = _safe_diff
+            try:
+                result = origin_save_pretrained(*args, **kwargs)
+            finally:
+                _cfg_utils.recursive_diff_dict = origin_diff
             save_directory = args[0] if args else kwargs.get('save_directory') or kwargs.get('output_dir')
             if save_directory is not None:
                 write_custom_voice_config(save_directory)
+                copy_inference_assets(module, save_directory)
             return result
 
         module.save_pretrained = save_pretrained
@@ -177,5 +202,51 @@ def write_custom_voice_config(save_directory):
     config_dict['tts_model_type'] = 'custom_voice'
     config_dict['talker_config']['spk_id'] = {speaker_name: _CUSTOM_VOICE_SPEAKER_ID}
     config_dict['talker_config']['spk_is_dialect'] = {speaker_name: False}
+
+    # transformers 4.57.3 save_pretrained stamps transient ``dtype`` and ``model_type`` onto the
+    # config and its sub-configs. ``Qwen3TTSSpeakerEncoderConfig.__init__`` takes no ``**kwargs``, so
+    # either key raises on reload; drop them from nested sub-configs (``torch_dtype`` carries the
+    # compute dtype, and each sub-config class owns its ``model_type``). The top-level ``model_type``
+    # is kept: AutoConfig dispatches on it.
+    def _strip_transient(d, root=True):
+        if isinstance(d, dict):
+            d.pop('dtype', None)
+            if not root:
+                d.pop('model_type', None)
+            for v in d.values():
+                _strip_transient(v, root=False)
+        elif isinstance(d, list):
+            for v in d:
+                _strip_transient(v, root=False)
+
+    _strip_transient(config_dict)
     with open(config_path, 'w', encoding='utf-8') as f:
         json.dump(config_dict, f, indent=2, ensure_ascii=False)
+
+
+def copy_inference_assets(model, save_directory):
+    """Copy the base model's ``speech_tokenizer`` and preprocessor config into the checkpoint.
+
+    The talker ``save_pretrained`` writes only the model weights/config; ``Qwen3TTSModel.from_pretrained``
+    (the v4 ``infer.py`` path) also loads ``speech_tokenizer/config.json``. v4's ``save_callback`` copies
+    the whole base dir; here we copy just the inference assets the talker save omits, leaving the
+    custom-voice config/weights intact. ``model.model_dir`` is the resolved snapshot the v5 loader sets.
+    """
+    import shutil
+    base = getattr(model, 'model_dir', None) or getattr(model.config, 'name_or_path', None)
+    if not base or not os.path.isdir(base):
+        raise FileNotFoundError(
+            f'Qwen3-TTS custom-voice save cannot find the base model directory to copy the inference assets '
+            f'from (got {base!r}); the checkpoint would not reload.')
+    save_directory = str(save_directory)
+    # Without the speech tokenizer the checkpoint loads weights but cannot run inference, so a missing
+    # one is an error rather than something to skip.
+    src_tokenizer = os.path.join(base, 'speech_tokenizer')
+    if not os.path.isdir(src_tokenizer):
+        raise FileNotFoundError(
+            f'Qwen3-TTS custom-voice save needs {src_tokenizer} to make the checkpoint loadable for '
+            'inference, but the base model directory has no speech tokenizer.')
+    shutil.copytree(src_tokenizer, os.path.join(save_directory, 'speech_tokenizer'), dirs_exist_ok=True)
+    src_preprocessor = os.path.join(base, 'preprocessor_config.json')
+    if os.path.isfile(src_preprocessor):
+        shutil.copyfile(src_preprocessor, os.path.join(save_directory, 'preprocessor_config.json'))

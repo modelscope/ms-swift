@@ -472,7 +472,16 @@ def register_v41_auto() -> None:
     """
     from transformers import AutoConfig
 
-    text_config_cls, vision_config_cls, config_cls = _v41_config_classes()
+    try:
+        text_config_cls, vision_config_cls, config_cls = _v41_config_classes()
+    except ImportError as err:
+        # process_configs publishes every family's hooks to every worker; transformers.models.deepseek_v4
+        # and huggingface_hub.dataclasses ship only with the transformers 5.x / hub 1.x line, so
+        # non-V4.1 runs on the older line must not die in the hook. Any other missing module is a
+        # broken install and must surface here.
+        if not (err.name or '').startswith(('transformers.models.deepseek_v4', 'huggingface_hub.dataclasses')):
+            raise
+        return
     AutoConfig.register('deepseek_v41_text', text_config_cls, exist_ok=True)
     AutoConfig.register('deepseek_v41_vision', vision_config_cls, exist_ok=True)
     AutoConfig.register('deepseek_v41', config_cls, exist_ok=True)
