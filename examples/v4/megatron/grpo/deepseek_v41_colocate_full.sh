@@ -7,11 +7,11 @@ export USE_SWIFT_V5=0
 #     pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #     pip install -e .              # ms-swift (run from the repo root)
 #     pip install git+https://github.com/modelscope/mcore-bridge.git   # DeepSeek-V4.1 bridge/loader
-# - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on native
-#   DeepSeek-V4.1 support in vLLM (release >= 0.35)
+# - Real DeepSeek-V4.1-Flash needs a sufficiently large GPU cluster; the rollout side relies on
+#   native DeepSeek-V4.1 support in vLLM (release >= 0.35)
 # - Engram tables are auto-frozen under full-parameter GRPO (requires_grad=False, excluded
 #   from the optimizer). They stay resident in the rollout engine from the base checkpoint
-#   and are skipped during per-step weight sync (a full ~183 GiB resync is infeasible).
+#   and are skipped during per-step weight sync (a full resync is infeasible).
 # - Adjust EP/PP and node count to your hardware; the values below are a starting point.
 # - Parallelism support (training): CP / PP / EP / DP / VPP are supported. TP and SP are NOT
 #   supported yet for DeepSeek-V4.1, so keep --tensor_model_parallel_size 1 and do NOT pass

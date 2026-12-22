@@ -3,7 +3,7 @@ export USE_SWIFT_V5=1
 # DeepSeek-V4.1-Flash-1214 LoRA GRPO (Megatron EP8 trainer + vLLM TP8 colocated rollout, 8 GPUs).
 # DAPO math recipe: math_dapo (+1/-1) + soft_overlong reward, token-level IS, R3 routing replay.
 # The FAKE_QAT envs emulate the 1214 rollout's low-precision operators in the trainer; the
-# memory envs keep the 130 GiB trainer shard next to the vLLM engine on 180 GiB cards.
+# memory envs keep the colocated trainer shard and vLLM engine within device memory limits.
 #
 # Install (conda env, Python 3.12):
 #   # rollout needs native DeepSeek-V4.1 support in vLLM >= 0.35
