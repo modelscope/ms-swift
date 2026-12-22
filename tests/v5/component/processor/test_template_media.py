@@ -148,6 +148,29 @@ def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(m
             assert value == worker_batch[key]
 
 
+def test_uniform_multimodal_graph_runs_on_precollated_actor_tail():
+
+    class _Adapter:
+
+        def __init__(self):
+            self.calls = 0
+
+        def inject_missing_paths(self, batch):
+            self.calls += 1
+            batch['_injected_dummy'] = True
+
+    template = _template(Gemma3VisionTemplate)
+    template.media_types = ('image', )
+    rows = _gemma_rows()
+    worker = InputProcessor(template=_template(Gemma3VisionTemplate))
+    worker_batch = _collate_in_worker(worker, copy.deepcopy(rows))[0]
+    adapter = _Adapter()
+    actor = InputProcessor(template=template, multimodal_graph_adapter=adapter, uniform_multimodal_graph=True)
+    actor_batch = actor([make_precollated_batch(dict(worker_batch), len(rows))])
+    assert adapter.calls == 1
+    assert actor_batch.pop('_injected_dummy') is True
+
+
 def test_worker_collate_encodes_raw_text_rows():
     encoded = []
 

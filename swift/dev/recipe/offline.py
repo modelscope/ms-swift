@@ -6,7 +6,7 @@ from functools import partial
 from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
-from swift.dev.builder import build_dataloaders, build_dp_mesh
+from swift.dev.builder import build_dataloaders, build_dp_mesh, resolve_rl_dp_size
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.dataset.encoded_dataset import is_pre_encoded_columns
 from swift.dev.processor import InputProcessor, input_processor_kwargs
@@ -45,7 +45,6 @@ def _collate_in_worker(processor: InputProcessor,
     if data_world_size < 1:
         raise ValueError(f'data_world_size must be >= 1, got {data_world_size}')
     flat_preference_rows = row_transform is not None and all(isinstance(row, dict) for row in inputs)
-    packed_preference_groups = row_transform is not None and not flat_preference_rows
     if row_transform is not None and len(inputs) % data_world_size:
         if flat_preference_rows:
             detail = f'record count divisible by DP={data_world_size}; got {len(inputs)} records'
@@ -57,16 +56,6 @@ def _collate_in_worker(processor: InputProcessor,
     def collate(rows):
         return _collate_worker_rows(processor, rows, row_transform, precollate_kwargs)
 
-    if packed_preference_groups:
-        # Each packing group is distributed whole to one rank, but all groups assigned to that
-        # rank ride in one packed micro-batch instead of one micro-batch per group.
-        batches = []
-        count, remainder = divmod(len(inputs), data_world_size)
-        for rank in range(data_world_size):
-            start = rank * count + min(rank, remainder)
-            end = (rank + 1) * count + min(rank + 1, remainder)
-            batches.append(collate(inputs[start:end]))
-        return batches
     if data_world_size == 1:
         return [collate(inputs)]
     batches = []
@@ -74,6 +63,7 @@ def _collate_in_worker(processor: InputProcessor,
     for rank in range(data_world_size):
         start = rank * count + min(rank, remainder)
         end = (rank + 1) * count + min(rank + 1, remainder)
+        # Whole groups stay together, and all groups assigned to this rank ride one micro-batch.
         batches.append(collate(inputs[start:end]))
     return batches
 
@@ -107,8 +97,8 @@ def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, enco
                                                                        and configs.dataset.streaming):
         data_world_size = 1
         if distributed_config.mode == 'ray':
-            data_mesh = build_dp_mesh(distributed_config, template_config.sequence_parallel_size)
-            data_world_size = data_mesh.data_world_size if data_mesh is not None else 1
+            data_world_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size,
+                                                 model_config)
         collate_fn = _build_worker_collate(template, template_config, distributed_config, model_config, sp_mesh,
                                            data_world_size, row_transform)
     return build_dataloaders(

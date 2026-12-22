@@ -149,6 +149,7 @@ class InputProcessor(TwinkleInputProcessor):
                 and multimodal_graph_adapter is None):
             raise NotImplementedError(
                 f'{type(template).__name__} has no model-layer multimodal graph adapter for this distributed strategy.')
+        self.actor_pipeline.append(self._inject_uniform_multimodal_graph)
         self._reranker_rng = None
 
     def prepare_inputs(self, inputs, **kwargs):
@@ -297,9 +298,18 @@ class InputProcessor(TwinkleInputProcessor):
                     output.clear()
                     output.update(finalized)
             if self._uniform_multimodal_graph and self._multimodal_graph_adapter is not None:
-                if self.device_mesh is not None and getattr(self.device_mesh, 'cp_world_size', 1) > 1:
-                    raise NotImplementedError('Multimodal graph protection must run before CP partitioning.')
-                self._multimodal_graph_adapter.inject_missing_paths(output)
+                self._inject_uniform_multimodal_graph(output)
+        return outputs
+
+    def _inject_uniform_multimodal_graph(self, outputs, **kwargs):
+        """Keep every FSDP rank's vision tower alive, including in the precollated actor tail."""
+        if not self._uniform_multimodal_graph or self._multimodal_graph_adapter is None:
+            return outputs
+        if self.device_mesh is not None and getattr(self.device_mesh, 'cp_world_size', 1) > 1:
+            raise NotImplementedError('Multimodal graph protection must run before CP partitioning.')
+        items = outputs if isinstance(outputs, list) else [outputs]
+        for output in items:
+            self._multimodal_graph_adapter.inject_missing_paths(output)
         return outputs
 
     def _micro_batch_groups(self, n: int, micro_batch_size: Optional[int]) -> List[List[int]]:

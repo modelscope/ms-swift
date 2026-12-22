@@ -451,6 +451,32 @@ def test_offline_sft_installs_worker_collate_without_preference_transform(monkey
     assert captured['collate_fn'] is None
 
 
+def test_offline_ray_worker_collate_uses_model_dp_width(monkeypatch):
+    offline = import_module('swift.dev.recipe.offline')
+    captured = {}
+
+    def build_worker_collate(*args):
+        captured['collate_args'] = args
+        return 'worker_collate'
+
+    monkeypatch.setattr(offline, '_build_worker_collate', build_worker_collate)
+    monkeypatch.setattr(offline, 'resolve_rl_dp_size', lambda *args: 3)
+    monkeypatch.setattr(offline, 'build_dataloaders', lambda *args, **kwargs: captured.update(kwargs))
+    configs = SimpleNamespace(
+        model=SimpleNamespace(task_type='causal_lm'),
+        template=SimpleNamespace(sequence_parallel_size=1),
+        train=None,
+        distributed=SimpleNamespace(mode='ray'),
+        dataset=SimpleNamespace(streaming=False),
+    )
+
+    offline._build_offline_dataloader(
+        configs, SimpleNamespace(task_type='causal_lm'), None, encode=True, validate_raw=False, row_transform=None)
+
+    assert captured['collate_args'][5] == 3
+    assert captured['collate_fn'] == 'worker_collate'
+
+
 @pytest.mark.parametrize(('mode', 'expected_dp'), [('local', 1), ('ray', 2)])
 def test_preference_encoder_uses_cluster_input_layout(monkeypatch, mode, expected_dp):
     run_dpo_module = import_module('swift.dev.recipe.rlhf.run_dpo')

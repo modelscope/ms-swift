@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 #: preference algorithms that consult a frozen reference model (the rest build their own baseline in
 #: the loss). The declaration is RL_TYPES_USING_REF_MODEL's, narrowed to what this recipe runs.
 _REF_TYPES = RL_TYPES_USING_REF_MODEL & PREFERENCE_RL_TYPES
-#: Paired preference rows (chosen/rejected) share the dpo worker encode + collate path.
+#: Paired preference rows (chosen/rejected) share the dpo pre-encoded worker-collate path.
 _PAIRED_TYPES = PREFERENCE_RL_TYPES - {'kto'}
 
 
@@ -30,9 +30,9 @@ def build_preference_objects(
 ) -> tuple[OfflineResources, Optional[TrainingModel]]:
     """Build preference data/model objects in the supervised stage order.
 
-    Non-streaming paired preference types encode and collate in DataLoader workers; KTO and
-    streaming keep raw rows and encode per update. The full-parameter reference gets its own
-    DeviceGroup unless it is colocated.
+    Non-streaming paired preference types are encoded during eager dataset construction and
+    collated in DataLoader workers; KTO and streaming keep raw rows and encode per update. The
+    full-parameter reference gets its own DeviceGroup unless it is colocated.
     """
     from swift.dev.builder import build_ref_model
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
