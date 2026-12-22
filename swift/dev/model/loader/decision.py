@@ -1147,8 +1147,15 @@ class LayaLoader(ScoringLoader):
                 for k, v in weights.items() if not k.startswith('encoder.') and not k.startswith('act_head.')
             }
         else:
-            enc_sd = {k: v for k, v in weights.items() if not k.startswith('scoring_head.')}
-            head_sd = {k[len('scoring_head.'):]: v for k, v in weights.items() if k.startswith('scoring_head.')}
+            # The attached head is dual-mounted (twinkle HEAD_MODULE_NAMES) and a full checkpoint
+            # saves it under whichever mount name its export dedups to, so both are head keys.
+            head_prefixes = ('task_head.', 'scoring_head.')
+            enc_sd = {k: v for k, v in weights.items() if not k.startswith(head_prefixes)}
+            head_sd = {
+                k[len(prefix):]: v
+                for k, v in weights.items()
+                for prefix in head_prefixes if k.startswith(prefix)
+            }
         if not enc_sd:
             raise ValueError(f'Laya checkpoint {ckpt!r} carries no backbone weights.')
 
