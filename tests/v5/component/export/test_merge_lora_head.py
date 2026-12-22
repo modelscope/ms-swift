@@ -61,5 +61,5 @@ def test_head_without_the_named_parameter_is_rejected(tmp_path):
     head = _native_head()
     path = _sidecar(tmp_path, **{'task_head.classifier.weight': torch.zeros(2, 4)})
 
-    with pytest.raises(ValueError, match='no trained bias'):
+    with pytest.raises(ValueError, match=r'tensors ending in \.bias'):
         _restore_trained_head(head, path)
