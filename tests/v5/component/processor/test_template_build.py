@@ -188,6 +188,7 @@ DEV_ONLY_TEMPLATES = {
     'qwen3_vl_thinking': 'the Thinking checkpoints ship a different jinja, so dev splits the family by name',
     'hy_v4_flash': 'HY-4B-Flash text template ported dev-only; legacy has no hy_v4_flash family',
     'hy_v4_flash_vl': 'HY-4B-Flash VL template ported dev-only; legacy has no hy_v4_flash_vl family',
+    'deepseek_v41_1017': 'DeepSeek-V4.1 base/1017 token-boundary variant; legacy has only deepseek_v41',
 }
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here

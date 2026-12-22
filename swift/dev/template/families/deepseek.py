@@ -962,8 +962,23 @@ class DeepseekV41Template(DeepseekV3_1Template):
             effort = self.reasoning_effort
         return self._check_reasoning_effort(effort)
 
+    def _preprocess_tool_call(self, inputs: StdTemplateInputs) -> None:
+        agent = self.agent_template
+        previous = agent.mark_control_tokens
+        agent.mark_control_tokens = True
+        try:
+            super()._preprocess_tool_call(inputs)
+        finally:
+            agent.mark_control_tokens = previous
+
     def _get_system(self, inputs):
-        system = super()._get_system(inputs)
+        agent = self.agent_template
+        previous = agent.mark_control_tokens
+        agent.mark_control_tokens = True
+        try:
+            system = super()._get_system(inputs)
+        finally:
+            agent.mark_control_tokens = previous
         effort = self._get_reasoning_effort(inputs)
         if self._get_enable_thinking(inputs):
             effort = 75 if effort is None else effort

@@ -56,7 +56,7 @@ def _encode_arguments_to_dsml(arguments: Dict[str, Any]) -> str:
     for name, value in arguments.items():
         is_string = 'true' if isinstance(value, str) else 'false'
         value = value if isinstance(value, str) else _to_json(value)
-        lines.append(f'<{_S_DSML} parameter name="{name}" string="{is_string}">{value}</{_S_DSML} parameter>')
+        lines.append(f'<｜DSML｜ parameter name="{name}" string="{is_string}">{value}</｜DSML｜ parameter>')
     return '\n'.join(lines)
 
 
@@ -67,6 +67,7 @@ def _mark_tool_template(text: str) -> str:
 
 class DeepSeekV41AgentTemplate(BaseAgentTemplate):
     tool_call_start = '<｜DSML｜ calls>'
+    mark_control_tokens = False
 
     def get_toolcall(self, response: str) -> List[Function]:
         # V4.1 has a space between the DSML token and each tag name.
@@ -113,7 +114,9 @@ class DeepSeekV41AgentTemplate(BaseAgentTemplate):
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         tool_schemas = '\n'.join(_to_json(self.unwrap_tool(tool)) for tool in tools)
         pre, _, post = TOOLS_TEMPLATE.partition('{tool_schemas}')
-        tools_section = _mark_tool_template(pre) + tool_schemas + _mark_tool_template(post)
+        if self.mark_control_tokens:
+            pre, post = _mark_tool_template(pre), _mark_tool_template(post)
+        tools_section = pre + tool_schemas + post
         # V4.1 always separates tool schemas from system text, even when it is empty.
         return f'{system or ""}\n\n{tools_section}'
 
@@ -137,7 +140,8 @@ class DeepSeekV41AgentTemplate(BaseAgentTemplate):
                 if not isinstance(arguments, dict):
                     arguments = {'arguments': tool_call['arguments']}
             dsml_args = _encode_arguments_to_dsml(arguments)
-            invocations.append(f'<{_S_DSML} invoke name="{name}">\n{dsml_args}\n</{_S_DSML} invoke>')
+            invocations.append(f'<｜DSML｜ invoke name="{name}">\n{dsml_args}\n</｜DSML｜ invoke>')
 
         tool_calls = '\n'.join(invocations)
-        return f'<{_S_DSML} calls>\n{tool_calls}\n</{_S_DSML} calls>'
+        rendered = f'<｜DSML｜ calls>\n{tool_calls}\n</｜DSML｜ calls>'
+        return _mark_tool_template(rendered) if self.mark_control_tokens else rendered
