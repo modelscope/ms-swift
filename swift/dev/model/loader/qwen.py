@@ -1276,7 +1276,7 @@ class Qwen3TTSLoader(ModelLoader):
     model_cls = 'transformers:AutoModel'
     architectures = ['Qwen3TTSForConditionalGeneration']
     template = 'qwen3_tts'
-    requires = ['qwen-tts']
+    requires = ['qwen-tts', 'transformers<5']
     tags = ['audio', 'tts']
     is_multimodal = True
     models = [
@@ -1289,51 +1289,6 @@ class Qwen3TTSLoader(ModelLoader):
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model=['talker'], generator=['speaker_encoder'])
-
-    @classmethod
-    def prepare_qwen_tts(cls):
-        # Install the pre-import shims first. The tokenizer also binds its own mask imports.
-        cls.compat_check_model_inputs()
-        cls.compat_rope_init_default()
-        cls.compat_rope_buffer_init()
-        cls.compat_config_special_tokens()
-        from qwen_tts.core.models import modeling_qwen3_tts
-        from qwen_tts.core.tokenizer_12hz import modeling_qwen3_tts_tokenizer_v2
-
-        from ._mask_compat import compat_mask_imports
-        compat_mask_imports(modeling_qwen3_tts)
-        compat_mask_imports(modeling_qwen3_tts_tokenizer_v2)
-        cls.compat_talker_cache_position(modeling_qwen3_tts.Qwen3TTSTalkerForConditionalGeneration)
-
-    @staticmethod
-    def compat_talker_cache_position(talker_cls):
-        """Keep the external Talker's RoPE positions aligned with each cached decode step.
-
-        Transformers 5 no longer supplies cache_position to installed packages. Without it the
-        Talker computes positions for the entire mask, broadcasting a single new key over the
-        prompt again. Scope this bridge to the Talker using the stock generation preparer.
-        """
-        import inspect
-        import torch
-        from functools import wraps
-        from transformers.generation import GenerationMixin
-
-        prepare = talker_cls.prepare_inputs_for_generation
-        if (prepare is not GenerationMixin.prepare_inputs_for_generation
-                or 'cache_position' not in inspect.signature(talker_cls.forward).parameters):
-            return
-
-        @wraps(prepare)
-        def prepare_inputs_for_generation(self, *args, **kwargs):
-            inputs = prepare(self, *args, **kwargs)
-            cache = inputs.get('past_key_values')
-            ids = inputs.get('input_ids')
-            if cache is not None and ids is not None and inputs.get('cache_position') is None:
-                # Use the already sliced ids. The mask includes both past and current tokens.
-                inputs['cache_position'] = torch.arange(ids.shape[1], device=ids.device) + cache.get_seq_length()
-            return inputs
-
-        talker_cls.prepare_inputs_for_generation = prepare_inputs_for_generation
 
     @staticmethod
     def compat_rope_buffer_init():
@@ -1405,7 +1360,10 @@ class Qwen3TTSLoader(ModelLoader):
                 cls.__init__ = __init__
 
     def build_config(self, model_dir: str, **kwargs):
-        self.prepare_qwen_tts()
+        ModelLoader.compat_check_model_inputs()
+        self.compat_rope_init_default()
+        self.compat_rope_buffer_init()
+        self.compat_config_special_tokens()
         from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
         from transformers import AutoConfig, AutoModel, AutoProcessor
 
@@ -1415,7 +1373,10 @@ class Qwen3TTSLoader(ModelLoader):
         return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
-        self.prepare_qwen_tts()
+        ModelLoader.compat_check_model_inputs()
+        self.compat_rope_init_default()
+        self.compat_rope_buffer_init()
+        self.compat_config_special_tokens()
         from qwen_tts import Qwen3TTSTokenizer
 
         from swift.dev.utils import get_env_args, safe_snapshot_download

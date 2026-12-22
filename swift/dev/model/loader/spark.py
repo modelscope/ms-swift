@@ -60,5 +60,17 @@ class Spark2_5Loader(ModelLoader):
             # `Spark2_5Model` names its embedding `embedding`, not `embed_tokens`.
             model_cls._tied_weights_keys = {'lm_head.weight': 'model.embedding.weight'}
 
-        from ._mask_compat import compat_mask_imports
-        compat_mask_imports(modeling_module)
+        # transformers>=5 renamed `input_embeds` to `inputs_embeds` and dropped `cache_position`.
+        for name in ['create_causal_mask', 'create_sliding_window_causal_mask']:
+            setattr(modeling_module, name, Spark2_5Loader._compat_mask_fn(getattr(modeling_module, name)))
+
+    @staticmethod
+    def _compat_mask_fn(mask_fn):
+
+        def new_mask_fn(*args, **kwargs):
+            if 'input_embeds' in kwargs:
+                kwargs['inputs_embeds'] = kwargs.pop('input_embeds')
+            kwargs.pop('cache_position', None)
+            return mask_fn(*args, **kwargs)
+
+        return new_mask_fn
