@@ -406,7 +406,7 @@ Production deployments need `persistence.mode: redis`, API key authentication, T
 
 ## Efficiency and results: remote versus local
 
-**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B.** Each comparison used the same devices and inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
+**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B.** Both modes used the same hardware model and identical inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
 
 ### Training speed
 
@@ -426,8 +426,8 @@ We used vLLM with the Qwen3.5-4B base model. Each sample had 2048 input tokens a
 
 | Samples per batch | Local Ray (s/batch) | Remote (s/batch) |
 |---:|---:|---:|
-| 1 | 57.66 | 56.49 |
-| 4 | 66.54 | 65.50 |
+| 1 | 12.46 | 12.45 |
+| 4 | 15.74 | 15.83 |
 
 ### Training results and usage tips
 
