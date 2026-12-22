@@ -1276,7 +1276,7 @@ class Qwen3TTSLoader(ModelLoader):
     model_cls = 'transformers:AutoModel'
     architectures = ['Qwen3TTSForConditionalGeneration']
     template = 'qwen3_tts'
-    requires = ['qwen-tts']
+    requires = ['qwen-tts', 'transformers<5']
     tags = ['audio', 'tts']
     is_multimodal = True
     models = [
