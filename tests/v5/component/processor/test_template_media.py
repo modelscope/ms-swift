@@ -5,7 +5,7 @@ import pytest
 import torch
 from twinkle import DeviceMesh, Platform
 from twinkle.processor import InputProcessor as TwinkleInputProcessor
-from twinkle.processor import PrecollatedBatch, is_precollated_batch, make_precollated_batch, precollated_sample_counts
+from twinkle.processor import is_precollated_batch, make_precollated_batch, precollated_sample_counts
 from types import SimpleNamespace
 
 from swift.dev.processor import InputProcessor
@@ -136,8 +136,11 @@ def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(m
         actor_tail_calls.append(kwargs)
         return inputs
 
+    pipeline = list(processor.process_pipeline)
+    pipeline[pipeline.index(processor.collate_fn)] = collate_fn
+    pipeline.insert(pipeline.index(processor.pad_cp_batch) + 1, actor_tail)
     with monkeypatch.context() as context:
-        context.setattr(processor, 'actor_pipeline', [actor_tail, processor.prepare_outputs])
+        context.setattr(processor, 'process_pipeline', pipeline)
         ray_batches = [make_precollated_batch(dict(worker_batch), len(rows))]
         actor_batch = processor(copy.deepcopy(ray_batches))
     assert [call['precollated'] for call in actor_tail_calls] == [True]
@@ -196,8 +199,8 @@ def test_uniform_multimodal_graph_injection_precedes_padding_free_metadata():
         multimodal_graph_adapter=_Adapter(),
         uniform_multimodal_graph=True,
     )
-    for pipeline in (actor.actor_pipeline, actor.process_pipeline):
-        assert pipeline.index(actor._inject_uniform_multimodal_graph) == pipeline.index(actor.to_transformers_dict) + 1
+    pipeline = actor.process_pipeline
+    assert pipeline.index(actor._inject_uniform_multimodal_graph) == pipeline.index(actor.to_transformers_dict) + 1
 
     batch = {
         'input_ids': torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]]),
@@ -240,20 +243,19 @@ def test_worker_collate_encodes_raw_text_rows():
         framework = 'transformers'
         template = SimpleNamespace(batch_encode=batch_encode)
 
-        def precollate_rows(self, rows, **kwargs):
-            return [
-                make_precollated_batch(
-                    {
-                        'input_ids': torch.tensor([row['input_ids'] for row in rows]),
-                        'labels': torch.tensor([row['labels'] for row in rows]),
-                    }, len(rows))
-            ]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch(
+                {
+                    'input_ids': torch.tensor([row['input_ids'] for row in rows]),
+                    'labels': torch.tensor([row['labels'] for row in rows]),
+                }, len(rows))
 
     rows = [{'id': 1}, {'id': 2}]
     batches = _collate_in_worker(Processor(), rows)
 
     assert encoded == rows
-    assert isinstance(batches[0], PrecollatedBatch)
+    assert is_precollated_batch(batches[0])
     assert batches[0]['input_ids'].tolist() == [[1, 2], [2, 3]]
 
 
@@ -263,8 +265,9 @@ def test_worker_collate_splits_dp_batches_contiguously():
         framework = 'transformers'
         template = None
 
-        def precollate_rows(self, rows, **kwargs):
-            return [make_precollated_batch({'input_ids': torch.tensor([[row['id']] for row in rows])}, len(rows))]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'input_ids': torch.tensor([[row['id']] for row in rows])}, len(rows))
 
     rows = [{'id': index, 'input_ids': [index]} for index in range(5)]
     batches = _collate_in_worker(Processor(), rows, data_world_size=2)
@@ -290,7 +293,7 @@ def test_worker_collate_counts_expanded_packed_and_reranker_rows():
             'labels': [8, 9]
         }],
     ]
-    batches = packing.precollate_rows(copy.deepcopy(groups))
+    batches = [packing(copy.deepcopy(groups), stop_after='collate_fn')]
     assert precollated_sample_counts(batches) == [4]
 
     reranker = InputProcessor(task_type='reranker')
@@ -304,7 +307,7 @@ def test_worker_collate_counts_expanded_packed_and_reranker_rows():
             'labels': [1, 0]
         },
     ]
-    batches = reranker.precollate_rows(copy.deepcopy(rows))
+    batches = [reranker(copy.deepcopy(rows), stop_after='collate_fn')]
     assert precollated_sample_counts(batches) == [4]
 
 

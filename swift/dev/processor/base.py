@@ -151,9 +151,8 @@ class InputProcessor(TwinkleInputProcessor):
                 f'{type(template).__name__} has no model-layer multimodal graph adapter for this distributed strategy.')
         # Run after to_transformers_dict and before padding-free metadata (cu_seqlens / max_length)
         # is derived, so injected dummy tokens are part of every length-dependent field.
-        for pipeline in (self.actor_pipeline, self.process_pipeline):
-            anchor = pipeline.index(self.to_transformers_dict)
-            pipeline.insert(anchor + 1, self._inject_uniform_multimodal_graph)
+        anchor = self.process_pipeline.index(self.to_transformers_dict)
+        self.process_pipeline.insert(anchor + 1, self._inject_uniform_multimodal_graph)
         self._reranker_rng = None
 
     def prepare_inputs(self, inputs, **kwargs):

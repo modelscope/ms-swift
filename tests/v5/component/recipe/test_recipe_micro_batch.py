@@ -316,8 +316,9 @@ def test_worker_preference_collate_rejects_a_tail_that_would_split_pairs():
 
     class Processor:
 
-        def precollate_rows(self, rows, **kwargs):
-            return [make_precollated_batch({'features': rows}, len(rows))]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
 
     rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
     with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
@@ -329,8 +330,9 @@ def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
 
     class Processor:
 
-        def precollate_rows(self, rows, **kwargs):
-            return [make_precollated_batch({'features': rows}, len(rows))]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
 
     rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
     batches = _collate_in_worker(
@@ -359,8 +361,9 @@ def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
     class Processor:
         template = SimpleNamespace(batch_encode=batch_encode)
 
-        def precollate_rows(self, rows, **kwargs):
-            return [make_precollated_batch({'features': rows}, len(rows))]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
 
     rows = [{'id': 1}, {'id': 2}]
     batches = _collate_in_worker(Processor(), rows, row_transform=preference_row_transform)
@@ -373,8 +376,9 @@ def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
 
     class Processor:
 
-        def precollate_rows(self, rows, **kwargs):
-            return [make_precollated_batch({'features': rows}, len(rows))]
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
 
     rows = [{'chosen_input_ids': [1], 'rejected_input_ids': [-1]}]
     with pytest.raises(ValueError, match='pack group count divisible by DP=2'):

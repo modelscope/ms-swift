@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 def _collate_worker_rows(processor: InputProcessor, rows: list, row_transform: Optional[Callable[[list], list]],
-                         precollate_kwargs: Optional[dict]) -> list:
+                         precollate_kwargs: Optional[dict]) -> dict:
     if not rows:
         raise ValueError('worker collate received an empty batch')
     first = rows[0]
@@ -31,10 +31,10 @@ def _collate_worker_rows(processor: InputProcessor, rows: list, row_transform: O
         rows = processor.template.batch_encode(rows)
     if row_transform is not None:
         rows = row_transform(rows)
-    batches = processor.precollate_rows(rows, **(precollate_kwargs or {}))
-    if len(batches) != 1:
+    batch = processor(rows, stop_after='collate_fn', **(precollate_kwargs or {}))
+    if not isinstance(batch, dict):
         raise ValueError('worker collate expects one micro-batch per data rank')
-    return batches[0]
+    return batch
 
 
 def _collate_in_worker(processor: InputProcessor,

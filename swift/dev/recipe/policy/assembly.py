@@ -9,7 +9,7 @@ from swift.dev.config.process import effective_temperature, normalize_advantage_
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import build_policy_stream
 from swift.dev.recipe.preparation import prepare_training_model
-from swift.dev.recipe.reference import reference_layout
+from swift.dev.recipe.reference import build_reference, reference_parallel_spec, uses_shared_reference
 from swift.dev.recipe.resources import PolicyResources
 from swift.dev.recipe.utils import CRITIC_GROUP, REF_GROUP, auxiliary_mesh, build_rl_sampler, resolve_reward_scorers
 
@@ -35,12 +35,6 @@ def _uses_reference(rl: RLConfig) -> bool:
     return bool(rl.beta and rl.calculate_KL is not False)
 
 
-def _uses_shared_reference(configs: RecipeConfigs) -> bool:
-    rl = configs.rl
-    assert rl is not None
-    return has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model
-
-
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
     from swift.dev.reward.scorer import split_channel
@@ -52,8 +46,8 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     has_critic = needs_critic(rl)
     if has_critic:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
-    if _uses_reference(rl) and not _uses_shared_reference(configs):
-        parallel_spec, _, _ = reference_layout(configs)
+    if _uses_reference(rl) and not uses_shared_reference(configs):
+        parallel_spec = reference_parallel_spec(configs)
         requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
     requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
@@ -334,32 +328,21 @@ def build_policy_objects(
     )
     reference = None
     if _uses_reference(rl):
-        if _uses_shared_reference(configs):
+        if uses_shared_reference(configs):
             reference = model
         else:
-            parallel_spec, _, _ = reference_layout(configs)
+            parallel_spec = reference_parallel_spec(configs)
             model_id = rl.ref_model or (configs.model.model if needs_critic(rl) else None)
             if model_id is None:
                 raise ValueError('A policy reference needs an explicit --ref_model (or a platform default derived '
                                  'from the policy model); process_configs normally fills it. Pass --ref_model '
                                  'explicitly if config processing was bypassed.')
-            from swift.dev.builder import build_ref_model
-
-            reference = build_ref_model(
-                name=REF_GROUP,
+            reference = build_reference(
+                configs,
+                template,
                 model_id=model_id,
-                model_config=configs.model,
-                template=template,
-                template_config=configs.template,
-                distributed_config=configs.distributed,
                 device_mesh=auxiliary_mesh(REF_GROUP, parallel_spec, auxiliary_meshes),
                 parallel_spec=parallel_spec,
-                adapters=tuple(rl.ref_adapters or ()),
-                model_type=rl.ref_model_type,
-                model_revision=rl.ref_model_revision,
-                megatron_config=configs.megatron,
-                moe_config=configs.moe,
-                train_config=configs.train,
             )
     privileged = PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None
     teacher = build_teacher_cluster(

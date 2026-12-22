@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config import PREFERENCE_RL_TYPES
-from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.rl_config import RL_TYPES_USING_REF_MODEL
-from swift.dev.recipe.reference import reference_layout
+from swift.dev.recipe.reference import build_reference, reference_layout, uses_shared_reference
 from swift.dev.recipe.utils import REF_GROUP
 
 if TYPE_CHECKING:
@@ -34,7 +33,6 @@ def build_preference_objects(
     collated in DataLoader workers; KTO and streaming keep raw rows and encode per update. The
     full-parameter reference gets its own DeviceGroup unless it is colocated.
     """
-    from swift.dev.builder import build_ref_model
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.recipe.offline import build_offline_objects
     from swift.dev.recipe.rlhf.encoder import preference_row_transform
@@ -43,7 +41,7 @@ def build_preference_objects(
     assert rl_config is not None
     worker_collate = rl_config.rl_type in _PAIRED_TYPES and not configs.dataset.streaming
     uses_reference = rl_config.rl_type in _REF_TYPES and not rl_config.reference_free
-    shared_reference = has_adapter(configs.tuner) and not rl_config.ref_adapters and not rl_config.sync_ref_model
+    shared_reference = uses_shared_reference(configs)
     separate_reference = uses_reference and not shared_reference
     if separate_reference:
         parallel_spec, group_size, colocate = reference_layout(configs)
@@ -77,20 +75,10 @@ def build_preference_objects(
                 from twinkle import DeviceMesh
 
                 device_mesh = DeviceMesh.from_spec(parallel_spec)
-            reference = build_ref_model(
-                name=REF_GROUP,
+            reference = build_reference(
+                configs,
+                cluster.template,
                 model_id=rl_config.ref_model,
-                model_config=configs.model,
-                template=cluster.template,
-                template_config=configs.template,
-                distributed_config=configs.distributed,
                 device_mesh=device_mesh,
-                parallel_spec=parallel_spec,
-                adapters=tuple(rl_config.ref_adapters or ()),
-                model_type=rl_config.ref_model_type,
-                model_revision=rl_config.ref_model_revision,
-                megatron_config=configs.megatron,
-                moe_config=configs.moe,
-                train_config=configs.train,
-            )
+                parallel_spec=parallel_spec)
     return cluster, reference
