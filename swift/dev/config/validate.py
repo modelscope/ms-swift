@@ -2451,6 +2451,8 @@ def _check_decision_packing(model_config: 'ModelConfig', template_config: 'Templ
     if scoring_loader:
         allowed_attn = loader_cls.packing_attn_impls
         if allowed_attn is not None:
+            if not allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} does not support {feature}.')
             normalized_attn = 'flash_attention_2' if model_config.attn_impl == 'flash_attn' else model_config.attn_impl
             if model_config.attn_impl not in allowed_attn and normalized_attn not in allowed_attn:
                 raise ValueError(f'Model family {loader_cls.model_type!r} with {feature} requires attn_impl in '

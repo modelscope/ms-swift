@@ -210,7 +210,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - hub_token: hub token。默认为 None。
 - trust_remote_code: [v5] 数据集加载时是否执行仓库内的 .py 脚本（dataset script），每个数据集打印一次警告。默认为 True。
 - 🔥packing: 以 `padding_free` 方式把不同长度的样本打包成**近似**等长的样本（不切分完整序列），使各节点与进程负载均衡。需要 `--attn_impl flash_attention_2` 保证 pack 内序列互不可见。默认为 False，支持 CPT/SFT/DPO/KTO/GKD、embedding/reranker/seq_cls，以及纯文本因果决策家族（`generic_decision`、`jev`、`startlux`、`clef` 与 `KEV_BRANCH=0` 下的 `kev`）。
-  - 注意：**packing 会使样本数减少，请自行调节梯度累加数和学习率**。在 `task_type=decision` 下，未放开家族（双向注意力家族、`omnijev`、`laya`、`KEV_BRANCH=1`）、多模态输入、Megatron 与 `sequence_parallel_size > 1` 会按 fail-closed 原则显式拒绝。
+  - 注意：**packing 会使样本数减少，请自行调节梯度累加数和学习率**。`task_type=decision` 下不支持双向注意力家族、`omnijev`、`laya`、`KEV_BRANCH=1`、Megatron 和 `sequence_parallel_size > 1`。模板拒绝多模态记录。默认 `strict=False` 时，预处理可能跳过或替换编码失败的样本。若要在编码失败时报错，请使用 `--strict true`。
+  - Transformers 后端的决策评估按每批有标注的题数加权计算 loss。默认 `binpack` 策略可能重排记录，改变温度校准的折外评估（OOF）分组。做对照实验时，请固定验证数据和采样顺序，并使用 `--packing_strategy sequential --packing_num_proc 1`。另见 [backbone 要求](./template.mdx#decision-packing)。
 - packing_length: packing 的长度。默认为 None，即 `max_length`。
 - packing_num_proc: packing 的进程数。默认为 1；不同进程数得到的 packed 数据集不同，通常无需修改。
 - packing_strategy: packing 算法，可选为 `binpack`（best-fit-decreasing，按长度重排）和 `sequential`（保序贪心，next-fit）。默认为 `binpack`；`sequential` 建议配合 `packing_num_proc=1` 保证全局顺序。

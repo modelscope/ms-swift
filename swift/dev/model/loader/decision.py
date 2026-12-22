@@ -102,7 +102,7 @@ class ScoringLoader(ModelLoader):
 
     task_type = 'decision'
     head_cls = None  # subclasses declare
-    #: Attention implementations allowed under packing / padding_free (None = no extra restriction).
+    #: Allowed packing backends. None adds no restriction, an empty tuple disables packing.
     packing_attn_impls: Optional[Tuple[str, ...]] = None
 
     @classmethod
@@ -264,6 +264,7 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
     """OmniJev: hybrid Qwen3.5-4B backbone + option tokens + a branch-isolated head"""
 
     model_type = 'omnijev'
+    packing_attn_impls = ()
     head_cls = OmniJevHead
     models = ['AI-ModelScope/OmniJev']
     template = 'omnijev'
@@ -591,6 +592,7 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
     weights (`model.safetensors`) are stored without the `model.` prefix and without an lm_head."""
 
     model_type = 'thx02'
+    packing_attn_impls = ()
     head_cls = Thx02ReadoutHead
     models = [('HAL-X/THX-02', 'HAL-X-AI/THX-02')]
     template = 'thx02'
@@ -863,6 +865,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
     """
 
     model_type = 'd3'
+    packing_attn_impls = ()
     head_cls = D3ReadoutHead
     models = [('vllm-sr/d3-flash', 'vllm-sr/d3-flash')]
     template = 'd3'
@@ -1089,6 +1092,7 @@ class LayaLoader(ScoringLoader):
     """Laya: a ModernBERT encoder backbone + a classification head, loaded from raw safetensors"""
 
     model_type = 'laya'
+    packing_attn_impls = ()
     head_cls = LayaHead
     models = ['convaiinnovations/laya']
     template = 'laya'
