@@ -279,11 +279,13 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
             inputs=copy_inputs(update),
             gradient_accumulation_steps=1,
             micro_batch_size=micro_batch_size,
+            return_outputs=False,
         )
         state.handler.on_pre_optimizer_step()
-        cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+        metrics = cluster.model.clip_grad_and_step(
+            max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
         state.handler.on_optimizer_step()
-        state.record(extra_metrics=balance_metrics)
+        state.record(metrics=metrics, extra_metrics=balance_metrics)
         # The periodic save is deferred to the round boundary (round-atomic checkpoints); snapshot
         # the callback's one-shot request before the tail clears it.
         wanted = state.handler.control.should_save

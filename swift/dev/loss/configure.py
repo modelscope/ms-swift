@@ -155,10 +155,14 @@ def configure_decision_loss(model: TrainableModel, *, loss_type: str = 'scoring'
 
 
 def configure_decision_metric(model: TrainableModel) -> None:
-    from twinkle.metric import Accuracy
+    from twinkle.metric import Accuracy, LossMetric
 
-    from swift.dev.metric import DecisionScoringMetric
+    from swift.dev.metric.decision import DecisionEvalLossMetric, DecisionScoringMetric
 
+    # remove_metric affects both statuses. Keep the original training loss metric.
+    model.remove_metric(LossMetric)
+    model.add_metric(LossMetric, is_training=True)
+    model.add_metric(DecisionEvalLossMetric, is_training=False)
     model.add_metric(DecisionScoringMetric, is_training=None)
     # Strip the default token-Accuracy metric worker-side: remove_metric is @remote_function; reading
     # model.optimizer_group here would hit the driver's Ray proxy stub, which has no optimizer_group.

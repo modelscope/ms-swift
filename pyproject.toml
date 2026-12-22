@@ -63,7 +63,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # megatron is CUDA-bound and therefore not part of all; transformer-engine stays opt-in (install_all.sh).
-megatron = ["mcore-bridge>=1.6.5", "megatron-core>=0.18,<0.21", "peft>=0.15,<0.23"]
+megatron = ["mcore-bridge>=1.6.5", "megatron-core>=0.18,<0.22", "peft>=0.15,<0.23"]
 eval = ["evalscope>=1.0.0", "evalscope[opencompass]", "evalscope[vlmeval]"]
 # Installing an extra always brings the base dependencies, so all only adds eval.
 all = ["evalscope>=1.0.0", "evalscope[opencompass]", "evalscope[vlmeval]"]

@@ -130,6 +130,12 @@ class OpenAIConverter(FormatConverter):
             return None
         return self.prepend_system(messages, system), media
 
+    def _canonical_role(self, message: Dict[str, Any]) -> Optional[str]:
+        role = self.first_present(message, self.role_keys)
+        if role is None:
+            return None
+        return self.role_map.get(str(role).replace('-', '_'), role)
+
     def normalize_content(self, messages: Messages, media: Dict[str, List]) -> Messages:
         """Rewrite each message's provider-specific content into plain role/content messages.
 
@@ -138,20 +144,38 @@ class OpenAIConverter(FormatConverter):
         lifted into ``media``; an assistant ``tool_calls`` list expands into standalone
         ``tool_call`` messages; everything else passes through (the template handles inline parts).
         """
+        messages = list(messages)
         normalized: Messages = []
-        for message in messages:
+        pending_tool_uses: List[Dict[str, Any]] = []
+        for index, message in enumerate(messages):
             content = message.get('content')
             if isinstance(content, list) and self._has_anthropic_blocks(content):
-                self._expand_anthropic_message(message, normalized, media)
+                if pending_tool_uses:
+                    content = self._align_anthropic_tool_results(pending_tool_uses, content)
+                pending_tool_uses = [
+                    block for block in content if isinstance(block, dict) and block.get('type') == 'tool_use'
+                ]
+                self._expand_anthropic_message(message, normalized, media, content=content)
                 continue
+            pending_tool_uses = []
             # Resolve the role through ``role_map`` (not the literal ``role`` key): a sharegpt turn
             # keeps its role under ``from`` with an alias value, and its tool_calls must expand too.
-            role = self.first_present(message, self.role_keys)
-            is_assistant = role is not None and self.role_map.get(str(role).replace('-', '_')) == 'assistant'
+            is_assistant = self._canonical_role(message) == 'assistant'
             tool_calls = message.get('tool_calls') if is_assistant else None
             if not tool_calls:
                 normalized.append(message)
                 continue
+            # Canonical tool responses are positional, so align a complete parallel result batch
+            # before the tool_call IDs are discarded. Keep incomplete or ID-less batches as-is.
+            call_order = {call.get('id'): i for i, call in enumerate(tool_calls)}
+            end = index + 1
+            while end < len(messages) and self._canonical_role(messages[end]) == 'tool_response':
+                end += 1
+            responses = messages[index + 1:end]
+            if (None not in call_order and len(call_order) == len(tool_calls) == len(responses)
+                    and set(call_order) == {response.get('tool_call_id')
+                                            for response in responses}):
+                messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
             if content:
                 normalized.append({
                     key: value
@@ -248,7 +272,32 @@ class OpenAIConverter(FormatConverter):
                                          (block.get('type') == 'image' and 'source' in block)) for block in content)
 
     @staticmethod
-    def _expand_anthropic_message(message: Dict[str, Any], new_messages: Messages, media: Dict[str, List]) -> None:
+    def _align_anthropic_tool_results(tool_uses: List[Dict[str, Any]],
+                                      content: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Align a complete leading batch of Anthropic ``tool_result`` blocks to ``tool_use`` order.
+
+        Reorders the blocks before expansion so images embedded in tool results stay aligned with
+        their ``<image>`` placeholders. Incomplete, duplicate-ID, or ID-less batches are left as-is.
+        """
+        call_order = {block.get('id'): i for i, block in enumerate(tool_uses)}
+        end = 0
+        while end < len(content) and isinstance(content[end], dict) and content[end].get('type') == 'tool_result':
+            end += 1
+        results = content[:end]
+        if (None not in call_order and len(call_order) == len(tool_uses) == len(results)
+                and set(call_order) == {result.get('tool_use_id')
+                                        for result in results}):
+            return sorted(results, key=lambda result: call_order[result['tool_use_id']]) + content[end:]
+        return content
+
+    @staticmethod
+    def _expand_anthropic_message(
+        message: Dict[str, Any],
+        new_messages: Messages,
+        media: Dict[str, List],
+        *,
+        content: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
         """Expand one message's Anthropic content blocks into ``new_messages``.
 
         Consecutive text/image blocks accumulate into one message; a tool_use or tool_result block
@@ -258,7 +307,8 @@ class OpenAIConverter(FormatConverter):
         metadata = {key: message[key] for key in ('loss', 'loss_scale', 'reasoning_content') if key in message}
         role = message['role']
         pending: List[str] = []
-        for block in message['content']:
+        blocks = message['content'] if content is None else content
+        for block in blocks:
             block_type = block.get('type')
             if block_type == 'text':
                 pending.append(block.get('text', ''))

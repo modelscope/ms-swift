@@ -725,6 +725,8 @@ def build_ref_model(
     else:
         frozen.set_processor(InputProcessor, **processor_options)
         frozen.set_template(template)
+    # Adapter additions create fresh modules in training mode, so put the finished tree in eval last.
+    frozen.set_eval_mode()
     return frozen
 
 

@@ -97,16 +97,16 @@ class DemoQwen2Loader(ModelLoader):
 
 
 # --- dataset loader: a family that synthesises its own rows -------------------------------
-# build_dataset synthesises rows in code; unregistered --dataset names are treated as hub id/file/dir.
+# load_split synthesises rows in code; unregistered --dataset names are treated as hub id/file/dir.
 
 
 @register_dataset
 class DemoSyntheticLoader(DatasetLoader):
-    """``--dataset demo_synthetic``: rows synthesised in ``build_dataset``, no hub access."""
+    """``--dataset demo_synthetic``: rows synthesised in ``load_split``, no hub access."""
 
     dataset_type = 'demo_synthetic'
 
-    def build_dataset(self, subset, split, **kwargs):
+    def load_split(self, subset, split, **kwargs):
         rows = [{
             'messages': [{
                 'role': 'user',

@@ -2,7 +2,7 @@
 """End-to-end tests for ``export_cached_dataset`` and the store it writes through: the real
 recipe loads a tokenizer-only processor, runs the same ``_encode`` as the eager training path,
 switches container via ``store_format``, restricts columns via ``store_fields``, and the written
-store is consumable through ``_load_cached_datasets`` (the exact call ``build_dataset`` makes).
+store is consumable through ``_load_cached_datasets`` (the exact call ``build_dataloaders`` makes).
 CPU-only and offline apart from the one-time tokenizer snapshot; an unfetchable tokenizer skips
 rather than fails.
 """
@@ -166,7 +166,7 @@ def test_val_split_written_when_ratio_positive(tokenizer, sft_file, tmp_path):
 # --- consumer read-back (the read half of --cached_dataset) ---------------------------
 
 
-def test_exported_store_is_consumable_by_build_dataset_path(tokenizer, sft_file, tmp_path):
+def test_exported_store_is_consumable_by_build_dataloaders_path(tokenizer, sft_file, tmp_path):
     """Full write -> consume loop: ``DatasetConfig.cached_dataset`` pointed at the exported
     ``train`` dir loads through ``_load_cached_datasets`` with the tokens intact."""
     from swift.dev.builder.dataset import _load_cached_datasets

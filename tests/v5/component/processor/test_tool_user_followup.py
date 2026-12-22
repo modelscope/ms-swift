@@ -25,9 +25,11 @@ def get_template(processor, template_type, agent_template=None, **kwargs):
     )
 
 
-def _make_tokenizer(glm=False):
+def _make_tokenizer(glm=False, merges=()):
     vocab = {char: i for i, char in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()))}
-    backend = Tokenizer(models.BPE(vocab=vocab, merges=[]))
+    for left, right in merges:
+        vocab[left + right] = len(vocab)
+    backend = Tokenizer(models.BPE(vocab=vocab, merges=list(merges)))
     backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     backend.decoder = decoders.ByteLevel()
     special_tokens = ['<|im_start|>', '<think>', '</think>']
@@ -592,3 +594,228 @@ def test_non_chat_user_followup_requires_chat_template():
     data = _qwen_data()
     with pytest.raises(ValueError, match='use_chat_template'):
         template.encode(data)
+
+
+@pytest.fixture(params=['v4', 'v5'])
+def turn_template(request):
+    if request.param == 'v4':
+        from swift.template import get_template as factory
+    else:
+        factory = get_template
+
+    def build(name, **kwargs):
+        tok = _make_tokenizer(merges=[('Ġ', 't')] if name == 'mistral_nemo' else [])
+        tok.bos_token = tok.eos_token
+        if name == 'mistral_nemo':
+            tok.add_special_tokens({'additional_special_tokens': ['</s>', '[INST]', '[/INST]']})
+        if name == 'deepseek_coder':
+            tok.add_special_tokens({'additional_special_tokens': ['<|EOT|>']})
+        if name == 'kimi_k3':
+            tok.add_special_tokens(
+                {'additional_special_tokens': ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>']})
+        template = factory(tok, template_type=name, is_binary_loss_scale=False, **kwargs)
+        template.set_mode('train')
+        return template
+
+    return build
+
+
+@pytest.fixture
+def rollout_chat(turn_template):
+    return turn_template('qwen2_5')
+
+
+def _turn(role, content):
+    return {'role': role, 'content': content}
+
+
+@pytest.mark.parametrize('next_role', ['user', 'tool'])
+@pytest.mark.parametrize('end', ['', '<|im_end|>', '<|im_end|>\n'])
+def test_rollout_separator(rollout_chat, next_role, end):
+    """Keep sampled stops, and only fill missing separator tokens as context."""
+    tok = rollout_chat.tokenizer
+    first = tok.encode('call' + end, add_special_tokens=False)
+    last = tok.encode('done', add_special_tokens=False)
+    messages = [
+        _turn('user', 'start'),
+        _turn('assistant', first),
+        _turn(next_role, 'result'),
+        _turn('assistant', last),
+    ]
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert 'call<|im_end|>\n<|im_start|>user' in tok.decode(row['input_ids'])
+    assert [x for x in row['labels'] if x != -100] == first + last
+
+
+@pytest.mark.parametrize('sample_first', [True, False])
+def test_rollout_mask_preserves_text_turn(rollout_chat, sample_first):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x<|im_end|>\n', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [0.5, 0, 0]}
+    history = [_turn('user', 'prompt'), _turn('assistant', 'text')]
+    rollout = [_turn('user', 'prompt'), _turn('assistant', sample)]
+    messages = rollout + history if sample_first else history + rollout
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert _supervised(tok, row) == ('xtext' if sample_first else 'text<|im_end|>\nx')
+    assert [w for w in row['loss_scale'] if w] == ([0.5] + [1.] * 4 if sample_first else [1.] * 6 + [0.5])
+
+
+def test_text_sft_keeps_turn_ends(rollout_chat):
+    messages = [_turn('user', 'one'), _turn('assistant', 'a'), _turn('user', 'two'), _turn('assistant', 'b')]
+    row = rollout_chat.encode({'messages': messages})
+    assert _supervised(rollout_chat.tokenizer, row) == 'a<|im_end|>\nb<|im_end|>\n'
+
+
+@pytest.mark.parametrize('stop_weight', [0., 0.25, 1.])
+def test_rollout_end_weight(rollout_chat, stop_weight):
+    # Single-token suffix, as in Llama and DeepSeek.
+    rollout_chat.template_meta.suffix = ['<|im_end|>']
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x<|im_end|>', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [1., stop_weight]}
+    row = rollout_chat.encode({'messages': [_turn('user', 'prompt'), _turn('assistant', sample)], 'add_eos': False})
+    assert list(row['input_ids'][-2:]) == ids
+    assert [x for x in row['labels'] if x != -100] == (ids if stop_weight else ids[:1])
+    assert [w for w in row['loss_scale'] if w] == ([1., stop_weight] if stop_weight else [1.])
+
+
+def _two_turns(first):
+    return [_turn('user', 'one'), _turn('assistant', first), _turn('user', 'two'), _turn('assistant', 'y')]
+
+
+@pytest.mark.parametrize('eos_kwargs', [{}, {'add_eos': True}])
+@pytest.mark.parametrize('weight', [1., 0.25])
+def test_token_weighted_sft_keeps_history_end(rollout_chat, eos_kwargs, weight):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('x', add_special_tokens=False)
+    first = {'token_ids': ids, 'loss_scale': [weight]}
+    row = rollout_chat.encode({'messages': _two_turns(first), **eos_kwargs})
+    assert _supervised(tok, row) == 'x<|im_end|>\ny<|im_end|>\n'
+    assert [w for w in row['loss_scale'] if w] == [weight, 1., 1., 1., 1., 1.]
+
+
+def test_kimi_text_history_keeps_message_end(turn_template):
+    template = turn_template('kimi_k3')
+    row = template.encode({'messages': _two_turns('x'), 'add_eos': False})
+    end = '<|close|>message<|sep|><|end_of_msg|>'
+    assert _supervised(template.tokenizer, row).count(end) == 1
+
+
+@pytest.mark.parametrize('name', ['numina', 'openbuddy'])
+def test_rollout_keeps_layout_newline(turn_template, name):
+    template = turn_template(name)
+    tok = template.tokenizer
+    first = tok.encode('x\n', add_special_tokens=False)
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    assert 'x\n\n' in tok.decode(row['input_ids'])
+
+
+def test_rollout_token_id_separator(turn_template):
+    template = turn_template('deepseek')
+    tok = template.tokenizer
+    first = tok.encode('x', add_special_tokens=False) + [tok.eos_token_id]
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    assert 'x<|im_end|>User: two' in tok.decode(row['input_ids'])
+    assert _supervised(tok, row) == 'x<|im_end|>y'
+
+
+def test_rollout_preserves_next_query_bpe(turn_template):
+    template = turn_template('mistral_nemo')
+    tok = template.tokenizer
+    first = tok.encode('x</s>', add_special_tokens=False)
+    # The space after [INST] must merge with the next word even when </s> was sampled.
+    expected = tok.encode('</s>[INST] two[/INST]', add_special_tokens=False)
+    assert tok.convert_tokens_to_ids('Ġt') in expected
+    # Nemo reserves the last query for its system prompt. Check an interior boundary.
+    turns = _two_turns(first) + [_turn('user', 'three')]
+    row = template.encode({'messages': turns + [_turn('assistant', 'z')], 'add_eos': False})
+    template.set_mode('transformers')
+    prompt = template.encode({'messages': turns})
+    for encoded in (row, prompt):
+        ids = list(encoded['input_ids'])
+        start = ids.index(first[-1])
+        assert ids[start:start + len(expected)] == expected
+    assert _supervised(tok, row) == 'x</s>y</s>z'
+
+
+@pytest.mark.parametrize('end, missing', [
+    ('\n', '\n<|EOT|>\n'),
+    ('<|EOT|>', '\n'),
+    ('<|EOT|>\n', ''),
+    ('\n<|EOT|>', '\n'),
+    ('\n<|EOT|>\n', ''),
+])
+def test_rollout_stop_with_optional_leading_newline(turn_template, end, missing):
+    template = turn_template('deepseek_coder')
+    tok = template.tokenizer
+    ids = tok.encode('x' + end, add_special_tokens=False)
+    first = {'token_ids': ids, 'loss_scale': [1.] + [0.] * (len(ids) - 1)}
+    row = template.encode({'messages': _two_turns(first), 'add_eos': False})
+    template.set_mode('transformers')
+    prompt = template.encode({'messages': _two_turns(first)[:-1]})
+    for encoded in (row, prompt):
+        assert 'x' + end + missing + '### Instruction:\ntwo' in tok.decode(encoded['input_ids'])
+        assert list(encoded['input_ids']).count(tok.convert_tokens_to_ids('<|EOT|>')) == 1
+    assert _supervised(tok, row) == 'xy'
+
+
+def test_rollout_mask_after_trained_prompt(turn_template):
+    template = turn_template('qwen2_5', loss_scale='all')
+    tok = template.tokenizer
+    ids = tok.encode('<|im_end|>\n', add_special_tokens=False)
+    sample = {'token_ids': ids, 'loss_scale': [0., 0.]}
+    row = template.encode({'messages': [_turn('user', 'one'), _turn('assistant', sample)], 'add_eos': False})
+    assert list(row['input_ids'][-2:]) == ids
+    assert _supervised(tok, row).endswith('<|im_start|>assistant\n')
+    assert sum(row['loss_scale']) == len(row['input_ids']) - 3
+
+
+def test_opsd_rollout_keeps_teacher_mask():
+    import torch
+
+    from swift.rl_core.data import GKDSample
+    from swift.rlhf_trainers.gkd_helpers import encode_gkd_samples, remap_teacher_logps_to_student_frame
+    from swift.rlhf_trainers.gkd_loss import TeacherOutput, gkd_loss
+    from swift.template import get_template as factory
+
+    tok = _make_tokenizer()
+    template = factory(tok, template_type='qwen2_5')
+    template.set_mode('train')
+    ids = tok.encode('x<|im_end|>\n', add_special_tokens=False)
+    sample = GKDSample(
+        messages=[_turn('user', 'one'), _turn('assistant', 'x')],
+        teacher_prompt='one with a hint',
+        response_token_ids=[ids],
+        response_loss_mask=[[1, 0, 0]],
+        add_eos=False)
+    student, teacher, opsd = encode_gkd_samples([sample], template)
+    assert opsd
+    sl, tl = [template.data_collator(rows)['labels'].roll(-1, dims=-1) for rows in (student, teacher)]
+    assert sl[sl != -100].tolist() == tl[tl != -100].tolist() == ids[:1]
+    output = TeacherOutput(full_logits=torch.zeros((*tl.shape, len(tok))), labels=tl)
+    loss, count = gkd_loss(torch.zeros((*sl.shape, len(tok))), output, sl, beta=0.5, temperature=1.)
+    assert count.item() == 1 and torch.isfinite(loss)
+    remapped = remap_teacher_logps_to_student_frame(torch.ones_like(tl).float(), tl != -100, sl != -100)
+    assert torch.equal(remapped, (sl != -100).float())
+
+
+def test_rollout_tool_inference_matches_training(rollout_chat):
+    tok = rollout_chat.tokenizer
+    first = tok.encode('call<|im_end|>', add_special_tokens=False)
+    turns = [_turn('user', 'start'), _turn('assistant', first), _turn('tool', 'result')]
+    last = tok.encode('done', add_special_tokens=False)
+    train = rollout_chat.encode({'messages': copy.deepcopy(turns) + [_turn('assistant', last)], 'add_eos': False})
+    rollout_chat.set_mode('transformers')
+    prompt = rollout_chat.encode({'messages': turns})
+    assert 'call<|im_end|>\n<|im_start|>user' in tok.decode(prompt['input_ids'])
+    assert list(prompt['input_ids']) == list(train['input_ids'][:-len(last)])
+
+
+def test_rollout_mask_after_assistant_fragment(rollout_chat):
+    tok = rollout_chat.tokenizer
+    ids = tok.encode('<|im_end|>\n', add_special_tokens=False)
+    messages = _two_turns('x')
+    messages.insert(2, _turn('assistant', {'token_ids': ids, 'loss_scale': [0., 0.]}))
+    row = rollout_chat.encode({'messages': messages, 'add_eos': False})
+    assert 'x<|im_end|>\n<|im_start|>user' in tok.decode(row['input_ids'])
+    assert _supervised(tok, row) == 'xy'

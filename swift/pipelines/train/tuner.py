@@ -336,8 +336,9 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
         model = Swift.prepare_model(model, fourier_config)
         logger.info(f'fourier_config: {fourier_config}')
     elif args.tuner_type == 'reft':
+        model_arch = model.model_meta.model_arch
         reft_config = ReftConfig(
-            model_type=model.model_meta.model_arch,
+            model_type=getattr(model_arch, 'arch_name', model_arch),
             layer_key=args.reft_layer_key,
             r=args.reft_rank,
             layers=args.reft_layers,

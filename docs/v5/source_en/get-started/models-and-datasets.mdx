@@ -42,7 +42,7 @@ Caching and downloads are managed by the corresponding hub. The ModelScope cache
 {/* BEGIN AUTO-GENERATED: models */}
 ### Model list
 
-285 model families and 1041 models in total, 314 of which support Megatron training.
+286 model families and 1046 models in total, 314 of which support Megatron training.
 
 The table below lists the models supported by ms-swift:
 - Model ID: the ModelScope model id (linked)
@@ -669,7 +669,7 @@ The table below lists the models supported by ms-swift:
 |[Fengshenbang/Ziya2-13B-Base](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Base)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Base](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Base)|
 |[Fengshenbang/Ziya2-13B-Chat](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Chat)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Chat](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Chat)|
 
-#### Multimodal large models (431)
+#### Multimodal large models (436)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -1053,10 +1053,10 @@ The table below lists the models supported by ms-swift:
 |[Qwen/Qwen3-Omni-30B-A3B-Instruct](https://modelscope.cn/models/Qwen/Qwen3-Omni-30B-A3B-Instruct)|qwen3_omni_moe|qwen3_omni|causal_lm|`transformers>=4.57.dev0`, `soundfile`, `decord`, `qwen_omni_utils>=0.0.9`|&#x2714;|vision, video, audio|[Qwen/Qwen3-Omni-30B-A3B-Instruct](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct)|
 |[Qwen/Qwen3-Omni-30B-A3B-Thinking](https://modelscope.cn/models/Qwen/Qwen3-Omni-30B-A3B-Thinking)|qwen3_omni_moe|qwen3_omni|causal_lm|`transformers>=4.57.dev0`, `soundfile`, `decord`, `qwen_omni_utils>=0.0.9`|&#x2714;|vision, video, audio|[Qwen/Qwen3-Omni-30B-A3B-Thinking](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking)|
 |[Qwen/Qwen3-Omni-30B-A3B-Captioner](https://modelscope.cn/models/Qwen/Qwen3-Omni-30B-A3B-Captioner)|qwen3_omni_moe|qwen3_omni|causal_lm|`transformers>=4.57.dev0`, `soundfile`, `decord`, `qwen_omni_utils>=0.0.9`|&#x2714;|vision, video, audio|[Qwen/Qwen3-Omni-30B-A3B-Captioner](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Captioner)|
-|[Qwen/Qwen3-TTS-12Hz-1.7B-Base](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-Base)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-1.7B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base)|
-|[Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)|
-|[Qwen/Qwen3-TTS-12Hz-0.6B-Base](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base)|
-|[Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)|
+|[Qwen/Qwen3-TTS-12Hz-1.7B-Base](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-Base)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`, `transformers<5`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-1.7B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base)|
+|[Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`, `transformers<5`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)|
+|[Qwen/Qwen3-TTS-12Hz-0.6B-Base](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`, `transformers<5`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base)|
+|[Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice](https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)|qwen3_tts|qwen3_tts|causal_lm|`qwen-tts`, `transformers<5`|&#x2718;|audio, tts|[Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)|
 |[Qwen/Qwen3-VL-2B-Instruct](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct)|qwen3_vl|qwen3_vl|causal_lm|`transformers>=4.57`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct)|
 |[Qwen/Qwen3-VL-2B-Instruct-FP8](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-FP8)|qwen3_vl|qwen3_vl|causal_lm|`transformers>=4.57`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3-VL-2B-Instruct-FP8](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-FP8)|
 |[Qwen/Qwen3-VL-4B-Instruct](https://modelscope.cn/models/Qwen/Qwen3-VL-4B-Instruct)|qwen3_vl|qwen3_vl|causal_lm|`transformers>=4.57`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)|
@@ -1092,6 +1092,11 @@ The table below lists the models supported by ms-swift:
 |[StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-4B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-4B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-9B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-9B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-27B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-27B-AutoThink)|
+|[StartLuxAI/StartLux-Decision-v1.1-0.8B-Instant](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-0.8B-Instant)|startlux_instant|startlux|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-0.8B-Instant](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-0.8B-Instant)|
+|[StartLuxAI/StartLux-Decision-v1.1-2B-Instant](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-2B-Instant)|startlux_instant|startlux|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-2B-Instant](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-2B-Instant)|
+|[StartLuxAI/StartLux-Decision-v1.1-4B-Instant](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-4B-Instant)|startlux_instant|startlux|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-4B-Instant](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-4B-Instant)|
+|[StartLuxAI/StartLux-Decision-v1.1-9B-Instant](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-9B-Instant)|startlux_instant|startlux|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-9B-Instant](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-9B-Instant)|
+|[StartLuxAI/StartLux-Decision-v1.1-27B-Instant](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-27B-Instant)|startlux_instant|startlux|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-27B-Instant](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-27B-Instant)|
 |[stepfun-ai/Step3-VL-10B-Base](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B-Base)|step3_vl|step3_vl|causal_lm|`transformers>=4.57.0`|&#x2718;|vision|[stepfun-ai/Step3-VL-10B-Base](https://huggingface.co/stepfun-ai/Step3-VL-10B-Base)|
 |[stepfun-ai/Step3-VL-10B](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B)|step3_vl|step3_vl|causal_lm|`transformers>=4.57.0`|&#x2718;|vision|[stepfun-ai/Step3-VL-10B](https://huggingface.co/stepfun-ai/Step3-VL-10B)|
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|

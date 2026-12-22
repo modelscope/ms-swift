@@ -441,7 +441,8 @@ def _bind_temperature_calibration(handler, template, model, eval_dataloader, mic
                 # Decision-only callback: whole-batch forward_only -- readout tasks cannot be
                 # split at sample level, so len(batch) micro-batching would trip the readout guard.
                 outputs = model.forward_only(**micro_step_fn(batch, micro_batch_size=None), return_logits=True)
-                rows = [{k: v for k, v in feat.items() if v is not None} for feat in batch]
+                flat_batch = [row for item in batch for row in (item if isinstance(item, (list, tuple)) else [item])]
+                rows = [{k: v for k, v in feat.items() if v is not None} for feat in flat_batch]
                 inputs = template.finalize_batch(template.collate_media([template.pop_media(r) for r in rows]))
                 yield inputs, outputs
         finally:

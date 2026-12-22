@@ -178,16 +178,21 @@ def train_mini_batches(
             chord_forward_backward(
                 model, rl_config, kwargs, chord_fn, step=state.global_step, num_micro_batches=micro_batches)
         else:
-            model.forward_backward(**kwargs)
+            model.forward_backward(**kwargs, return_outputs=False)
         state.handler.on_pre_optimizer_step()
-        model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+        model_metrics = model.clip_grad_and_step(
+            max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
         if critic is not None:
             critic.forward_backward(
-                inputs=original, gradient_accumulation_steps=1, task='value', micro_batch_size=train_batch_size // dp)
+                inputs=original,
+                gradient_accumulation_steps=1,
+                task='value',
+                micro_batch_size=train_batch_size // dp,
+                return_outputs=False)
             critic.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
         state.handler.on_optimizer_step()
         state.micro_step += micro_batches
-        state.record(extra_metrics=metrics)
+        state.record(metrics=model_metrics, extra_metrics=metrics)
         if critic is None:
             state.record_rollout_training(indices)
             state.rollout_memory_metrics()
