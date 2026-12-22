@@ -332,15 +332,6 @@ responses = sampler.sample(
 
 sampler application 同时在 gateway 的 `/api/v1` 下提供 OpenAI 兼容的 `chat/completions` 与 `embeddings` 接口，可用任意 OpenAI 客户端把 `base_url` 指向 `http://<host>:8000/api/v1`，按 `model` 字段指定基础模型或 adapter，不需要本地启动推理服务。
 
-### 采样速度
-
-使用 Qwen3.5-4B 基础模型和 vLLM，在同一台机器上对比本机 Ray 和 Remote。每条样本输入 2048 个 token，实际生成 2048 个 token。下表统计预热后，从客户端提交整批预先编码的输入到收到全部结果的平均用时。
-
-| 每批样本数 | 本机 Ray（秒/批） | Remote（秒/批） |
-|---:|---:|---:|
-| 1 | 57.66 | 56.49 |
-| 4 | 66.54 | 65.50 |
-
 ## Tinker 兼容客户端
 
 已有 Tinker 训练代码只需在导入 `tinker` 前初始化补丁：
@@ -412,6 +403,15 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 同一基础模型可承载多个命名 LoRA adapter。session / token 标识调用方，`per_token_model_limit` 限制每个 token 的模型句柄数量，`max_loras` 限制每实例驻留 adapter 容量，`queue_config` 的 RPS / TPS 约束请求资源。多租户不意味着无限并发或完全独立的基础权重；设置容量，访问权限和数据保留规则，并在训练结束后调用 `remove_adapter()` 释放句柄。
 
 生产部署需配置 `persistence.mode: redis`，API key 认证，TLS 与可信网络。单机 localhost 例子不开放公网；不能把 API 会话持久化当作模型 optimizer 的备份。可观测性通过 `telemetry` 把 traces，metrics 与 logs 以 OTLP 推送到 Collector，接 Grafana 查看。
+
+## 采样速度
+
+使用 Qwen3.5-4B 基础模型和 vLLM，在同一台机器上对比本机 Ray 和 Remote。每条样本输入 2048 个 token，实际生成 2048 个 token。下表统计预热后，从客户端提交整批预先编码的输入到收到全部结果的平均用时。
+
+| 每批样本数 | 本机 Ray（秒/批） | Remote（秒/批） |
+|---:|---:|---:|
+| 1 | 57.66 | 56.49 |
+| 4 | 66.54 | 65.50 |
 
 ## 远程与本机的效率和效果
 
