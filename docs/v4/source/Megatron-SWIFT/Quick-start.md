@@ -86,7 +86,7 @@ modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu2
 | torch        | >=2.0        |             |                    |
 | transformer-engine    | >=2.3       |  2.16.0    |                  |
 | apex |   |  0.1 | |
-| megatron-core    |   >=0.18,<0.21    | 0.20.0      |    或 dev 分支     |
+| megatron-core    |   >=0.18,<0.22    | 0.20.0      |    或 dev 分支     |
 | mcore-bridge    |    >=1.6.5    |  1.6.5    |                  |
 | flash-attn    |        | 2.8.3/4.0.0b15   |                  |
 | transformers | >=4.33       | 5.23.0          |                    |
