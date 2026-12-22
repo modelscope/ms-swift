@@ -92,13 +92,8 @@ class QuantEngine(ProcessorMixin):
         assert export_args.quant_method in {'awq', 'gptq', 'gptq_v2'}
         template = self.template
         n_samples = export_args.quant_n_samples
-        block_size = kwargs.get('max_seq_len') or kwargs.get('seqlen')
-        if block_size is None:
-            if export_args.quant_method == 'awq' and len(args) >= 3:
-                block_size = args[2]
-            elif export_args.quant_method in {'gptq', 'gptq_v2'} and len(args) >= 4:
-                block_size = args[3]
-        block_size = block_size or export_args.max_length
+        # AutoAWQ passes max_seq_len and Optimum GPTQ passes seqlen, both as keywords.
+        block_size = kwargs.get('max_seq_len') or kwargs.get('seqlen') or export_args.max_length
 
         # only use train_dataset
         dataset = load_dataset(
