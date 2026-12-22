@@ -77,9 +77,14 @@ class MiniCPMV4_5Loader(MiniCPMVLoader):
     # The remote model instantiates native Qwen3ForCausalLM; its 5.x rotary embedding reads
     # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
     keeps_rope_parameters = True
-    requires = ['timm', 'transformers>=4.36', 'decord']
+    requires = ['timm', 'transformers>=4.50,<5', 'decord']
     tags = ['vision', 'video']
     models = [('OpenBMB/MiniCPM-V-4_5', 'openbmb/MiniCPM-V-4_5')]
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote MiniCPMV.__init__(self, config) takes no dtype kwarg (4.x forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
 
 
 @register_model
@@ -144,15 +149,15 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
     """MiniCPM-o-4_5: same remote-code ``MiniCPMO`` class and layout as 2_6, but its own chat template
     (``architectures=[]``; 2_6 owns the class name for reverse-lookup).
 
-    **Not usable on transformers 5.5.** The ``transformers==4.51.3`` / ``minicpmo-utils==1.0.6`` pins
-    are deliberate: registering lets id matching resolve and the version check report the real
-    conflict; do not widen the pins without evidence of what they guard.
+    **Not usable on transformers 5.x.** The ``transformers<5`` pin is deliberate: registering lets id
+    matching resolve and the version check report the real conflict; ``minicpmo-utils==1.0.6`` is
+    the package version the checkpoint's remote code was released against.
     """
 
     model_type = 'minicpmo4_5'
     architectures = []
     template = 'minicpmo4_5'
-    requires = ['timm', 'transformers==4.51.3', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
+    requires = ['timm', 'transformers>=4.50,<5', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
     models = [('OpenBMB/MiniCPM-o-4_5', 'openbmb/MiniCPM-o-4_5')]
 
 

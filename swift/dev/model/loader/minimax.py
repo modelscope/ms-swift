@@ -100,6 +100,8 @@ class MiniMaxVLLoader(ModelLoader):
         )
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
+        # Remote MiniMaxVL01ForConditionalGeneration.__init__(self, config) takes no dtype kwarg (4.x forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
         with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
 

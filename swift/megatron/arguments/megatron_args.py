@@ -931,7 +931,8 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 logger.warning('apex is not installed, so gradient accumulation fusion is disabled.')
                 self.gradient_accumulation_fusion = False
         self.callbacks += ['print', 'default_flow']
-        self.callbacks += self.report_to
+        # `report_to none` disables reporters (as in the HF trainer); it is not a callback name.
+        self.callbacks += [r for r in self.report_to if r and r != 'none']
         if self.save_total_limit is not None:
             if self.async_save:
                 raise ValueError('async_save is not supported with save_total_limit.')

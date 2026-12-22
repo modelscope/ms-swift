@@ -66,6 +66,11 @@ class InternLM3Loader(ModelLoader):
     requires = ['transformers>=4.48,<5']
     models = [('Shanghai_AI_Laboratory/internlm3-8b-instruct', 'internlm/internlm3-8b-instruct')]
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote InternLM3ForCausalLM.__init__(self, config) takes no dtype kwarg (4.x forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
 
 @register_model
 class InternVLLoader(ModelLoader):
