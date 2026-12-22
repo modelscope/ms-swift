@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
 from swift.dev.config.validate import _check_decision_packing
+from swift.dev.metric.decision import DecisionEvalLossMetric
 from swift.dev.model.decision_head import (ClefJointSchemaHead, JevVerbalizerHead, KevPointerHead, RecordLayout,
                                            StartLuxInstantHead, StartLuxLetterHead)
 from swift.dev.model.loader import MODEL_MAPPING
@@ -114,6 +115,12 @@ def test_g1_unsupported_families_rejected_at_config_validation(model_type, flag)
     ds_cfg = DatasetConfig(dataset=['d'], packing=(flag == 'packing'))
     with pytest.raises(ValueError):
         _check_decision_packing(model_cfg, tpl_cfg, ds_cfg, is_megatron=False)
+
+
+def test_g1_template_override_cannot_enable_omnijev_packing():
+    model = ModelConfig(model='dummy', model_type='omnijev', task_type='decision', attn_impl='flash_attention_2')
+    with pytest.raises(ValueError, match='omnijev.*does not support packing'):
+        _check_decision_packing(model, TemplateConfig(template='jev'), DatasetConfig(packing=True), is_megatron=False)
 
 
 @pytest.mark.parametrize('model_type', ['generic_decision', 'jev', 'startlux', 'clef', 'kev'])
@@ -727,6 +734,13 @@ def test_g3_kev_head_packed_parity_and_bounds(monkeypatch, kev_batched):
         head(packed_hidden, None, {**packed_meta, 'decide_idx': [6, 7]})
     with pytest.raises(ValueError, match='out of range'):
         head(packed_hidden, None, {**packed_meta, 'opt_idx': [[2, 6], [1, 3, 6]]})
+
+
+def test_eval_loss_weights_only_labeled_questions():
+    metric = DecisionEvalLossMetric(device_mesh=None, process_group=None)
+    metric.accumulate({'labels': torch.tensor([[1., 0.], [0., 0.]])}, {'loss': torch.tensor(3.)})
+    metric.accumulate({'labels': torch.tensor([[1., 0.], [0., 1.], [0.5, 0.5]])}, {'loss': torch.tensor(1.)})
+    assert float(metric.calculate()['loss']) == pytest.approx(1.5)
 
 
 def test_g3_temperature_calibration_flattens_packed_eval_batches():
