@@ -708,18 +708,6 @@ def _log_line(record: dict, loss: float) -> str:
     return f"step {record.get('step')}  loss={loss:.4f}{lr_str}{gn_str}{mtp_str}{channel_str}{correction_str}"
 
 
-def _mtp_metrics(model: Any) -> Dict[str, float]:
-    """Per-depth MTP loss (and acceptance rate, on megatron >= 0.19) for this step, or {}.
-
-    megatron accumulates the MTP loss in its own module-level tracker; it must be drained each
-    step or the reported value grows without bound. Absent on transformers and when MTP is off.
-    """
-    pop = getattr(model, 'pop_mtp_metrics', None)
-    if pop is None:
-        return {}
-    return {key: float(value) for key, value in (pop() or {}).items()}
-
-
 class StepState:
     """The training loop's step cadence, shared by EVERY recipe family (online and offline).
 
@@ -818,12 +806,15 @@ class StepState:
             parts.append(f'eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}')
         return '  ' + '  '.join(parts)
 
-    def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
+    def record(self,
+               *,
+               metrics: Optional[Dict[str, Any]] = None,
+               extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
 
-        Reads the NORMALIZED per-token loss via ``model.calculate_metric`` (the raw
-        ``forward_backward`` loss under ``reduction='sum'`` is a token-sum). The save/eval tail
-        is :meth:`step_tail`'s.
+        ``metrics`` may be returned by the optimizer call; otherwise the NORMALIZED per-token loss
+        is read via ``model.calculate_metric`` (the raw ``forward_backward`` loss under
+        ``reduction='sum'`` is a token-sum). The save/eval tail is :meth:`step_tail`'s.
         """
 
         from twinkle.perf import Perf
@@ -833,7 +824,10 @@ class StepState:
         collect_empty_cache(self.model, self.empty_cache_steps, self.global_step)
         # Tick every registered actor's profiler step counter once per optimizer step (non-blocking).
         Perf.advance_step()
-        metrics = self.model.calculate_metric(is_training=True)
+        if callable(getattr(metrics, 'result', None)):
+            metrics = metrics.result()
+        if metrics is None:
+            metrics = self.model.calculate_metric(is_training=True)
         loss = float(metrics['loss']) if metrics.get('loss') is not None else float('nan')
         if self._logging_config is not None:
             due = self.tracker.should_log(self.global_step)
@@ -845,7 +839,6 @@ class StepState:
         record = {'step': self.global_step}
         record.update(normalize_metric_values(metrics))
         record['loss'] = loss
-        record.update(_mtp_metrics(self.model))
         extra: Dict[str, Any] = {}
         if self._extra_metrics_fn is not None:
             extra = normalize_metric_values(self._extra_metrics_fn())

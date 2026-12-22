@@ -149,6 +149,10 @@ class InputProcessor(TwinkleInputProcessor):
                 and multimodal_graph_adapter is None):
             raise NotImplementedError(
                 f'{type(template).__name__} has no model-layer multimodal graph adapter for this distributed strategy.')
+        # Run after to_transformers_dict and before padding-free metadata (cu_seqlens / max_length)
+        # is derived, so injected dummy tokens are part of every length-dependent field.
+        anchor = self.process_pipeline.index(self.to_transformers_dict)
+        self.process_pipeline.insert(anchor + 1, self._inject_uniform_multimodal_graph)
         self._reranker_rng = None
 
     def prepare_inputs(self, inputs, **kwargs):
@@ -270,6 +274,7 @@ class InputProcessor(TwinkleInputProcessor):
                    inputs: List[InputFeature],
                    micro_batch_size: Optional[int] = None,
                    variable_seq_lengths=False,
+                   to_device: bool = True,
                    **kwargs) -> List[InputFeature]:
         """twinkle's text collate plus each micro-batch's payload batched by the template family."""
         if self._external_collate_fn is not None:
@@ -284,11 +289,11 @@ class InputProcessor(TwinkleInputProcessor):
                                "grouping below no longer mirrors twinkle's collate_fn.")
         if self.template is None:
             return outputs
-        device = Platform.get_local_device()
+        device = Platform.get_local_device() if to_device else None
         for output, indices in zip(outputs, groups):
             batched = self.template.collate_media([media[i] for i in indices])
             for key, value in batched.items():
-                output[key] = value.to(device) if isinstance(value, torch.Tensor) else value
+                output[key] = value.to(device) if to_device and isinstance(value, torch.Tensor) else value
             finalize_batch = getattr(self.template, 'finalize_batch', None)
             if finalize_batch is not None:
                 finalized = finalize_batch(output)
@@ -296,9 +301,18 @@ class InputProcessor(TwinkleInputProcessor):
                     output.clear()
                     output.update(finalized)
             if self._uniform_multimodal_graph and self._multimodal_graph_adapter is not None:
-                if self.device_mesh is not None and getattr(self.device_mesh, 'cp_world_size', 1) > 1:
-                    raise NotImplementedError('Multimodal graph protection must run before CP partitioning.')
-                self._multimodal_graph_adapter.inject_missing_paths(output)
+                self._inject_uniform_multimodal_graph(output)
+        return outputs
+
+    def _inject_uniform_multimodal_graph(self, outputs, **kwargs):
+        """Keep every FSDP rank's vision tower alive, including in the precollated actor tail."""
+        if not self._uniform_multimodal_graph or self._multimodal_graph_adapter is None:
+            return outputs
+        if self.device_mesh is not None and getattr(self.device_mesh, 'cp_world_size', 1) > 1:
+            raise NotImplementedError('Multimodal graph protection must run before CP partitioning.')
+        items = outputs if isinstance(outputs, list) else [outputs]
+        for output in items:
+            self._multimodal_graph_adapter.inject_missing_paths(output)
         return outputs
 
     def _micro_batch_groups(self, n: int, micro_batch_size: Optional[int]) -> List[List[int]]:

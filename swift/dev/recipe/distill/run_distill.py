@@ -73,11 +73,16 @@ def train_distill_rows(
         state.publish_state()
         state.handler.on_step_begin()
         cluster.model.forward_backward(
-            inputs=copy_inputs(update), gradient_accumulation_steps=1, micro_batch_size=micro_batch_size, **signal)
+            inputs=copy_inputs(update),
+            gradient_accumulation_steps=1,
+            micro_batch_size=micro_batch_size,
+            return_outputs=False,
+            **signal)
         state.handler.on_pre_optimizer_step()
-        cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+        metrics = cluster.model.clip_grad_and_step(
+            max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
         state.handler.on_optimizer_step()
-        state.record(extra_metrics={**balance_metrics, **scores.metrics})
+        state.record(metrics=metrics, extra_metrics={**balance_metrics, **scores.metrics})
         optimizer_steps += 1
         state.step_tail(save=save)
     return optimizer_steps

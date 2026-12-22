@@ -57,6 +57,7 @@ def validate_configs(
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
     _check_lazy_tokenize(dataset_config)
+    _check_preference_data_mode(dataset_config, rl_config)
     _check_data_sharding(dataset_config)
     _check_streaming(dataset_config)
     _check_train_mixing(dataset_config)
@@ -2497,6 +2498,20 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
                          'sorts on is only produced by eager encoding (AddLengthPreprocessor).')
 
 
+def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
+    """Offline paired preference types support map-style packing; KTO and streaming packing do not."""
+    if not dataset_config.packing:
+        return
+    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES:
+        return
+    if dataset_config.streaming:
+        raise ValueError(f'{rl_config.rl_type} does not support streaming packing; '
+                         'use a map-style dataset or disable packing.')
+    if rl_config.rl_type == 'kto':
+        raise ValueError('kto does not support packing with the preference encoder; '
+                         'disable packing or use a paired preference rl_type.')
+
+
 def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
     """Explicit lazy_tokenize=True conflicts with packing / streaming.
 
@@ -2515,7 +2530,7 @@ def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
 def _check_data_sharding(dataset_config: 'DatasetConfig') -> None:
     """data_sharding needs a shuffled order to reshuffle; it is a no-op under sequential reads.
 
-    The group_by_length conflict is NOT fatal here: build_dataset warns and downgrades.
+    The group_by_length conflict is NOT fatal here: build_dataloaders warns and downgrades.
     """
     if dataset_config.data_sharding and not dataset_config.train_dataloader_shuffle:
         raise ValueError('data_sharding requires train_dataloader_shuffle=True: it only changes the SCOPE of the '

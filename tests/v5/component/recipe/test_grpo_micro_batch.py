@@ -52,7 +52,7 @@ def make_state(ga=4, dp=2, max_steps=100):
     # The RL loop publishes the loop position onto the callback state before on_step_begin; the
     # stub carries the same no-op face the real StepState method has.
 
-    def record(*, extra_metrics=None):
+    def record(*, metrics=None, extra_metrics=None):
         state.global_step += 1
         state.balance_metrics.append(extra_metrics)
 

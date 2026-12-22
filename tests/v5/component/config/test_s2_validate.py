@@ -18,12 +18,13 @@ from swift.dev.config.validate import (  # isort: skip
     _check_dynamic_sampling, _check_eval_generation, _check_eval_iters, _check_galore, _check_group_by_length,
     _check_grpo_cached_dataset, _check_grpo_controls, _check_grpo_truncation_strategy, _check_lazy_tokenize,
     _check_logging, _check_megatron_attn_backend, _check_megatron_fsdp, _check_megatron_recompute, _check_muon,
-    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_reference, _check_prm, _check_quantization,
-    _check_reference_sync, _check_remote_rl, _check_rl_advanced, _check_rl_padding_free, _check_rl_padding_side,
-    _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay, _check_sampling_replay, _check_save_total_limit,
-    _check_selective_recompute, _check_sequence_parallel_tp, _check_streaming_publication, _check_tp_comm_overlap,
-    _check_unsloth_eval, _check_unsloth_strategy, _streams_under_none, _sync_only_feature, validate_convert_config,
-    validate_infer_config, validate_multi_turn_config, validate_rollout_config)
+    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_data_mode, _check_preference_reference,
+    _check_prm, _check_quantization, _check_reference_sync, _check_remote_rl, _check_rl_advanced,
+    _check_rl_padding_free, _check_rl_padding_side, _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay,
+    _check_sampling_replay, _check_save_total_limit, _check_selective_recompute, _check_sequence_parallel_tp,
+    _check_streaming_publication, _check_tp_comm_overlap, _check_unsloth_eval, _check_unsloth_strategy,
+    _streams_under_none, _sync_only_feature, validate_convert_config, validate_infer_config, validate_multi_turn_config,
+    validate_rollout_config)
 
 
 def _explicit(config, *names):
@@ -631,6 +632,20 @@ def test_data_knob_conflicts():
     from swift.dev.config.validate import _check_streaming
     with pytest.raises(ValueError, match='cached_dataset'):
         _check_streaming(DatasetConfig(streaming=True, cached_dataset=['c']))
+
+
+def test_preference_packing_is_refused_by_validation():
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        with pytest.raises(ValueError, match='streaming packing'):
+            _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), RLConfig(rl_type=rl_type))
+    with pytest.raises(ValueError, match='does not support packing'):
+        _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='kto'))
+    for rl_type in ('dpo', 'cpo', 'orpo', 'simpo', 'rm'):
+        _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
+    _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='grpo'))
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        _check_preference_data_mode(DatasetConfig(streaming=True, packing=False), RLConfig(rl_type=rl_type))
+    _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), None)
 
 
 def test_optimizer_knob_gates():

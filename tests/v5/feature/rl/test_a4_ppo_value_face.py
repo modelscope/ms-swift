@@ -189,7 +189,7 @@ class _ToyModel:
         loss = (self.weight**2).sum()
         loss.backward()
 
-    def clip_grad_and_step(self, max_grad_norm=None, gradient_accumulation_steps=1):
+    def clip_grad_and_step(self, max_grad_norm=None, gradient_accumulation_steps=1, return_metrics=False):
         if self.leak:
             # single-point defect simulation: the critic optimizer ALSO owns the actor param
             self.actor.opt.step()
@@ -228,7 +228,7 @@ class _ToyState:
     def on_optimizer_step(self):
         pass
 
-    def record(self, extra_metrics=None):
+    def record(self, metrics=None, extra_metrics=None):
         self.records += 1
         self.global_step += 1
 

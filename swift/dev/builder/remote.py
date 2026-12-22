@@ -260,6 +260,14 @@ class RemoteModel:
     def forward_backward(self, *args: Any, **kwargs: Any) -> Any:
         return self._handle.forward_backward(*args, **_remote_forward_kwargs(kwargs))
 
+    def clip_grad_and_step(self, *args: Any, **kwargs: Any) -> Any:
+        response = self._handle.clip_grad_and_step(*args, **kwargs)
+        if not kwargs.get('return_metrics'):
+            return response
+        missing = object()
+        result = getattr(response, 'result', missing)
+        return response if result is missing or callable(result) else result
+
     def task_head_temperatures(self, *, adapter_name: str = 'default', update: Optional[dict] = None) -> Any:
         """Translate the temperature response onto the TrainableModel return shape."""
         response = self._handle.task_head_temperatures(adapter_name=adapter_name, update=update)

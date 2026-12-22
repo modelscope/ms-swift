@@ -2,13 +2,17 @@
 
 import pytest
 from importlib import import_module
+from twinkle import DeviceMesh
+from twinkle.infra.dispatch import _dispatch_args
+from twinkle.processor import is_precollated_batch, make_precollated_batch, precollated_sample_counts
 from types import SimpleNamespace
 
 from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RolloutConfig,
                               TemplateConfig, TrainConfig)
 from swift.dev.config.process import policy_replay_count
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.offline import _collate_in_worker
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder, preference_row_transform
 from swift.dev.recipe.sft.run_sft import _supervised_micro_kwargs
 from swift.dev.recipe.supervised import fit_supervised, run_supervised
 from swift.dev.recipe.utils import plan_supervised_steps, resume_training, rollout_step_budget, training_progress
@@ -20,16 +24,23 @@ class Model:
         self.device_mesh = SimpleNamespace(data_world_size=dp)
         self.calls, self.steps = [], 0
         self.saved = []
+        self.metric_calls = 0
+        self.forward_only_calls = []
 
     def forward_backward(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
         self.calls.append(kwargs)
+
+    def forward_only(self, **kwargs):
+        self.forward_only_calls.append(kwargs)
+        return {'logps': [[0.0]]}
 
     def clip_grad_and_step(self, **kwargs):
         assert kwargs['gradient_accumulation_steps'] == 1
         self.steps += 1
 
     def calculate_metric(self, **kwargs):
+        self.metric_calls += 1
         return {'loss': 0.0}
 
     def save(self, name, **kwargs):
@@ -53,7 +64,7 @@ def state(model=None, max_steps=100):
     )
     result.tracker = SimpleNamespace(log=lambda *args, **kwargs: None)
 
-    def record(extra_metrics=None):
+    def record(metrics=None, extra_metrics=None):
         result.global_step += 1
 
     result.record = record
@@ -108,6 +119,7 @@ def test_offline_entry_submits_full_and_short_updates(tmp_path, preference, mode
     assert [len(call['inputs']) for call in model.calls] == [update_batch_size * factor, train_batch_size * factor]
     assert [call['micro_batch_size'] for call in model.calls] == [2 * factor] * 2
     assert model.steps == len(history) == 2
+    assert model.metric_calls == model.steps
     assert [training_progress(checkpoint) for checkpoint in model.saved] == [(1, 4), (2, 5)]
     if preference:
         assert [row['input_ids'][0] for row in model.calls[0]['inputs']
@@ -209,9 +221,291 @@ def test_public_resume_restores_update_micro_and_data_positions(tmp_path, ignore
 
 
 def test_preference_dispatch_rejects_a_tail_that_would_split_pairs():
-    encoder = PreferenceBatchEncoder(Model(2), None, rl_type='dpo', data_parallel_size=2)
+    encoder = PreferenceBatchEncoder(Model(2), None, rl_type='dpo', input_data_world_size=2)
     with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
         encoder([{}, {}, {}], micro_batch_size=2)
+
+
+def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
+    model = Model()
+    encoder = PreferenceBatchEncoder(model, None, rl_type='dpo', reference=model)
+    batch = dict(make_precollated_batch({'input_ids': [1], 'labels': [-100]}, 1))
+
+    kwargs = encoder([batch], micro_batch_size=1)
+
+    assert 'compute_reference' not in kwargs
+    assert model.forward_only_calls[0]['disable_lora'] is True
+    assert kwargs['ref_logps'] is not None
+    assert kwargs['micro_batch_size'] is None
+    assert is_precollated_batch(kwargs['inputs'][0])
+    assert precollated_sample_counts(kwargs['inputs']) == [1]
+
+
+@pytest.mark.parametrize('shared_reference', [False, True])
+@pytest.mark.parametrize('nested_reference', [False, True])
+@pytest.mark.parametrize('local_batch_count', [1, 2])
+def test_preference_encoder_preserves_reference_micro_batch_boundaries(local_batch_count, shared_reference,
+                                                                       nested_reference):
+    counts = [2, 1] * local_batch_count
+    ref_logps = list(range(sum(counts)))
+    nested = []
+    offset = 0
+    for count in counts:
+        nested.append(ref_logps[offset:offset + count])
+        offset += count
+    returned_logps = [nested] if nested_reference else ref_logps
+    calls = []
+
+    class Policy(Model):
+
+        def forward_only(self, **kwargs):
+            calls.append((kwargs['inputs'], kwargs['micro_batch_size'], kwargs.get('disable_lora')))
+            return {'logps': returned_logps}
+
+    class Reference:
+
+        def forward_only(self, *, inputs, micro_batch_size, **kwargs):
+            calls.append((inputs, micro_batch_size, kwargs.get('disable_lora')))
+            return {'logps': returned_logps}
+
+    mesh = DeviceMesh.from_spec('dp2')
+    policy = Policy(2)
+    policy.device_mesh = mesh
+    reference = policy if shared_reference else Reference()
+    encoder = PreferenceBatchEncoder(policy, None, rl_type='dpo', reference=reference)
+    batches = [make_precollated_batch({'input_ids': [index]}, count) for index, count in enumerate(counts)]
+
+    kwargs = encoder(batches, micro_batch_size=1)
+    dispatched = _dispatch_args(['p0', 'p1'], 'slice_dp', 'all', mesh, (), kwargs)
+
+    assert calls == [(batches, None, True if shared_reference else None)]
+    assert [item[2]['inputs'] for item in dispatched
+            ] == [batches[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)]
+    expected = []
+    offset = 0
+    for count in counts:
+        expected.append(ref_logps[offset:offset + count])
+        offset += count
+    assert [item[2]['ref_logps'] for item in dispatched
+            ] == [expected[rank * local_batch_count:(rank + 1) * local_batch_count] for rank in range(2)]
+    assert 'compute_reference' not in kwargs
+
+
+def test_preference_encoder_consumes_encoded_rows_without_worker():
+
+    class NoEncodeTemplate:
+
+        def encode(self, row):
+            raise AssertionError('encoded preference rows must not be encoded again')
+
+    encoder = PreferenceBatchEncoder(None, NoEncodeTemplate(), rl_type='dpo')
+    rows = [{
+        'chosen_input_ids': [1],
+        'chosen_labels': [1],
+        'rejected_input_ids': [2],
+        'rejected_labels': [2],
+    }]
+
+    kwargs = encoder(rows, micro_batch_size=1)
+
+    assert [row['input_ids'] for row in kwargs['inputs']] == [[1], [2]]
+    assert kwargs['micro_batch_size'] == 2
+
+
+def test_worker_preference_collate_rejects_a_tail_that_would_split_pairs():
+
+    class Processor:
+
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
+
+    rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
+    with pytest.raises(ValueError, match='whole chosen/rejected pairs'):
+        _collate_in_worker(Processor(), rows, data_world_size=2, row_transform=preference_row_transform)
+
+
+@pytest.mark.parametrize('data_world_size', [1, 2])
+def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
+
+    class Processor:
+
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
+
+    rows = [{'chosen_input_ids': [index], 'rejected_input_ids': [-index]} for index in range(3)]
+    batches = _collate_in_worker(
+        Processor(), [rows[:2], rows[2:]], data_world_size=data_world_size, row_transform=preference_row_transform)
+
+    if data_world_size == 1:
+        assert [[feature['input_ids'][0] for feature in batch['features']]
+                for batch in batches] == [[0, 0, 1, -1, 2, -2]]
+        assert precollated_sample_counts(batches) == [6]
+    else:
+        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1],
+                                                                                                     [2, -2]]
+        assert precollated_sample_counts(batches) == [4, 2]
+
+
+def test_worker_preference_collate_encodes_raw_rows_before_pair_transform():
+    encoded = []
+
+    def batch_encode(rows):
+        encoded.extend(rows)
+        return [{
+            'chosen_input_ids': [row['id']],
+            'rejected_input_ids': [-row['id']],
+        } for row in rows]
+
+    class Processor:
+        template = SimpleNamespace(batch_encode=batch_encode)
+
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
+
+    rows = [{'id': 1}, {'id': 2}]
+    batches = _collate_in_worker(Processor(), rows, row_transform=preference_row_transform)
+
+    assert encoded == rows
+    assert [feature['input_ids'][0] for feature in batches[0]['features']] == [1, -1, 2, -2]
+
+
+def test_worker_preference_collate_rejects_a_packed_tail_that_breaks_dp():
+
+    class Processor:
+
+        def __call__(self, rows, *, stop_after=None, **kwargs):
+            assert stop_after == 'collate_fn'
+            return make_precollated_batch({'features': rows}, len(rows))
+
+    rows = [{'chosen_input_ids': [1], 'rejected_input_ids': [-1]}]
+    with pytest.raises(ValueError, match='pack group count divisible by DP=2'):
+        _collate_in_worker(Processor(), [rows], data_world_size=2, row_transform=preference_row_transform)
+
+
+@pytest.mark.parametrize('rl_type', ['dpo', 'cpo', 'orpo', 'simpo', 'rm'])
+@pytest.mark.parametrize(('streaming', 'packing', 'lazy_tokenize', 'expected_encode'), [
+    (False, True, None, True),
+    (False, False, None, True),
+    (False, False, False, True),
+    (True, False, None, False),
+])
+def test_paired_preference_data_mode_respects_streaming_and_packing(monkeypatch, rl_type, streaming, packing,
+                                                                    lazy_tokenize, expected_encode):
+    assembly = import_module('swift.dev.recipe.rlhf.assembly')
+    offline = import_module('swift.dev.recipe.offline')
+    builders = import_module('swift.dev.builder')
+    captured = {}
+
+    def build_offline_objects(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(template=None, model=None)
+
+    monkeypatch.setattr(builders, 'build_ref_model', lambda *args, **kwargs: None)
+    monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        distributed=DistributedConfig(),
+        rl=RLConfig(rl_type=rl_type, ref_model='m'),
+        tuner=None,
+        dataset=DatasetConfig(packing=packing, streaming=streaming, lazy_tokenize=lazy_tokenize),
+        rollout=None,
+        megatron=None,
+        moe=None,
+        train=None,
+    )
+
+    assembly.build_preference_objects(configs, recipe='run_dpo')
+
+    assert captured['encode'] is expected_encode
+    assert captured['row_transform'] is (preference_row_transform if expected_encode else None)
+    assert configs.dataset.lazy_tokenize is lazy_tokenize
+
+
+def test_offline_sft_installs_worker_collate_without_preference_transform(monkeypatch):
+    offline = import_module('swift.dev.recipe.offline')
+    captured = {}
+    collate_args = []
+
+    def build_worker_collate(*args):
+        collate_args.extend(args)
+        return 'worker_collate'
+
+    monkeypatch.setattr(offline, '_build_worker_collate', build_worker_collate)
+    monkeypatch.setattr(offline, 'build_dataloaders', lambda *args, **kwargs: captured.update(kwargs))
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        train=None,
+        distributed=SimpleNamespace(mode='local'),
+        dataset=SimpleNamespace(streaming=False),
+    )
+
+    offline._build_offline_dataloader(configs, None, None, encode=True, validate_raw=False, row_transform=None)
+
+    assert captured['collate_fn'] == 'worker_collate'
+    assert collate_args[-1] is None
+
+    captured.clear()
+    offline._build_offline_dataloader(
+        configs, SimpleNamespace(task_type='reranker'), None, encode=True, validate_raw=False, row_transform=None)
+    assert captured['collate_fn'] is None
+
+
+def test_offline_ray_worker_collate_uses_model_dp_width(monkeypatch):
+    offline = import_module('swift.dev.recipe.offline')
+    captured = {}
+
+    def build_worker_collate(*args):
+        captured['collate_args'] = args
+        return 'worker_collate'
+
+    monkeypatch.setattr(offline, '_build_worker_collate', build_worker_collate)
+    monkeypatch.setattr(offline, 'resolve_rl_dp_size', lambda *args: 3)
+    monkeypatch.setattr(offline, 'build_dataloaders', lambda *args, **kwargs: captured.update(kwargs))
+    configs = SimpleNamespace(
+        model=SimpleNamespace(task_type='causal_lm'),
+        template=SimpleNamespace(sequence_parallel_size=1),
+        train=None,
+        distributed=SimpleNamespace(mode='ray'),
+        dataset=SimpleNamespace(streaming=False),
+    )
+
+    offline._build_offline_dataloader(
+        configs, SimpleNamespace(task_type='causal_lm'), None, encode=True, validate_raw=False, row_transform=None)
+
+    assert captured['collate_args'][5] == 3
+    assert captured['collate_fn'] == 'worker_collate'
+
+
+@pytest.mark.parametrize(('mode', 'expected_dp'), [('local', 1), ('ray', 2)])
+def test_preference_encoder_uses_cluster_input_layout(monkeypatch, mode, expected_dp):
+    run_dpo_module = import_module('swift.dev.recipe.rlhf.run_dpo')
+    assembly = import_module('swift.dev.recipe.rlhf.assembly')
+    captured = {}
+    model = SimpleNamespace(device_mesh=SimpleNamespace(data_world_size=2))
+    cluster = SimpleNamespace(model=model, template=None, input_data_world_size=expected_dp)
+
+    def run_supervised(*args, **kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(assembly, 'build_preference_objects', lambda *args, **kwargs: (cluster, None))
+    monkeypatch.setattr(run_dpo_module, 'run_supervised', run_supervised)
+    run_dpo_module.run_dpo(
+        ModelConfig(model='unused'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(mode=mode),
+        CheckpointConfig(),
+        RLConfig(rl_type='dpo'),
+    )
+
+    assert captured['micro_step_fn'].input_data_world_size == expected_dp
 
 
 @pytest.mark.accel(1)
