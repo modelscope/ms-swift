@@ -126,3 +126,10 @@ USE_SWIFT_V5=1 swift infer --model Qwen/Qwen3.5-4B \
 超长数据可选择 `delete`，`left`，`right` 或 `split`。删除保留完整样本语义但减少样本数；截断可能移除问题或最终答案；切分可能破坏多轮，媒体或工具关联，需要结合任务确认。先检查有效样本数和回复是否被保留，再调整长度。
 
 packing / padding-free 改变 batch 的组织方式，不改变原始消息协议。序列边界，位置编码和 loss mask 必须随 batch 一起保留，由模板与 dataloader 处理。完整参数见 [CLI](./cli.mdx)，组件分工见 [MP 分离](./mp-separation.mdx)。
+
+## Decision packing
+
+对于 `task_type=decision`，继承 `DecisionBatchMixin` 的模板默认声明 `support_padding_free = False` 与 `support_multimodal_padding_free = False`（fail-closed）。当前支持的纯文本因果家族为 `generic_decision`、`jev`、`startlux`、`clef` 及 `KEV_BRANCH=0` 下的 `kev`；双向注意力家族（`startlux_instant`、`thx02`、`h2o`、`d3`）、`omnijev`、`laya`、`KEV_BRANCH=1` 与多模态决策输入会被显式拒绝。外部自定义决策插件可在 `DecisionBatchMixin` 模板上声明 `support_padding_free = True`，在 `ScoringLoader` 上声明 `packing_attn_impls` / `validate_packing_config(...)`，并通过 `RecordLayout`（`last_positions`、`relative_positions`、`iter_record_slices`）统一屏蔽 packed 与 padded 坐标差异。
+
+- `generic_decision` 要求 backbone 在记录边界隔离所有状态。对于混合架构，请确认执行后端能分段处理卷积并重置递推状态。仅开启 FlashAttention 仍可能导致记录间信息泄漏。未确认支持时，请关闭 packing 和 padding_free。
+- v5 训练使用 twinkle Transformers 后端。直接调用 `Template.data_collator` 只负责组批并提供记录边界元数据。原生 Hugging Face 执行器需自行传递变长注意力参数，并为 Qwen3.5 等模型提供分段卷积和递推状态隔离。
