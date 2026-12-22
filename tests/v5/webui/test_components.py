@@ -91,6 +91,17 @@ def test_remote_clip_grad_and_step_unwraps_returned_metrics():
     assert metrics == {'loss': '0.1'}
 
 
+def test_remote_clip_grad_and_step_returns_none_result_as_metrics():
+    from swift.dev.builder.remote import RemoteModel
+    from swift.dev.config import DistributedConfig
+
+    handle = Mock()
+    handle.clip_grad_and_step.return_value = SimpleNamespace(result=None)
+    model = RemoteModel(handle, distributed_config=DistributedConfig(mode='remote', backend='megatron'))
+    metrics = model.clip_grad_and_step(max_grad_norm=1.0, return_metrics=True)
+    assert metrics is None
+
+
 def test_train_step_propagates_clip_failure_instead_of_metric_fallback():
     from swift.dev.builder.remote import RemoteLossSpec, RemoteModel
     from swift.dev.config import DistributedConfig

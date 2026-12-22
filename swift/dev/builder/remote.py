@@ -264,8 +264,9 @@ class RemoteModel:
         response = self._handle.clip_grad_and_step(*args, **kwargs)
         if not kwargs.get('return_metrics'):
             return response
-        result = getattr(response, 'result', None)
-        return result if result is not None and not callable(result) else response
+        missing = object()
+        result = getattr(response, 'result', missing)
+        return response if result is missing or callable(result) else result
 
     def task_head_temperatures(self, *, adapter_name: str = 'default', update: Optional[dict] = None) -> Any:
         """Translate the temperature response onto the TrainableModel return shape."""

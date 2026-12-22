@@ -171,6 +171,61 @@ def test_uniform_multimodal_graph_runs_on_precollated_actor_tail():
     assert actor_batch.pop('_injected_dummy') is True
 
 
+def test_uniform_multimodal_graph_injection_precedes_padding_free_metadata():
+    from swift.dev.model.keep_alive import inject_dummy_media
+
+    class _Adapter:
+
+        def inject_missing_paths(self, batch):
+            return inject_dummy_media(
+                batch,
+                make_dummy=lambda: {
+                    'num_tokens': 4,
+                    'pixel_values': torch.zeros(1, 3, 2, 2),
+                    'image_grid_thw': torch.tensor([[1, 2, 2]]),
+                },
+                image_token_id=99,
+            )
+
+    template = _template(Gemma3VisionTemplate)
+    template.media_types = ('image', )
+    actor = InputProcessor(
+        template=template,
+        framework='transformers',
+        padding_free=True,
+        multimodal_graph_adapter=_Adapter(),
+        uniform_multimodal_graph=True,
+    )
+    for pipeline in (actor.actor_pipeline, actor.process_pipeline):
+        assert pipeline.index(actor._inject_uniform_multimodal_graph) == pipeline.index(actor.to_transformers_dict) + 1
+
+    batch = {
+        'input_ids': torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]]),
+        'labels': torch.tensor([[-100, 2, 3, 4, 5, 6, 7, 8]]),
+        'position_ids': torch.arange(8).unsqueeze(0),
+        'attention_mask': torch.ones(1, 8),
+    }
+    out = actor(
+        [make_precollated_batch(batch, 1)],
+        gdn_padding_free_enabled=True,
+        hf_config=SimpleNamespace(_attn_implementation='flash_attention_2'),
+        enable_sp=False,
+    )
+    assert out['input_ids'].shape[-1] == 12
+    assert out['cu_seq_lens_q'].tolist()[-1] == 12
+    assert out['max_length_q'] == 12
+
+    non_precollated = _pipeline(
+        actor,
+        [copy.deepcopy(_gemma_rows()[1])],
+        gdn_padding_free_enabled=True,
+        hf_config=SimpleNamespace(_attn_implementation='flash_attention_2'),
+        enable_sp=False,
+    )[0]
+    assert non_precollated['input_ids'].shape[-1] == 7
+    assert non_precollated['cu_seq_lens_q'].tolist()[-1] == 7
+
+
 def test_worker_collate_encodes_raw_text_rows():
     encoded = []
 
