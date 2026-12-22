@@ -3,6 +3,7 @@ export USE_SWIFT_V5=1
 # DeepSeek-V4.1-Flash-1214 LoRA SFT (Megatron, EP8 on one 8-GPU node).
 # V4.1 does not support TP/SP: tensor parallel stays 1 and EP8 shards the 384 experts.
 # LoRA adapts the attention projections only; TensorBoard curves land under ${OUTPUT_DIR}/runs.
+# SFT leaves MCORE_BRIDGE_V41_FAKE_QAT unset (no rollout logprob alignment needed); GRPO enables it.
 #
 # Install (conda env, Python 3.12; SFT needs no vLLM):
 #   pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"

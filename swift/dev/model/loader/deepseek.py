@@ -486,6 +486,7 @@ class DeepseekV411017Loader(DeepseekV41Loader):
     model_type = 'deepseek_v41_1017'
     template = 'deepseek_v41_1017'
     architectures = []  # template variant of deepseek_v41
+    mcore_model_type = 'deepseek_v41'
     models = [
         ('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash'),
         ('deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'),
