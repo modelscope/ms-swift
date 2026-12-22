@@ -470,6 +470,10 @@ swift export \
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, issue requirements and testing. AI-assisted contributions must also follow [`AGENTS.md`](AGENTS.md); a human must review the changes and submit the PR.
 
+## 🙏 Acknowledgements
+
+The development and maintenance of ms-swift 5.0 have benefited from the support of many open-source partners. Alongside the ModelScope engineering team, we have collaborated with China Merchants Bank's open-source team through workshops and received strong support from technical partners across hardware platforms and from community developers.
+
 ## 💬 Community & Support
 
 Join Discord or WeChat for usage questions and discussion. Report bugs through [GitHub Issues](https://github.com/modelscope/ms-swift/issues).
