@@ -332,6 +332,15 @@ responses = sampler.sample(
 
 The sampler application also exposes OpenAI-compatible `chat/completions` and `embeddings` endpoints under `/api/v1` on the gateway. Any OpenAI client can point `base_url` at `http://<host>:8000/api/v1` and specify the base model or adapter in the `model` field, without starting a local inference service.
 
+### Sampling speed
+
+We compared local Ray and Remote on the same host using the Qwen3.5-4B base model with vLLM. Each sample had 2048 input tokens and generated 2048 output tokens. The table shows the mean time after warm-up from submitting a batch of pretokenized inputs to receiving all results on the client.
+
+| Samples per batch | Local Ray (s/batch) | Remote (s/batch) |
+|---:|---:|---:|
+| 1 | 57.66 | 56.49 |
+| 4 | 66.54 | 65.50 |
+
 ## Tinker-compatible client
 
 Existing Tinker training code only needs the patch initialized before importing `tinker`:

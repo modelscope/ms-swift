@@ -332,6 +332,15 @@ responses = sampler.sample(
 
 sampler application 同时在 gateway 的 `/api/v1` 下提供 OpenAI 兼容的 `chat/completions` 与 `embeddings` 接口，可用任意 OpenAI 客户端把 `base_url` 指向 `http://<host>:8000/api/v1`，按 `model` 字段指定基础模型或 adapter，不需要本地启动推理服务。
 
+### 采样速度
+
+使用 Qwen3.5-4B 基础模型和 vLLM，在同一台机器上对比本机 Ray 和 Remote。每条样本输入 2048 个 token，实际生成 2048 个 token。下表统计预热后，从客户端提交整批预先编码的输入到收到全部结果的平均用时。
+
+| 每批样本数 | 本机 Ray（秒/批） | Remote（秒/批） |
+|---:|---:|---:|
+| 1 | 57.66 | 56.49 |
+| 4 | 66.54 | 65.50 |
+
 ## Tinker 兼容客户端
 
 已有 Tinker 训练代码只需在导入 `tinker` 前初始化补丁：
