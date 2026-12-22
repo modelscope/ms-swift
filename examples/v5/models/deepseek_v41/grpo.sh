@@ -8,7 +8,7 @@ export USE_SWIFT_V5=1
 # Install (conda env, Python 3.12):
 #   # rollout needs native DeepSeek-V4.1 support in vLLM >= 0.35
 #   pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
-#   pip install -e . && pip install -e mcore-bridge
+#   pip install -e . && pip install git+https://github.com/modelscope/mcore-bridge.git
 
 MODEL=${MODEL:-deepseek-ai/DeepSeek-V4.1-Flash-1214}
 DATASET=${DATASET:-DAPO-Math-17k#2048}

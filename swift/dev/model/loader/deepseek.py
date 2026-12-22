@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import List, Optional
-
 from transformers import AutoConfig, PretrainedConfig
+from typing import List, Optional
 
 from .base import ModelArch, ModelLoader, register_model
 
@@ -15,6 +14,7 @@ except ImportError:
 
     def strict(cls):
         return cls
+
 
 try:
     from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config

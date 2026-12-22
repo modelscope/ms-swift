@@ -6,7 +6,7 @@ export USE_SWIFT_V5=0
 #   then ms-swift and the mcore-bridge:
 #     pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #     pip install -e .              # ms-swift (run from the repo root)
-#     pip install -e mcore-bridge   # DeepSeek-V4.1 Megatron bridge/loader
+#     pip install git+https://github.com/modelscope/mcore-bridge.git   # DeepSeek-V4.1 bridge/loader
 # - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on native
 #   DeepSeek-V4.1 support in vLLM (release >= 0.35; older builds can use the official
 #   vllm/vllm-openai:deepseekv41-flash image).
