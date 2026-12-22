@@ -75,7 +75,7 @@ def publish_policy(
         if on_lend is not None:
             on_lend()
     if rollout_config.vllm_engine_kwargs.get('enable_lora'):
-        engine.sync_weights(merge_and_sync=False)
+        engine.sync_weights(merge_and_sync=False, skip_base_sync=True)
     else:
         engine.sync_weights()
     if colocate and on_lend is not None:

@@ -262,12 +262,12 @@ def test_publish_policy_lora_uses_twinkle_manager_sync_signature():
 
     class _Manager:
 
-        def sync_weights(self, merge_and_sync=True):
-            calls.append(merge_and_sync)
+        def sync_weights(self, merge_and_sync=True, skip_base_sync=False):
+            calls.append((merge_and_sync, skip_base_sync))
 
     rollout_config = SimpleNamespace(vllm_engine_kwargs={'enable_lora': True})
     publish_policy(_Manager(), rollout_config, colocate=False)
-    assert calls == [False]
+    assert calls == [(False, True)]
 
     publish_policy(_Manager(), SimpleNamespace(vllm_engine_kwargs={}), colocate=False)
-    assert calls == [False, True]
+    assert calls == [(False, True), (True, False)]
