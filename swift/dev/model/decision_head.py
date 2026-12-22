@@ -2111,7 +2111,7 @@ class KevPointerHead(ScoringHead):
     def _pointer_logits(self, h_decide: torch.Tensor, h_opts: torch.Tensor) -> torch.Tensor:
         """The pointer score: q(decide) · k(option) scaled; temperature (eval-time only) applied."""
         z = (self.k(h_opts) * self.q(h_decide)).sum(-1) * self.scale
-        if not self.training and float(self.temperature) != 1.0:
+        if not self.training:
             z = z / self.temperature
         return z
 
@@ -2172,6 +2172,7 @@ class KevPointerHead(ScoringHead):
 
         flat_hidden = hidden_states.float().reshape(-1, hidden_states.shape[-1])
         decide_flat = layout.flat_relative_indices(record_index, [int(d) for d in decide_idx])
+        decide_hidden = flat_hidden.index_select(0, decide_flat)
 
         per_question: List[torch.Tensor] = []
         for qi in range(total_q):
@@ -2179,9 +2180,8 @@ class KevPointerHead(ScoringHead):
                 raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
                                  f'{len(opt_idx[qi])} </opt> positions.')
             opt_flat = layout.flat_relative_indices([record_index[qi]] * n_options[qi], [int(o) for o in opt_idx[qi]])
-            h_decide = flat_hidden[decide_flat[qi]]  # [d]
             h_opts = flat_hidden[opt_flat]  # [K, d]
-            per_question.append(self._pointer_logits(h_decide, h_opts))
+            per_question.append(self._pointer_logits(decide_hidden[qi], h_opts))
 
         return self._assemble(per_question, kinds, counts, max_opt, device)
 
@@ -2212,7 +2212,7 @@ class KevPointerHead(ScoringHead):
         queries = self.q(flat[decide_rows])  # [total_q, P]
         keys = self.k(flat[opt_rows])  # [total_q, o_max, P]
         scores = (keys * queries.unsqueeze(1)).sum(-1) * self.scale
-        if not self.training and float(self.temperature) != 1.0:
+        if not self.training:
             scores = scores / self.temperature
         per_question = [scores[qi, :n] for qi, n in enumerate(n_options)]
         return self._assemble(

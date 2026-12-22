@@ -1419,10 +1419,18 @@ class Template(ProcessorMixin, TwinkleTemplate):
             keys.update(r.keys())
             length.append(r['length'])
         for key in keys:
-            if key == 'position_ids' and is_3d_position_ids or key in {'mm_token_type_ids'}:
-                tensors = [
-                    v if torch.is_tensor(v) else torch.as_tensor(v, dtype=torch.long) for v in (x.get(key) for x in row)
-                ]
+            if key == 'position_ids' and is_3d_position_ids:
+                packed[key] = torch.cat([x[key] for x in row], dim=-1)
+            elif key == 'mm_token_type_ids':
+                tensors = []
+                for x, size in zip(row, length):
+                    value = x.get(key)
+                    types = torch.as_tensor(value, dtype=torch.long).reshape(-1) if value is not None else None
+                    if types is None or not types.numel():
+                        types = torch.zeros(size, dtype=torch.long)
+                    elif types.numel() != size:
+                        raise ValueError(f'Expected {size} mm_token_type_ids, got {types.numel()}.')
+                    tensors.append(types)
                 packed[key] = torch.cat(tensors, dim=-1)
             elif key in {'input_ids', 'labels', 'loss_scale', 'position_ids', 'token_type_ids'}:
                 packed[key] = sum((x.get(key) or [] for x in row), start=[])
@@ -3067,9 +3075,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
             if not batch:
                 raise ValueError('Decision packing / padding_free requires a non-empty batch.')
-            packed_lengths = [
-                int(b['input_ids'].shape[-1]) if torch.is_tensor(b['input_ids']) else len(b['input_ids']) for b in batch
-            ]
+            for b in batch:
+                for key in ('input_ids', 'labels', 'loss_scale', 'position_ids', 'token_type_ids'):
+                    value = b.get(key)
+                    if torch.is_tensor(value) and value.ndim == 2 and value.shape[0] == 1:
+                        b[key] = value[0]
+                normalize_token_fields(b)
+            packed_lengths = [len(b['input_ids']) for b in batch]
             padding_side = self.padding_side if self.is_training else 'left'
             if padding_to is not None and padding_to > sum(packed_lengths) and padding_side != 'right':
                 raise ValueError(f'Decision padding_free with padding_to={padding_to} requires right padding, got '

@@ -209,6 +209,23 @@ def test_g1_dynamic_external_scoring_loader_declarative_hooks(monkeypatch):
         )
 
 
+def test_g1_packing_resolves_loader_source_and_checkpoint(tmp_path):
+    plugin = tmp_path / 'decision_plugin.py'
+    plugin.write_text(
+        'from swift.dev.model.loader.decision import ScoringLoader\n'
+        'class ExternalLoader(ScoringLoader):\n'
+        '    packing_attn_impls = ("flash_attention_2",)\n',
+        encoding='utf-8')
+    config = ModelConfig(model='dummy', model_type=str(plugin), task_type='decision', attn_impl='flash_attention_3')
+    with pytest.raises(ValueError, match='flash_attention_2'):
+        _check_decision_packing(config, TemplateConfig(padding_free=True), DatasetConfig(), False)
+
+    (tmp_path / 'args.json').write_text('{"model_type": "startlux_instant"}', encoding='utf-8')
+    config = ModelConfig(model=str(tmp_path), task_type='decision', attn_impl='flash_attention_2')
+    with pytest.raises(ValueError, match='StartLux Instant'):
+        _check_decision_packing(config, TemplateConfig(padding_free=True), DatasetConfig(), False)
+
+
 def test_g1_non_decision_task_untouched_by_decision_packing_check():
     model_cfg = ModelConfig(model='dummy', task_type='causal_lm', attn_impl='sdpa')
     _check_decision_packing(
@@ -329,6 +346,18 @@ def _sample_rows():
     ]
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_g1_pre_encoded_media_rejected_before_packing(legacy):
+    tpl = _make_template(StartLuxTemplate, padding_free=True)
+    rows = _sample_rows()
+    rows[-1].update(pixel_values=torch.ones(4, 8), image_grid_thw=torch.tensor([[1, 2, 2]]))
+    with pytest.raises(ValueError, match='multimodal'):
+        if legacy:
+            tpl.data_collator(rows)
+        else:
+            tpl.collate_media([tpl.pop_media(row) for row in rows])
+
+
 @pytest.mark.parametrize('padding_free', [True, False])
 @pytest.mark.parametrize('padding_side', ['right', 'left'])
 def test_g2_dual_collate_paths_contract(padding_free, padding_side):
@@ -396,7 +425,18 @@ def test_g2_dual_collate_paths_contract(padding_free, padding_side):
         rows_mm[2]['mm_token_type_ids'] = [0] * rows_mm[2]['length']
         out_mm = tpl._decision_data_collator(rows_mm)
         assert out_mm['mm_token_type_ids'].dtype == torch.long
-        assert tuple(out_mm['mm_token_type_ids'].shape) == (1, 12)
+        assert torch.equal(out_mm['mm_token_type_ids'], torch.zeros_like(out_mm['input_ids']))
+
+
+def test_g2_packed_tensor_rows():
+    tpl = _make_template(GenericDecisionTemplate, padding_free=True)
+    rows = _sample_rows()
+    for row in rows:
+        row['input_ids'] = torch.tensor(row['input_ids'])
+        row['position_ids'] = torch.arange(row['length'])
+    result = tpl.data_collator(rows)
+    assert result['input_ids'].tolist() == [[10, 11, 12, 13, 14, 20, 21, 22, 30, 31, 32, 33, 34, 35, 36]]
+    assert result['position_ids'].tolist() == [[0, 1, 2, 3, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5, 6]]
 
 
 # ---------------------------------------------------------------------------
@@ -560,10 +600,11 @@ def test_g3_clef_head_packed_parity_isolation_and_bounds(monkeypatch, clef_batch
         valid = packed_out.option_mask
         assert torch.allclose(packed_out.logits[valid], padded_out.logits[valid], atol=1e-5)
 
-    # Cross-record isolation: mutating record 1 (and record 0) must have exact 0.0 effect on record 2.
+    # Replace record 0 with a signal that survives LayerNorm.
     perturbed_hidden = packed_hidden.clone()
-    perturbed_hidden[0, 0:13] += 100.0  # covers all of record 0 (0:9) and record 1 (9:13)
+    perturbed_hidden[0, :lengths[0]] = torch.randn_like(rec_hidden[0])
     perturbed_out = head(perturbed_hidden, None, packed_meta)
+    assert not torch.allclose(packed_out.logits[:2], perturbed_out.logits[:2])
     assert torch.equal(packed_out.logits[2], perturbed_out.logits[2])
 
     # Span crossing record boundary must fail loudly (question and option spans).

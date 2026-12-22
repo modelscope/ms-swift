@@ -4,6 +4,7 @@ import json
 import re
 import string
 import torch
+from twinkle.template.contract import feature_has_media
 from typing import Any, Dict, List, Optional, Tuple
 
 from swift.dev.model.decision_head import D3_NUM_CODES, QUESTION_TYPES
@@ -34,24 +35,29 @@ class DecisionBatchMixin:
 
     def _validate_declared_capabilities(self) -> None:
         super()._validate_declared_capabilities()
-        if (self.padding_free or self.packing) and not self.support_padding_free:
+        self._check_decision_packing(multimodal=False)
+
+    def _check_decision_packing(self, multimodal: bool) -> None:
+        if not (self.padding_free or self.packing):
+            return
+        if not self.support_padding_free:
             raise NotImplementedError(
                 f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
-
-    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
-        if self.padding_free or self.packing:
-            if not self.support_padding_free:
-                raise NotImplementedError(
-                    f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
-            if inputs.is_multimodal and not self.support_multimodal_padding_free:
-                raise ValueError(
-                    f'{type(self).__name__} does not support multimodal inputs with packing / padding_free '
-                    '(support_multimodal_padding_free=False).')
-        super()._preprocess_inputs(inputs)
-        # Re-check after super() because Template._replace_image_tags can extract <img>...</img> tags.
-        if ((self.padding_free or self.packing) and inputs.is_multimodal and not self.support_multimodal_padding_free):
+        if multimodal and not self.support_multimodal_padding_free:
             raise ValueError(f'{type(self).__name__} does not support multimodal inputs with packing / padding_free '
                              '(support_multimodal_padding_free=False).')
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        self._check_decision_packing(inputs.is_multimodal)
+        super()._preprocess_inputs(inputs)
+        # Template._replace_image_tags can extract embedded image references.
+        self._check_decision_packing(inputs.is_multimodal)
+
+    def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+        # Both collators reach this hook for cached rows that bypass _preprocess_inputs.
+        if self.padding_free or self.packing:
+            self._check_decision_packing(any(map(feature_has_media, batch)))
+        return super()._data_collator_mm_data(batch)
 
     @staticmethod
     def _prepare_media_row(row: Dict[str, Any], media: Dict[str, Any]) -> None:
@@ -79,9 +85,7 @@ class DecisionBatchMixin:
         seq_lens = inputs.pop('decision_seq_lens', None)
 
         if self.padding_free:
-            if not self.support_padding_free:
-                raise NotImplementedError(
-                    f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
+            self._check_decision_packing(multimodal=False)
             if not seq_lens or any(s is None for s in seq_lens):
                 raise ValueError(
                     'Decision packing / padding_free requires per-record sequence lengths (decision_seq_lens) '
@@ -426,9 +430,7 @@ class OmniJevTemplate(DecisionBatchMixin, Qwen3_5Template):
         return super().replace_tag(media_type, index, inputs)
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
-        if (self.padding_free or self.packing) and not self.support_padding_free:
-            raise NotImplementedError(
-                f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
+        self._check_decision_packing(inputs.is_multimodal)
         self._omnijev_compose(inputs)
         super()._preprocess_inputs(inputs)
 

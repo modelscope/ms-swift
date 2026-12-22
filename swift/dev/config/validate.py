@@ -2416,22 +2416,15 @@ def _check_wd_qk_layernorm(model_config: 'ModelConfig', train_config: 'TrainConf
 
 def _check_decision_packing(model_config: 'ModelConfig', template_config: 'TemplateConfig',
                             dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
-    """Validate packing / padding_free declaratively for decision families via MODEL_MAPPING."""
+    """Use the same family resolution as model construction, including external loaders."""
     if not (template_config.padding_free or dataset_config.packing):
         return
-    from swift.dev.model.loader import MODEL_MAPPING, match_model_type
+    from swift.dev.model.loader import resolve_loader_cls
     from swift.dev.model.loader.decision import ScoringLoader
 
-    loader_cls = None
-    if model_config.model_type:
-        loader_cls = MODEL_MAPPING.get(model_config.model_type)
-    elif model_config.model:
-        matched = match_model_type(model_config.model)
-        loader_cls = MODEL_MAPPING.get(matched) if matched else None
-
-    is_decision = (
-        model_config.task_type == 'decision' or (loader_cls is not None and issubclass(loader_cls, ScoringLoader)))
-    if not is_decision:
+    loader_cls = resolve_loader_cls(model_config.model_type, model_config.model or '')
+    scoring_loader = loader_cls is not None and issubclass(loader_cls, ScoringLoader)
+    if model_config.task_type != 'decision' and not scoring_loader:
         return
 
     feature = 'packing' if dataset_config.packing else 'padding_free'
@@ -2455,7 +2448,7 @@ def _check_decision_packing(model_config: 'ModelConfig', template_config: 'Templ
                 f'Template {template_cls.__name__} (template={template_type!r}) does not support {feature} '
                 '(support_padding_free=False).')
 
-    if loader_cls is not None and issubclass(loader_cls, ScoringLoader):
+    if scoring_loader:
         allowed_attn = loader_cls.packing_attn_impls
         if allowed_attn is not None:
             normalized_attn = 'flash_attention_2' if model_config.attn_impl == 'flash_attn' else model_config.attn_impl
