@@ -404,18 +404,13 @@ One base model can host several named LoRA adapters. The session / token identif
 
 Production deployments need `persistence.mode: redis`, API key authentication, TLS and a trusted network. The single-machine localhost example is not open to the public internet. Do not treat API session persistence as a backup of the model's optimizer state. For observability, `telemetry` pushes traces, metrics and logs to a Collector over OTLP; connect Grafana to view them.
 
-## Sampling speed
-
-We compared local Ray and Remote on the same host using the Qwen3.5-4B base model with vLLM. Each sample had 2048 input tokens and generated 2048 output tokens. The table shows the mean time after warm-up from submitting a batch of pretokenized inputs to receiving all results on the client.
-
-| Samples per batch | Local Ray (s/batch) | Remote (s/batch) |
-|---:|---:|---:|
-| 1 | 57.66 | 56.49 |
-| 4 | 66.54 | 65.50 |
-
 ## Efficiency and results: remote versus local
 
-**Remote and local Ray delivered similar LoRA training speeds on both 35B models.** The client and server ran on the same host with one training session at a time. Each comparison used the same devices and inputs. The table shows mean step times after warm-up, including the forward and backward passes, optimizer update and metric retrieval. Remote timings also include request round trips.
+**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B.** Each comparison used the same devices and inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
+
+### Training speed
+
+Each test ran one LoRA training session at a time. Step times include the forward and backward passes, optimizer update and metric retrieval.
 
 | Model | Input per step (tokens per sample × samples) | Local Ray (s/step) | Remote (s/step) |
 |---|---|---:|---:|
@@ -425,6 +420,17 @@ We compared local Ray and Remote on the same host using the Qwen3.5-4B base mode
 | Qwen3.5-4B | 1024 × 4 | 0.903 | 0.966 |
 | Qwen3.5-4B | 2048 × 4 | 1.800 | 1.848 |
 
-**Training results** With matching effective batch sizes and training settings, Remote and local Ray showed similar SFT loss in previous tests. GRPO training rewards increased in both modes. See [Performance and Stability](../get-started/performance.mdx) for details.
+### Sampling speed
 
-**Usage tips** When comparing the two modes, use the same number of samples per optimizer update. For short sequences, send more samples per request to reduce round trips if memory permits. Network latency and queueing can affect training speed across hosts or when sharing a server. For tasks that involve sampling, such as GRPO, the sampling engine and generation length also affect overall speed.
+We used vLLM with the Qwen3.5-4B base model. Each sample had 2048 input tokens and generated 2048 output tokens. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results.
+
+| Samples per batch | Local Ray (s/batch) | Remote (s/batch) |
+|---:|---:|---:|
+| 1 | 57.66 | 56.49 |
+| 4 | 66.54 | 65.50 |
+
+### Training results and usage tips
+
+With matching effective batch sizes and training settings, Remote and local Ray showed similar SFT loss in previous tests. GRPO training rewards increased in both modes. See [Performance and Stability](../get-started/performance.mdx) for details.
+
+When comparing the two modes, use the same number of samples per optimizer update. For short sequences, send more samples per request to reduce round trips if memory permits. Network latency and queueing can affect training speed across hosts or when sharing a server. For tasks that involve sampling, such as GRPO, the sampling engine and generation length also affect overall speed.
