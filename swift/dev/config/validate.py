@@ -3129,12 +3129,9 @@ _RL_SP_WIRED_TYPES = tuple(sorted(POLICY_RL_TYPES | {'dpo', 'rft'}))
 def _on_npu() -> bool:
     """Whether this run executes on Ascend NPU: a helper (not inline code) so tests can
     monkeypatch the platform gate and exercise the NPU-only SP guard on any device."""
-    try:
-        from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
-        return is_torch_npu_available()
-    except Exception:
-        return False
+    return torch_util.is_npu_available()
 
 
 def _check_sp_hf_feasibility(

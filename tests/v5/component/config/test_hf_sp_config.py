@@ -207,6 +207,65 @@ def test_sp_packing_inherits_the_flash_attn_requirement():
         })
 
 
+def test_sp_attn_impl_resolution_matches_the_builder():
+    """Validation judges the kernel the build runs: the shared resolver prefers attn_impl,
+    falls back to the model_kwargs attn_implementation the build keeps, else None (default)."""
+    from swift.dev.builder.model import resolve_effective_attn_impl
+    from swift.dev.config import ModelConfig
+
+    assert resolve_effective_attn_impl(ModelConfig(attn_impl='flash_attn')) == 'flash_attention_2'
+    assert resolve_effective_attn_impl(ModelConfig(attn_impl='flash_attention_2')) == 'flash_attention_2'
+    assert resolve_effective_attn_impl(
+        ModelConfig(model_kwargs={'attn_implementation': 'flash_attention_2'})) == 'flash_attention_2'
+    assert resolve_effective_attn_impl(ModelConfig()) is None
+    # Precedence documents the builder's conflict guard: these two together fail at build time
+    # (model_kwargs disagrees with the explicit kwarg), so 'sdpa' never silently loses here.
+    assert resolve_effective_attn_impl(
+        ModelConfig(attn_impl='sdpa', model_kwargs={'attn_implementation': 'flash_attention_2'})) == 'sdpa'
+
+
+def test_sp_honors_model_kwargs_fa2():
+    """FA2 via model_kwargs alone (attn_impl unset) must pass the padding_free guard: the build
+    keeps that kwarg, so a truly unset attention stays the only rejected spelling here. The
+    torchrun error proves the call proceeded past the attention gate."""
+    with pytest.raises(ValueError, match='torchrun'):
+        _validate(**{
+            'template_config.sequence_parallel_size': 2,
+            'template_config.padding_free': True,
+            'model_config.model_kwargs': {'attn_implementation': 'flash_attention_2'},
+        })
+
+
+def test_sp_npu_nonpacked_honors_model_kwargs_fa2(monkeypatch):
+    """On NPU the non-packed guard must judge the kernel the build runs, not the raw (unset)
+    attn_impl: FA2 through model_kwargs alone passes the gate."""
+    monkeypatch.setattr('swift.dev.config.validate._on_npu', lambda: True)
+    with pytest.raises(ValueError, match='torchrun'):
+        _validate(**{
+            'template_config.sequence_parallel_size': 2,
+            'model_config.model_kwargs': {'attn_implementation': 'flash_attention_2'},
+        })
+
+
+def test_sp_npu_nonpacked_offers_two_working_paths(monkeypatch):
+    """The NPU non-packed guard names the TWO configurations that actually run -- FA2+SP, or
+    SP=1 with the sdpa/eager config kept -- instead of suggesting packing (packing implies
+    padding_free, rejected by the padding_free guard for the same kernel) or listing FA3/FA4
+    (FA3 is CUDA-only in twinkle SP, FA4 is not wired for Ulysses)."""
+    monkeypatch.setattr('swift.dev.config.validate._on_npu', lambda: True)
+    with pytest.raises(ValueError, match='--attn_impl flash_attention_2'):
+        _validate(**{'template_config.sequence_parallel_size': 2, 'model_config.attn_impl': 'sdpa'})
+    with pytest.raises(ValueError, match='--sequence_parallel_size 1'):
+        _validate(**{'template_config.sequence_parallel_size': 2, 'model_config.attn_impl': 'eager'})
+    with pytest.raises(ValueError, match='packing is NOT an alternative'):
+        _validate(**{'template_config.sequence_parallel_size': 2})
+    # The guard is NPU-gated: on CUDA the attention gate must not reject (the torchrun error
+    # proves the call proceeded past it) -- CUDA behavior stays unchanged.
+    monkeypatch.setattr('swift.dev.config.validate._on_npu', lambda: False)
+    with pytest.raises(ValueError, match='torchrun'):
+        _validate(**{'template_config.sequence_parallel_size': 2, 'model_config.attn_impl': 'sdpa'})
+
+
 def test_sp_without_torchrun_is_rejected():
     """Single process: no ranks to split a sequence across (WORLD_SIZE is unset here)."""
     with pytest.raises(ValueError, match='torchrun'):
