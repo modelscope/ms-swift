@@ -61,11 +61,7 @@ def reference_layout(configs: 'RecipeConfigs') -> tuple[Optional[str], int, bool
     return spec, distributed_config.world_size, True
 
 
-def build_reference(configs: 'RecipeConfigs',
-                    template: Any,
-                    *,
-                    model_id: Optional[str],
-                    device_mesh: Any,
+def build_reference(configs: 'RecipeConfigs', template: Any, *, model_id: Optional[str], device_mesh: Any,
                     parallel_spec: Optional[str]):
     """Build the frozen reference model shared by the policy and preference recipes."""
     from swift.dev.builder import build_ref_model
