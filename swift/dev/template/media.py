@@ -8,6 +8,7 @@ import torch
 from io import BytesIO
 from PIL import Image
 from typing import Any, Callable, List, TypeVar, Union
+from urllib.parse import urlparse
 
 from ..utils.url_safety import SafeMediaPath, SafeUrlFetcher
 from .runtime import get_env_args
@@ -193,6 +194,12 @@ def load_batch(path_list: List[Union[str, None, Any, BytesIO]],
     return res
 
 
+def _is_youtube_url(video: Any) -> bool:
+    if not isinstance(video, str):
+        return False
+    return urlparse(video.strip()).netloc.lower() in {'www.youtube.com', 'youtube.com'}
+
+
 def load_video_hf(videos: List[str]):
     from transformers.video_utils import load_video
 
@@ -209,7 +216,11 @@ def load_video_hf(videos: List[str]):
             video_load_backend = get_env_args('video_load_backend', str, 'pyav')
             local_path = video
             is_temp = False
-            if isinstance(video, (str, bytes)):
+            if _is_youtube_url(video):
+                # Keep YouTube URLs on transformers' yt_dlp branch after enforcing URL safety.
+                local_path = video.strip()
+                SafeUrlFetcher.check_url(local_path)
+            elif isinstance(video, (str, bytes)):
                 # Same guard as images and audio: URLs go through the SSRF fetcher, local paths
                 # through the allowlist, and data URIs/base64/bytes through a cleaned-up temp file.
                 local_path, is_temp = _resolve_video_local_path(video)

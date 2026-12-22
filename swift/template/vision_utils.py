@@ -12,6 +12,7 @@ from PIL import Image
 from requests.adapters import HTTPAdapter
 from typing import Any, Callable, Iterator, List, TypeVar, Union
 from urllib3.util.retry import Retry
+from urllib.parse import urlparse
 
 from swift.utils import SafeMediaPath, get_env_args
 
@@ -193,6 +194,12 @@ def load_batch(path_list: List[Union[str, None, Any, BytesIO]],
     return res
 
 
+def _is_youtube_url(video: Any) -> bool:
+    if not isinstance(video, str):
+        return False
+    return urlparse(video.strip()).netloc.lower() in {'www.youtube.com', 'youtube.com'}
+
+
 def load_video_hf(videos: List[str]):
     from transformers.video_utils import load_video
     res = []
@@ -206,7 +213,7 @@ def load_video_hf(videos: List[str]):
         else:
             # Case b: Video is provided as a single file path, URL, data URI, base64, bytes, or decoded frames
             video_load_backend = get_env_args('video_load_backend', str, 'pyav')
-            if isinstance(video, (str, bytes)):
+            if isinstance(video, (str, bytes)) and not _is_youtube_url(video):
                 with local_video_path(video) as local_path:
                     video, metadata = load_video(
                         local_path,
@@ -214,7 +221,7 @@ def load_video_hf(videos: List[str]):
                     )
             else:
                 video, metadata = load_video(
-                    video,
+                    video.strip() if isinstance(video, str) else video,
                     backend=video_load_backend,
                 )
         res.append(video)

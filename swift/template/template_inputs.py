@@ -130,6 +130,7 @@ class StdTemplateInputs:
         tools = inputs.get('tools')
         objects = inputs.get('objects') or {}
         chat_template_kwargs = inputs.get('chat_template_kwargs') or {}
+        mm_processor_kwargs = inputs.get('mm_processor_kwargs') or {}
 
         system_media = None
         if messages and messages[0]['role'] == 'system':
@@ -174,6 +175,7 @@ class StdTemplateInputs:
             tools=tools,
             objects=objects,
             chat_template_kwargs=chat_template_kwargs,
+            mm_processor_kwargs=mm_processor_kwargs,
             extra_kwargs=extra_kwargs,
             **kwargs,
             **media_kwargs)
