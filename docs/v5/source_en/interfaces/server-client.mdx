@@ -410,9 +410,9 @@ Production deployments need `persistence.mode: redis`, API key authentication, T
 
 ### Training speed
 
-Each test ran one LoRA training session at a time. Step times include the forward and backward passes, optimizer update and metric retrieval.
+Each test ran one LoRA training session at a time. Step times include the forward and backward passes, optimizer update and metric retrieval. The table shows input per step as `tokens per sample × samples`.
 
-| Model | Input per step (tokens per sample × samples) | Local Ray (s/step) | Remote (s/step) |
+| Model | Input per step | Local Ray (s/step) | Remote (s/step) |
 |---|---|---:|---:|
 | Qwen3.5-35B-A3B | 24–125 × 16 | 8.148 | 7.896 |
 | Qwen4-35B-A3B | 2048 × 4 | 3.569 | 3.597 |
@@ -422,9 +422,9 @@ Each test ran one LoRA training session at a time. Step times include the forwar
 
 ### Sampling speed
 
-We used vLLM to sample from the base models. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results.
+We used vLLM to sample from the base models. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results. The table shows each batch as `(input tokens → output tokens) × samples`.
 
-| Model | Batch (input tokens → output tokens) × samples | Local Ray (s/batch) | Remote (s/batch) |
+| Model | Batch | Local Ray (s/batch) | Remote (s/batch) |
 |---|---|---:|---:|
 | Qwen3.5-4B | (2048 → 2048) × 1 | 12.46 | 12.45 |
 | Qwen3.5-4B | (2048 → 2048) × 4 | 15.74 | 15.83 |
