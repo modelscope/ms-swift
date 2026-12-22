@@ -150,7 +150,12 @@ def apply_tuner(
             model_config=model_config,
             adapter_name=adapter_name)
         return
-    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type)
+    head_kwargs = _local_task_head_kwargs(task_type, model_config)
+    # When the readout head rides twinkle's task_head channel (bound via task= below), it is saved as
+    # task_head.safetensors, NOT peft modules_to_save; adding the head modules there too would make peft
+    # wrap the twinkle SeqClsHead and call SeqClsHead.from_pretrained (which does not exist). Mirror the
+    # remote path: build the LoraConfig with task_type=None so no head modules_to_save is injected.
+    adapter_config = _build_adapter_config(tuner_cfg, task_type=None if head_kwargs else task_type)
     model.add_adapter_to_model(
         adapter_name,
         adapter_config,
@@ -158,7 +163,39 @@ def apply_tuner(
         freeze_llm=tuner_cfg.freeze_llm,
         freeze_vit=tuner_cfg.freeze_vit,
         freeze_aligner=tuner_cfg.freeze_aligner,
+        **head_kwargs,
     )
+
+
+def _local_task_head_kwargs(task_type: Optional[str], model_config: Optional['ModelConfig']) -> dict:
+    """Bind the readout head on the local adapter, mirroring the remote path.
+
+    twinkle's task readout (forward_with_task_readout) requires the adapter to carry a task_head
+    bound at add_adapter_to_model(task=...); without it a seq_cls/reranker/decision LoRA run fails
+    at the first forward with 'adapter carries no task_head'. causal_lm/embedding/generative_reranker
+    ride the base head and bind nothing.
+    """
+    if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
+        return {}
+    if task_type == 'seq_cls':
+        if model_config is None or model_config.num_labels is None:
+            raise ValueError('ModelConfig.num_labels is required for task_type="seq_cls".')
+        return {'task': 'seq_cls', 'num_labels': model_config.num_labels}
+    if task_type == 'reranker':
+        num_labels = getattr(model_config, 'num_labels', None) if model_config is not None else None
+        return {'task': 'reranker', 'num_labels': num_labels or 1}
+    if task_type == 'decision':
+        if model_config is None:
+            raise ValueError('task_type="decision" needs the ModelConfig to resolve its family loader.')
+        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.model.loader.decision import ScoringLoader
+
+        model_loader = _resolve_model_loader(model_config)
+        if not isinstance(model_loader, ScoringLoader):
+            raise ValueError(f'task_type="decision" needs a decision family loader; model_type='
+                             f'{model_config.model_type!r} resolved {model_loader!r}.')
+        return {'task': 'decision', 'task_head_loader': model_loader.task_head_loader()}
+    return {}
 
 
 def attached_head_checkpoint(adapter: Optional[str]) -> bool:

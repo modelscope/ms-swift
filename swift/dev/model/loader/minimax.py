@@ -14,7 +14,7 @@ class MinimaxM2Loader(ModelLoader):
     model_cls = 'transformers:AutoModelForCausalLM'
     architectures = ['MiniMaxM2ForCausalLM']
     template = 'minimax_m2'
-    requires = ['transformers==4.57.1']
+    requires = ['transformers>=4.57.1']
     models = [('MiniMax/MiniMax-M2', 'MiniMaxAI/MiniMax-M2')]
 
 

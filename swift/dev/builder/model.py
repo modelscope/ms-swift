@@ -72,6 +72,10 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
     device_map = overrides.pop('device_map', None)
     quantization_config = overrides.pop('quantization_config', None)
     auto_model_cls = overrides.pop('auto_model_cls', None)
+    # Merge/export of a TRAINED seq_cls/reranker adapter must rebuild the readout head (the plain
+    # load refuses an uncovered model_type to avoid handing out a headless model). A merged dir
+    # re-emits the trained rows as task_head.safetensors; the head restores them on load.
+    build_seq_cls_head = bool(overrides.pop('build_seq_cls_head', False))
 
     # _resolve_model overwrites ModelConfig.model with the local snapshot dir; family matching is
     # by the portable id's basename, so prefer _model_id_or_path when the process kept one.
@@ -149,6 +153,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         # instead of a one-hot [B, num_labels]).
         if info.task_type in ('seq_cls', 'reranker'):
             _prepare_seq_cls_config(config, model_config, info, pad_token_id)
+            # A dir that carries the sidecar is a merged trained model: without the rebuilt head the
+            # plain load would score with a fresh one (or refuse an uncovered model_type).
+            build_seq_cls_head = build_seq_cls_head or os.path.isfile(os.path.join(model_dir, 'task_head.safetensors'))
         if load_model:
             load_kwargs = dict(model_config.model_kwargs or {})
             # device_map has no default: it reaches from_pretrained only when a caller passes it
@@ -169,10 +176,15 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             if auto_model_cls is not None:
                 model_cls = auto_model_cls
             elif info.task_type in ('seq_cls', 'reranker'):
-                model_cls_name = _seq_cls_plain_load_cls(config, loader, info.task_type)
-                import transformers
+                if build_seq_cls_head and loader is not None:
+                    # Trained-adapter merge or merged-dir load: build the family generation class and
+                    # attach the readout head below, instead of refusing.
+                    model_cls = loader.resolve_model_cls(config)
+                else:
+                    model_cls_name = _seq_cls_plain_load_cls(config, loader, info.task_type)
+                    import transformers
 
-                model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
+                    model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
             elif loader is not None:
                 # config rides along so two-layout families (JEV's text-only Qwen3.5) resolve
                 # the layout-correct class for this weightless dummy build.
@@ -216,6 +228,31 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                     model = model_cls.from_pretrained(model_dir, config=config, **trust, **load_kwargs)
             if loader is not None:
                 model = loader.process_model(model)
+            if build_seq_cls_head and info.task_type in ('seq_cls', 'reranker'):
+                # Attach the same twinkle readout head the training build uses, so a trained adapter's
+                # task_head.safetensors rows have a num_labels-wide module to land in during merge.
+                from twinkle.model.tasks import get_task_spec_obj
+
+                task_spec = get_task_spec_obj(info.task_type)
+                head = task_spec.build_head(config, config.num_labels)
+                task_spec.attach_transformers(model, head)
+                # A merged/exported dir re-emits the trained head as task_head.safetensors; restore
+                # its rows so the loaded model scores with the trained head, not a fresh random one.
+                head_path = os.path.join(model_dir, 'task_head.safetensors')
+                if os.path.isfile(head_path):
+                    from safetensors.torch import load_file
+
+                    tensors = dict(head.named_parameters())
+                    tensors.update(dict(head.named_buffers()))
+                    for key, value in load_file(head_path).items():
+                        name = key[len('task_head.'):] if key.startswith('task_head.') else key
+                        if name not in tensors:
+                            raise ValueError(f'task_head.safetensors key {key!r} has no matching parameter in the '
+                                             f'{info.task_type} head (expected {sorted(tensors)}).')
+                        if value.shape != tensors[name].shape:
+                            raise ValueError(f'task_head.safetensors {key} shape {tuple(value.shape)} != head '
+                                             f'{name} shape {tuple(tensors[name].shape)}; --num_labels mismatch.')
+                        tensors[name].data.copy_(value.to(tensors[name].dtype))
             if model_config.init_strategy is not None:
                 _apply_raw_init_strategy(model, model_config.init_strategy)
             # Shared post-build seam: model_info/model_meta/model_dir, generation_config, pad id
@@ -1112,9 +1149,10 @@ def _build_transformers_model(
 
     kwargs: dict = dict(model_config.model_kwargs or {})
     kwargs['model_id'] = model_config.model
-    # torch_dtype is a Literal, so getattr always resolves; forward to from_pretrained.
+    # torch_dtype is a Literal, so getattr always resolves; forward to from_pretrained under the
+    # kwarg name the installed transformers accepts ('dtype' since 4.56, 'torch_dtype' before).
     if model_config.torch_dtype:
-        _set_load_kwarg(kwargs, 'dtype', getattr(torch, model_config.torch_dtype))
+        _set_load_kwarg(kwargs, _dtype_kwarg_name(), getattr(torch, model_config.torch_dtype))
     from swift.dev.model.loader.base import ModelLoader
 
     _set_load_kwarg(kwargs, 'attn_implementation', ModelLoader.resolve_hf_attn_impl(model_config.attn_impl))

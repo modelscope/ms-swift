@@ -122,45 +122,24 @@ class Merger(BaseWeightTransform):
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
 
-        # A remote-trained seq_cls/reranker adapter carries its head in task_head.safetensors
-        # beside the LoRA weights; write the trained rows into the model's own head.
-        from swift.dev.model.decision_head import get_scoring_head
-
+        # A remote-trained seq_cls/reranker/decision adapter carries its head in task_head.safetensors
+        # beside the LoRA weights; the head is re-emitted beside the merged backbone below.
         head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
         head_weights = [path for path in head_weights if os.path.isfile(path)]
         if len(head_weights) > 1:
             raise ValueError(f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
                              'model has one readout head, so merge one adapter at a time.')
         # A decision adapter's task_head.safetensors never enters the backbone: it rides its own
-        # sidecar, written below by export_merged_scoring_head.
-        if head_weights and get_scoring_head(model) is not None:
+        # sidecar, written below by export_merged_scoring_head. A seq_cls/reranker adapter instead
+        # carries a twinkle readout head (mounted as task_head, NOT a native ``classifier`` module);
+        # its trained rows are re-emitted as task_head.safetensors below so the merged dir reloads
+        # through the attached-head channel. Branch on the task, not on get_scoring_head presence:
+        # that helper matches the generic task_head name seq_cls/reranker also use.
+        is_decision = self.model_config.task_type == 'decision'
+        if head_weights and is_decision:
             logger.info(f'The decision head of {head_weights[0]} is exported beside the merged weights.')
         elif head_weights:
-            from safetensors.torch import load_file
-
-            heads = {name: module for name, module in model.named_modules() if name in ('score', 'classifier')}
-            if len(heads) != 1:
-                raise ValueError(
-                    f'The adapter carries a trained task_head.safetensors but the merged model has no single '
-                    f'classification head to write it into (found {sorted(heads)}). Merge with the task the '
-                    'adapter was trained for (--task_type seq_cls/reranker and --num_labels, or --task_type '
-                    'decision for a scoring head).')
-            head = next(iter(heads.values()))
-            state = load_file(head_weights[0])
-            for name, parameter in head.named_parameters():
-                # The attached head is a SeqClsHead (``classifier.weight`` under ``task_head.``); the
-                # model's head names its parameters ``weight`` / ``bias`` directly.
-                trained = next((value for key, value in state.items() if key.endswith(f'.{name}')), None)
-                if trained is None:
-                    raise ValueError(f'{head_weights[0]} has no trained {name} for the model head; the adapter was '
-                                     'trained against a different task head. Merge with the task it was trained for.')
-                rows = parameter.shape[0]
-                if trained.shape[0] < rows:
-                    raise ValueError(
-                        f'the trained head\'s {name} has {trained.shape[0]} rows, fewer than the model head\'s {rows}: '
-                        '--num_labels does not match the adapter.')
-                parameter.data.copy_(trained[:rows].to(parameter.dtype))
-            logger.info(f'Restored the trained classification head from {head_weights[0]}')
+            logger.info(f'The classification head of {head_weights[0]} is re-emitted beside the merged weights.')
 
         logger.info('Saving merged weights...')
         # The merged dir must ship a pure base; strip EVERY head mount prefix (state_dict emits a
@@ -189,11 +168,21 @@ class Merger(BaseWeightTransform):
             state_dict=state_dict)
         # The head sidecar: without it the merged model cannot score (the LoRA deltas folded
         # into the backbone; the head's trained state rides beside the adapter, not inside it).
-        from swift.dev.model.decision_head import export_merged_scoring_head
+        if is_decision:
+            from swift.dev.model.decision_head import export_merged_scoring_head
 
-        export_merged_scoring_head(model,
-                                   getattr(model, 'model_dir', None) or self.model_config.model,
-                                   self.tuner_config.adapters, output_dir)
+            export_merged_scoring_head(model,
+                                       getattr(model, 'model_dir', None) or self.model_config.model,
+                                       self.tuner_config.adapters, output_dir)
+        elif head_weights:
+            # seq_cls/reranker: the twinkle readout head is not a native HF module, so re-emit the
+            # adapter's trained task_head.safetensors verbatim (canonical ``task_head.<name>`` keys).
+            # The merged dir then reloads through load_model_processor, which rebuilds the head and
+            # restores these rows.
+            import shutil
+
+            shutil.copyfile(head_weights[0], os.path.join(output_dir, 'task_head.safetensors'))
+            logger.info(f'Re-emitted the trained classification head sidecar from {head_weights[0]}')
         return output_dir
 
     def _load_base_model(self):
@@ -210,6 +199,11 @@ class Merger(BaseWeightTransform):
         # explicit map (infer/deploy pin 'cpu') or model_kwargs entry wins.
         if 'device_map' not in overrides and 'device_map' not in (self.model_config.model_kwargs or {}):
             overrides['device_map'] = 'auto'
+        # A trained seq_cls/reranker adapter on an uncovered model_type (e.g. Qwen3-VL) needs the readout
+        # head rebuilt on load; the plain load refuses it (headless guard), so ask the builder to attach
+        # the head — the trained rows are restored from task_head.safetensors below.
+        if self.model_config.task_type in ('seq_cls', 'reranker'):
+            overrides['build_seq_cls_head'] = True
         model, processor = load_model_processor(self.model_config, load_model=True, **overrides)
         # The base must carry the adapter's vocabulary before peft injects against it: a resized
         # embedding only lines up after the same resize here.
