@@ -55,7 +55,7 @@ dependencies = [
     "tensorboard",
     "tiktoken",
     "tqdm",
-    "transformers>=4.50,<6.0",
+    "transformers>=4.33,<6.0",
     "trl>=0.15,<1.0",
     "twinkle-kit>=1.0.0.dev0,<2.0",
     "uvicorn",

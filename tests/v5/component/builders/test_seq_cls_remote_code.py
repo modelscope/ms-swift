@@ -85,3 +85,16 @@ def test_plain_load_keeps_in_mapping_and_remote_code_seq_cls():
     remote = _cfg({'AutoConfig': 'c.C', 'AutoModel': 'm.M'})
     remote.model_type = 'qwen3_vl'
     assert _seq_cls_plain_load_cls(remote, _StubLoader(AutoModel), 'seq_cls') == 'AutoModel'
+
+
+def test_task_head_is_needed_only_for_the_generation_fallback():
+    """The twinkle readout head rides only the fallback class; a family with its own head keeps it."""
+    from swift.dev.builder.model import _seq_cls_needs_task_head
+
+    covered = _cfg(None)
+    covered.model_type = 'bert'
+    assert not _seq_cls_needs_task_head(covered, _StubLoader(AutoModel))
+    assert _seq_cls_needs_task_head(_uncovered_cfg(), _StubLoader(AutoModel))
+    remote = _cfg({'AutoConfig': 'c.C', 'AutoModel': 'm.M'})
+    remote.model_type = 'qwen3_vl'
+    assert not _seq_cls_needs_task_head(remote, _StubLoader(AutoModel))

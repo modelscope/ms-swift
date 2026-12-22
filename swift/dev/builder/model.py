@@ -153,9 +153,11 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         # instead of a one-hot [B, num_labels]).
         if info.task_type in ('seq_cls', 'reranker'):
             _prepare_seq_cls_config(config, model_config, info, pad_token_id)
-            # A dir that carries the sidecar is a merged trained model: without the rebuilt head the
-            # plain load would score with a fresh one (or refuse an uncovered model_type).
-            build_seq_cls_head = build_seq_cls_head or os.path.isfile(os.path.join(model_dir, 'task_head.safetensors'))
+            # The readout head is rebuilt only for the generation-class fallback: a family with its own
+            # head keeps it in the weights. A merged fallback dir re-emits the trained rows as
+            # task_head.safetensors; without the rebuilt head the plain load would refuse it.
+            build_seq_cls_head = _seq_cls_needs_task_head(config, loader) and (build_seq_cls_head or os.path.isfile(
+                os.path.join(model_dir, 'task_head.safetensors')))
         if load_model:
             load_kwargs = dict(model_config.model_kwargs or {})
             # device_map has no default: it reaches from_pretrained only when a caller passes it
@@ -783,6 +785,13 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
         # native config with no model_type, or remote code that maps seq_cls itself, keeps seq_cls.
         return model_loader.resolve_model_cls(config).__name__, False
     return model_cls_name, False
+
+
+def _seq_cls_needs_task_head(config, model_loader=None) -> bool:
+    """Whether a seq_cls / reranker load rides a twinkle readout head: only the generation-class
+    fallback does, since the in-mapping class and the checkpoint's remote code build their own head."""
+    model_cls_name, remote_code = _seq_cls_model_cls(config, model_loader)
+    return not remote_code and model_cls_name != 'AutoModelForSequenceClassification'
 
 
 def _seq_cls_plain_load_cls(config, model_loader, task_type) -> str:

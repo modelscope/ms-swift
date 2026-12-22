@@ -113,7 +113,7 @@ class TestCatalogEntry:
             sys.path.remove(str(scripts))
 
 
-# The oldest transformers twinkle / swift v5 supports, and a current 5.x release the tree is tested on.
+# The oldest transformers the tree is verified on, and a current 5.x release it is also tested on.
 FLOOR = '4.50.0'
 REFERENCE = '5.16.1'
 # Remote-code families transformers 5.x cannot import.
