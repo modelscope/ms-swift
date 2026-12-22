@@ -94,6 +94,7 @@ def test_deepseek_v41_loader_split_routes_1017_and_1214():
     assert resolve_loader_cls(None, 'deepseek-ai/DeepSeek-V4.1-Flash').template == 'deepseek_v41_1017'
     assert resolve_loader_cls(None, 'deepseek-ai/DeepSeek-V4.1-Flash-1017').template == 'deepseek_v41_1017'
     assert resolve_loader_cls(None, 'deepseek-ai/DeepSeek-V4.1-Flash-1214').template == 'deepseek_v41'
+    assert resolve_loader_cls('deepseek_v41_1017', '/tmp/custom-local-dir').template == 'deepseek_v41_1017'
 
 
 def test_1017_tokenizes_user_control_tokens_but_1214_keeps_them_literal():

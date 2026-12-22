@@ -1,12 +1,33 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from huggingface_hub.dataclasses import strict
-from transformers import AutoConfig, PretrainedConfig
-from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
 from typing import List, Optional
 
+from transformers import AutoConfig, PretrainedConfig
+
 from .base import ModelArch, ModelLoader, register_model
+
+try:
+    from huggingface_hub.dataclasses import strict
+    _HAS_HF_STRICT = True
+except ImportError:
+    _HAS_HF_STRICT = False
+
+    def strict(cls):
+        return cls
+
+try:
+    from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
+    _HAS_DEEPSEEK_V4_CONFIG = True
+except ImportError:
+    _HAS_DEEPSEEK_V4_CONFIG = False
+    DeepseekV4Config = PretrainedConfig
+
+
+def _require_v41_native_deps() -> None:
+    if not (_HAS_DEEPSEEK_V4_CONFIG and _HAS_HF_STRICT):
+        raise ImportError('DeepSeek-V4.1 requires transformers/models/deepseek_v4 and '
+                          'huggingface_hub.dataclasses.strict; install a newer transformers/huggingface_hub.')
 
 
 @register_model
@@ -432,6 +453,7 @@ class DeepseekV41Loader(ModelLoader):
         )
 
     def build_config(self, model_dir: str, **kwargs):
+        _require_v41_native_deps()
         from transformers import AutoModelForCausalLM  # lazy: transformers model class
         from transformers.models.deepseek_v4.modeling_deepseek_v4 import DeepseekV4ForCausalLM  # lazy: transformers
 
@@ -454,7 +476,12 @@ class DeepseekV41Loader(ModelLoader):
 
 @register_model
 class DeepseekV411017Loader(DeepseekV41Loader):
-    """DeepSeek-V4.1 base / 1017: same weights layout as 1214, older tokenizer boundary semantics."""
+    """DeepSeek-V4.1 base / 1017: same weights layout as 1214, older tokenizer boundary semantics.
+
+    ``config.json`` is identical to 1214, so official repo ids are the default selector; a local
+    directory or custom repo id must pass ``--model_type deepseek_v41_1017`` (or ``--template
+    deepseek_v41_1017``) explicitly.
+    """
 
     model_type = 'deepseek_v41_1017'
     template = 'deepseek_v41_1017'

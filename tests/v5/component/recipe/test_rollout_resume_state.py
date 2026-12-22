@@ -252,3 +252,22 @@ def test_a_plain_step_state_is_refused_before_the_driver_is_touched(loop):
     with pytest.raises(AssertionError, match='RolloutStepState'):
         _fit(state, driver, loop)
     assert loop == [] and not driver.closed
+
+
+def test_publish_policy_lora_uses_twinkle_manager_sync_signature():
+    """vLLM enable_lora must not pass twinkle CheckpointEngineManager an unknown kwarg."""
+    from swift.dev.recipe.online import publish_policy
+
+    calls = []
+
+    class _Manager:
+
+        def sync_weights(self, merge_and_sync=True):
+            calls.append(merge_and_sync)
+
+    rollout_config = SimpleNamespace(vllm_engine_kwargs={'enable_lora': True})
+    publish_policy(_Manager(), rollout_config, colocate=False)
+    assert calls == [False]
+
+    publish_policy(_Manager(), SimpleNamespace(vllm_engine_kwargs={}), colocate=False)
+    assert calls == [False, True]

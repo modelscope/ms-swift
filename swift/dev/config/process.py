@@ -748,9 +748,9 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
 def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
     """Size vLLM's LoRA slots when the engine owns the adapter.
 
-    The switch is the engine's own ``enable_lora`` in ``--vllm_engine_kwargs`` (the standalone
-    ``--vllm_enable_lora`` flag is retired: adapters turn it on automatically). vLLM needs the
-    slot count and max rank at build time, so the rank defaults to the trained rank.
+    Set ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone ``--vllm_enable_lora``
+    flag is retired). vLLM needs the slot count and max rank at build time, so this fills
+    ``max_loras`` and ``max_lora_rank`` from the LoRA tuner when omitted.
     """
     kwargs = rollout_config.vllm_engine_kwargs
     if not kwargs.get('enable_lora'):
@@ -762,7 +762,6 @@ def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[An
         kwargs['max_loras'] = 1
     if kwargs.get('max_lora_rank') is None:
         kwargs['max_lora_rank'] = int(tuner_config.lora_rank)
-    rollout_config.vllm_engine_kwargs = kwargs
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

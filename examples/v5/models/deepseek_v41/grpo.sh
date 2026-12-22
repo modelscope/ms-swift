@@ -4,6 +4,11 @@ export USE_SWIFT_V5=1
 # DAPO math recipe: math_dapo (+1/-1) + soft_overlong reward, token-level IS, R3 routing replay.
 # The FAKE_QAT envs emulate the 1214 rollout's low-precision operators in the trainer; the
 # memory envs keep the 130 GiB trainer shard next to the vLLM engine on 180 GiB cards.
+#
+# Install (conda env, Python 3.12):
+#   # rollout needs a vLLM build with native DeepSeek-V4.1 support (vllm/vllm-openai:deepseekv41-flash)
+#   pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
+#   pip install -e . && pip install -e mcore-bridge
 
 MODEL=${MODEL:-deepseek-ai/DeepSeek-V4.1-Flash-1214}
 DATASET=${DATASET:-DAPO-Math-17k#2048}

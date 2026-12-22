@@ -12,7 +12,7 @@ export USE_SWIFT_V5=0
 # 2. Install (conda env, Python 3.12):
 #      # rollout needs a vLLM build with native DeepSeek-V4.1 support -- use the official image (no pip
 #      # wheel yet): vllm/vllm-openai:deepseekv41-flash
-#      pip install "git+https://github.com/tastelikefeet/Megatron-LM.git@dsv41-pr7224-engram-local"
+#      pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #      pip install -e . && pip install -e mcore-bridge                       # ms-swift + V4.1 bridge/loader
 #      # transformer_engine must be built for your GPU's real compute capability (the driver value from
 #      # torch.cuda.get_device_capability, which can differ from nvidia-smi), else its multi_tensor optimizer

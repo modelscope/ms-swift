@@ -991,15 +991,20 @@ class DeepseekV41Template(DeepseekV3_1Template):
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
         open_marker = V41_SENTINEL_BY_TOKEN['<think>']
         close_marker = V41_SENTINEL_BY_TOKEN['</think>']
+        messages = inputs.messages
+        last_query = -1
+        for i, message in enumerate(messages):
+            if message['role'] in ('user', 'tool'):
+                last_query = i
         thinking = self._get_enable_thinking(inputs)
-        for message in inputs.messages:
+        for i, message in enumerate(messages):
             if message['role'] != 'assistant':
                 continue
             content = message['content']
             first = content[0] if isinstance(content, list) and content else content
             if not isinstance(first, str) or first.startswith((open_marker, close_marker)):
                 continue
-            prefix = (open_marker + close_marker) if thinking else close_marker
+            prefix = (open_marker + close_marker) if (thinking and i > last_query) else close_marker
             if isinstance(content, list):
                 content[0] = prefix + first
             else:
