@@ -406,7 +406,7 @@ Production deployments need `persistence.mode: redis`, API key authentication, T
 
 ## Efficiency and results: remote versus local
 
-**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B.** Both modes used the same hardware model and identical inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
+**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B and Qwen4-35B-A3B.** Both modes used the same hardware model and identical inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
 
 ### Training speed
 
@@ -422,12 +422,14 @@ Each test ran one LoRA training session at a time. Step times include the forwar
 
 ### Sampling speed
 
-We used vLLM with the Qwen3.5-4B base model. Each sample had 2048 input tokens and generated 2048 output tokens. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results.
+We used vLLM to sample from the base models. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results.
 
-| Samples per batch | Local Ray (s/batch) | Remote (s/batch) |
-|---:|---:|---:|
-| 1 | 12.46 | 12.45 |
-| 4 | 15.74 | 15.83 |
+| Model | Batch (input tokens → output tokens) × samples | Local Ray (s/batch) | Remote (s/batch) |
+|---|---|---:|---:|
+| Qwen3.5-4B | (2048 → 2048) × 1 | 12.46 | 12.45 |
+| Qwen3.5-4B | (2048 → 2048) × 4 | 15.74 | 15.83 |
+| Qwen4-35B-A3B | (2048 → 2048) × 1 | 15.14 | 15.16 |
+| Qwen4-35B-A3B | (2048 → 2048) × 4 | 21.36 | 21.49 |
 
 ### Training results and usage tips
 
