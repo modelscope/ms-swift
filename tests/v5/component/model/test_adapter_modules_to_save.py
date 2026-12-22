@@ -6,7 +6,7 @@ import torch
 
 from swift.dev.builder.adapter import (_HEAD_SAVING_TASK_TYPES, _SEQ_CLS_HEAD_MODULES, _build_adapter_config,
                                        _lora_common_kwargs, apply_tuner)
-from swift.dev.config import TunerConfig
+from swift.dev.config import ModelConfig, TunerConfig
 
 # --- _lora_common_kwargs: the head-append seam --------------------------------------------------------
 
@@ -92,8 +92,23 @@ class _RecordingModel:
 
 def test_apply_tuner_forwards_task_type_head():
     model = _RecordingModel()
-    apply_tuner(model, TunerConfig(), task_type='seq_cls')
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(model.config.modules_to_save))
+    apply_tuner(
+        model,
+        TunerConfig(),
+        task_type='seq_cls',
+        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+    assert not model.config.modules_to_save
+    assert model.kwargs['task'] == 'seq_cls'
+    assert model.kwargs['num_labels'] == 3
+
+
+def test_apply_tuner_seq_cls_requires_num_labels():
+    with pytest.raises(ValueError, match='num_labels'):
+        apply_tuner(
+            _RecordingModel(),
+            TunerConfig(),
+            task_type='seq_cls',
+            model_config=ModelConfig(model='unused', task_type='seq_cls'))
 
 
 def test_apply_tuner_default_has_no_head():
