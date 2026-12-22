@@ -6,7 +6,7 @@ export USE_SWIFT_V5=1
 # memory envs keep the 130 GiB trainer shard next to the vLLM engine on 180 GiB cards.
 #
 # Install (conda env, Python 3.12):
-#   # rollout needs a vLLM build with native DeepSeek-V4.1 support (vllm/vllm-openai:deepseekv41-flash)
+#   # rollout needs native DeepSeek-V4.1 support in vLLM >= 0.35
 #   pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #   pip install -e . && pip install -e mcore-bridge
 

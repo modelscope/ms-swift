@@ -7,9 +7,8 @@ export USE_SWIFT_V5=0
 #     pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #     pip install -e .              # ms-swift (run from the repo root)
 #     pip install -e mcore-bridge   # DeepSeek-V4.1 Megatron bridge/loader
-# - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on a
-#   vLLM build with native DeepSeek-V4.1 support (use the official
-#   vllm/vllm-openai:deepseekv41-flash image, there is no pip wheel yet).
+# - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on native
+#   DeepSeek-V4.1 support in vLLM (release >= 0.35)
 # - Engram tables are auto-frozen under full-parameter GRPO (requires_grad=False, excluded
 #   from the optimizer). They stay resident in the rollout engine from the base checkpoint
 #   and are skipped during per-step weight sync (a full ~183 GiB resync is infeasible).

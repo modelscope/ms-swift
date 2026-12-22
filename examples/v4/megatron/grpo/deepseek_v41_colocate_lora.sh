@@ -7,9 +7,9 @@ export USE_SWIFT_V5=0
 #     pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
 #     pip install -e .              # ms-swift (run from the repo root)
 #     pip install -e mcore-bridge   # DeepSeek-V4.1 Megatron bridge/loader
-# - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on a
-#   vLLM build with native DeepSeek-V4.1 support (use the official
-#   vllm/vllm-openai:deepseekv41-flash image, there is no pip wheel yet).
+# - Real DeepSeek-V4.1-Flash needs an H200-class cluster; the rollout side relies on native
+#   DeepSeek-V4.1 support in vLLM (release >= 0.35; older builds can use the official
+#   vllm/vllm-openai:deepseekv41-flash image).
 # - LoRA weight sync exports adapter tensors only (peft format), so the Engram tables are
 #   never touched: they stay in the rollout engine from the base checkpoint. Keep
 #   --merge_lora false so the adapter is synced separately instead of merged back.
