@@ -101,10 +101,10 @@ def _build_offline_dataloader(configs: RecipeConfigs, template, sp_mesh, *, enco
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config = configs.distributed
     collate_fn = None
-    worker_collate = row_transform is not None or (
-        encode and getattr(template, 'task_type', None) not in ('reranker', 'generative_reranker'))
-    if worker_collate and distributed_config.mode != 'remote' and not (
-            configs.dataset is not None and configs.dataset.streaming):
+    worker_collate = row_transform is not None or (encode and getattr(template, 'task_type', None)
+                                                   not in ('reranker', 'generative_reranker'))
+    if worker_collate and distributed_config.mode != 'remote' and not (configs.dataset is not None
+                                                                       and configs.dataset.streaming):
         data_world_size = 1
         if distributed_config.mode == 'ray':
             data_mesh = build_dp_mesh(distributed_config, template_config.sequence_parallel_size)

@@ -245,7 +245,7 @@ def test_preference_encoder_accepts_ray_downgraded_precollated_batch():
 @pytest.mark.parametrize('nested_reference', [False, True])
 @pytest.mark.parametrize('local_batch_count', [1, 2])
 def test_preference_encoder_preserves_reference_micro_batch_boundaries(local_batch_count, shared_reference,
-                                                                         nested_reference):
+                                                                       nested_reference):
     counts = [2, 1] * local_batch_count
     ref_logps = list(range(sum(counts)))
     nested = []
@@ -337,10 +337,12 @@ def test_worker_preference_collate_preserves_packed_pairs(data_world_size):
         Processor(), [rows[:2], rows[2:]], data_world_size=data_world_size, row_transform=preference_row_transform)
 
     if data_world_size == 1:
-        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1, 2, -2]]
+        assert [[feature['input_ids'][0] for feature in batch['features']]
+                for batch in batches] == [[0, 0, 1, -1, 2, -2]]
         assert precollated_sample_counts(batches) == [6]
     else:
-        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1], [2, -2]]
+        assert [[feature['input_ids'][0] for feature in batch['features']] for batch in batches] == [[0, 0, 1, -1],
+                                                                                                     [2, -2]]
         assert precollated_sample_counts(batches) == [4, 2]
 
 
@@ -445,12 +447,7 @@ def test_offline_sft_installs_worker_collate_without_preference_transform(monkey
 
     captured.clear()
     offline._build_offline_dataloader(
-        configs,
-        SimpleNamespace(task_type='reranker'),
-        None,
-        encode=True,
-        validate_raw=False,
-        row_transform=None)
+        configs, SimpleNamespace(task_type='reranker'), None, encode=True, validate_raw=False, row_transform=None)
     assert captured['collate_fn'] is None
 
 
