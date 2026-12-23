@@ -522,6 +522,12 @@ def save_training_step(
     from swift.dev.utils.storage import to_local
 
     ckpt_dir = os.path.join(knobs.output_dir, name)
+    if is_final:
+        # A background upload (--upload_mode background / memory) queues even the final save: seal it before
+        # the sidecars and the hub push read or extend the checkpoint (an unsealed one has no manifest yet).
+        wait_async = getattr(model, 'wait_async_saves', None)
+        if callable(wait_async):
+            wait_async()
     if knobs.initial_adapter_dir is not None and is_main_process():
         # The portable form of a base-modifying adapter: fold the init factor back out, so a
         # consumer merges the converted copy instead of the residual-base-only raw one.

@@ -2964,7 +2964,7 @@ def _check_checkpoint_runtime(
     if (checkpoint_config.upload_mode != 'sync' and checkpoint_config.push_to_hub
             and _is_remote_output(checkpoint_config.output_dir) and checkpoint_config.hub_strategy != 'end'):
         # Same window as async_save below: the per-save hub push reads the checkpoint while its upload
-        # is still in flight. The final save always uploads synchronously, so hub_strategy=end is safe.
+        # is still in flight. hub_strategy=end is safe: the final save is sealed before its push.
         raise ValueError(f'upload_mode={checkpoint_config.upload_mode!r} is incompatible with push_to_hub except '
                          'hub_strategy=end: a per-save push would read the checkpoint before its background '
                          'upload finished. Set --hub_strategy end or --upload_mode sync.')
