@@ -93,9 +93,15 @@ class JsonlStorage(DatasetStorage):
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        with open(path, 'a', encoding='utf-8') as f:
+        with open(path, 'a+b') as f:
+            # The last JSON value may be complete even without a trailing newline.
+            if rows and f.tell():
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b'\n':
+                    f.write(b'\n')
             for row in rows:
-                f.write(json.dumps(row, ensure_ascii=False, default=str) + '\n')
+                line = json.dumps(row, ensure_ascii=False, default=str) + os.linesep
+                f.write(line.encode('utf-8'))
 
     def write(self, data: DataType, path: str, *, fields: Optional[Sequence[str]] = None) -> str:
         from datasets import Dataset as HfDataset

@@ -27,13 +27,15 @@ def test_incremental_writer_appends_across_batches(tmp_path):
     assert _read_jsonl(path) == [{'response': 'a'}, {'response': 'b'}]
 
 
-def test_incremental_writer_appends_to_a_preexisting_file(tmp_path):
+@pytest.mark.parametrize('ending', ['', '\n', '\r\n'])
+def test_incremental_writer_appends_to_a_preexisting_file(tmp_path, ending):
     """A pre-existing output file means "continue it": rows append to whatever is already there."""
     path = str(tmp_path / 'out.jsonl')
-    with open(path, 'w', encoding='utf-8') as f:
-        f.write(json.dumps({'response': 'old'}) + '\n')
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(json.dumps({'response': 'old'}) + ending)
     writer = StoreWriter(path, 'jsonl')
     writer.write([{'response': 'new'}])
+    assert len((tmp_path / 'out.jsonl').read_bytes().splitlines()) == 2
     assert _read_jsonl(path) == [{'response': 'old'}, {'response': 'new'}]
 
 
