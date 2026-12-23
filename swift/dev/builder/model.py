@@ -1272,7 +1272,9 @@ def _build_transformers_model(
             find_unused = not gc_on
         # The seq_cls/reranker fallback and decision readouts discard the vocab logits (and skip the vision
         # tower on text batches), so DDP must detect unused parameters even with checkpointing to avoid a hang.
-        if kwargs.get('task') in ('seq_cls', 'reranker') or model_config.task_type == 'decision':
+        # The embedding task swaps lm_head.forward for identity, which leaves the trainable lm_head weight
+        # gradient-free in exactly the same way.
+        if kwargs.get('task') in ('seq_cls', 'reranker') or model_config.task_type in ('decision', 'embedding'):
             find_unused = True
     kwargs['ddp_config'] = {'find_unused_parameters': bool(find_unused)}
     if distributed_config.ddp_broadcast_buffers is not None:

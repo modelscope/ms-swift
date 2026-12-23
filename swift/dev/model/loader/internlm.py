@@ -71,6 +71,21 @@ class InternLM3Loader(ModelLoader):
         self.compat_carry_dtype_on_config(config, kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
+    @staticmethod
+    def compat_loss_kwargs() -> None:
+        # The remote modeling file imports LossKwargs from transformers.utils at module scope and 4.56
+        # removed it; it only types KwargsForCausalLM, so declare it when absent.
+        import transformers.utils as utils
+
+        if not hasattr(utils, 'LossKwargs'):
+            from typing import TypedDict
+
+            utils.LossKwargs = TypedDict('LossKwargs', {}, total=False)
+
+
+# vLLM actors resolve the remote module without running this loader's hooks, so install the shim at import.
+InternLM3Loader.compat_loss_kwargs()
+
 
 @register_model
 class InternVLLoader(ModelLoader):

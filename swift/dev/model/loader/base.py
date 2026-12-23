@@ -661,6 +661,7 @@ class ModelLoader:
         # being a per-family constant.
         self._model_info = model_info
         self._kwargs = kwargs
+        self._carried_dtype = None
 
     @property
     def model_arch(self) -> ModelArch:
@@ -818,8 +819,7 @@ class ModelLoader:
         if not hasattr(PreTrainedModel, 'all_tied_weights_keys'):
             PreTrainedModel.all_tied_weights_keys = {}
 
-    @staticmethod
-    def compat_carry_dtype_on_config(config: PretrainedConfig, kwargs: Dict[str, Any]) -> None:
+    def compat_carry_dtype_on_config(self, config: PretrainedConfig, kwargs: Dict[str, Any]) -> None:
         # Remote ``__init__(self, config)`` constructors take no dtype kwarg, but from_pretrained forwards
         # one (either spelling) and the constructor raises TypeError. Carry the dtype on the config instead.
         dtype = kwargs.pop('dtype', None)
@@ -829,6 +829,21 @@ class ModelLoader:
             kwargs.pop('torch_dtype', None)
         if dtype is not None:
             config.torch_dtype = dtype
+            self._carried_dtype = dtype
+
+    def _apply_carried_dtype(self, model: PreTrainedModel) -> PreTrainedModel:
+        # transformers 4.x builds the model in fp32 when from_pretrained gets no dtype kwarg, whatever
+        # config.torch_dtype says, so a family that must drop the kwarg would silently train in fp32.
+        import torch
+
+        dtype, self._carried_dtype = self._carried_dtype, None
+        dtype = getattr(torch, dtype, None) if isinstance(dtype, str) else dtype
+        if not isinstance(dtype, torch.dtype):
+            return model
+        for param in model.parameters():
+            if param.is_floating_point() and param.dtype != dtype:
+                param.data = param.data.to(dtype)
+        return model
 
     @staticmethod
     def compat_cast_module_inputs(modules, dtype) -> None:
@@ -1131,6 +1146,7 @@ class ModelLoader:
             kernel_trust = contextlib.nullcontext()
         with _patch_tp_plan(), kernel_trust:
             model = model_cls.from_pretrained(model_dir, config=config, **kwargs)
+        model = self._apply_carried_dtype(model)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
