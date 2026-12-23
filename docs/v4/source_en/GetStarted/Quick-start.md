@@ -109,4 +109,4 @@ USE_SWIFT_V5=0 swift export \
 
 ## Learn More
 - More Shell scripts: [https://github.com/modelscope/ms-swift/tree/main/examples](https://github.com/modelscope/ms-swift/tree/main/examples)
-- Using Python: [https://github.com/modelscope/ms-swift/blob/main/examples/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb](https://github.com/modelscope/ms-swift/blob/main/examples/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb)
+- Using Python: [https://github.com/modelscope/ms-swift/blob/main/examples/v4/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb](https://github.com/modelscope/ms-swift/blob/main/examples/v4/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb)

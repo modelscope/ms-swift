@@ -77,7 +77,7 @@ USE_SWIFT_V5=0 megatron sft \
     --model_author swift \
     --model_name swift-robot
 ```
-- MoE模型的LoRA训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/lora)。
+- MoE模型的LoRA训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/lora)。
 
 ### MCore转换HF
 

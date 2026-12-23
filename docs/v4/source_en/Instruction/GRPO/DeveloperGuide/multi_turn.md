@@ -162,9 +162,9 @@ USE_SWIFT_V5=0 swift rollout \
 ```
 
 > With the `external_plugins` argument you can register your own local scheduler with ms-swift.
-> Refer to the [plugin code](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py).
+> Refer to the [plugin code](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py).
 
-A full multi-turn training script can be found [here](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/external/vllm_multi_turn.sh).
+A full multi-turn training script can be found [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/external/vllm_multi_turn.sh).
 
 For multi-turn rollout we use `AsyncEngine` to perform efficient batched asynchronous sampling.
 AsyncEngine reduces compute bubbles in multi-turn inference:
@@ -229,7 +229,7 @@ See the implementation in [multi_turn.py](https://github.com/modelscope/ms-swift
 
 The complete trajectory can be accessed via `trajectory_inputs` in `kwargs`.
 
-For a concrete implementation, see the [MultiTurnThinkingTips class](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py)
+For a concrete implementation, see the [MultiTurnThinkingTips class](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)
 
 ### Multimodal Data Override
 In multimodal, multi-turn interactions, you may need to dynamically add, delete, or modify multimodal data during the conversation and ensure these changes are synchronized to the trainer.
@@ -238,7 +238,7 @@ Implementation: Use `rollout_infos` to override the original multimodal content 
 
 Supported override keys: images, audios, videos.
 
-For details, see [DeepEyes Scheduler](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/deepeyes/deepeyes_plugin.py#L403-L404).
+For details, see [DeepEyes Scheduler](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes_plugin.py#L403-L404).
 
 ### Returning response token IDs
 
@@ -272,7 +272,7 @@ In `step` or `run`, set `response_loss_mask` to define a custom mask.
 This requires returning `response_token_ids`; the mask must be the same length.
 When `response_loss_mask` is provided, `loss_scale` is ignored.
 
-For how to return response_loss_mask, see the [ToolCallScheduler class](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py)
+For how to return response_loss_mask, see the [ToolCallScheduler class](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)
 ### Reward-function related tips
 
 **Accessing multi-turn rollout information in a reward function**

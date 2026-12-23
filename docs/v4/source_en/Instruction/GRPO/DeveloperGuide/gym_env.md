@@ -131,7 +131,7 @@ Two ways to select the environment:
 
 [FrozenLake](https://gymnasium.farama.org/environments/toy_text/frozen_lake/) is a classic task from OpenAI Gym: the agent starts at the start cell, must cross a frozen lake to reach the goal, and avoid holes along the way. The original environment is illustrated above. The walkthrough below uses a text-only version of it (the same grid rendered as ASCII).
 
-Full source: [frozen_lake_plugin](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/multi_turn/frozen_lake_plugin.py).
+Full source: [frozen_lake_plugin](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/multi_turn/frozen_lake_plugin.py).
 
 **1. Define the Env**
 
@@ -195,7 +195,7 @@ USE_SWIFT_V5=0 megatron rlhf ... --use_gym_env true --reward_funcs format --rewa
 
 **5. Train**
 
-Runnable script: [`examples/megatron/grpo/multi_turn/frozen_lake.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/multi_turn/frozen_lake.sh)
+Runnable script: [`examples/v4/megatron/grpo/multi_turn/frozen_lake.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/multi_turn/frozen_lake.sh)
 
 During training, observe `rollout_infos.num_turns` (steps per trajectory) and the reward mean in the logs. `--log_completions true` writes full conversations to `completions.jsonl`, so you can verify the model outputs in the `<action>...</action>` format turn by turn.
 
@@ -234,7 +234,7 @@ Users subclass `OpenEnvScheduler` and override `parse_action`, `format_observati
 
 ### Example: Sudoku Environment
 
-Using TextArena Sudoku as an example, the model places numbers on a 9x9 Sudoku grid via `[row col number]` format. Full code: [sudoku_scheduler.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/openenv/sudoku_scheduler.py).
+Using TextArena Sudoku as an example, the model places numbers on a 9x9 Sudoku grid via `[row col number]` format. Full code: [sudoku_scheduler.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/openenv/sudoku_scheduler.py).
 
 **1. Start OpenEnv Server**
 
@@ -349,7 +349,7 @@ USE_SWIFT_V5=0 swift rlhf \
     ...
 ```
 
-Runnable script: [`examples/train/grpo/plugin/openenv/run_grpo_sudoku.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/openenv/run_grpo_sudoku.sh)
+Runnable script: [`examples/v4/train/grpo/plugin/openenv/run_grpo_sudoku.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/openenv/run_grpo_sudoku.sh)
 
 ### Notes
 
