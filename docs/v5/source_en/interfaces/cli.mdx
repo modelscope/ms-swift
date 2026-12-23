@@ -313,7 +313,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - vit_gradient_checkpointing: whether to enable gradient checkpointing for vit in multimodal models. Default: None.
 - vit_gradient_checkpointing_kwargs: gradient checkpointing arguments for vit. Default: None.
 - optim: optimizer of the transformers backend. Default: `adamw_torch_fused`. For the full list see `OptimizerNames` of transformers. The Megatron backend uses `optimizer`.
-- optim_args: extra arguments passed to the optimizer. Default: None.
+- optim_args: extra arguments passed to the optimizer. Default: None. For example, `--optim_args "betas=(0.9,0.95),eps=1e-8"` sets the Adam beta pair and epsilon.
 - weight_decay: weight decay coefficient. Default: 0.1.
 - adam_beta1: exponential decay rate of Adam's first moment. Default: 0.9.
 - adam_beta2: exponential decay rate of Adam's second moment. Default: 0.95.

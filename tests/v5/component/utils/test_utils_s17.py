@@ -67,6 +67,22 @@ def test_parse_optim_args_hand_computed():
     }
 
 
+@pytest.mark.parametrize('key', ['betas', 'adamw_betas'])
+@pytest.mark.parametrize('pair', ['(0.9, 0.95)', '[0.9,0.95]'])
+def test_parse_optim_args_beta_pair(key, pair):
+    from swift.dev.utils.naming import parse_optim_args
+
+    assert parse_optim_args(f'lr=1e-3,{key}={pair},amsgrad=true') == {'lr': 1e-3, key: (0.9, 0.95), 'amsgrad': True}
+
+
+@pytest.mark.parametrize('pair', ['(0.9)', '(0.9,0.95]', '[0.9,bad]', '(0.9,0.95,0.99)', '(0.9,eps=1e-8'])
+def test_parse_optim_args_invalid_beta_pair(pair):
+    from swift.dev.utils.naming import parse_optim_args
+
+    with pytest.raises(ValueError, match='betas'):
+        parse_optim_args(f'betas={pair}')
+
+
 def test_resolve_loss_maps_and_rejects():
     from swift.dev.utils.naming import resolve_loss
 

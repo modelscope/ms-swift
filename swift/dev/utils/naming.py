@@ -203,16 +203,28 @@ def parse_optim_args(optim_args: Optional[str]) -> dict:
     """Parse a ``"k1=v1,k2=v2"`` optim_args string into kwargs, mirroring HF ``_parse_optim_args``.
 
     Values are coerced to bool/int/float when unambiguous (the CLI can only deliver strings, but
-    optimizer constructors expect real types); anything else is passed through as a string.
+    optimizer constructors expect real types). Also accept numeric pairs for betas and adamw_betas.
     """
     if not optim_args:
         return {}
     parsed: dict = {}
-    for mapping in optim_args.replace(' ', '').split(','):
+    entries = iter(optim_args.replace(' ', '').split(','))
+    for mapping in entries:
         if '=' not in mapping:
             raise ValueError(f'Invalid optim_args entry {mapping!r}: expected "key=value" pairs separated by ",".')
         key, value = mapping.split('=', 1)
-        parsed[key] = _coerce(value)
+        if key in ('betas', 'adamw_betas') and value.startswith(('(', '[')):
+            # The comma inside the pair split it across two entries.
+            second = next(entries, '')
+            closing = ')' if value.startswith('(') else ']'
+            if not second.endswith(closing):
+                raise ValueError(f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).')
+            try:
+                parsed[key] = (float(value[1:]), float(second[:-1]))
+            except ValueError as exc:
+                raise ValueError(f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).') from exc
+        else:
+            parsed[key] = _coerce(value)
     return parsed
 
 
