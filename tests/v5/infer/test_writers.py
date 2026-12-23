@@ -376,6 +376,27 @@ def test_candidate_cache_skips_corrupt_and_nonassistant_lines(tmp_path):
     assert hits is not None and [c['messages'][-1]['content'] for c in hits] == ['good']
 
 
+def test_candidate_cache_continues_after_lazy_read_error(tmp_path, monkeypatch):
+    from swift.dev.dataset.storage import STORAGE_MAPPING
+
+    prompt = [{'role': 'user', 'content': 'q'}]
+    broken = tmp_path / 'broken.jsonl'
+    broken.touch()
+    valid = write_cache_file(str(tmp_path / 'valid.jsonl'), [(prompt, ['answer'])])
+    storage = STORAGE_MAPPING['jsonl']
+    original = storage.iter_rows
+
+    def iter_rows(self, path):
+        if path == str(broken):
+            raise OSError('cache read failed')
+        yield from original(self, path)
+
+    monkeypatch.setattr(storage, 'iter_rows', iter_rows)
+    cache = _CandidateCache([str(broken), valid])
+    hits = cache.lookup({'messages': prompt}, 1)
+    assert hits[0]['messages'][-1]['content'] == 'answer'
+
+
 def test_candidate_cache_ignores_missing_file(tmp_path):
     cache = _CandidateCache([str(tmp_path / 'does_not_exist.jsonl')])
     assert cache.lookup({'messages': [{'role': 'user', 'content': 'q'}]}, 1) is None

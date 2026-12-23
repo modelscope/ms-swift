@@ -1176,7 +1176,8 @@ class _CandidateCache:
         if self.by_prompt:
             logger.info(f'run_infer: cache covers {len(self.by_prompt)} prompts from {len(cache_files)} file(s)')
 
-    def _load(self, path: str) -> None:
+    @staticmethod
+    def _iter_cache_rows(path: str):
         # Any run output is a store the storage layer reads back (jsonl, arrow directory, or another
         # registered format), so one run's output serves as another run's cache verbatim.
         from swift.dev.dataset.storage import STORAGE_MAPPING, detect_storage_format
@@ -1188,13 +1189,15 @@ class _CandidateCache:
                            'directory); ignoring it.')
             return
         try:
-            rows = STORAGE_MAPPING[storage_format]().iter_rows(path)
+            # Lazy readers can fail when advancing the iterator, including on the first read.
+            yield from STORAGE_MAPPING[storage_format]().iter_rows(path)
         except Exception as e:
             # A cache is an optimisation, not a dependency: an unreadable entry is skipped with the
             # reason stated, and the run pays for the generation itself.
             logger.warning(f'cache_files entry {path} could not be read as {storage_format!r} ({e}); ignoring it.')
-            return
-        for entry in rows:
+
+    def _load(self, path: str) -> None:
+        for entry in self._iter_cache_rows(path):
             messages = entry.get('messages')
             if not messages or messages[-1].get('role') != 'assistant':
                 continue
