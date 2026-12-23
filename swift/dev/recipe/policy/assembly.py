@@ -290,6 +290,7 @@ def build_policy_objects(
         router_replay_mode=rl.router_replay_mode,
         distributed_config=configs.distributed,
         template_config=configs.template,
+        tuner_config=configs.tuner,
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(

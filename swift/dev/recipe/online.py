@@ -59,14 +59,15 @@ def build_policy_stream(
 
 
 def publish_policy(
-        engine: WeightSync,
-        rollout_config: RolloutConfig,
-        model: TrainingModel,
-        sampler: RolloutSampler,
-        *,
-        colocate: bool,
-        companion_models: Sequence[TrainingModel] = (),
-        on_lend: Optional[Callable[[], None]] = None,
+    engine: WeightSync,
+    rollout_config: RolloutConfig,
+    model: TrainingModel,
+    sampler: RolloutSampler,
+    *,
+    colocate: bool,
+    companion_models: Sequence[TrainingModel] = (),
+    on_lend: Optional[Callable[[], None]] = None,
+    merge_and_sync: bool = True,
 ) -> None:
     """Hand the policy's weights to the sampler; under colocate, swap the shared devices around it.
 
@@ -74,20 +75,27 @@ def publish_policy(
     half it already owns after the rollout (:func:`reclaim_training_devices`):
     :func:`~swift.dev.recipe.offload.sync_weights_on_shared_devices` runs the transfer between the
     trainer coming back on the device and leaving it again. Companion models are offloaded first
-    so only the policy holds the shared devices while it publishes.
+    so only the policy holds the shared devices while it publishes. ``merge_and_sync`` selects the
+    publication protocol: False publishes the base once and the adapter alone after that, which is
+    what an adapter run wants; True folds the adapter into the base and publishes the whole model.
     """
     from swift.dev.builder.streaming import offload_kwargs
     from swift.dev.recipe.offload import sync_weights_on_shared_devices
 
     if not colocate:
-        engine.sync_weights()
+        engine.sync_weights(merge_and_sync=merge_and_sync)
         return
     for companion in companion_models:
         companion.offload_to_cpu(**offload_kwargs(rollout_config))
     if companion_models and on_lend is not None:
         on_lend()
     sync_weights_on_shared_devices(
-        engine, model, sampler, offload_kwargs=offload_kwargs(rollout_config), sleep_level=rollout_config.sleep_level)
+        engine,
+        model,
+        sampler,
+        offload_kwargs=offload_kwargs(rollout_config),
+        sleep_level=rollout_config.sleep_level,
+        merge_and_sync=merge_and_sync)
     if on_lend is not None:
         on_lend()
 
@@ -117,6 +125,7 @@ def fit_rollout(  # noqa: C901
     companion_models: Sequence[TrainingModel] = (),
     before_rollout: Optional[Callable[[], bool]] = None,
     save: Optional[Callable[[str], Any]] = None,
+    merge_and_sync: bool = True,
 ) -> None:
     """Train delivered batches and publish by delivery count, not optimizer-step count.
 
@@ -147,6 +156,7 @@ def fit_rollout(  # noqa: C901
                 colocate=colocate,
                 companion_models=companion_models,
                 on_lend=mark_lent,
+                merge_and_sync=merge_and_sync,
             )
 
     def reclaim() -> None:

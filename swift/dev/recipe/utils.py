@@ -1851,6 +1851,7 @@ def build_rl_sampler(
     router_replay_mode: str = 'disabled',
     distributed_config: Optional['DistributedConfig'] = None,
     template_config: Optional['TemplateConfig'] = None,
+    tuner_config: Optional['TunerConfig'] = None,
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
@@ -1880,6 +1881,7 @@ def build_rl_sampler(
     from twinkle import DeviceMesh
 
     from swift.dev.builder import build_engine_args, build_sampler
+    from swift.dev.builder.sampler import enable_synced_lora, supports_synced_lora
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
@@ -1916,6 +1918,11 @@ def build_rl_sampler(
                 loaders.append(LOADER_FQN)
             sampler_engine_args['custom_weight_loader'] = loaders
             sampler_engine_args.setdefault('enable_memory_saver', True)
+    if supports_synced_lora(backend, tuner_config):
+        # The policy trains its adapter in process and publishes it over the weight-sync channel, so
+        # the engine has to accept LoRA before its first request; the protocol half of the same
+        # decision (merge_and_sync) is taken where the run publishes.
+        enable_synced_lora(sampler_engine_args, tuner_config)
     if resource_plan is not None:
         return build_sampler(
             model_config,

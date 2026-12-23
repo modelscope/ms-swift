@@ -6,6 +6,7 @@ import sys
 from twinkle.perf import span as perf_span
 from typing import TYPE_CHECKING, Callable, Optional
 
+from swift.dev.builder.sampler import supports_synced_lora
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
 from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from, optimizer_batch_slices
@@ -771,6 +772,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 companion_models=(),
                 train_batch=train_batch,
                 save=save,
+                # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
+                merge_and_sync=not supports_synced_lora(rollout.rollout_sampler, configs.tuner),
             )
         state.handler.on_train_end()
         if _save_final:

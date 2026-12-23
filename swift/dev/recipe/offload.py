@@ -27,15 +27,21 @@ def reclaim_shared_devices(model: Any, sampler: Any, *, sleep_level: int, compan
         companion.reload_to_gpu()
 
 
-def sync_weights_on_shared_devices(engine: Any, model: Any, sampler: Any, *, offload_kwargs: Dict[str, Any],
-                                   sleep_level: int) -> Any:
+def sync_weights_on_shared_devices(engine: Any,
+                                   model: Any,
+                                   sampler: Any,
+                                   *,
+                                   offload_kwargs: Dict[str, Any],
+                                   sleep_level: int,
+                                   merge_and_sync: bool = True) -> Any:
     """Sync weights while the trainer and the sampler share devices.
 
     The sync engine only moves weights; the device hand-off around it is the training loop's: the
     trainer returns its cached allocator blocks and reloads its parameters (both no-ops when it
     never left the device) and the sampler's weights wake before the transfer; the trainer is
     offloaded and the sampler's KV cache wakes after it. ``sleep_level`` 0 keeps the sampler
-    resident, so nothing is woken. Returns the sync's result.
+    resident, so nothing is woken. ``merge_and_sync`` selects the protocol the engine publishes
+    with (False: base once, then adapter only). Returns the sync's result.
     """
     from twinkle.utils import collect
 
@@ -47,7 +53,7 @@ def sync_weights_on_shared_devices(engine: Any, model: Any, sampler: Any, *, off
     model.reload_to_gpu()
     if sleep_level > 0:
         sampler.wake_up(tags=['weights'])
-    result = engine.sync_weights()
+    result = engine.sync_weights(merge_and_sync=merge_and_sync)
     model.offload_to_cpu(**offload_kwargs)
     if sleep_level > 0:
         sampler.wake_up(tags=['kv_cache'])

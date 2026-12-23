@@ -6,6 +6,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any, List, Optional
 
+from swift.dev.builder.sampler import supports_synced_lora
 from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rft.assembly import build_rft_driver, initialize_rft_cluster, rft_group_requests
@@ -213,7 +214,14 @@ def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, d
 
     rollout_config, reward_config = configs.rollout, configs.reward
     assert rollout_config is not None and reward_config is not None
-    publish_policy(cluster.engine, rollout_config, cluster.model, cluster.sampler, colocate=cluster.colocate)
+    publish_policy(
+        cluster.engine,
+        rollout_config,
+        cluster.model,
+        cluster.sampler,
+        colocate=cluster.colocate,
+        # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
+        merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, configs.tuner))
     driver = build_rft_driver(
         configs, cluster=cluster, prompt_dataloader=dataloader, num_samples=num_samples, window=window)
     trajs, orm_rows, lengths = [], [], []

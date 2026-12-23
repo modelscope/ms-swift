@@ -269,9 +269,6 @@ class Qwen3_5Loader(Qwen3VLLoader):
     architectures = ['Qwen3_5ForConditionalGeneration']
     template = 'qwen3_5'
     requires = ['transformers>=5.0.0.dev', 'qwen_vl_utils>=0.0.14', 'decord']
-    # The default SDPA path resolves to a cuDNN kernel whose bf16 backward NaNs on this family;
-    # use flash_attention_2. MoE / 3.8 subclasses share the attention stack and inherit this.
-    unsupported_attn_dtypes = (('sdpa', 'bfloat16'), ('sdpa', None))
     models = [
         'Qwen/Qwen3.5-0.8B',
         'Qwen/Qwen3.5-2B',

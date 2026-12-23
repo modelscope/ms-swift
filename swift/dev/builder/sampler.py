@@ -14,7 +14,7 @@ from swift.dev.utils.plugin import PluginKind, PluginRegistry
 
 if TYPE_CHECKING:
     from swift.dev.config import (DistributedConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig,
-                                  RolloutConfig, TemplateConfig)
+                                  RolloutConfig, TemplateConfig, TunerConfig)
 
 logger = get_logger()
 
@@ -446,6 +446,31 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
         # suffixes from the weights (not the config regex). Explicit engine_args win via setdefault.
         kwargs.setdefault('max_lora_rank', _max_adapter_rank(adapters))
         kwargs.setdefault('lora_target_modules', _sglang_lora_target_modules(adapters))
+
+
+def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) -> bool:
+    """Whether a rollout engine on ``backend`` can take the policy adapter alone over its LoRA channel.
+
+    An online-RL policy publishes its base once and the adapter alone after that, and the engine
+    loads that adapter from tensors: only vLLM does (sglang registers adapters from a path). vLLM's
+    PEFTHelper then refuses everything but plain LoRA -- no DoRA, no adapter bias, no
+    modules_to_save -- so every other tuner keeps publishing merged weights.
+    """
+    if backend != 'vllm' or tuner_config is None or tuner_config.tuner != 'lora':
+        return False
+    return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
+
+
+def enable_synced_lora(kwargs: Dict[str, Any], tuner_config: 'TunerConfig') -> None:
+    """Turn on the engine's LoRA machinery for an adapter that arrives over the weight-sync channel.
+
+    Unlike :func:`_enable_lora` there is no adapter directory to read ``r`` from -- the policy trains
+    its adapter in process -- so the engine is sized from the tuner config that built it. Callers
+    gate on :func:`supports_synced_lora`; explicit engine_args still win via setdefault.
+    """
+    kwargs.setdefault('enable_lora', True)
+    kwargs.setdefault('max_loras', 1)
+    kwargs.setdefault('max_lora_rank', tuner_config.lora_rank)
 
 
 def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
