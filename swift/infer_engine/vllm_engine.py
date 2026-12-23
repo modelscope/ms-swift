@@ -345,9 +345,19 @@ class VllmEngine(InferEngine):
 
         model_info = self.model_info
         hf_overrides = engine_kwargs.pop('hf_overrides', None) or {}
-        arch_mapping = {'deepseek_vl2': ['DeepseekVLV2ForCausalLM'], 'chatglm4v': ['GLM4VForCausalLM']}
+        arch_mapping = {
+            'deepseek_vl2': ['DeepseekVLV2ForCausalLM'],
+            'chatglm4v': ['GLM4VForCausalLM'],
+        }
         if self.model_meta.model_type in arch_mapping:
             hf_overrides['architectures'] = arch_mapping[self.model_meta.model_type]
+        elif self.model_meta.model_type == 'qwen4_moe':
+            # vLLM registers Qwen4MoeForConditionalGeneration as an alias of the qwen4_exp
+            # implementation (https://github.com/vllm-project/vllm/pull/71659). Older versions
+            # only know the latter, so fall back to it instead of overriding unconditionally.
+            from vllm.model_executor.models.registry import ModelRegistry
+            if 'Qwen4MoeForConditionalGeneration' not in ModelRegistry.get_supported_archs():
+                hf_overrides['architectures'] = ['Qwen4ExpForConditionalGeneration']
         hf_overrides.update(self._get_hf_config_overrides())
         if hf_overrides:
             engine_kwargs['hf_overrides'] = hf_overrides
@@ -668,7 +678,8 @@ class VllmEngine(InferEngine):
             toolcall = None
             if output.is_finished:
                 toolcall = self._get_toolcall(
-                    self.template.decode_generate_ids(output.token_ids, **infer_streamers[i].decode_kwargs))
+                    self.template.decode_generate_ids(output.token_ids, **infer_streamers[i].decode_kwargs),
+                    template_inputs=infer_streamers[i].decode_kwargs.get('template_inputs'))
 
             choice = ChatCompletionResponseStreamChoice(
                 index=i,
@@ -740,7 +751,7 @@ class VllmEngine(InferEngine):
                     content = response
 
             logprobs = self._get_logprobs(output.logprobs, output.token_ids, request_config.top_logprobs)
-            toolcall = self._get_toolcall(content)  # Use content instead of response for tool calls
+            toolcall = self._get_toolcall(content, template_inputs=inputs['template_inputs'])
             token_ids = output.token_ids if request_config.return_details else None
             choice = ChatCompletionResponseChoice(
                 index=output.index,

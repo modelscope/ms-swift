@@ -17,6 +17,12 @@ def get_local_rollout_values(values: torch.Tensor, sample_counts: List[int], rol
     return values[start_idx:end_idx]
 
 
+def _group_mean(rewards: torch.Tensor) -> torch.Tensor:
+    # A rounded mean of identical rewards leaves a residual amplified by advantage normalization.
+    constant = (rewards == rewards[..., :1]).all(dim=-1)
+    return torch.where(constant, rewards[..., 0], rewards.mean(dim=-1))
+
+
 def compute_advantages(
     rewards_per_func: torch.Tensor,
     reward_weights: torch.Tensor,
@@ -62,7 +68,7 @@ def compute_advantages(
 
     K = num_generations
     grouped = rewards.view(-1, K)
-    group_mean = grouped.mean(dim=1).repeat_interleave(K)
+    group_mean = _group_mean(grouped).repeat_interleave(K)
 
     if advantage_estimator == 'rloo' and K > 1:
         advantages = rewards * K / (K - 1) - group_mean * K / (K - 1)
@@ -87,7 +93,14 @@ def compute_advantages(
                 r_i = rewards_per_func[:, i].view(-1, K)
                 g_mean = torch.nanmean(r_i, dim=1, keepdim=True)
                 g_std = nanstd(r_i, dim=1, keepdim=True) + 1e-8
-                norm_i = torch.nan_to_num((r_i - g_mean) / g_std, nan=0.0)
+                # A reward that is constant within a group carries no signal. Its float32
+                # mean can still differ from the reward by ~1e-8, which the ~1e-8 std
+                # would turn into an advantage of order one, so such groups are zeroed.
+                is_nan = torch.isnan(r_i)
+                g_max = r_i.masked_fill(is_nan, float('-inf')).amax(dim=1, keepdim=True)
+                g_min = r_i.masked_fill(is_nan, float('inf')).amin(dim=1, keepdim=True)
+                centered = torch.where(g_max > g_min, r_i - g_mean, torch.zeros_like(r_i))
+                norm_i = torch.nan_to_num(centered / g_std, nan=0.0)
                 normalized_list.append(reward_weights[i] * norm_i.view(-1))
             summed = sum(normalized_list)
             advantages = (summed - summed.mean()) / (summed.std() + 1e-8)
@@ -156,10 +169,10 @@ def compute_advantages_dynamic(
     for idx, pid in enumerate(unique_prompt_ids):
         prompt_to_indices.setdefault(pid, []).append(idx)
 
-    prompt_means = torch.zeros(len(unique_rewards), device=device)
+    prompt_means = torch.zeros_like(unique_rewards)
     for pid, idxs in prompt_to_indices.items():
         idx_t = torch.tensor(idxs, device=device)
-        prompt_means[idx_t] = unique_rewards[idx_t].mean()
+        prompt_means[idx_t] = _group_mean(unique_rewards[idx_t])
 
     if advantage_estimator == 'rloo':
         request_advantages = torch.zeros_like(unique_rewards)
@@ -168,9 +181,9 @@ def compute_advantages_dynamic(
             idx_t = torch.tensor(idxs, device=device)
             r_group = unique_rewards[idx_t]
             if K > 1:
-                request_advantages[idx_t] = r_group * K / (K - 1) - r_group.mean() * K / (K - 1)
+                request_advantages[idx_t] = r_group * K / (K - 1) - prompt_means[idx_t] * K / (K - 1)
             else:
-                request_advantages[idx_t] = r_group - r_group.mean()
+                request_advantages[idx_t] = r_group - prompt_means[idx_t]
     else:
         request_advantages = unique_rewards - prompt_means
 
@@ -236,6 +249,18 @@ def compute_teacher_kl_per_token(
     d = d.masked_fill(~completion_mask.bool(), 0.0)
     per_token = torch.exp(d) - d - 1
     return per_token
+
+
+def compute_reference_kl_per_token(
+    ref_per_token_logps: torch.Tensor,
+    policy_per_token_logps: torch.Tensor,
+) -> torch.Tensor:
+    """Per-token reference KL for the GRPO loss (k3 estimator: ``exp(d) - d - 1``).
+
+    ``expm1`` keeps small log-prob differences from rounding to zero in FP32.
+    """
+    safe_ratio = torch.clamp(ref_per_token_logps - policy_per_token_logps, min=-20, max=20)
+    return torch.clamp(torch.expm1(safe_ratio) - safe_ratio, min=-10, max=10)
 
 
 def compute_teacher_logratio(
@@ -422,7 +447,7 @@ def compute_sdar_loss(
 
 @dataclass
 class RewardMetrics:
-    """Reward statistics for logging."""
+    """Reward statistics for logging. Per-function statistics omit unobserved reward functions."""
     reward_mean: float
     reward_std: float
     frac_reward_zero_std: float
@@ -445,7 +470,7 @@ def compute_reward_metrics(
         num_generations: ``K``.
         scale_rewards: Scaling strategy (affects std computation).
     Returns:
-        :class:`RewardMetrics` with all statistics.
+        :class:`RewardMetrics`; per-function statistics exclude functions without observations.
     """
     group_rewards = rewards.view(-1, num_generations)
     reward_mean = group_rewards.mean(-1).mean().item()
@@ -467,8 +492,11 @@ def compute_reward_metrics(
     per_func_std = {}
     for i, name in enumerate(reward_func_names):
         col = rewards_per_func[:, i]
-        per_func_mean[name] = torch.nanmean(col).item()
         valid = col[~torch.isnan(col)]
+        if valid.numel() == 0:
+            # None rewards mark tasks absent from this batch, not zero-valued observations.
+            continue
+        per_func_mean[name] = valid.mean().item()
         per_func_std[name] = valid.std().item() if valid.numel() > 1 else 0.0
 
     return RewardMetrics(

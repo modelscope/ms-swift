@@ -100,8 +100,11 @@ def _patch_awq_compat(model_info):
         return
 
     try:
-        # compat transformers>=4.50 (autoawq)
-        from transformers.integrations import get_keys_to_not_convert
+        # compat transformers>=4.50 (autoawq); get_keys_to_not_convert moved to quantizers.base in transformers>=5.23
+        try:
+            from transformers.quantizers.base import get_keys_to_not_convert
+        except ImportError:
+            from transformers.integrations import get_keys_to_not_convert
         from transformers.quantizers.quantizer_awq import AwqQuantizer
         _process_model_before_weight_loading = AwqQuantizer._process_model_before_weight_loading
 
@@ -211,6 +214,15 @@ class ModelLoader(BaseModelLoader):
             model_kwargs['dtype'] = self.torch_dtype
         else:
             model_kwargs['torch_dtype'] = self.torch_dtype
+        if version.parse(transformers.__version__) >= version.parse('5.25'):
+            try:
+                from modelscope_hub.kernels import patch_kernels_hub
+                patch_kernels_hub()
+                import kernels._internals.hf_hub as kernels_hf_hub
+                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+                    model_kwargs['use_kernels'] = False
+            except (ImportError, AttributeError):
+                model_kwargs['use_kernels'] = False
         _patch_awq_compat(model_info)
 
     def _postprocess_config(self, config):
@@ -245,7 +257,16 @@ class ModelLoader(BaseModelLoader):
         return config
 
     def get_config(self, model_dir: str) -> PretrainedConfig:
+        if self.default_trust_remote_code:
+            logger.warning(f'Loading config from {model_dir!r} with trust_remote_code=True. '
+                           'Custom Python code from the model repository will be executed. '
+                           'Only use models from sources you trust.')
         auto_config_cls = self.auto_config_cls or AutoConfig
+        if auto_config_cls is AutoConfig:
+            # Another package (e.g. vLLM) may have replaced the class via `AutoConfig.register`.
+            config = HfConfigFactory.load_hf_config(model_dir, trust_remote_code=self.default_trust_remote_code)
+            if config is not None:
+                return config
         return auto_config_cls.from_pretrained(model_dir, trust_remote_code=self.default_trust_remote_code)
 
     def _get_tokenizer(self, processor):
@@ -257,6 +278,10 @@ class ModelLoader(BaseModelLoader):
         return tokenizer
 
     def get_processor(self, model_dir: str, config: PretrainedConfig) -> Processor:
+        if self.default_trust_remote_code:
+            logger.warning(f'Loading tokenizer/processor from {model_dir!r} with trust_remote_code=True. '
+                           'Custom Python code from the model repository will be executed. '
+                           'Only use models from sources you trust.')
         auto_tokenizer_cls = self.auto_tokenizer_cls
         if auto_tokenizer_cls is None:
             if os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
@@ -455,6 +480,15 @@ class ModelLoader(BaseModelLoader):
                     if type(module).__name__ == 'BailingMoeV3SparseMoeBlock':
                         z3_leaf_modules = [type(module)]
                         break
+            elif hf_model_type == 'xing4_0':
+                # trust_remote_code model: Xing4_0MoE is not in transformers.models.*
+                for module in model.modules():
+                    if type(module).__name__ == 'Xing4_0MoE':
+                        z3_leaf_modules = [type(module)]
+                        break
+            elif hf_model_type == 'flint':
+                from transformers.models.flint.modeling_flint import FlintSparseMoeBlock
+                z3_leaf_modules = [FlintSparseMoeBlock]
 
         if z3_leaf_modules:
             from deepspeed.utils import set_z3_leaf_modules
@@ -545,7 +579,7 @@ def get_model_processor(
     max_model_len: Optional[int] = None,
     auto_model_cls=None,
     new_special_tokens: Optional[List[str]] = None,
-    task_type: Literal['causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker'] = None,
+    task_type: Literal['causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker', 'decision'] = None,
     num_labels: Optional[int] = None,
     problem_type: Literal['regression', 'single_label_classification', 'multi_label_classification'] = None,
     return_dummy_model: bool = False,
@@ -651,7 +685,7 @@ def get_processor(
     download_model: Optional[bool] = None,
     # model kwargs
     model_type: Optional[str] = None,
-    task_type: Literal['causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker'] = None,
+    task_type: Literal['causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker', 'decision'] = None,
     num_labels: Optional[int] = None,
     problem_type: Literal['regression', 'single_label_classification', 'multi_label_classification'] = None,
     **kwargs,

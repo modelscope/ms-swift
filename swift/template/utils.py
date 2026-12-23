@@ -30,6 +30,33 @@ def get_token_backed_response_ids(response: Any) -> Optional[List[int]]:
     return list(token_ids)
 
 
+class ResponseTokens(list):
+    """Exact rollout IDs, marked before a template can turn ordinary text into IDs."""
+
+    __slots__ = ()
+
+    @classmethod
+    def mark_responses(cls, messages: Messages) -> None:
+        for message in messages:
+            if message['role'] != 'assistant':
+                continue
+            content = message['content']
+            if isinstance(content, list) and content and isinstance(content[0], int):
+                message['content'] = cls(content)
+                continue
+            # Consecutive assistant messages can merge into a list of text and weighted ID blocks.
+            for part in content if isinstance(content, list) else [content]:
+                if isinstance(part, dict) and 'token_ids' in part:
+                    part['token_ids'] = cls(part['token_ids'])
+
+    @classmethod
+    def trailing_ids(cls, response):
+        if isinstance(response, list) and response and isinstance(response[-1], dict):
+            response = response[-1]
+        ids = response.get('token_ids') if isinstance(response, dict) else response
+        return ids if isinstance(ids, cls) else None
+
+
 class ContextType:
     RESPONSE = 'response'
     SUFFIX = 'suffix'
@@ -178,10 +205,10 @@ def split_str_parts_by(text: str, delimiters: List[str], regex_mode: bool = Fals
     return res
 
 
-def get_last_user_round(messages):
-    """Get the index of the last user or tool message."""
+def get_last_user_round(messages, *, include_tool: bool = True):
+    """Get the index of the last user message, optionally including tool messages."""
     for i in range(len(messages) - 1, -1, -1):
-        if messages[i]['role'] in ('user', 'tool'):
+        if messages[i]['role'] == 'user' or (include_tool and messages[i]['role'] == 'tool'):
             return i
     return -1
 

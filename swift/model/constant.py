@@ -62,6 +62,8 @@ class LLMModelType:
 
     telechat = 'telechat'
     telechat2 = 'telechat2'
+    xing4_0 = 'xing4_0'
+    flint = 'flint'
 
     mistral = 'mistral'
     devstral = 'devstral'
@@ -112,6 +114,7 @@ class LLMModelType:
     ernie4_5 = 'ernie4_5'
     ernie4_5_moe = 'ernie4_5_moe'
     gemma_emb = 'gemma_emb'
+    gemma2_emb = 'gemma2_emb'
     longchat = 'longchat'
     iquestcoder = 'iquestcoder'
     youtu_llm = 'youtu_llm'
@@ -121,6 +124,13 @@ class LLMModelType:
     bge_reranker = 'bge_reranker'
 
     olmoe = 'olmoe'
+    olmo3 = 'olmo3'
+
+    generic_decision = 'generic_decision'
+    laya = 'laya'
+
+    lfm3 = 'lfm3'
+    nanbeige = 'nanbeige'
 
 
 class BertModelType:
@@ -138,6 +148,7 @@ class RMModelType:
 
 
 class MLLMModelType:
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
@@ -156,7 +167,19 @@ class MLLMModelType:
     qwen3_5_moe = 'qwen3_5_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
     qwen4_exp = 'qwen4_exp'
+    qwen4_moe = 'qwen4_moe'
+
+    # typed-decision (System-1 scoring) task_type models
+    jev = 'jev'
+    clef = 'clef'
+    omnijev = 'omnijev'
+    kev = 'kev'
+    thx02 = 'thx02'
+    startlux = 'startlux'
+    h2o = 'h2o'
+    d3 = 'd3'
 
     qwen2_gme = 'qwen2_gme'
     ovis1_6 = 'ovis1_6'
@@ -211,6 +234,7 @@ class MLLMModelType:
     llava_onevision1_5 = 'llava_onevision1_5'
     llava_onevision2 = 'llava_onevision2'
 
+    deepseek_v41 = 'deepseek_v41'
     deepseek_vl = 'deepseek_vl'
     deepseek_vl2 = 'deepseek_vl2'
     deepseek_janus = 'deepseek_janus'
@@ -218,6 +242,8 @@ class MLLMModelType:
     deepseek_ocr = 'deepseek_ocr'
     deepseek_ocr2 = 'deepseek_ocr2'
     unlimited_ocr = 'unlimited_ocr'
+    # NOTE: `unlimited-ocr` is not a typo: it is the model_type declared by v2's `config.json`.
+    unlimited_ocr2 = 'unlimited-ocr'
 
     minicpmv = 'minicpmv'
     minicpmv2_5 = 'minicpmv2_5'
@@ -225,6 +251,8 @@ class MLLMModelType:
     minicpmv4 = 'minicpmv4'
     minicpmv4_5 = 'minicpmv4_5'
     minicpmv4_6 = 'minicpmv4_6'
+    minicpmv4_7 = 'minicpmv4_7'
+    minicpm_ocr = 'minicpm_ocr'
     minicpmo = 'minicpmo'
 
     minimax_vl = 'minimax_vl'
@@ -276,6 +304,12 @@ class MLLMModelType:
     muse_glimmer = 'muse_glimmer'
 
     jina_reranker_m0 = 'jina_reranker_m0'
+    monkeyocrv2 = 'monkeyocrv2'
+
+    nemotron_h_omni = 'nemotron_h_omni'
+    nemo_speechlm = 'nemo_speechlm'
+
+    lfm3_vl = 'lfm3_vl'
 
 
 class ModelType(LLMModelType, MLLMModelType, BertModelType, RMModelType):

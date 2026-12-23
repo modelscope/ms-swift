@@ -7,13 +7,15 @@ from copy import copy, deepcopy
 from functools import partial
 from mcore_bridge import set_random_seed
 from megatron.core import mpu
-from typing import Any, Dict, List, Optional, Tuple, Union
+from megatron.core.transformer.moe.router_replay import RouterReplay, RouterReplayAction
+from typing import Any, Dict, List, Optional, Tuple
 
-from swift.infer_engine.protocol import RequestConfig, RolloutInferRequest, RolloutOutput
+from swift.infer_engine.protocol import RequestConfig, RolloutOutput
 from swift.megatron.arguments import MegatronArguments
 from swift.megatron.utils import RouterReplayHelper, get_padding_to, set_router_replay_data
-from swift.rl_core.advantage import (compute_advantages, compute_reward_metrics, compute_teacher_kl_per_token,
-                                     expand_advantage_to_per_token, get_local_rollout_values)
+from swift.rl_core.advantage import (compute_advantages, compute_reference_kl_per_token, compute_reward_metrics,
+                                     compute_teacher_kl_per_token, expand_advantage_to_per_token,
+                                     get_local_rollout_values)
 from swift.rl_core.data import GRPOBatch, GRPOSample
 from swift.rl_core.grpo_algorithm import score_completions
 from swift.rl_core.resample import resample_encode_failed_inputs
@@ -31,12 +33,6 @@ from .rlhf_mixin import MegatronRLHFTrainer
 from .rollout_mixin import MegatronRolloutMixin
 from .utils import gather, gather_object, reconstruct_tensor_cp
 from .vocab_parallel_utils import compute_logps_and_entropy_from_logits
-
-try:
-    from megatron.core.transformer.moe.router_replay import RouterReplay, RouterReplayAction
-except ImportError:
-    RouterReplay = None
-    RouterReplayAction = None
 
 logger = get_logger()
 
@@ -532,7 +528,7 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         self._metrics[mode]['frac_reward_zero_std'].append(reward_metrics.frac_reward_zero_std)
         if kl_values is not None:
             self._metrics[mode]['kl'].append(kl_values.nanmean().item())
-        for name in self.reward_func_names:
+        for name in reward_metrics.per_func_mean:
             self._metrics[mode][f'rewards/{name}/mean'].append(reward_metrics.per_func_mean[name])
             self._metrics[mode][f'rewards/{name}/std'].append(reward_metrics.per_func_std[name])
         self._logs['advantages'].extend(advantages.tolist())
@@ -555,8 +551,6 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         Args:
             rollout_batch: local rollout data samples
             rewards_per_func: reward per function for local data samples
-            rollout_group: rollout communication group
-
         Returns:
             tuple: (rollout_batch, rewards_per_func) with zero-variance groups replaced by resampled data
         """
@@ -1007,8 +1001,7 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         # Only compute KL for loss if kl_in_reward=False (GRPO style)
         # When kl_in_reward=True, KL penalty is already applied to rewards in _compute_advantages
         if self.beta != 0.0 and ref_per_token_logps is not None and not self.kl_in_reward:
-            safe_ratio = torch.clamp(ref_per_token_logps - per_token_logps, min=-20, max=20)
-            per_token_kl = torch.clamp(torch.exp(safe_ratio) - safe_ratio - 1, min=-10, max=10)
+            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
         else:
             per_token_kl = None
 

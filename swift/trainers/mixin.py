@@ -38,6 +38,7 @@ try:
     from transformers.trainer_utils import sort_checkpoints
 except ImportError:
     sort_checkpoints = None
+from transformers.utils import is_torch_musa_available, is_torch_npu_available
 from types import MethodType
 from typing import Callable, Dict, List, Optional
 
@@ -47,18 +48,21 @@ from swift.hub import get_hub
 from swift.loss import loss_map
 from swift.metrics import MeanMetric, compute_acc, eval_metrics_map
 from swift.model import get_llm_model, get_lm_head_model, save_checkpoint
-from swift.model.patcher import gather_sequence_parallel_outputs, revert_padding_free, transformers_seq_cls_forward
+from swift.model.host_state import merge_host_state
+from swift.model.patcher import (gather_sequence_parallel_outputs, patch_frozen_module, revert_padding_free,
+                                 transformers_seq_cls_forward)
 from swift.optimizers import OptimizerCallback, optimizers_map
 from swift.sequence_parallel import SequenceParallelDispatcher, SequenceParallelSampler, sequence_parallel
 from swift.template import Template, update_generation_config_eos_token
 from swift.tuner_plugin import tuners_map
 from swift.tuners import SwiftModel
-from swift.utils import (HfConfigFactory, copy_files_by_pattern, deep_getattr, get_current_device, get_logger,
-                         get_packed_seq_params, is_dist, is_mp, is_mp_ddp, ms_logger_context, seed_worker,
-                         update_last_checkpoint_symlink)
+from swift.utils import (HfConfigFactory, copy_files_by_pattern, deep_getattr, get_cu_seqlens_from_position_ids,
+                         get_current_device, get_logger, get_packed_seq_params, is_dist, is_mp, is_mp_ddp,
+                         ms_logger_context, seed_worker, update_last_checkpoint_symlink)
 from .arguments import TrainingArguments
-from .utils import (accepts_parameter, can_return_loss, dynamic_gradient_checkpointing, find_labels, get_function,
-                    get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout, replace_index_file)
+from .utils import (accepts_parameter, align_state_dict_keys_to_model, can_return_loss, dynamic_gradient_checkpointing,
+                    find_labels, get_function, get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout,
+                    replace_index_file, verify_saved_checkpoint_keys)
 
 logger = get_logger()
 
@@ -208,6 +212,19 @@ class SwiftMixin:
         finally:
             trainer.deepspeed_load_checkpoint = origin_deepspeed_load_checkpoint
 
+    def _track_num_input_tokens(self, inputs):
+        """De-duplicate the SP replicas counted by HF's all-process gather."""
+        if not hasattr(super(), '_track_num_input_tokens'):
+            return  # transformers < 4.46
+        sp_size = self.template.sequence_parallel_size
+        if sp_size <= 1:
+            return super()._track_num_input_tokens(inputs)
+        before = self.state.num_input_tokens_seen
+        super()._track_num_input_tokens(inputs)
+        delta = self.state.num_input_tokens_seen - before
+        if delta:
+            self.state.num_input_tokens_seen = before + delta // sp_size
+
     def get_use_logits_to_keep(self, default_value: bool = True):
         use_logits_to_keep = self.args.use_logits_to_keep
         if use_logits_to_keep is None:
@@ -331,12 +348,18 @@ class SwiftMixin:
         safe_serialization = self.args.safe_serialization
         use_flash_ckpt = self.args.use_flash_ckpt
 
+        # Host-resident tables (e.g. an offloaded embedding) are not part of `state_dict()`;
+        # merge them in for every full-parameter save. No-op for models without one.
+        if self.args.tuner_type == 'full':
+            state_dict = merge_host_state(self.model, state_dict)
+
         if not isinstance(self.model, supported_classes) and self.model.__class__.__name__ not in supported_names:
             if state_dict is None:
                 state_dict = self.model.state_dict()
 
             _unwrap_model = unwrap_model(self.model)
             if isinstance(_unwrap_model, supported_classes):
+                state_dict = align_state_dict_keys_to_model(state_dict, _unwrap_model)
                 save_kwargs = {'state_dict': state_dict, 'max_shard_size': self.args.max_shard_size}
                 if isinstance(_unwrap_model, PeftModel):
                     save_kwargs['selected_adapters'] = ['default']
@@ -348,6 +371,8 @@ class SwiftMixin:
                         **save_kwargs)
                 else:
                     _unwrap_model.save_pretrained(output_dir, safe_serialization=safe_serialization, **save_kwargs)
+                if not use_flash_ckpt and isinstance(_unwrap_model, PreTrainedModel):
+                    verify_saved_checkpoint_keys(output_dir, _unwrap_model)
             else:
                 logger.info('Trainer.model is not a `PreTrainedModel`, only saving its state dict.')
                 if use_flash_ckpt:
@@ -374,6 +399,8 @@ class SwiftMixin:
                 self.model, output_dir, state_dict=state_dict, safe_serialization=safe_serialization)
         else:
             if self.model.__class__.__name__ != 'SentenceTransformer':
+                if state_dict is not None and isinstance(self.model, PreTrainedModel):
+                    state_dict = align_state_dict_keys_to_model(state_dict, self.model)
                 save_kwargs = {'state_dict': state_dict, 'max_shard_size': self.args.max_shard_size}
                 if isinstance(self.model, PeftModel):
                     save_kwargs['selected_adapters'] = ['default']
@@ -385,6 +412,8 @@ class SwiftMixin:
                         **save_kwargs)
                 else:
                     self.model.save_pretrained(output_dir, safe_serialization=safe_serialization, **save_kwargs)
+                if not use_flash_ckpt and isinstance(self.model, PreTrainedModel):
+                    verify_saved_checkpoint_keys(output_dir, self.model)
             else:
                 # `Trainer.save_model` calls `self._save(output_dir)` without a state_dict
                 # on the plain/DDP path (transformers only passes one for FSDP/DeepSpeed).
@@ -423,7 +452,8 @@ class SwiftMixin:
 
     def _save(self, output_dir: Optional[str] = None, state_dict=None):
         """Compatible with swift and peft"""
-        # If we are executing this function, we are the process zero, so we don't check for that.
+        if not self.args.should_save and not getattr(self, 'is_distributed_loading_by_transformers', False):
+            return
         output_dir = output_dir if output_dir is not None else self.args.output_dir
         os.makedirs(output_dir, exist_ok=True)
         self._save_model(output_dir, state_dict)
@@ -622,6 +652,40 @@ class SwiftMixin:
         if checkpoint_dir:
             update_last_checkpoint_symlink(checkpoint_dir)
 
+    def _build_rng_states(self) -> Dict:
+        """Collect the RNG states to checkpoint, including the active accelerator's.
+
+        `Trainer._load_rng_state` (and its `set_rng_state_for_device` helper) restores the
+        accelerator state from the 'cuda' / 'npu' / 'musa' entries, so every accelerator the base
+        implementation covers has to be saved here as well.
+        """
+        # Save RNG state in non-distributed training
+        rng_states = {
+            'python': random.getstate(),
+            'numpy': np.random.get_state(),
+            'cpu': torch.random.get_rng_state(),
+        }
+        if torch.cuda.is_available():
+            if self.args.parallel_mode == ParallelMode.DISTRIBUTED:
+                # In non distributed, we save the global
+                # CUDA RNG state (will take care of DataParallel)
+                rng_states['cuda'] = torch.cuda.random.get_rng_state_all()
+            else:
+                rng_states['cuda'] = torch.cuda.random.get_rng_state()
+        if is_torch_npu_available():
+            # Restored by `Trainer._load_rng_state` from the 'npu' key.
+            if self.args.parallel_mode == ParallelMode.DISTRIBUTED:
+                rng_states['npu'] = torch.npu.random.get_rng_state_all()
+            else:
+                rng_states['npu'] = torch.npu.random.get_rng_state()
+        if is_torch_musa_available():
+            # Restored by `Trainer._load_rng_state` from the 'musa' key.
+            if self.args.parallel_mode == ParallelMode.DISTRIBUTED:
+                rng_states['musa'] = torch.musa.get_rng_state_all()
+            else:
+                rng_states['musa'] = torch.musa.get_rng_state()
+        return rng_states
+
     def _save_flash_checkpoint(self, model, trial, metrics=None):
         from dlrover.trainer.torch.flash_checkpoint.hf_trainer import HfDdpCheckpointer, HfDeepSpeedCheckpointer
         from transformers.trainer import DeepSpeedSchedulerWrapper
@@ -688,19 +752,7 @@ class SwiftMixin:
                 else:
                     self.state.stateful_callbacks[cb_name] = cb_state
             self.state.save_to_json(os.path.join(output_dir, TRAINER_STATE_NAME))
-        # Save RNG state in non-distributed training
-        rng_states = {
-            'python': random.getstate(),
-            'numpy': np.random.get_state(),
-            'cpu': torch.random.get_rng_state(),
-        }
-        if torch.cuda.is_available():
-            if self.args.parallel_mode == ParallelMode.DISTRIBUTED:
-                # In non distributed, we save the global
-                # CUDA RNG state (will take care of DataParallel)
-                rng_states['cuda'] = torch.cuda.random.get_rng_state_all()
-            else:
-                rng_states['cuda'] = torch.cuda.random.get_rng_state()
+        rng_states = self._build_rng_states()
 
         # A process can arrive here before the process 0 has a chance to
         # save the model, in which case output_dir may not yet exist.
@@ -929,6 +981,14 @@ class SwiftMixin:
 
                         model.forward = MethodType(reranker_forward, model)
 
+    @staticmethod
+    def _is_deepspeed_version_at_least(min_version: str) -> bool:
+        try:
+            import deepspeed
+            return version.parse(deepspeed.__version__.strip()) >= version.parse(min_version)
+        except (ImportError, AttributeError, TypeError, ValueError):
+            return False
+
     def _fix_gradient_checkpointing(self):
         # fix use_reentrant
         if hasattr(torch.utils.checkpoint, '_old_checkpoint'):  # avoid double patching
@@ -939,7 +999,16 @@ class SwiftMixin:
         else:
             use_reentrant_ = None
         if use_reentrant_ is None:
-            if is_dist() and not self.is_deepspeed_enabled and not self.is_fsdp_enabled:
+            ds_plugin = getattr(getattr(self, 'accelerator', None), 'state', None)
+            ds_plugin = getattr(ds_plugin, 'deepspeed_plugin', None)
+            zero3 = getattr(ds_plugin, 'zero_stage', None) == 3
+            if (self.is_deepspeed_enabled and zero3 and self._is_deepspeed_version_at_least('0.19.3')):
+                # Reentrant checkpointing + ZeRO-3 leaks the gathered parameters of
+                # recomputed layers during backward (deepspeedai/DeepSpeed#8481).
+                # Non-reentrant is only safe here with the ZeRO-3 fixes in >=0.19.3
+                # (deepspeedai/DeepSpeed#8130, #8144, #8148).
+                use_reentrant_ = False
+            elif is_dist() and not self.is_deepspeed_enabled and not self.is_fsdp_enabled:
                 use_reentrant_ = False
             else:
                 use_reentrant_ = True
@@ -987,6 +1056,8 @@ class SwiftMixin:
                             vision_tower.disable_input_require_grads()
                     except (NotImplementedError, AttributeError, ValueError) as e:
                         logger.warning(f'prepare gradient_checkpointing failed: {e}')
+                if isinstance(vision_tower, nn.Module):
+                    patch_frozen_module(vision_tower)
         # Avoid vit_gradient_checkpointing being overwritten by transformers.Trainer.gradient_checkpointing_enable.
         self.args.gradient_checkpointing = False
 
@@ -1191,6 +1262,8 @@ class SwiftMixin:
                 if sequence_parallel.rp_world_size > 1:
                     position_ids = sequence_parallel.real_position_ids
                     position_ids = sequence_parallel.pad(position_ids, padding_value=-1, position_ids=position_ids)
+                    if cu_seqlens is not None:
+                        cu_seqlens = get_cu_seqlens_from_position_ids(position_ids)
                 else:
                     position_ids = None
                 preds_output = sequence_parallel.gather(preds, dim=1, position_ids=position_ids)
@@ -1261,7 +1334,8 @@ class SwiftMixin:
         loss_scale = inputs.get('loss_scale')
         if self.template.sequence_parallel_size > 1:
             raise NotImplementedError()
-        if labels.shape[0] == 1 and not is_mp():
+        # Unsloth only supports an integer suffix length, so keep masked gaps in labels and loss_scale.
+        if labels.shape[0] == 1 and not is_mp() and self.args.tuner_backend != 'unsloth':
             # device_map may encounter device mismatch issues.
             loss_mask = (labels != -100)[0]
             labels = labels[:, loss_mask]
@@ -1347,7 +1421,7 @@ class DataLoaderMixin:
             return {'multiprocessing_context': mp_context}
         return {}
 
-    def get_sp_dataloader(self, dataset, batch_size, skip_batches=0, *, shuffle=True, seed=42):
+    def get_sp_dataloader(self, dataset, batch_size, skip_batches=0, *, shuffle=True, seed=42, round_up=False):
 
         data_collator = self.data_collator
         if isinstance(dataset, datasets.Dataset):
@@ -1355,7 +1429,7 @@ class DataLoaderMixin:
         else:
             data_collator = self._get_collator_with_removed_columns(data_collator, description='training')
         if hasattr(dataset, '__len__'):
-            sampler = SequenceParallelSampler(sequence_parallel, dataset, shuffle=shuffle, seed=seed)
+            sampler = SequenceParallelSampler(sequence_parallel, dataset, shuffle=shuffle, seed=seed, round_up=round_up)
             dataloader_params = {
                 'batch_size': batch_size,
                 'collate_fn': data_collator,
@@ -1475,7 +1549,8 @@ class DataLoaderMixin:
             if eval_dataset is None and self.eval_dataset is None:
                 raise ValueError('Trainer: evaluation requires an eval_dataset.')
             eval_dataset = eval_dataset if eval_dataset is not None else self.eval_dataset
-            dataloader = self.get_sp_dataloader(eval_dataset, self.args.eval_batch_size)
+            # Evaluation must cover every sample, so keep the ceil + round_up behaviour here.
+            dataloader = self.get_sp_dataloader(eval_dataset, self.args.eval_batch_size, round_up=True)
         if dataloader is None:
             with self._disable_group_by_length():
                 return super().get_eval_dataloader(eval_dataset=eval_dataset)

@@ -20,6 +20,13 @@ from swift.utils import get_packed_seq_params as _get_packed_seq_params
 logger = get_logger()
 
 
+def get_hf_mtp_num_layers(mtp_num_layers, repeated):
+    """HF configs record physical MTP layers, not the logical prediction depth."""
+    if not mtp_num_layers:
+        return mtp_num_layers
+    return 1 if repeated else mtp_num_layers
+
+
 def find_all_linears(model, extra_layers=None):
 
     def _cond(name, module):
@@ -78,13 +85,21 @@ def get_multimodal_target_regex(
         sub_module = deep_getattr(model, module)
         if sub_module is None:
             continue
+        if not isinstance(sub_module, nn.Module):
+            logger.debug(f'Skip non-module LoRA target path: {module} ({type(sub_module).__name__}).')
+            continue
         target_modules = find_all_linears(sub_module, extra_layers)
         if not target_modules:
             continue
-        target_modules = [tm for tm in target_modules if tm]
-        target_pattern = rf'.*\.({"|".join(target_modules)})' if target_modules else ''
         rejected_pattern = rf'(?!({"|".join(rejected_modules)}))' if rejected_modules else ''
-        res.append(rf'{rejected_pattern}{re.escape(module)}(?=\.){target_pattern}')
+        module_pattern = rf'{rejected_pattern}{re.escape(module)}'
+        # An empty relative name denotes the module itself, e.g. a Linear aligner.
+        if '' in target_modules:
+            res.append(module_pattern)
+        target_modules = [tm for tm in target_modules if tm]
+        if target_modules:
+            target_pattern = rf'.*\.({"|".join(target_modules)})'
+            res.append(rf'{module_pattern}(?=\.){target_pattern}')
 
     return rf'^({"|".join(res)})$'
 
@@ -117,6 +132,11 @@ def get_target_modules(args, model):
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            meta = getattr(args, 'megatron_model_meta', None)
+            excludes = getattr(meta, 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
+            target_modules += list(getattr(meta, 'lora_extra_modules', ()))
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
@@ -171,11 +191,31 @@ def _prepare_full_vit(args, model):
             module.requires_grad_(True)
 
 
+def _freeze_engram_parameters(model) -> None:
+    """Freeze DeepSeek-V4.1 Engram parameters for on-policy RL.
+
+    Engram tables reach hundreds of GiB on the real checkpoint, so they cannot be resynced to the
+    rollout engine every step. Freezing the whole Engram subsystem keeps training on-policy: the
+    rest of the model is updated and vLLM keeps the base Engram (the RL weight-sync path skips
+    exporting them; see MegatronRolloutMixin._export_and_load_weights).
+    """
+    frozen = []
+    for name, param in model.named_parameters():
+        if ('.engram.' in name or getattr(param, 'is_engram_embedding', False)) and param.requires_grad:
+            param.requires_grad = False
+            frozen.append(name)
+    if frozen:
+        logger.info(f'Froze {len(frozen)} DeepSeek-V4.1 Engram parameters for on-policy RL, '
+                    f'e.g. {frozen[:2]}.')
+
+
 def prepare_mcore_model(args, model):
     if args.tuner_type == 'full':
         freeze_parameters(model, args.freeze_parameters_ratio, args.freeze_parameters, args.freeze_parameters_regex)
         if args.trainable_parameters or args.trainable_parameters_regex:
             activate_parameters(model, args.trainable_parameters, args.trainable_parameters_regex)
+        if args.rlhf_type == 'grpo' and args.model_type == 'deepseek_v41':
+            _freeze_engram_parameters(model)
     elif args.tuner_type in {'lora', 'lora_llm'}:
         model = prepare_adapter(args, model)
         if args.tuner_type == 'lora_llm':

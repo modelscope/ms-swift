@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import dataclasses
 import logging
-import megatron.core
 import operator
 import os
 import shutil
@@ -10,20 +9,21 @@ import torch.nn
 from abc import ABC, abstractmethod
 from contextlib import contextmanager, nullcontext
 from functools import partial
-from mcore_bridge import LoraParallelLinear
 from megatron.core import mpu
 from megatron.core.distributed import DistributedDataParallel as DDP
 from megatron.core.distributed import FullyShardedDataParallel as megatron_FSDP
 from megatron.core.distributed import finalize_model_grads
-from megatron.core.optimizer import OptimizerConfig, get_megatron_optimizer
+from megatron.core.optimizer import OptimizerConfig, get_megatron_optimizer, param_group_identifier_keys
+from megatron.core.optimizer.layer_wise_optimizer import is_managed_by_layer_wise_optimizer
 from megatron.core.pipeline_parallel import get_forward_backward_func
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe.moe_utils import track_moe_metrics
+from megatron.core.transformer.moe.router_replay import RouterReplay, RouterReplayAction
 from megatron.core.transformer.multi_token_prediction import MTPLossLoggingHelper
 from megatron.core.utils import get_attr_wrapped_model
 from modelscope import check_local_model_is_latest
-from packaging import version
 from pathlib import Path
+from peft.tuners.lora import LoraLayer
 from typing import Any, Callable, Dict, List, Optional
 
 from swift.dataset import RowPreprocessor
@@ -44,32 +44,13 @@ from swift.utils import (deep_getattr, gc_collect, get_current_device, get_last_
 from .batch_sampler import MegatronPretrainingRandomSampler, MegatronPretrainingSampler
 from .utils import TrainerState, build_streaming_dataloader, prepare_batch
 
-try:
-    from megatron.core.optimizer import param_group_identifier_keys
-    from megatron.core.transformer.moe.router_replay import RouterReplay, RouterReplayAction
-except ImportError:
-    param_group_identifier_keys = None
-    RouterReplay = None
-    RouterReplayAction = None
-
-mcore_016 = version.parse(megatron.core.__version__) >= version.parse('0.16.0rc0')
-
-try:
-    from megatron.core.optimizer.layer_wise_optimizer import is_managed_by_layer_wise_optimizer
-except ImportError:
-    # Before the layer-wise optimizer there was no shared predicate: `get_megatron_muon_optimizer` split the
-    # parameters between Muon and the scalar optimizer inline with this very rule, so mirror it to stay in step.
-    def is_managed_by_layer_wise_optimizer(param) -> bool:
-        return not getattr(param, 'is_embedding_or_output_parameter', False) and param.dim() == 2
-
-
 logger = get_logger()
 
 
 class BaseMegatronTrainer(ABC):
 
     def __init__(self, args, template: Template):
-        # validate mcore version and patch routing_replay
+        # patch routing_replay before the first model build
         self.enable_routing_replay = args.router_replay_mode != 'disabled'
         if self.enable_routing_replay:
             apply_router_replay_patch()
@@ -166,8 +147,16 @@ class BaseMegatronTrainer(ABC):
                 num_layers=config.num_layers,
                 moe_layer_freq=config.moe_layer_freq,
                 mtp_num_layers=args.mtp_num_layers)
-        if args.mtp_num_layers is not None:
-            mtp_loss_scale = 1 / args.num_microbatches / n_steps
+        if args.mtp_num_layers:
+            # In per-token normalization mode, MTPLossLoggingHelper already computes
+            # sum(loss) / sum(tokens) across all microbatches and logging steps.
+            # Passing 1 / num_microbatches / n_steps would under-report mtp_*_loss on
+            # Megatron-Core versions where track_mtp_metrics still multiplies by loss_scale.
+            mtp_tracker = getattr(MTPLossLoggingHelper, 'tracker', {})
+            if mtp_tracker.get('calculate_per_token_loss', False) or mtp_tracker.get('per_token', False):
+                mtp_loss_scale = 1.0
+            else:
+                mtp_loss_scale = 1 / args.num_microbatches / n_steps
             mtp_logs = {}
             MTPLossLoggingHelper.track_mtp_metrics(mtp_loss_scale, self.state.iteration, None, None, mtp_logs)
             logs.update({k.replace(' ', '_'): v for k, v in mtp_logs.items()})
@@ -213,18 +202,15 @@ class BaseMegatronTrainer(ABC):
 
     def get_optimizer_and_scheduler(self):
         args = self.args
-        if mcore_016:
-            from megatron.core.optimizer import AdamOptimizerConfig, SGDOptimizerConfig
-            if args.optimizer == 'adam' or 'muon' in args.optimizer:
-                # TODO(deyuf): Muon needs both adam + muon but get() only receive one config
-                # So for now we keep using adam config that's back compat with old way
-                config_cls = AdamOptimizerConfig
-            elif args.optimizer == 'sgd':
-                config_cls = SGDOptimizerConfig
-            else:
-                raise ValueError(f'Invalid optimizer type: {args.optimizer}')
+        from megatron.core.optimizer import AdamOptimizerConfig, SGDOptimizerConfig
+        if args.optimizer == 'adam' or 'muon' in args.optimizer:
+            # TODO(deyuf): Muon needs both adam + muon but get() only receive one config
+            # So for now we keep using adam config that's back compat with old way
+            config_cls = AdamOptimizerConfig
+        elif args.optimizer == 'sgd':
+            config_cls = SGDOptimizerConfig
         else:
-            config_cls = OptimizerConfig
+            raise ValueError(f'Invalid optimizer type: {args.optimizer}')
 
         kwargs = {
             f.name: getattr(args, f.name)
@@ -334,7 +320,7 @@ class BaseMegatronTrainer(ABC):
                 logger.info(f'Training of {epoch} epochs has been completed, the training has finished.')
                 args.train_iters = self.state.iteration + 1
 
-    def _get_param_groups_mcore_016(
+    def _patched_get_param_groups(
         self,
         model_chunks: List[MegatronModule],
         config: OptimizerConfig,
@@ -503,8 +489,7 @@ class BaseMegatronTrainer(ABC):
             }
             # Ensure param_group has required keys for matching when loading optimizer state
             # See MegatronOptimizer._filter_and_reorder_param_groups.
-            if param_group_identifier_keys is not None:
-                assert set(param_group.keys()) - set(param_group_identifier_keys) == {'params'}
+            assert set(param_group.keys()) - set(param_group_identifier_keys) == {'params'}
             param_group['max_lr'] = _max_lr
             param_group['min_lr'] = _min_lr
             param_groups.append(param_group)
@@ -514,10 +499,7 @@ class BaseMegatronTrainer(ABC):
     def _patch_get_param_groups(self):
         from megatron.core import optimizer
         _get_param_groups = optimizer._get_param_groups
-        if mcore_016:
-            optimizer._get_param_groups = self._get_param_groups_mcore_016
-        else:
-            optimizer._get_param_groups = self._get_param_groups
+        optimizer._get_param_groups = self._patched_get_param_groups
         try:
             yield
         finally:
@@ -543,7 +525,8 @@ class BaseMegatronTrainer(ABC):
         if not os.path.exists(common_path):
             return iteration
 
-        state_dict = torch.load(common_path)
+        # Ensure there are no insecure deserialization vulnerabilities when PyTorch is version 2.6 or earlier.
+        state_dict = torch.load(common_path, weights_only=True)
         if 'args' not in state_dict:
             return iteration
         self.args.consumed_train_samples = getattr(state_dict['args'], 'consumed_train_samples', 0)
@@ -604,7 +587,7 @@ class BaseMegatronTrainer(ABC):
         with torch.no_grad():
             for model in self.unwrapped_models:
                 for module in model.modules():
-                    if isinstance(module, LoraParallelLinear):
+                    if isinstance(module, LoraLayer):
                         # Merge all active adapters
                         module.merge(adapter_names=[adapter_name])
 
@@ -613,7 +596,7 @@ class BaseMegatronTrainer(ABC):
         with torch.no_grad():
             for model in self.unwrapped_models:
                 for module in model.modules():
-                    if isinstance(module, LoraParallelLinear):
+                    if isinstance(module, LoraLayer):
                         # Unmerge to restore separate LoRA weights for training
                         module.unmerge()
 
@@ -860,6 +843,12 @@ class BaseMegatronTrainer(ABC):
             skip_saving_adapter = args.tuner_type == 'lora_llm' or (
                 args.tuner_type == 'lora' and args.merge_lora and not hasattr(self.bridge, '_support_hf_grouped_lora'))
             save_missing_weights = args.save_missing_weights and args.model_dir
+
+            if args.use_megatron_fsdp and (not skip_saving_adapter or args.merge_lora):
+                # HF export bypasses FSDP forward hooks, even when DCP saving is skipped.
+                for model in self.wrapped_models:
+                    model.start_param_sync(force_sync=True)
+                    model.module._replace_param_with_raw_if_needed()
 
             if not skip_saving_adapter:
                 self.bridge.save_weights(

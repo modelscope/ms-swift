@@ -247,13 +247,18 @@ def get_multimodal_target_regex(
         else:
             target_modules = find_all_linears(sub_module, model_arch, extra_layers)
         if exclude_router and model.model_info.is_moe_model:
-            target_modules = [tm for tm in target_modules if tm not in {'gate'}]
+            target_modules = [tm for tm in target_modules if tm not in {'gate', 'shared_expert_gate'}]
         if not target_modules:
             continue
-        target_modules = [tm for tm in target_modules if tm]
-        target_pattern = rf'.*\.({"|".join(target_modules)})' if target_modules else ''
         rejected_pattern = rf'(?!({"|".join(rejected_modules)}))' if rejected_modules else ''
-        res.append(rf'{rejected_pattern}{re.escape(module)}(?=\.){target_pattern}')
+        module_pattern = rf'{rejected_pattern}{re.escape(module)}'
+        # An empty relative name denotes the module itself, e.g. a Linear aligner.
+        if '' in target_modules:
+            res.append(module_pattern)
+        target_modules = [tm for tm in target_modules if tm]
+        if target_modules:
+            target_pattern = rf'.*\.({"|".join(target_modules)})'
+            res.append(rf'{module_pattern}(?=\.){target_pattern}')
 
     return rf'^({"|".join(res)})$'
 
@@ -302,8 +307,10 @@ def unwrap_model_for_generation(
             with deepspeed.zero.GatheredParameters(parameters):
                 from trl.models.utils import add_hooks, remove_hooks
                 remove_hooks(model)
-                yield accelerator.unwrap_model(model)
-                add_hooks(model)
+                try:
+                    yield accelerator.unwrap_model(model)
+                finally:
+                    add_hooks(model)
     else:
         yield unwrapped_model
 
@@ -328,7 +335,7 @@ def get_modules_to_not_convert(model):
     suffix_list = []
     if model.model_info.is_moe_model:
         suffix_list += ['mlp.gate', 'mlp.shared_expert_gate']
-    if model_type in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe'}:
+    if model_type in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'}:
         suffix_list += ['in_proj_a', 'in_proj_b']
     if model_arch is not None:
         for key in ['vision_tower', 'aligner']:
@@ -338,6 +345,10 @@ def get_modules_to_not_convert(model):
     suffix_list.append('lm_head')
     res = []
     for n, m in model.named_modules():
+        # Keep the QSA indexer out of quantization.
+        if model_type in {'qwen4_exp', 'qwen4_moe'} and '.indexer.' in n:
+            res.append(n)
+            continue
         if 'linear' in m.__class__.__name__.lower() and (any(n.endswith(suffix) for suffix in suffix_list)
                                                          or any(n.startswith(prefix) for prefix in prefix_list)):
             res.append(n)
@@ -355,6 +366,8 @@ def get_packed_seq_params(position_ids: torch.Tensor):
     ])
 
     max_length = cu_seqlens.diff().max()  # position_ids_f.max() + 1
+    if max_length.device.type == 'cpu':
+        max_length = int(max_length)  # computed in the collator: an int, so no layer syncs on it
     return {
         'cu_seq_lens_q': cu_seqlens,
         'cu_seq_lens_k': cu_seqlens,

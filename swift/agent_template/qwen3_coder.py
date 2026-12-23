@@ -31,6 +31,8 @@ TOOL_DESC_SUFFIX = (
 
 
 class Qwen3CoderAgentTemplate(HermesAgentTemplate):
+    # Separator inserted between consecutive <tool_call> blocks.
+    tool_call_separator = '\n'
 
     @staticmethod
     def _find_function_call(single_content: str) -> Optional[Function]:
@@ -152,7 +154,7 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
             result_parts.append('</function>\n</tool_call>')
             # ref: https://github.com/QwenLM/Qwen3-Coder/blob/0ae30f55e9d6c47ff763c334f99c135ad68915dd/qwencoder-eval/tool_calling_eval/berkeley-function-call-leaderboard/bfcl_eval/model_handler/local_inference/qwen_fc.py#L21  # noqa
             if idx != len(tool_call_messages) - 1:
-                result_parts.append('\n')
+                result_parts.append(self.tool_call_separator)
         return ''.join(result_parts)
 
     def _get_tool_responses(self, tool_messages):
@@ -161,6 +163,18 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
             tool_content = tool_message['content']
             res_tool.append(f'<tool_response>\n{tool_content}\n</tool_response>\n')
         return ''.join(res_tool)
+
+    def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
+        """Trim preceding assistant content and separate it from the first tool call."""
+        if not pre_message or pre_message.get('role') != 'assistant':
+            return tool_content
+        content = pre_message.get('content', '')
+        if not isinstance(content, str):
+            return tool_content
+        # Qwen3-Coder's jinja uses content|trim before '\n\n<tool_call>'. Normalize
+        # the message before Template merges it with the formatted tool calls.
+        pre_message['content'] = content.strip()
+        return ('\n\n' if pre_message['content'] else '') + tool_content
 
 
 class Qwen3_5AgentTemplate(Qwen3CoderAgentTemplate):

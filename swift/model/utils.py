@@ -11,12 +11,13 @@ from torch import nn
 from transformers import PretrainedConfig, PreTrainedModel
 from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import (is_torch_bf16_gpu_available, is_torch_cuda_available, is_torch_mps_available,
-                                is_torch_npu_available, strtobool)
+                                is_torch_musa_available, is_torch_npu_available, strtobool)
 from types import MethodType
-from typing import List, Optional, TypeVar, Union
+from typing import Dict, List, Optional, TypeVar, Union
 
 from swift.utils import (HfConfigFactory, Processor, deep_getattr, get_dist_setting, get_env_args, get_logger, is_mp,
                          to_device)
+from .host_state import merge_host_state
 
 logger = get_logger()
 
@@ -234,6 +235,8 @@ def get_default_device_map():
         local_rank = 0
     if is_torch_npu_available():
         return 'auto' if is_mp() else f'npu:{local_rank}'
+    elif is_torch_musa_available():
+        return 'auto' if is_mp() else f'musa:{local_rank}'
     elif is_torch_mps_available():
         return f'mps:{local_rank}'
     elif is_torch_cuda_available():
@@ -248,12 +251,13 @@ def get_default_torch_dtype(torch_dtype: Optional[torch.dtype]):
         return torch_dtype
 
     try:
-        is_bf16_available = is_torch_bf16_gpu_available() or (is_torch_npu_available()
-                                                              and torch.npu.is_bf16_supported())
+        is_bf16_available = (
+            is_torch_bf16_gpu_available() or (is_torch_npu_available() and torch.npu.is_bf16_supported())
+            or (is_torch_musa_available() and torch.musa.is_bf16_supported()))
     except Exception:  # noqa
         is_bf16_available = False
 
-    if is_torch_cuda_available() or is_torch_npu_available():
+    if is_torch_cuda_available() or is_torch_npu_available() or is_torch_musa_available():
         if is_bf16_available:
             return torch.bfloat16
         else:
@@ -290,6 +294,27 @@ requires_patch = version.parse('2.9.0') <= version.parse(torch.__version__) < ve
 if requires_patch:
     _patch_conv3d()
 
+_OVERWRITE_SIDECAR_FILES = ('preprocessor_config.json', )
+_BACKFILL_SIDECAR_FILES = ('args.json', 'generation_config.json', 'chat_template.jinja', 'configuration.json')
+
+
+def _copy_sidecar_file(src_file: str, model_dirs: List[str], output_dir: str, *, overwrite: bool) -> None:
+    tgt_path = os.path.join(output_dir, src_file)
+    if not overwrite and os.path.exists(tgt_path):
+        return
+    for model_dir in model_dirs:
+        if not model_dir:
+            continue
+        src_path = os.path.join(model_dir, src_file)
+        if os.path.exists(tgt_path) and os.path.exists(src_path) and os.path.samefile(src_path, tgt_path):
+            return
+        if os.path.isfile(src_path):
+            shutil.copy(src_path, tgt_path)
+            return
+        if os.path.isdir(src_path):
+            shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
+            return
+
 
 def save_checkpoint(model: Optional[PreTrainedModel],
                     processor: Processor,
@@ -298,10 +323,14 @@ def save_checkpoint(model: Optional[PreTrainedModel],
                     safe_serialization: bool = True,
                     max_shard_size: Union[int, str] = '5GB',
                     model_dirs: List[str] = None,
-                    additional_saved_files: Optional[List[str]] = None) -> None:
+                    additional_saved_files: Optional[List[str]] = None,
+                    state_dict: Optional[Dict[str, torch.Tensor]] = None) -> None:
     if model is not None:
+        state_dict = merge_host_state(model, state_dict)
         if model.__class__.__name__ != 'SentenceTransformer':
-            model.save_pretrained(output_dir, safe_serialization=safe_serialization, max_shard_size=max_shard_size)
+            kwargs = {'state_dict': state_dict} if state_dict is not None else {}
+            model.save_pretrained(
+                output_dir, safe_serialization=safe_serialization, max_shard_size=max_shard_size, **kwargs)
         else:
             model.save_pretrained(output_dir, safe_serialization=safe_serialization)
             # copy sentencetransformers files
@@ -316,18 +345,10 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         model_dirs = model_dirs.copy()
     if model and model.model_dir and model.model_dir not in model_dirs:
         model_dirs.append(model.model_dir)
-    for src_file in (additional_saved_files or []) + ['preprocessor_config.json', 'args.json']:
-        tgt_path = os.path.join(output_dir, src_file)
-        if os.path.exists(tgt_path) and src_file == 'args.json':
-            continue
-        for model_dir in model_dirs:
-            src_path: str = os.path.join(model_dir, src_file)
-            if os.path.isfile(src_path):
-                shutil.copy(src_path, tgt_path)
-                break
-            elif os.path.isdir(src_path):
-                shutil.copytree(src_path, tgt_path)
-                break
+    for src_file in (*(additional_saved_files or ()), *_OVERWRITE_SIDECAR_FILES):
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=True)
+    for src_file in _BACKFILL_SIDECAR_FILES:
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=False)
 
 
 def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:

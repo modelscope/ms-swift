@@ -6,12 +6,18 @@ from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..register import TemplateMeta, register_template
 from ..template_inputs import StdTemplateInputs
-from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
+from .utils import ChatmlTemplateMeta
 
-register_template(ChatmlTemplateMeta(
-    LLMTemplateType.yi_coder,
-    default_system=DEFAULT_SYSTEM,
-))
+
+class YiCoderTemplate(Template):
+
+    def _query_turn_boundary(self) -> str:
+        # the jinja opens an assistant turn after every user block, so it sits between two users
+        return self._query_turn_suffix() + self._query_turn_prefix()
+
+
+# Yi-Coder's chat jinja has no default system (chatml with no system turn when none is given)
+register_template(ChatmlTemplateMeta(LLMTemplateType.yi_coder, template_cls=YiCoderTemplate))
 
 yi_vl_default_system = (
     'This is a chat between an inquisitive human and an AI assistant. Assume the role of the AI assistant. '

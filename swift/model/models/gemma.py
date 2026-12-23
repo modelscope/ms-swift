@@ -17,6 +17,7 @@ from ..patcher import patch_output_to_input_device
 from ..register import ModelLoader, SentenceTransformersLoader, register_model
 
 transformers_5_9 = version.parse(transformers.__version__) >= version.parse('5.9')
+transformers_5_24 = version.parse(transformers.__version__) >= version.parse('5.24')
 
 
 class PaligemmaVisionLoader(ModelLoader):
@@ -195,6 +196,21 @@ register_model(
         requires=['transformers>=4.53.1'],
     ))
 
+
+class EmbeddingGemma2Loader(ModelLoader):
+
+    def get_config(self, model_dir: str):
+        self.attn_impl = self.attn_impl or 'eager'
+        return super().get_config(model_dir)
+
+    def get_model(self, model_dir: str, config, processor, model_kwargs) -> PreTrainedModel:
+        from transformers import AutoModel
+        self.auto_model_cls = self.auto_model_cls or AutoModel
+        model = super().get_model(model_dir, config, processor, model_kwargs)
+        _patch_gemma2_forward(model)
+        return model
+
+
 register_model(
     ModelMeta(
         LLMModelType.gemma_emb,
@@ -207,6 +223,42 @@ register_model(
         template=TemplateType.dummy,
         architectures=['Gemma3TextModel'],
     ))
+
+register_model(
+    ModelMeta(
+        LLMModelType.gemma2_emb,
+        [
+            ModelGroup([
+                Model('google/embeddinggemma-2', 'google/embeddinggemma-2'),
+            ]),
+        ],
+        EmbeddingGemma2Loader,
+        template=TemplateType.dummy,
+        architectures=['EmbeddingGemma2Model'],
+        requires=['transformers>=5.20'],
+        tags=['embedding', 'vision', 'audio'],
+    ))
+
+
+def _patch_gemma2_forward(model):
+    if hasattr(model, 'origin_forward'):
+        return
+    model.origin_forward = model.forward
+
+    def forward(self, input_ids=None, attention_mask=None, **kwargs):
+        output = self.origin_forward(input_ids=input_ids, attention_mask=attention_mask, **kwargs)
+        hidden_states = output.last_hidden_state  # [batch, seq_len, embedding_dim]
+        # mean pooling
+        if attention_mask is not None:
+            mask = attention_mask.unsqueeze(-1).to(hidden_states.dtype)
+            embeddings = (hidden_states * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+        else:
+            embeddings = hidden_states.mean(dim=1)
+        # L2 normalise
+        embeddings = torch.nn.functional.normalize(embeddings, p=2, dim=1)
+        return {'last_hidden_state': embeddings.contiguous()}
+
+    model.forward = MethodType(forward, model)
 
 
 def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
@@ -242,6 +294,7 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         input_features_mask: torch.Tensor | None = None,
         position_ids: torch.LongTensor | None = None,
         past_key_values=None,
+        cache=None,
         mm_token_type_ids: torch.LongTensor | None = None,
         inputs_embeds: torch.FloatTensor | None = None,
         use_cache: bool | None = None,
@@ -262,6 +315,10 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         """
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError('You must specify exactly one of input_ids or inputs_embeds')
+
+        # transformers>=5.24 renames `past_key_values` to `cache`.
+        if past_key_values is None:
+            past_key_values = cache
 
         image_mask, video_mask, audio_mask = self.get_placeholder_mask(input_ids, inputs_embeds)
         multimodal_mask = image_mask | video_mask | audio_mask
@@ -379,9 +436,10 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
                     'config': self.config,
                     'inputs_embeds': inputs_embeds,
                     'attention_mask': attention_mask,
-                    'past_key_values': past_key_values,
                     'position_ids': position_ids,
                 }
+                # transformers>=5.24 renames the masking `past_key_values` argument to `cache`.
+                mask_kwargs['cache' if transformers_5_24 else 'past_key_values'] = past_key_values
                 if bi_vision_attn:
                     from transformers.models.gemma4.modeling_gemma4 import get_block_sequence_ids_for_mask
                     block_sequence_ids = torch.full([*inputs_embeds.size()[:-1]], -1, device=inputs_embeds.device)
@@ -406,14 +464,23 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
             **kwargs,
         )
 
-        return Gemma4ModelOutputWithPast(
+        # transformers>=5.24 renames the cache and multimodal output fields.
+        output_kwargs = dict(
             last_hidden_state=outputs.last_hidden_state,
-            past_key_values=outputs.past_key_values,
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
-            image_hidden_states=image_features if pixel_values is not None else None,
-            audio_hidden_states=audio_features if input_features is not None else None,
         )
+        if 'cache' in Gemma4ModelOutputWithPast.__dataclass_fields__:
+            output_kwargs.update(
+                cache=outputs.cache,
+                image_outputs=image_features if pixel_values is not None else None,
+                audio_outputs=audio_features if input_features is not None else None)
+        else:
+            output_kwargs.update(
+                past_key_values=outputs.past_key_values,
+                image_hidden_states=image_features if pixel_values is not None else None,
+                audio_hidden_states=audio_features if input_features is not None else None)
+        return Gemma4ModelOutputWithPast(**output_kwargs)
 
     model.origin_forward = model.forward
     model.forward = MethodType(forward, model)

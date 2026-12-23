@@ -426,7 +426,7 @@ class HFHub(HubOperation):
                      num_proc: Optional[int] = None,
                      **kwargs):
         from datasets import load_dataset
-        if revision is None or revision == 'master':
+        if revision is None:
             revision = 'main'
         return load_dataset(
             dataset_id,
@@ -444,7 +444,7 @@ class HFHub(HubOperation):
                        revision: Optional[str] = None,
                        ignore_patterns: Optional[List[str]] = None,
                        **kwargs):
-        if revision is None or revision == 'master':
+        if revision is None:
             revision = 'main'
         logger.info(f'Downloading the model from HuggingFace Hub, model_id: {model_id_or_path}')
         use_hf_transfer = strtobool(os.environ.get('USE_HF_TRANSFER', 'False'))

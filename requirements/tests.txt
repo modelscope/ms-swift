@@ -1,8 +1,12 @@
+evalscope==1.11.0  # tests/v5/eval runs the real Evaluator; the CI image stopped bundling it
 expecttest
 flake8
 isort>=4.3.21
+keye-vl-utils  # tests/v5 processor cases load the Keye VL processor; remote code imports it
 modelscope
 pre-commit
+pydantic>=2.12.0  # the image ships 2.11.10, below its own vllm floor; mistral_common needs model_validate(extra=)
 pytest
+pytest-timeout  # @pytest.mark.timeout in tests/v5; --strict-markers rejects the mark without it
 scikit-learn
 yapf==0.30.0 # use fix version to ensure consistent auto-styling

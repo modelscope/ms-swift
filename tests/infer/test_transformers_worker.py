@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from swift.infer_engine import AdapterRequest, RequestConfig, TransformersEngine
 from swift.infer_engine.utils import TokensIteratorStreamer
+from swift.utils import shutdown_event_loop_in_daemon
 
 
 class _WorkerEngine(TransformersEngine):
@@ -311,7 +312,9 @@ class TestTransformersWorkerStrictMode(unittest.TestCase):
                             self.assertFalse(engine._task_thread.is_alive())
                         loop = getattr(engine, '_event_loop', None)
                         if loop is not None:
-                            loop.close()
+                            shutdown_event_loop_in_daemon(engine._event_loop_thread, loop)
+                            self.assertFalse(engine._event_loop_thread.is_alive())
+                            self.assertTrue(loop.is_closed())
 
 
 if __name__ == '__main__':

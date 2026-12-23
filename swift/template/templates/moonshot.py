@@ -106,6 +106,30 @@ class KimiK25Template(Template):
     support_padding_free = True
     skip_prompt = False
 
+    def _has_toolcall(self, message) -> bool:
+        content = message['content']
+        if isinstance(content, list):
+            content = ''.join(part for part in content if isinstance(part, str))
+        if not isinstance(content, str):
+            return False
+        try:
+            return bool(self.agent_template.get_toolcall(content))
+        except Exception:
+            return False
+
+    def _get_current_round_start(self, messages) -> int:
+        """The official template ends history after the last assistant that issued no tool call."""
+        for i in range(len(messages) - 1, -1, -1):
+            message = messages[i]
+            if message['role'] != 'assistant':
+                continue
+            if i + 1 < len(messages) and messages[i + 1]['role'] == 'tool':
+                continue
+            if self._has_toolcall(message):
+                continue
+            return i + 1
+        return 0
+
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
         if system is not None and '<|im_middle|>' not in system:  # compat agent
@@ -194,6 +218,7 @@ register_template(
         thinking_prefix='<think>',
         non_thinking_prefix='<think></think>',
         history_thinking_prefix='<think></think>',
+        default_enable_thinking=True,
         agent_template='kimi_k25',
     ))
 
@@ -211,13 +236,14 @@ class KimiK3Template(Template):
     think_close = '<|close|>think<|sep|>'
     response_open = '<|open|>response<|sep|>'
     response_close = '<|close|>response<|sep|>'
+    tools_open = '<|open|>tools<|sep|>'
+    tools_close = '<|close|>tools<|sep|>'
     valid_thinking_efforts = {'low', 'high', 'max'}
 
     def __init__(self, *args, **kwargs):
-        # Kimi K3 always has thinking enabled (the base class defaults hybrid-thinking
-        # templates with a non_thinking_prefix to False).
-        if kwargs.get('enable_thinking') is None:
-            kwargs['enable_thinking'] = True
+        if not kwargs.get('use_chat_template', True) and kwargs.get('enable_thinking') is None:
+            meta = kwargs.get('template_meta') if 'template_meta' in kwargs else args[1]
+            kwargs['enable_thinking'] = meta.default_enable_thinking
         super().__init__(*args, **kwargs)
 
     def _thinking_to_xtml(self, text: str, complete: bool = True) -> str:
@@ -230,6 +256,13 @@ class KimiK3Template(Template):
         """
         if text.startswith(self.think_open):  # already converted
             return text
+        if not self.enable_thinking:
+            # non-thinking mode carries no think channel
+            body = text
+            for marker in (self.think_open, self.think_close, self.response_open):
+                if body.startswith(marker):
+                    body = body[len(marker):]
+            return self.response_open + body + (self.response_close if complete else '')
         if text.startswith('<think>'):
             body = text[len('<think>'):]
             think, sep, response = body.partition('</think>')
@@ -262,6 +295,50 @@ class KimiK3Template(Template):
             response = self._xtml_to_thinking(response)
         return response
 
+    def _data_ids(self, text: str) -> List[int]:
+        # A span between markers is data: encode it as ordinary BPE when a marker literal survived in it,
+        # otherwise a plain tokenize.
+        return self._encode_content_text(text) or self._tokenize(text)
+
+    def _channel_markers(self) -> List[str]:
+        return [
+            self.think_open, self.think_close, self.response_open, self.response_close, self.tools_open,
+            self.tools_close
+        ]
+
+    def _frame_markers(self) -> List[str]:
+        # This family's declared envelope markers, also used as the separator set by `_scan_xtml`.
+        return list(self.template_meta.content_text_markers or [])
+
+    def _scan_xtml(self, text: str, markers: List[str]) -> List[Context]:
+        """Structure markers as text, the data between them as ordinary-BPE ids.
+
+        Picks the nearest marker at every step, not the next occurrence of a fixed marker, so a marker
+        literal inside the data cannot mask the real closing marker. At equal offsets the longer marker
+        wins, for families that combine a marker with a following tag name. The frame markers are
+        substrings of the channel markers, so keep this tie-break if both sets are ever scanned together.
+        """
+        parts: List[Context] = []
+        pos = 0
+        while pos < len(text):
+            hits = [(index, marker) for marker in markers for index in [text.find(marker, pos)] if index >= 0]
+            if not hits:
+                break
+            index, marker = min(hits, key=lambda hit: (hit[0], -len(hit[1])))
+            if index > pos:
+                parts.append(self._data_ids(text[pos:index]))
+            parts.append(marker)
+            pos = index + len(marker)
+        if pos < len(text):
+            parts.append(self._data_ids(text[pos:]))
+        return parts
+
+    def _flatten(self, parts: List[Context]) -> List[int]:
+        tokens: List[int] = []
+        for part in parts:
+            tokens += self._tokenize(part) if isinstance(part, str) else part
+        return tokens
+
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
         # Convert every assistant message into the XTML think/response channel form
@@ -271,8 +348,40 @@ class KimiK3Template(Template):
             if message['role'] == 'assistant' and isinstance(message['content'], str):
                 message['content'] = self._thinking_to_xtml(message['content'])
 
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        # Runs after the thinking rewrites and the tool responses, so every content is final text
+        # here. Content carrying protocol markers is encoded; anything else keeps its text form,
+        # so non-chat and plain turns are untouched.
+        for message in inputs.messages:
+            role = message['role']
+            if role == 'assistant':
+                # The call/argument frames inside `<|open|>tools` are built from the envelope markers,
+                # so the channel markers alone would leave them as text.
+                markers = self._frame_markers() + self._channel_markers()
+            elif role == 'tool':
+                # Tool results are the largest untrusted payload (file contents, shell output).
+                markers = self._frame_markers()
+            else:
+                continue
+            content = message['content']
+            parts = content if isinstance(content, list) else [content]
+            if not all(isinstance(part, str) for part in parts):
+                continue  # already token-backed or a structured block, leave it alone
+            if not any(marker in part for part in parts for marker in markers):
+                continue
+            tokens: List[int] = []
+            for part in parts:
+                tokens += (
+                    self._flatten(self._scan_xtml(part, markers)) if any(
+                        marker in part for marker in markers) else self._tokenize(part))
+            # A tool turn is rendered from a context list, so it stays a one-item list of ids.
+            message['content'] = [tokens] if role == 'tool' else tokens
+
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+        if self.enable_thinking:
+            return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+        return super()._add_non_thinking_prefix(
+            inputs, thinking_prefix=self.response_open, non_thinking_prefix=self.response_open)
 
     def _remove_thinking_content(self, content: str, thinking_suffix='</think>') -> str:
         content = content.split(self.think_close)[-1].strip()
@@ -281,12 +390,11 @@ class KimiK3Template(Template):
         return self.template_meta.history_thinking_prefix + content
 
     def _get_preserve_thinking(self, inputs=None):
-        preserve_thinking = None if inputs is None else inputs.chat_template_kwargs.get('preserve_thinking')
+        preserve_thinking = self._get_chat_template_arg('preserve_thinking', inputs)
         if preserve_thinking is None:
             preserve_thinking = self.preserve_thinking
         if preserve_thinking is None:
-            # K3 was trained in preserved-thinking-history mode: keep historical
-            # reasoning by default (pass `--preserve_thinking false` to drop it).
+            # K3 was trained in preserved-thinking-history mode; pass `--preserve_thinking false` to drop it.
             preserve_thinking = True
         return preserve_thinking
 
@@ -297,6 +405,12 @@ class KimiK3Template(Template):
         return system
 
     def _get_response_prefix(self, inputs=None):
+        if not self.use_chat_template:
+            # non-chat models continue the raw text, there is no channel to open
+            return ''
+        if not self.enable_thinking:
+            response_prefix = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+            return self.response_open if response_prefix is None else response_prefix
         response_prefix = super()._get_response_prefix(inputs)
         if not response_prefix:
             return response_prefix
@@ -317,24 +431,26 @@ class KimiK3Template(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
+        if not self.use_chat_template:
+            return res_context_list, loss_scale_list, answer_len
+        # `encoding_k3.py` renders this frame only when `thinking_effort` is passed
         thinking_effort = self._get_thinking_effort(inputs)
-        if thinking_effort is not None:
-            # Aligned with `_internal_system_message` in encoding_k3.py: the
-            # thinking-effort system message is rendered before all messages,
-            # but after the tool-declare system message when tools are present.
-            context = ('<|open|>message role="system" type="thinking-effort"<|sep|>'
-                       '`thinking_effort` guides on how much to think in your '
-                       'thinking channel (not including the response channel), '
-                       'supported values include `low`, `medium`, `high`, and `max`.\n'
-                       f'Now the system is invoked with `thinking_effort={thinking_effort}`.'
-                       '<|close|>message<|sep|><|end_of_msg|>')
-            first = res_context_list[0] if res_context_list else None
-            if inputs.tools and isinstance(first, str) and 'type="tool-declare"' in first:
-                end = first.index('<|end_of_msg|>') + len('<|end_of_msg|>')
-                res_context_list[0] = first[:end] + context + first[end:]
-            else:
-                res_context_list.insert(0, context)
-                loss_scale_list.insert(0, 0.)
+        if thinking_effort is None:
+            return res_context_list, loss_scale_list, answer_len
+        # before all messages, but after the tool-declare message when tools are present
+        context = ('<|open|>message role="system" type="thinking-effort"<|sep|>'
+                   '`thinking_effort` guides on how much to think in your '
+                   'thinking channel (not including the response channel), '
+                   'supported values include `low`, `medium`, `high`, and `max`.\n'
+                   f'Now the system is invoked with `thinking_effort={thinking_effort}`.'
+                   '<|close|>message<|sep|><|end_of_msg|>')
+        first = res_context_list[0] if res_context_list else None
+        if inputs.tools and isinstance(first, str) and 'type="tool-declare"' in first:
+            end = first.index('<|end_of_msg|>') + len('<|end_of_msg|>')
+            res_context_list[0] = first[:end] + context + first[end:]
+        else:
+            res_context_list.insert(0, context)
+            loss_scale_list.insert(0, 0.)
         return res_context_list, loss_scale_list, answer_len
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
@@ -423,14 +539,18 @@ class KimiK3TemplateMeta(TemplateMeta):
     system_prefix: Optional[Prompt] = field(
         default_factory=lambda: ['<|open|>message {{SYSTEM}}<|close|>message<|sep|><|end_of_msg|>'])
     default_system: Optional[str] = None
+    # `encoding_k3.py` encodes structural markers with `allow_special=True` and user/tool text with
+    # `allow_special=False`. These are the markers a content string can carry, and they double as the
+    # message-envelope separators that `_on_messages_ready` scans.
+    content_text_markers: List[str] = field(
+        default_factory=lambda: ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>'])
 
 
 register_template(
     KimiK3TemplateMeta(
         MLLMTemplateType.kimi_k3,
         template_cls=KimiK3Template,
-        # Kimi K3 always has thinking enabled; the <think> channel is structural
-        # (assistant messages carry it even when the reasoning is empty).
+        default_enable_thinking=True,
         is_thinking=True,
         thinking_prefix='<|open|>think<|sep|>',
         non_thinking_prefix='<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>',
