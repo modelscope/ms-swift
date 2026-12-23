@@ -17,6 +17,7 @@ dist/
 downloads/
 eggs/
 .eggs/
+.ci_work/
 lib/
 lib64/
 parts/
