@@ -86,8 +86,7 @@ class PreferenceConverter(ResponseConverter):
                 return list(parsed)
         return value
 
-    @classmethod
-    def _is_message_list(cls, value: Any) -> bool:
-        """Whether ``value`` is a list of role/from-bearing message dicts rather than a bare reply."""
+    def _is_message_list(self, value: Any) -> bool:
+        """Whether ``value`` is a dialogue using the configured role keys rather than a bare reply."""
         return (isinstance(value, (list, tuple)) and len(value) > 0 and all(isinstance(m, dict) for m in value)
-                and any(key in value[0] for key in OpenAIConverter.ROLE_KEYS))
+                and any(key in value[0] for key in self._messages_side().role_keys))
