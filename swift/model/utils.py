@@ -294,6 +294,27 @@ requires_patch = version.parse('2.9.0') <= version.parse(torch.__version__) < ve
 if requires_patch:
     _patch_conv3d()
 
+_OVERWRITE_SIDECAR_FILES = ('preprocessor_config.json', )
+_BACKFILL_SIDECAR_FILES = ('args.json', 'generation_config.json', 'chat_template.jinja', 'configuration.json')
+
+
+def _copy_sidecar_file(src_file: str, model_dirs: List[str], output_dir: str, *, overwrite: bool) -> None:
+    tgt_path = os.path.join(output_dir, src_file)
+    if not overwrite and os.path.exists(tgt_path):
+        return
+    for model_dir in model_dirs:
+        if not model_dir:
+            continue
+        src_path = os.path.join(model_dir, src_file)
+        if os.path.exists(tgt_path) and os.path.exists(src_path) and os.path.samefile(src_path, tgt_path):
+            return
+        if os.path.isfile(src_path):
+            shutil.copy(src_path, tgt_path)
+            return
+        if os.path.isdir(src_path):
+            shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
+            return
+
 
 def save_checkpoint(model: Optional[PreTrainedModel],
                     processor: Processor,
@@ -324,18 +345,10 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         model_dirs = model_dirs.copy()
     if model and model.model_dir and model.model_dir not in model_dirs:
         model_dirs.append(model.model_dir)
-    for src_file in (additional_saved_files or []) + ['preprocessor_config.json', 'args.json']:
-        tgt_path = os.path.join(output_dir, src_file)
-        if os.path.exists(tgt_path) and src_file == 'args.json':
-            continue
-        for model_dir in model_dirs:
-            src_path: str = os.path.join(model_dir, src_file)
-            if os.path.isfile(src_path):
-                shutil.copy(src_path, tgt_path)
-                break
-            elif os.path.isdir(src_path):
-                shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
-                break
+    for src_file in (*(additional_saved_files or ()), *_OVERWRITE_SIDECAR_FILES):
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=True)
+    for src_file in _BACKFILL_SIDECAR_FILES:
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=False)
 
 
 def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:
