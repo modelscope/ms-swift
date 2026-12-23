@@ -258,12 +258,13 @@ class TrainArgumentsMixin:
 
         def _unwrap_dtensor(tensor, dtype):
             if tensor is not None and DTensor is not None and isinstance(tensor, DTensor):
-                # FSDP2 stores master parameters as fp32 DTensors; materialize the full tensor
-                # and align its dtype with hidden_states so fused CE neither crashes on mixed
-                # Tensor/DTensor matmul nor silently upcasts lm_head GEMMs to fp32.
-                tensor = tensor.full_tensor()
+                # FSDP2 stores master parameters as fp32 DTensors; cast each shard to
+                # hidden_states.dtype before materializing the full tensor so all-gather
+                # and temporary buffers use the compute dtype while avoiding mixed
+                # Tensor/DTensor matmuls and fp32 lm_head GEMMs.
                 if tensor.dtype != dtype:
                     tensor = tensor.to(dtype)
+                tensor = tensor.full_tensor()
             return tensor
 
         def LigerForCausalLMLoss(hidden_states, lm_head_weight, *args, **kwargs):
