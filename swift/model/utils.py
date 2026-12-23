@@ -294,7 +294,6 @@ requires_patch = version.parse('2.9.0') <= version.parse(torch.__version__) < ve
 if requires_patch:
     _patch_conv3d()
 
-
 _OVERWRITE_SIDECAR_FILES = ('preprocessor_config.json', )
 _BACKFILL_SIDECAR_FILES = ('args.json', 'generation_config.json', 'chat_template.jinja', 'configuration.json')
 
