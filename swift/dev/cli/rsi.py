@@ -1,5 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``swift rsi``: the self-improvement loop CLI (propose / verify / train / evaluate / adopt)."""
+"""``swift rsi``: the self-improvement research loop (audit -> review -> plan -> train -> select -> adopt)."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -10,11 +10,12 @@ def parse_rsi_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
 
     The ``rsi_`` prefixes keep every loop flag unique across the shared Configs, so no
     ``field_owners`` disambiguation is needed. DatasetConfig is deliberately absent: the loop
-    authors its own training data each round and scores a frozen set taken through
-    --rsi_dev_dataset, so --dataset and its DatasetConfig siblings stay unknown arguments the
-    strict parser refuses. The returned tuner_config is the loop's value -- None when --tuner
-    is absent (full checkpoints), select_tuner()'s output otherwise -- so the downstream
-    learning-rate derivation sees full-run semantics, not the Config-wide lora default.
+    reshapes a frozen training pool taken through --rsi_train_pool and scores frozen held-out
+    sets taken through --rsi_dev_dataset/--rsi_test_dataset, so --dataset and its DatasetConfig
+    siblings stay unknown arguments the strict parser refuses. The returned tuner_config is the
+    loop's value -- None when --tuner is absent (full checkpoints), select_tuner()'s output
+    otherwise -- so the downstream learning-rate derivation sees full-run semantics, not the
+    Config-wide lora default.
     """
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import parse_configs_strict, resolve_argv, select_tuner

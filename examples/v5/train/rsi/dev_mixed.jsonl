@@ -1,0 +1,24 @@
+{"capability": "math", "question": "A bridge carries 217 cars per hour. How many cars does it carry in 16 hours?", "answer": 3472}
+{"capability": "math", "question": "A bridge carries 328 cars per hour. How many cars does it carry in 13 hours?", "answer": 4264}
+{"capability": "math", "question": "A bridge carries 394 cars per hour. How many cars does it carry in 10 hours?", "answer": 3940}
+{"capability": "math", "question": "A bridge carries 272 cars per hour. How many cars does it carry in 19 hours?", "answer": 5168}
+{"capability": "math", "question": "A bridge carries 485 cars per hour. How many cars does it carry in 3 hours?", "answer": 1455}
+{"capability": "math", "question": "A bridge carries 328 cars per hour. How many cars does it carry in 23 hours?", "answer": 7544}
+{"capability": "math", "question": "A bridge carries 418 cars per hour. How many cars does it carry in 19 hours?", "answer": 7942}
+{"capability": "math", "question": "A bridge carries 299 cars per hour. How many cars does it carry in 21 hours?", "answer": 6279}
+{"capability": "code", "question": "What does sum([223, 216, 808, 179]) return?", "answer": 1426}
+{"capability": "code", "question": "What does sum([977, 857, 101, 956]) return?", "answer": 2891}
+{"capability": "code", "question": "What does sum([446, 394, 698, 373]) return?", "answer": 1911}
+{"capability": "code", "question": "What does sum([782, 991, 314, 419]) return?", "answer": 2506}
+{"capability": "code", "question": "What does sum([933, 930, 941, 524]) return?", "answer": 3328}
+{"capability": "code", "question": "What does sum([134, 456, 724, 251]) return?", "answer": 1565}
+{"capability": "code", "question": "What does sum([178, 659, 659, 777]) return?", "answer": 2273}
+{"capability": "code", "question": "What does sum([893, 806, 608, 196]) return?", "answer": 2503}
+{"capability": "word", "question": "11 boxes each hold 6 marbles. How many marbles in total?", "answer": 66}
+{"capability": "word", "question": "12 boxes each hold 8 marbles. How many marbles in total?", "answer": 96}
+{"capability": "word", "question": "8 boxes each hold 7 marbles. How many marbles in total?", "answer": 56}
+{"capability": "word", "question": "21 boxes each hold 8 marbles. How many marbles in total?", "answer": 168}
+{"capability": "word", "question": "18 boxes each hold 8 marbles. How many marbles in total?", "answer": 144}
+{"capability": "word", "question": "12 boxes each hold 6 marbles. How many marbles in total?", "answer": 72}
+{"capability": "word", "question": "23 boxes each hold 8 marbles. How many marbles in total?", "answer": 184}
+{"capability": "word", "question": "13 boxes each hold 5 marbles. How many marbles in total?", "answer": 65}

@@ -1,0 +1,549 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""The selected model reviews evidence, writes recipes, and continues after adoption.
+
+The loop owns six tools and a tick: while an experiment DAG runs, the model is never called
+and step events stream to ``events.jsonl``; once receipts are in, the active checkpoint gets
+the conversation back through the research engine and its tool calls execute one by one, an
+exception becoming an error receipt the model can read and repair from. A plan may train on
+data only a completed review bound, may score every checkpoint a training step saved, and
+adoption stays a three-receipt re-verification -- nothing here replays after a crash: the
+receipts and the committed lineage are authoritative.
+"""
+import fcntl
+import json
+import sys
+import time
+from pathlib import Path
+from twinkle.harness.engine import Harness, atomic_json, digest, file_sha, read_json, validate_plan
+
+from .checkpoints import Checkpoints
+from .review import checked, validate_review
+
+SHIM = str(Path(__file__).parent / 'shim.py')
+COCKPIT = str(Path(__file__).parent / 'cockpit.py')
+
+
+def function(name, description, properties, required):
+    return {
+        'type': 'function',
+        'function': {
+            'name': name,
+            'description': description,
+            'parameters': {
+                'type': 'object',
+                'properties': properties,
+                'required': required
+            }
+        }
+    }
+
+
+STRING = {'type': 'string'}
+TERMINAL = {'completed', 'needs_repair', 'failed', 'blocked'}
+TOOLS = [
+    function('read_file', 'Read a local artifact, receipt, or source file. Start with the review and plan contracts.', {
+        'path': STRING,
+        'offset': {
+            'type': 'integer'
+        }
+    }, ['path']),
+    function('write_file', 'Write an audit script, review, or experiment plan in the run workspace.', {
+        'path': STRING,
+        'content': STRING
+    }, ['path', 'content']),
+    function(
+        'submit_experiment_plan', 'Freeze and execute a harness DAG. CPU audits precede review; SFT requires a '
+        'completed evidence-bound review; every saved checkpoint candidate gets its own independent-dev eval and '
+        'one select step picks among them. GPU tasks release the research engine.', {'path': STRING}, ['path']),
+    function('experiment_status', 'Read actual process receipts and verified artifacts.', {}, []),
+    function('complete_review', 'Bind executed case, supervision, and split audits to an authored review.',
+             {'path': STRING}, ['path']),
+    function(
+        'adopt_checkpoint', 'Adopt the checkpoint the select step chose, measured on independent dev. '
+        'All subsequent review, design and training use it, including after restart.', {
+            'checkpoint': STRING,
+            'training_step': STRING,
+            'dev_step': STRING,
+            'selection_step': STRING
+        }, ['checkpoint', 'training_step', 'dev_step', 'selection_step']),
+]
+
+
+def _world_size(snapshot):
+    """The step's declared topology, spelled the way the shim will rebuild it."""
+    from swift.dev.config import DistributedConfig
+    config = DistributedConfig(**{k: v for k, v in snapshot.items() if k != '__explicit_fields__'})
+    return int(config.world_size)
+
+
+class ResearchLoop:
+
+    def __init__(self, root, policy, backend):
+        self.root = Path(root).resolve()
+        self.config = read_json(self.root / 'config.json')
+        self.work = self.root / 'workspace'
+        self.work.mkdir(exist_ok=True)
+        self.policy, self.backend = policy, backend
+        self.checkpoints = Checkpoints(self.root)
+        self.checkpoints.load()
+        self.state_path = self.root / 'state.json'
+        self.state = read_json(self.state_path) if self.state_path.exists() else {
+            'phase': 'review',
+            'generation': 0,
+            'review': None,
+            'experiment': None
+        }
+        self.history_path = self.root / 'private_history.json'
+        self.history = read_json(self.history_path) if self.history_path.exists() else []
+        self.panel = None
+        self.reattach_panel()
+        self.lease = None
+
+    def save(self):
+        atomic_json(self.state_path, self.state)
+        atomic_json(self.history_path, self.history)
+
+    def event(self, kind, **fields):
+        with (self.root / 'events.jsonl').open('a') as log:
+            log.write(json.dumps({'at': time.time(), 'kind': kind, **fields}) + '\n')
+
+    def path(self, value, write=False):
+        path = Path(value).resolve()
+        # Read extends past the workspace to the run directory (contracts, receipts, panel) and
+        # the user's dataset roots; write stays inside the workspace only.
+        roots = [self.work] if write else [self.work, self.root, *map(Path, self.config.get('read_roots', []))]
+        if not Path(value).is_absolute() or not any(path.is_relative_to(p.resolve()) for p in roots):
+            raise ValueError('Path is outside the configured artifact roots')
+        return path
+
+    def harness(self):
+        if not self.state.get('experiment'):
+            return None
+        folder = Path(self.state['experiment'])
+        return Harness(folder, read_json(folder / 'plan.json'), self.backend)
+
+    def status(self):
+        harness = self.harness()
+        return harness.load() if harness else {'status': 'no_experiment'}
+
+    def completed_artifacts(self):
+        artifacts = {}
+        for path in (self.root / 'experiments').glob('*/state.json'):
+            for step in read_json(path)['steps'].values():
+                if step['status'] == 'succeeded' and self.backend.status(step['job_id']).get('exit_code') == 0:
+                    for name, sha in step['artifacts'].items():
+                        if file_sha(name) != sha:
+                            raise ValueError('Completed audit changed')
+                        artifacts[name] = sha
+        return artifacts
+
+    def submit(self, path):
+        previous = self.harness()
+        if previous and previous.load().get('status') not in TERMINAL:
+            raise ValueError('Finish the current experiment before submitting a repair')
+        plan = read_json(self.path(path))
+        active = self.checkpoints.load()['checkpoint']
+        if plan.get('researcher_checkpoint') != active or plan['run_root'] != str(self.root):
+            raise ValueError('Plan must identify its current researcher and run')
+        if plan['capacity']['gpus'] != self.config['gpus']:
+            raise ValueError('Plan capacity differs from this allocation')
+        training = [s for s in plan['steps'] if s['kind'] == 'sft']
+        if training:
+            if plan.get('training_parent') != active or not self.state.get('review'):
+                raise ValueError('Review the selected checkpoint before SFT')
+            ref = self.state['review']
+            checked(ref)
+            validate_review(ref['path'], active, self.completed_artifacts())
+        for step in plan['steps']:
+            self.path(step['cwd'], write=True)
+            self.path(step['result_path'], write=True)
+            if step.get('reuse_job_id'):
+                continue
+            argv = step['argv']
+            if step['kind'] in ('sft', 'eval'):
+                action = 'train' if step['kind'] == 'sft' else 'eval'
+                if len(argv) < 4 or argv[1] != SHIM or argv[2] != action:
+                    raise ValueError(f'{step["kind"]} steps must run the rsi shim {action} entry')
+                spec_path = self.path(argv[3])
+                spec = read_json(spec_path)
+            if step['kind'] == 'sft':
+                if spec.get('model_config', {}).get('model') != active or spec.get('parent_model') != active:
+                    raise ValueError('Train the selected checkpoint; the shim trains full-parameter SFT only')
+                if _world_size(spec['distributed_config']) != step['gpus']:
+                    raise ValueError('Recipe topology differs from the declared training allocation')
+                checkpoint_config = spec['checkpoint_config']
+                if self.path(checkpoint_config['output_dir'], write=True).exists():
+                    raise ValueError('Use a fresh training output for each attempt')
+                if checkpoint_config.get('resume_from_checkpoint') not in (None, '', active):
+                    raise ValueError('Training may only resume from the selected checkpoint')
+                review = read_json(self.state['review']['path'])
+                bound_inputs = {str(checked(ref)) for ref in review['inputs']}
+                pool = spec.get('train_pool')
+                if not pool or str(Path(pool).resolve()) not in bound_inputs:
+                    raise ValueError('Training data was not bound by the completed review')
+                if str(spec_path) not in [x if isinstance(x, str) else x['path'] for x in step['inputs']]:
+                    raise ValueError('Bind the training spec in frozen inputs')
+            if step['kind'] == 'prepare' and self.config.get('cockpit'):
+                # The cockpit is the prepare stage's pluggable inner harness: when the run names
+                # one, the step must run the cockpit launcher on a frozen task -- the same shape
+                # of discipline an sft step owes the shim. The step must sit on the workspace
+                # itself, because the launcher validates the task against its own cwd.
+                cockpit = self.config['cockpit']
+                if Path(step['cwd']).resolve() != self.work:
+                    raise ValueError('cockpit prepare steps must run with the workspace as their cwd')
+                if len(argv) != 4 or argv[1] != COCKPIT or argv[2] != cockpit:
+                    raise ValueError(f'cockpit prepare steps must run the cockpit launcher '
+                                     f'with the {cockpit!r} implementation on a frozen task')
+                from .cockpit import validate_task
+                task_path = self.path(argv[3])
+                task = read_json(task_path)
+                validate_task(task, self.work)
+                if Path(task['output_path']).resolve() != Path(step['result_path']).resolve():
+                    raise ValueError("the cockpit task's output_path must be the step's result_path")
+                if str(task_path) not in [x if isinstance(x, str) else x['path'] for x in step['inputs']]:
+                    raise ValueError('Bind the cockpit task in frozen inputs')
+            step['inputs'] = [{
+                'path': str(self.path(x)),
+                'sha256': file_sha(self.path(x))
+            } if isinstance(x, str) else x for x in step['inputs']]
+        validate_plan(plan)
+        folder = self.root / 'experiments' / digest(plan)
+        harness = Harness(folder, plan, self.backend)
+        harness.initialize()
+        self.state.update(experiment=str(folder), phase='executing')
+        self.save()
+        self.event('plan_submitted', checkpoint=active, step_count=len(plan['steps']))
+        return {'experiment': str(folder), 'plan_sha256': harness.plan_sha}
+
+    def adopt(self, checkpoint, training_step, dev_step, selection_step):
+        harness = self.harness()
+        if not harness:
+            raise ValueError('No experiment receipts')
+        state = harness.load()
+        steps = {s['id']: s for s in harness.plan['steps']}
+        requested = [(training_step, 'sft'), (dev_step, 'eval'), (selection_step, 'select')]
+        reports, evidence = [], {}
+        for ident, kind in requested:
+            step, entry = steps[ident], state['steps'][ident]
+            if step['kind'] != kind or entry['status'] != 'succeeded':
+                raise ValueError('Adoption requires successful training, dev and selection steps')
+            harness.backend.validate_binding(step, entry['job_id'])
+            receipt = self.backend.status(entry['job_id'])
+            if receipt.get('status') != 'succeeded' or receipt.get('exit_code') != 0:
+                raise ValueError('Adoption process receipt is not successful')
+            from twinkle.harness.engine import validate_artifacts
+            if validate_artifacts(step) != entry['artifacts']:
+                raise ValueError('Adoption artifacts changed')
+            reports.append(read_json(step['result_path']))
+            evidence[ident] = {
+                'job_id': entry['job_id'],
+                'path': step['result_path'],
+                'sha256': file_sha(step['result_path'])
+            }
+        if steps[dev_step].get('evaluation_role') != 'independent_dev':
+            raise ValueError('Select with independent dev')
+        self.policy.close()
+        parent = self.checkpoints.load()['checkpoint']
+        active = self.checkpoints.adopt(checkpoint, parent, *reports, evidence)
+        self.state.update(phase='review', generation=active['generation'], review=None)
+        self.save()
+        self.event('checkpoint_adopted', generation=active['generation'], checkpoint=active['checkpoint'])
+        # The panel is an observation the controller owes the run, not the researcher's move:
+        # a failure here must not undo the adoption that already committed.
+        try:
+            self.launch_panel(active, steps[selection_step], steps[dev_step], evidence[dev_step]['job_id'],
+                              evidence[selection_step]['job_id'])
+        except Exception as exc:
+            self.event('test_panel_error', error=f'{type(exc).__name__}: {exc}')
+        return {'researcher_checkpoint': active['checkpoint'], 'training_parent': active['checkpoint']}
+
+    def launch_panel(self, active, selection_step, dev_step, dev_job, selection_job):
+        """After each adoption, score the adopted checkpoint on the frozen test set.
+
+        The panel is a controller-authored three-step plan that references the adoption's own
+        measured chain instead of re-running it: the winning candidate's dev eval and the
+        selection are reused jobs (a reused job carries no launch command; the harness
+        reconciles them against their committed receipts), and the selection keeps the dev
+        eval as its independent-dev ancestor because the plan-validation rules ask every
+        select step for one. The final eval step then runs the test rows behind that
+        selection. Its receipt lands under ``panel/`` and is never an adoption input, so
+        test numbers stay outside selection pressure.
+        """
+        test_paths = self.config.get('test_paths')
+        if not self.config.get('test_every_generation', True) or not test_paths:
+            return
+        generation = active['generation']
+        folder = self.root / 'panel' / f'gen{generation:08d}'
+        folder.mkdir(parents=True, exist_ok=False)
+        receipt = str(folder / 'receipt.json')
+        template = self.config['eval_template']
+        spec = {
+            **template,
+            'model_config': {
+                **template['model_config'], 'model': active['checkpoint']
+            },
+            'model': active['checkpoint'],
+            'dev_paths': list(test_paths),
+            'eval_rows_path': str(folder / 'eval.jsonl'),
+            'eval_result_path': str(folder / 'eval_result.jsonl'),
+            'evaluation_role': 'final_test',
+            'receipt_path': receipt,
+        }
+        spec_path = folder / 'spec.json'
+        atomic_json(spec_path, spec)
+
+        def reused(step, job_id, depends_on):
+            # A reused job carries no launch command; its plan_sha differs from the original
+            # plan's, so the committed job_id must be named explicitly for reconciliation.
+            return {
+                **{
+                    key: value
+                    for key, value in step.items() if key != 'argv'
+                }, 'reuse_job_id': job_id,
+                'depends_on': depends_on
+            }
+
+        plan = {
+            'schema_version':
+            1,
+            'id':
+            f'test_panel_gen{generation}',
+            'researcher_checkpoint':
+            active['checkpoint'],
+            'run_root':
+            str(self.root),
+            'capacity': {
+                'gpus': self.config['gpus'],
+                'cpu_slots': max(1, int(self.config.get('cpu_slots', 2)))
+            },
+            'steps': [
+                reused(dev_step, dev_job, []),
+                reused(selection_step, selection_job, [dev_step['id']]),
+                {
+                    'id':
+                    'final_test',
+                    'kind':
+                    'eval',
+                    'evaluation_role':
+                    'final_test',
+                    'gpus':
+                    _world_size(template['distributed_config']),
+                    'cwd':
+                    str(folder),
+                    'result_path':
+                    receipt,
+                    'argv': [sys.executable, SHIM, 'eval', str(spec_path)],
+                    'inputs': [{
+                        'path': str(spec_path),
+                        'sha256': file_sha(spec_path)
+                    }, {
+                        'path': SHIM,
+                        'sha256': file_sha(SHIM)
+                    }],
+                    'artifacts': [{
+                        'path': receipt,
+                        'json': [{
+                            'field': '/status',
+                            'op': 'eq',
+                            'value': 'succeeded'
+                        }]
+                    }],
+                    'depends_on': [selection_step['id']],
+                },
+            ],
+        }
+        harness = Harness(self.root / 'experiments' / ('panel-' + digest(plan)), plan, self.backend)
+        harness.initialize()
+        self.panel = harness
+        self.event('test_panel_started', generation=generation)
+
+    def reattach_panel(self):
+        """Resume a controller crash mid-panel: the frozen plan rebuilds its own harness."""
+        for state_file in sorted((self.root / 'experiments').glob('panel-*/state.json')):
+            plan = read_json(state_file.parent / 'plan.json')
+            harness = Harness(state_file.parent, plan, self.backend)
+            if harness.load().get('status') not in TERMINAL:
+                self.panel = harness
+                return
+
+    def tick_panel(self):
+        if not self.panel:
+            return
+        harness = self.panel
+        with harness.coordinator_lease(self.lease):
+            state = harness.tick()
+        if state['status'] in TERMINAL:
+            self.event(
+                'test_panel_finished',
+                generation=harness.plan['steps'][-1]['result_path'].split('gen')[-1].split('/')[0],
+                status=state['status'],
+                receipt=harness.plan['steps'][-1]['result_path'] if state['status'] == 'completed' else None)
+            self.panel = None
+
+    def execute(self, name, args):
+        if name == 'read_file':
+            lines = self.path(args['path']).read_text().splitlines()
+            offset = args.get('offset', 0)
+            return {'content': '\n'.join(lines[offset:offset + 200])[:24000], 'total_lines': len(lines)}
+        if name == 'write_file':
+            path = self.path(args['path'], write=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if self.harness() and self.harness().load().get('status') not in TERMINAL:
+                raise ValueError('Preserve active experiment inputs; wait for its receipt')
+            path.write_text(args['content'])
+            return {'path': str(path), 'sha256': file_sha(path)}
+        if name == 'submit_experiment_plan':
+            return self.submit(**args)
+        if name == 'experiment_status':
+            return self.status()
+        if name == 'complete_review':
+            path = self.path(args['path'])
+            self.state['review'] = validate_review(path,
+                                                   self.checkpoints.load()['checkpoint'], self.completed_artifacts())
+            self.state['phase'] = 'design'
+            self.save()
+            return self.state['review']
+        if name == 'adopt_checkpoint':
+            return self.adopt(**args)
+        raise ValueError('Unknown tool: ' + name)
+
+    def tick(self):
+        harness = self.harness()
+        if harness and harness.load().get('status') not in TERMINAL:
+            with harness.coordinator_lease(self.lease):
+                state = harness.tick()
+            observed = self.state.setdefault('observed_steps', {})
+            for step in harness.plan['steps']:
+                entry = state['steps'][step['id']]
+                key = harness.plan_sha + ':' + step['id']
+                signature = [entry['status'], entry.get('progress_value')]
+                if observed.get(key) != signature:
+                    if entry['status'] in ('succeeded', 'failed', 'blocked'):
+                        self.event(
+                            'task_completed',
+                            job_id=entry.get('job_id'),
+                            status=entry['status'],
+                            task_kind=step['kind'])
+                    elif entry['status'] == 'running':
+                        self.event('process_started', job_id=entry.get('job_id'), task_kind=step['kind'])
+                    if step['kind'] == 'sft' and step.get(
+                            'progress', {}).get('field') in ('/optimizer_updates', '/optimizer_update',
+                                                             '/step') and 'progress_value' in entry:
+                        self.event('training_step', optimizer_updates=entry['progress_value'])
+                    observed[key] = signature
+            self.save()
+            if state['status'] not in TERMINAL:
+                self.tick_panel()
+                return 'waiting_for_receipt'
+        self.tick_panel()
+        resources = self.backend.active_resources()
+        if resources.get('uncertain') or resources.get('gpus', 0):
+            return 'waiting_for_receipt'
+        active = self.checkpoints.load()
+        if active['generation'] != self.state['generation']:
+            self.state.update(generation=active['generation'], phase='review', review=None)
+        # A crash can happen after dispatch/adoption but before saving the tool reply.
+        # Receipts and checkpoint state are authoritative; do not replay those actions.
+        pending = {}
+        for message in self.history:
+            if message['role'] == 'assistant':
+                pending = {call['id']: call for call in message.get('tool_calls', [])}
+            elif message['role'] == 'tool':
+                pending.pop(message['tool_call_id'], None)
+        for ident in pending:
+            self.history.append({
+                'role':
+                'tool',
+                'tool_call_id':
+                ident,
+                'content':
+                json.dumps({
+                    'interrupted':
+                    'Controller resumed; inspect actual experiment/selection state. Action was not replayed.'
+                })
+            })
+        if pending:
+            self.save()
+        request = Path(self.config['request_file']).read_text() if self.config.get('request_file') else ''
+        messages = [{
+            'role':
+            'system',
+            'content':
+            'You are the selected researcher. Review actual paired errors and encoded supervision, design '
+            'small post-training experiments on the audited pool, and inspect real receipts. Independent dev '
+            'selects among the candidate checkpoints a training step saved; final test reports acceptance. '
+            'Keep test examples out of training. Read the local contracts before writing review/plan JSON. '
+            'After adoption all decisions use the selected trained checkpoint. Use tools to execute, inspect '
+            'failures and repair.'
+        }, {
+            'role': 'user',
+            'content': request
+        }, *self.history, {
+            'role':
+            'user',
+            'content':
+            json.dumps({
+                'checkpoint':
+                active['checkpoint'],
+                'generation':
+                active['generation'],
+                'workspace':
+                str(self.work),
+                'state':
+                self.state,
+                'experiment':
+                self.status(),
+                'test_panel': ({
+                    'status': self.panel.load()['status'],
+                    'plan': str(self.panel.directory)
+                } if self.panel else None),
+                'contracts':
+                self.config['contracts']
+            })
+        }]
+        response = self.policy.complete(active['checkpoint'], messages, TOOLS)
+        if response['checkpoint'] != active['checkpoint']:
+            raise ValueError('Research inference used a different checkpoint')
+        message = response['message']
+        self.history.append(message)
+        self.save()
+        self.event(
+            'research_turn',
+            generation=active['generation'],
+            checkpoint=active['checkpoint'],
+            usage=response.get('usage', {}))
+        generation = active['generation']
+        for call in message.get('tool_calls', []):
+            try:
+                if self.checkpoints.load()['generation'] != generation:
+                    result = {'deferred': 'Checkpoint adopted; the updated researcher must decide the next action'}
+                else:
+                    result = self.execute(call['function']['name'], json.loads(call['function']['arguments']))
+            except Exception as exc:
+                result = {'error': f'{type(exc).__name__}: {exc}'}
+            self.history.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(result)})
+            self.save()
+        return 'researching'
+
+    def run(self, max_turns=None):
+        with (self.root / '.coordinator.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.lease = lock
+            try:
+                turns = 0
+                while not (self.root / 'STOP_REQUESTED').exists() and (max_turns is None or turns < max_turns):
+                    if self.checkpoints.load()['generation'] >= int(self.config.get('max_generations', 10**9)):
+                        self.event('run_finished', reason='rsi_max_generations reached')
+                        break
+                    status = self.tick()
+                    turns += status == 'researching'
+                    if status == 'waiting_for_receipt':
+                        time.sleep(2)
+                # Any stop (generations ceiling, STOP file, turn budget) must not abandon a
+                # panel that is already mid-flight: the worker finishes, the controller files it.
+                while self.panel and self.panel.load().get('status') not in TERMINAL:
+                    self.tick_panel()
+                    time.sleep(2)
+            finally:
+                self.policy.close()
+                self.lease = None

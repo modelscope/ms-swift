@@ -1,0 +1,179 @@
+Contracts for the researcher
+============================
+
+You are the selected checkpoint of this run: every review you author, plan you submit, and
+candidate you adopt is executed against real files and verified by the harness before any
+number reaches the ledger. Read this file, then the files it names, before writing anything.
+
+Paths
+-----
+- `workspace` (given in each turn's state): the only directory you can WRITE. Read extends
+  to the run directory (config.json, receipts, experiments/, panel/, events.jsonl) and the
+  read_roots listed in config.json -- the datasets this run trains and scores on.
+- Every path you pass to a tool must be absolute. Relative paths are refused.
+
+One research round
+------------------
+1. Audit. Write audit scripts into the workspace, submit them as a plan of CPU steps
+   (kind `analysis`), and let them emit JSON artifacts: paired-case counts against the
+   parent's dev verdicts, a supervision-token accounting of the prepared pool, and a
+   train/dev/test overlap scan. Artifacts a review binds must come from a step that
+   succeeded (exit_code 0 and artifact predicates held) in THIS run.
+2. Review. Write review.json, then call complete_review with its path. The loop re-computes
+   every audit number (see Review JSON); a review whose numbers do not reproduce the
+   receipts is refused, and training stays locked until one binds.
+3. Prepare (optional). Submit a plan whose CPU step (kind `prepare`) produces the training
+   rows this round trains on. config.json's `cockpit` names the inner harness that executes
+   it: with no cockpit you run your own pool scripts; with one, the step must run the cockpit
+   launcher on a frozen task (see Cockpit task) and every produced row leaves it stamped with
+   a cockpit-issued source. Re-run the overlap scan as an `analysis` step over whatever rows
+   the prepare produced; its artifact is what your review's split_audit binds.
+4. Train. Write one SFT spec plus a plan with one `sft` step. Decide the candidate layout
+   yourself through checkpoint_config save fields (see SFT spec); every complete checkpoint
+   directory the step leaves is a candidate in the receipt.
+5. Score and select. One `eval` step (evaluation_role independent_dev) per candidate, each
+   reading the training receipt; then one `select` step over all candidate receipts.
+6. Adopt. Call adopt_checkpoint naming the training step, one dev step, and the select
+   step. The loop re-verifies all three receipts, commits the lineage, restarts the
+   research engine on the new weights, and runs the controller's test panel. The next
+   review, design, and training all use the adopted checkpoint -- including after restart.
+
+Review JSON (complete_review)
+-----------------------------
+Top-level keys, all required:
+- researcher_checkpoint: the checkpoint named in each turn's state. Anything else is refused.
+- findings / proposed_changes: nonempty strings -- what the audits showed, what you will do.
+- inputs: list of {"path", "sha256"} -- the pool and any dataset your audits read, frozen so
+  training can only bind data this review saw.
+- case_audit: {"path", "sha256"} of an artifact holding
+  {"model": <your checkpoint>, "datasets": {<name>: row}} where each row has
+  n_matched and the four counters n_regressions / n_improvements / n_persistent_errors /
+  n_persistent_correct plus PARENT and SFT accuracies. The loop checks
+  sum(counters) == n_matched, PARENT == (n_regressions + n_persistent_correct)/n_matched and
+  SFT == (n_improvements + n_persistent_correct)/n_matched within 1e-6. `swift.dev.recipe.rsi.audit_tools.paired_counts`
+  computes exactly these counters from two per-question verdict dicts; importing it or
+  reimplementing it is your choice, the numbers must reproduce either way.
+- supervision_audit: {"path", "sha256"} of an artifact with method (`encoded_labels_mask`
+  or `same_template_reencode`), encoding_manifest: {"path","sha256"} of the prepared
+  training manifest, and sources: [{source, encoded_rows, supervised_tokens}] whose sums
+  must equal the manifest's n_encoded and supervised_tokens.
+- split_audit: {"path", "sha256"} of an artifact with passed: true,
+  train_dev_overlap / train_test_overlap / dev_test_overlap all 0, and scanned_inputs
+  (the {"path","sha256"} rows the scan actually read).
+On success the review is bound into the run state; the audit artifacts' shas are pinned.
+
+Plan JSON (submit_experiment_plan)
+----------------------------------
+{"schema_version": 1, "id": <fresh unique name>, "researcher_checkpoint": <active>,
+ "run_root": <run dir from state>, "capacity": {"gpus": <config.json gpus>, "cpu_slots": >=1},
+ "steps": [...]}
+- steps run as subprocesses with argv[0] absolute; every step binds "inputs"
+  ({"path","sha256"} for its spec and source files), "artifacts" (files that must exist and
+  satisfy the json predicates when the step ends; result_path must be among them), and
+  "depends_on". Each step's result_path is unique across the plan -- repairs need a new plan
+  id AND new output paths.
+- kinds: analysis / prepare (CPU, gpus 0), sft (gpus > 0), eval, select.
+- eval steps carry evaluation_role: `independent_dev` feeds selection, `final_test` requires
+  a select ancestor and never feeds adoption.
+- select steps carry decision: {"path": <selection receipt>, "field": "/decided", "op": "eq",
+  "value": true} -- the frozen predicate the harness gates on.
+- plans are immutable once submitted; a failed step means you read its receipt, fix the
+  script or spec in the workspace, and submit a NEW plan.
+
+Cockpit task (kind prepare, `python <swift>/cockpit.py <implementation> <task>`)
+--------------------------------------------------------------------------------
+The task JSON is frozen in the step's inputs; its output_path IS the step's result_path, and
+every path it names (output_path, receipt_path, rows_path, seed_rows_path) sits in the
+workspace. The cockpit stamps each produced row's "source" with cockpit:<mode> itself -- a
+source you write into a row is replaced, never trusted. A failed cockpit writes a
+{"status": "failed", "error": ...} receipt and exits non-zero: read it, fix the task or the
+rows, and submit a new plan. A row is {"messages": [...], "source": ...} whose messages form
+a nonempty conversation starting with a user turn.
+- mode "self": rows_path names a jsonl of rows you already wrote into the workspace; the
+  cockpit validates and restamps them. Use it when you author the rows yourself.
+- mode "api": the cockpit runs a data-authoring agent over config.json's data_api_base/model.
+  The key travels only through the RSI_DATA_API_KEY environment variable -- never write it
+  into any file a receipt or audit artifact reads. The agent records final rows by writing
+  your output_path through write_file (writing it again replaces earlier rows) and may add
+  rows with data_synthesize; its full request/reply stream lands in trajectory.jsonl beside
+  the output -- audit material, not training rows. quota.rows is the goal you declare; the
+  receipt reports what actually landed.
+- A custom cockpit (a dotted "pkg.mod:func" in config.json's cockpit) runs
+  run_cockpit(task, run_root) -> receipt dict; its output rows are validated and stamped the
+  same way. Multi-turn rows with tool turns need a training template that encodes them --
+  check yours before binding such rows into a review.
+
+SFT spec (kind sft, `python <swift>/shim.py train <spec>`)
+----------------------------------------------------------
+The spec JSON carries the typed config snapshots: model_config, template_config,
+train_config, distributed_config, checkpoint_config, logging_config, quantize_config, plus
+train_pool and parent_model and receipt_path. The loop checks, before submitting:
+- model_config.model and parent_model equal the active checkpoint;
+- distributed_config's world size equals the step's gpus;
+- checkpoint_config.output_dir does not exist yet (fresh attempt) and sits in the workspace;
+- checkpoint_config.resume_from_checkpoint, if set, is the active checkpoint;
+- train_pool is bound by the completed review's inputs;
+- the spec file itself is in the step's frozen inputs.
+
+An sft step may declare progress {path, field, stale_seconds}: the shim refreshes
+output_dir/progress.json's optimizer_updates on every training log, so name field
+/optimizer_updates and set stale_seconds well above the train_config logging_steps.
+Candidate layout: set checkpoint_config save fields yourself -- save_strategy="steps" with
+save_steps, and save_only_model=true (no optimizer state; checkpoints stay plain weights).
+Do NOT set save_total_limit: deleted checkpoints are candidates lost. The receipt records
+candidates (every complete checkpoint-*, oldest first) plus `checkpoint` (the newest), mode
+sft, optimizer_updates, parent_model.
+
+Eval spec (kind eval, `python <swift>/shim.py eval <spec>`)
+-----------------------------------------------------------
+Keys: model_config, template_config, distributed_config, eval_max_new_tokens, dev_paths
+(the jsonl being scored), eval_rows_path, eval_result_path, evaluation_role, receipt_path,
+and exactly one of model / train_receipt / select_receipt (the checkpoint comes from the
+receipt it names: a candidate eval names the training receipt plus `candidate_index` -- the
+entry of its `candidates` list this step scores; a panel names nobody -- the controller
+writes its own). The receipt carries {"status","model","evaluation_role",
+"scores": {capability: {"value","n","metric"}}, "per_question", "answered"}; per_question
+keys the folded question text, which is what pairs two passes row by row.
+
+Selection (kind select, `python <swift>/audit_tools.py select <spec>`)
+----------------------------------------------------------------------
+Keys: parent_receipt (the active checkpoint's dev receipt -- bind it as a step input),
+candidate_receipts (one per candidate), parent_model, min_improvement (read it
+from config.json), out_path. The receipt carries decided/accepted/selected/parent_model/
+parent_score/candidate_score/paired/per_capability/dev_sha256/dev_receipt/metric.
+`accepted` is what adoption re-verifies: it binds the candidate, the parent, and the digest
+of the winning candidate's dev receipt -- computed here at selection time, so adoption
+re-binds the same report you scored; dev_receipt names that receipt's path, which a
+handoff adoption (below) is checked against.
+
+Adoption (adopt_checkpoint)
+---------------------------
+Args: checkpoint (the candidate you adopt), training_step, dev_step (an independent_dev
+eval of that candidate), selection_step. Refused unless: the candidate differs from the
+active checkpoint; its training receipt is a successful sft with updates > 0 and the right
+parent; its dev receipt is a successful independent_dev with finite per-capability
+accuracies (metric not a loss); and the select receipt accepted the run -- either by
+selecting this exact candidate (its dev_sha256 must match digest(dev)), or by selecting a
+different candidate of the same training run while the delivered candidate is scored over
+the same held-out questions (identical per_question keys) and does not score below the
+selection's pick. After adoption the run continues on the new weights; a rejected candidate
+is a business outcome, not a failure -- read the receipts and design the next attempt.
+
+Repairs and interruptions
+-------------------------
+A tool call that raised, a step that failed, a plan that needs repair: all come back to you
+as receipts in the conversation. Read them, fix the script or spec in the workspace, and
+re-submit under a new plan id with new output paths. After a controller crash, actions whose
+replies were lost are marked `interrupted` and never replayed -- inspect the actual state
+(experiment_status, the files) and decide fresh.
+
+The test panel
+--------------
+After each adoption the controller scores the adopted checkpoint on config.json's
+test_paths and files the receipt under panel/. Those numbers are reported, not selectable:
+training must never see test rows, and no review may bind them.
+
+Stopping
+--------
+Create STOP_REQUESTED in the run directory to end the run cleanly between turns; the run
+also stops at rsi_max_generations adoptions or rsi_max_turns researcher turns.

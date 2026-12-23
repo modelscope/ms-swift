@@ -1,0 +1,54 @@
+{"messages": [{"role": "user", "content": "A print shop prints 61 pages per minute. How many pages does it print in 3 minutes?"}, {"role": "assistant", "content": "61 * 3 = 183. Answer: 183"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 46 crates on Monday and receives 11 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "46 + 11 = 57. Answer: 57"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 48 pages per minute. How many pages does it print in 17 minutes?"}, {"role": "assistant", "content": "48 * 17 = 816. Answer: 816"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A tank had 71 liters and 7 liters evaporated. How many liters remain?"}, {"role": "assistant", "content": "71 - 7 = 64. Answer: 64"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A tank had 61 liters and 18 liters evaporated. How many liters remain?"}, {"role": "assistant", "content": "61 - 18 = 43. Answer: 43"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 37 crates on Monday and receives 20 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "37 + 20 = 57. Answer: 57"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A tank had 28 liters and 12 liters evaporated. How many liters remain?"}, {"role": "assistant", "content": "28 - 12 = 16. Answer: 16"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A tank had 34 liters and 12 liters evaporated. How many liters remain?"}, {"role": "assistant", "content": "34 - 12 = 22. Answer: 22"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 45 pages per minute. How many pages does it print in 17 minutes?"}, {"role": "assistant", "content": "45 * 17 = 765. Answer: 765"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 52 crates on Monday and receives 9 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "52 + 9 = 61. Answer: 61"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 79 crates on Monday and receives 22 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "79 + 22 = 101. Answer: 101"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 17 pages per minute. How many pages does it print in 15 minutes?"}, {"role": "assistant", "content": "17 * 15 = 255. Answer: 255"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 84 pages per minute. How many pages does it print in 15 minutes?"}, {"role": "assistant", "content": "84 * 15 = 1260. Answer: 1260"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 59 pages per minute. How many pages does it print in 13 minutes?"}, {"role": "assistant", "content": "59 * 13 = 767. Answer: 767"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 37 crates on Monday and receives 15 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "37 + 15 = 52. Answer: 52"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 57 pages per minute. How many pages does it print in 7 minutes?"}, {"role": "assistant", "content": "57 * 7 = 399. Answer: 399"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A warehouse holds 27 crates on Monday and receives 21 more on Tuesday. How many crates does it hold then?"}, {"role": "assistant", "content": "27 + 21 = 48. Answer: 48"}], "source": "math"}
+{"messages": [{"role": "user", "content": "A print shop prints 30 pages per minute. How many pages does it print in 17 minutes?"}, {"role": "assistant", "content": "30 * 17 = 510. Answer: 510"}], "source": "math"}
+{"messages": [{"role": "user", "content": "How many numbers in [92, 36, 66] are greater than 49?"}, {"role": "assistant", "content": "The elements above 49 are [92, 66], so 2. Answer: 2"}], "source": "code"}
+{"messages": [{"role": "user", "content": "How many numbers in [97, 89, 22] are greater than 60?"}, {"role": "assistant", "content": "The elements above 60 are [97, 89], so 2. Answer: 2"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([83, 93, 62, 10, 33]) return?"}, {"role": "assistant", "content": "Adding the elements: 83 + 93 + 62 + 10 + 33 = 281. Answer: 281"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([48, 88, 79, 74]) return?"}, {"role": "assistant", "content": "Adding the elements: 48 + 88 + 79 + 74 = 289. Answer: 289"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does max([92, 43, 83, 33, 90, 58]) return?"}, {"role": "assistant", "content": "The largest element of the list is 92. Answer: 92"}], "source": "code"}
+{"messages": [{"role": "user", "content": "How many numbers in [81, 60, 1, 78] are greater than 56?"}, {"role": "assistant", "content": "The elements above 56 are [81, 60, 78], so 3. Answer: 3"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([57, 6, 75, 66, 97]) return?"}, {"role": "assistant", "content": "Adding the elements: 57 + 6 + 75 + 66 + 97 = 301. Answer: 301"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([8, 52, 12]) return?"}, {"role": "assistant", "content": "Adding the elements: 8 + 52 + 12 = 72. Answer: 72"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([77, 6, 39]) return?"}, {"role": "assistant", "content": "Adding the elements: 77 + 6 + 39 = 122. Answer: 122"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does max([61, 24, 53]) return?"}, {"role": "assistant", "content": "The largest element of the list is 61. Answer: 61"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([45, 52, 78, 94]) return?"}, {"role": "assistant", "content": "Adding the elements: 45 + 52 + 78 + 94 = 269. Answer: 269"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does max([27, 94, 53]) return?"}, {"role": "assistant", "content": "The largest element of the list is 94. Answer: 94"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([8, 18, 89]) return?"}, {"role": "assistant", "content": "Adding the elements: 8 + 18 + 89 = 115. Answer: 115"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([76, 43, 61, 80, 33, 90]) return?"}, {"role": "assistant", "content": "Adding the elements: 76 + 43 + 61 + 80 + 33 + 90 = 383. Answer: 383"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([53, 30, 39, 77, 15, 27]) return?"}, {"role": "assistant", "content": "Adding the elements: 53 + 30 + 39 + 77 + 15 + 27 = 241. Answer: 241"}], "source": "code"}
+{"messages": [{"role": "user", "content": "How many numbers in [44, 38, 60] are greater than 53?"}, {"role": "assistant", "content": "The elements above 53 are [60], so 1. Answer: 1"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does sum([56, 22, 16, 40, 20, 7]) return?"}, {"role": "assistant", "content": "Adding the elements: 56 + 22 + 16 + 40 + 20 + 7 = 161. Answer: 161"}], "source": "code"}
+{"messages": [{"role": "user", "content": "What does max([60, 9, 85]) return?"}, {"role": "assistant", "content": "The largest element of the list is 85. Answer: 85"}], "source": "code"}
+{"messages": [{"role": "user", "content": "A pack holds 3 bottles. How many bottles do 34 packs hold?"}, {"role": "assistant", "content": "34 * 3 = 102. Answer: 102"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 5 bottles. How many bottles do 37 packs hold?"}, {"role": "assistant", "content": "37 * 5 = 185. Answer: 185"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 23 packs hold?"}, {"role": "assistant", "content": "23 * 2 = 46. Answer: 46"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 3 bottles. How many bottles do 39 packs hold?"}, {"role": "assistant", "content": "39 * 3 = 117. Answer: 117"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 5 bottles. How many bottles do 19 packs hold?"}, {"role": "assistant", "content": "19 * 5 = 95. Answer: 95"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 5 bottles. How many bottles do 36 packs hold?"}, {"role": "assistant", "content": "36 * 5 = 180. Answer: 180"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 31 packs hold?"}, {"role": "assistant", "content": "31 * 2 = 62. Answer: 62"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 5 bottles. How many bottles do 30 packs hold?"}, {"role": "assistant", "content": "30 * 5 = 150. Answer: 150"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 13 packs hold?"}, {"role": "assistant", "content": "13 * 2 = 26. Answer: 26"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 4 bottles. How many bottles do 15 packs hold?"}, {"role": "assistant", "content": "15 * 4 = 60. Answer: 60"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 27 packs hold?"}, {"role": "assistant", "content": "27 * 2 = 54. Answer: 54"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 5 bottles. How many bottles do 40 packs hold?"}, {"role": "assistant", "content": "40 * 5 = 200. Answer: 200"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 22 packs hold?"}, {"role": "assistant", "content": "22 * 2 = 44. Answer: 44"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 4 bottles. How many bottles do 33 packs hold?"}, {"role": "assistant", "content": "33 * 4 = 132. Answer: 132"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 40 packs hold?"}, {"role": "assistant", "content": "40 * 2 = 80. Answer: 80"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 2 bottles. How many bottles do 30 packs hold?"}, {"role": "assistant", "content": "30 * 2 = 60. Answer: 60"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 4 bottles. How many bottles do 38 packs hold?"}, {"role": "assistant", "content": "38 * 4 = 152. Answer: 152"}], "source": "word"}
+{"messages": [{"role": "user", "content": "A pack holds 3 bottles. How many bottles do 35 packs hold?"}, {"role": "assistant", "content": "35 * 3 = 105. Answer: 105"}], "source": "word"}
