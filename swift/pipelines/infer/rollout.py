@@ -629,7 +629,9 @@ def _set_visible_devices_for_dp_rank(data_parallel_rank: int, tensor_parallel_si
     # the selected devices come first: vLLM still lands on the intended physical
     # GPUs (cuda:0..tp-1 -> selected), while RCCL can resolve all peers (incl. the
     # trainer's GPUs) by PCI bus id, so train<->rollout communication works.
-    if env_var == 'CUDA_VISIBLE_DEVICES' and is_torch_rocm():
+    is_rocm = is_torch_rocm()
+    is_metax = is_vllm_metax_available()
+    if env_var == 'CUDA_VISIBLE_DEVICES' and (is_rocm or is_metax):
         total = get_physical_device_count()
         sel_ints = []
         for x in selected:
@@ -642,7 +644,10 @@ def _set_visible_devices_for_dp_rank(data_parallel_rank: int, tensor_parallel_si
             rest = [i for i in range(total) if i not in sel_ints]
             reordered = ','.join(str(i) for i in (sel_ints + rest))
             os.environ['CUDA_VISIBLE_DEVICES'] = reordered
-            os.environ['HIP_VISIBLE_DEVICES'] = reordered
+            if is_rocm:
+                os.environ['HIP_VISIBLE_DEVICES'] = reordered
+            elif is_metax and 'MACA_VISIBLE_DEVICES' in os.environ:
+                os.environ['MACA_VISIBLE_DEVICES'] = reordered
             return
 
     os.environ[env_var] = ','.join(selected)
