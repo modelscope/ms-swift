@@ -286,15 +286,21 @@ def test_build_ref_model_three_branches(monkeypatch):
 
     # the real build path: frozen dist config, its own remote group named after the channel,
     # and more than one frozen adapter is refused
-    calls: Dict[str, Any] = {}
+    calls: Dict[str, Any] = {'order': []}
 
     class _Frozen:
 
         def freeze_parameters(self, **kwargs):
             calls['freeze'] = kwargs
+            calls['order'].append('freeze')
+
+        def set_eval_mode(self, enabled=True):
+            calls['eval_mode'] = enabled
+            calls['order'].append('eval_mode')
 
         def add_adapter_to_model(self, name, path, is_trainable):
             calls['adapter'] = (name, path, is_trainable)
+            calls['order'].append('adapter')
 
         def set_processor(self, *a, **k):
             calls['processor'] = k
@@ -327,7 +333,9 @@ def test_build_ref_model_three_branches(monkeypatch):
     assert calls['train_config'] is None
     # the auxiliary model is frozen whole so mcore DDP skips the fp32 grad buffer
     assert calls['freeze'] == {'freeze_regex': '.*'}
+    assert calls['eval_mode'] is True
     assert calls['adapter'] == ('teacher_adapter', '/tmp/a', False)
+    assert calls['order'].index('adapter') < calls['order'].index('eval_mode')
 
     # template_config is guarded BEFORE the adapter-count check, so the multi-adapter refusal
     # must supply it to reach the 'exactly one frozen adapter' guard under test.

@@ -8,6 +8,15 @@ from .runtime import get_logger
 
 logger = get_logger()
 
+# DeepSeek-V4.1 template-generated control markers. They are private-use sentinel chars so the
+# literal token boundary encoder can distinguish template controls from same-named message text.
+V41_TOKEN_SENTINELS = {
+    '\ue000': '<think>',
+    '\ue001': '</think>',
+    '\ue002': '\uff5cDSML\uff5c',
+}
+V41_SENTINEL_BY_TOKEN = {value: key for key, value in V41_TOKEN_SENTINELS.items()}
+
 Tool = Dict[str, Union[str, Dict]]
 History = List[Union[Tuple[str, str], List[str]]]
 Message = Dict[str, Union[str, List[Dict[str, Any]], List[int], None]]

@@ -23,8 +23,8 @@ from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import strtobool
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
-from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, remove_arrow_padding, remove_response,
-                         retry_decorator, to_device)
+from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, get_packed_seq_params,
+                         remove_arrow_padding, remove_response, retry_decorator, to_device)
 from .template_inputs import StdTemplateInputs, TemplateInputs
 from .utils import (Context, ContextType, ResponseTokens, StopWordsCriteria, fetch_one, findall, get_last_user_round,
                     get_token_backed_response_ids, split_str_parts_by)
@@ -2362,6 +2362,12 @@ class Template(ProcessorMixin):
         res.update(self._data_collator_mm_data(batch))
         if self.use_megatron:
             res['seq_lens'] = real_seq_lens  # CP locates the last token.
+        # Padding free: build the varlen metadata once per batch (on CPU) so that
+        # each attention layer does not derive it from position_ids on the GPU.
+        if (self.padding_free and not self.use_megatron and 'cu_seq_lens_q' not in res
+                and isinstance(res.get('position_ids'), torch.Tensor) and res['position_ids'].ndim == 2
+                and res['position_ids'].shape[0] == 1):
+            res.update(get_packed_seq_params(res['position_ids']))
         return res
 
     def _pad_3d_position_ids(self,

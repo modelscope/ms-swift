@@ -468,6 +468,11 @@ swift export \
 
 ## 🤝 参与贡献
 
+ms-swift 5.0 的开发与维护得益于不同开源技术团队成员组成的**开源协作小组（Open Workshop）**与社区开发者的共同支持，核心参与方包括：
+- [ModelScope](https://modelscope.cn/home) 开源社区项目组
+- [招商银行](https://www.cmbchina.com/) 开源技术团队
+- 各算力硬件团队技术人员
+
 欢迎参与贡献。开发环境、issue 要求与测试流程见 [CONTRIBUTING_CN.md](CONTRIBUTING_CN.md)。AI 辅助贡献还须遵守 [`AGENTS.md`](AGENTS.md)，由贡献者本人审阅改动并提交 PR。
 
 ## 💬 社区与支持

@@ -189,7 +189,7 @@ jobs:
           if [ "${{ matrix.side }}" = oldest ]; then
             pip install 'transformers~=5.8.0' 'peft~=0.11.0' 'accelerate==1.14.0' 'megatron-core~=0.18.0' 'mcore-bridge==1.6.5'
           else
-            pip install -U 'transformers<6.0' 'peft<0.20' accelerate 'megatron-core<0.21' mcore-bridge
+            pip install -U 'transformers<6.0' 'peft<0.20' accelerate 'megatron-core<0.22' mcore-bridge
           fi
       # Backbone: template parity core, SFT short train, LoRA merge (hand-computed delta oracle),
       # megatron bridge roundtrip. Explicit node ids: markers must not deselect the slow ones here.

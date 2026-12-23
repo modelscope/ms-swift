@@ -14,16 +14,17 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def build_dataset(dataset_config: DatasetConfig,
-                  template: Any,
-                  train_config: TrainConfig,
-                  distributed_config: DistributedConfig,
-                  *,
-                  encode: bool = True,
-                  template_config: Optional[TemplateConfig] = None,
-                  device_mesh: Optional['DeviceMesh'] = None,
-                  validate_raw: bool = False) -> Any:
-    """Load train (+val) once and return ``(train_loader, val_loader)`` (either may be None).
+def build_dataloaders(dataset_config: DatasetConfig,
+                      template: Any,
+                      train_config: TrainConfig,
+                      distributed_config: DistributedConfig,
+                      *,
+                      encode: bool = True,
+                      template_config: Optional[TemplateConfig] = None,
+                      device_mesh: Optional['DeviceMesh'] = None,
+                      validate_raw: bool = False,
+                      collate_fn: Optional[Callable] = None) -> Any:
+    """Load, prepare, and assemble train/val DataLoaders.
 
     ``encode`` pre-tokenizes now (SFT) or defers to train/rollout time (GRPO/GKD: False);
     ``cached_dataset`` splits join after encoding and are never re-encoded (legacy SwiftSft).
@@ -62,31 +63,26 @@ def build_dataset(dataset_config: DatasetConfig,
 
     cached_train, cached_val = _load_cached_datasets(dataset_config, template_config)
     encode_mode = _encode_mode(dataset_config, template) if encode else None
-    train_loader = _build_split_loader(
-        train_raw,
-        template,
-        dataset_config,
-        train_config,
-        distributed_config,
-        encode=encode,
-        encode_mode=encode_mode,
-        is_val=False,
-        cached=cached_train,
-        device_mesh=device_mesh,
-        validate_raw=validate_raw)
-    val_loader = _build_split_loader(
-        val_raw,
-        template,
-        dataset_config,
-        train_config,
-        distributed_config,
-        encode=encode,
-        encode_mode=encode_mode,
-        is_val=True,
-        cached=cached_val,
-        device_mesh=device_mesh,
-        validate_raw=validate_raw)
-    return train_loader, val_loader
+    loaders = []
+    for raw, cached, is_val in ((train_raw, cached_train, False), (val_raw, cached_val, True)):
+        dataset = _prepare_split_dataset(
+            raw,
+            template,
+            dataset_config,
+            encode=encode,
+            encode_mode=encode_mode,
+            cached=cached,
+            validate_raw=validate_raw)
+        loaders.append(
+            _build_split_dataloader(
+                dataset,
+                dataset_config,
+                train_config,
+                distributed_config,
+                is_val=is_val,
+                device_mesh=device_mesh,
+                collate_fn=collate_fn))
+    return tuple(loaders)
 
 
 def _load_kwargs(dataset_config: DatasetConfig) -> dict:
@@ -176,19 +172,15 @@ def _encode_mode(dataset_config: DatasetConfig, template: Any) -> Literal['strea
     return 'lazy' if lazy else 'eager'
 
 
-def _build_split_loader(raw: Any,
-                        template: Any,
-                        dataset_config: DatasetConfig,
-                        train_config: TrainConfig,
-                        distributed_config: DistributedConfig,
-                        *,
-                        encode: bool,
-                        encode_mode: Optional[str],
-                        is_val: bool,
-                        cached: Optional[list] = None,
-                        device_mesh: Optional['DeviceMesh'] = None,
-                        validate_raw: bool = False) -> Any:
-    """Encode -> merge cached -> optional pack -> dataloader for one split (None+no cache -> None)."""
+def _prepare_split_dataset(raw: Any,
+                           template: Any,
+                           dataset_config: DatasetConfig,
+                           *,
+                           encode: bool,
+                           encode_mode: Optional[str],
+                           cached: Optional[list] = None,
+                           validate_raw: bool = False) -> Any:
+    """Encode, merge cached splits, and pack one split without assembling its DataLoader."""
     if raw is None and not cached:
         return None
 
@@ -236,7 +228,21 @@ def _build_split_loader(raw: Any,
             strict=dataset_config.strict,
             multiprocessing_context=dataset_config.dataloader_multiprocessing_context,
             data_seed=dataset_config.data_seed)
+    return enc
 
+
+def _build_split_dataloader(dataset: Any,
+                            dataset_config: DatasetConfig,
+                            train_config: TrainConfig,
+                            distributed_config: DistributedConfig,
+                            *,
+                            is_val: bool,
+                            device_mesh: Optional['DeviceMesh'] = None,
+                            collate_fn: Optional[Callable] = None) -> Any:
+    """Apply batch layout, sampler, worker, and collate options to one prepared Dataset."""
+    if dataset is None:
+        return None
+    enc = dataset
     batch_size = (train_config.per_device_eval_batch_size if is_val else train_config.per_device_train_batch_size)
     dl_shuffle = (not is_val) and dataset_config.train_dataloader_shuffle
     # group_by_length: train split only (legacy disables it for eval); needs the eager `lengths` column
@@ -282,7 +288,7 @@ def _build_split_loader(raw: Any,
         # same replacement; strict (max_retries=0) stops the run on the first failure instead
         retry_seed=dataset_config.data_seed,
         max_retries=0 if dataset_config.strict else 20,
-        collate_fn=_identity_collate,
+        collate_fn=collate_fn or _identity_collate,
         shuffle=dl_shuffle and not dataset_config.streaming,
         drop_last=dataset_config.dataloader_drop_last or _drop_last(distributed_config),
         num_workers=num_workers,
@@ -292,7 +298,7 @@ def _build_split_loader(raw: Any,
 
 
 def _identity_collate(batch):
-    """Return the batch as a ``list[InputFeature]`` unchanged; dev collates inside the model forward."""
+    """Return rows unchanged when no worker collator is installed."""
     return list(batch)
 
 
@@ -394,12 +400,13 @@ def _encode(raw: Any,
             mode: Literal['lazy', 'eager', 'stream'],
             num_proc: int,
             strict: bool,
-            materialize: bool = False,
+            measure_only: bool = False,
             data_seed: Optional[int] = None) -> Any:
     """Encode a raw messages split into trainable samples.
 
-    lazy -> LazyLLMDataset (encode at __getitem__); 'split' truncation / an explicit ``materialize``
-    need the full EncodePreprocessor; otherwise MeasurePreprocessor only adds `lengths`, rows stay raw.
+    lazy -> LazyLLMDataset (encode at __getitem__). Eager/stream fully encode once, including
+    `lengths`, so packing and length grouping read the same pass. ``measure_only`` keeps raw rows
+    plus `lengths` for the raw cached-dataset store; 'split' still requires full encoding.
     """
     from swift.dev.dataset import EncodePreprocessor, LazyLLMDataset, MeasurePreprocessor
 
@@ -411,10 +418,10 @@ def _encode(raw: Any,
     if mode == 'lazy':
         return LazyLLMDataset(raw, template.encode)
 
-    # 'split' emits multiple samples per input; materialize (only the cached-dataset exporter sets it)
-    # forces input_ids/labels into the rows. data_seed pins build-time random preprocessing per row.
+    # 'split' emits multiple samples per input, so it cannot keep rows unencoded. Otherwise only
+    # the raw cached-dataset store asks for measurement without tokenizing.
     preprocessor_kwargs = {} if data_seed is None else {'seed': data_seed}
-    if truncation_strategy == 'split' or materialize:
+    if truncation_strategy == 'split' or not measure_only:
         preprocessor = EncodePreprocessor(template, **preprocessor_kwargs)
     else:
         preprocessor = MeasurePreprocessor(template, **preprocessor_kwargs)
@@ -468,7 +475,7 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
             'streaming=True is not supported for a prompt-only load (infer, online RL, CHORD): the batch '
             'geometry, the resume position and the infer cache pass address rows by index and need the row '
             'count. Load the dataset without streaming (it is memory-mapped, not held in memory).')
-    # Custom registrations must land before path/type resolution, as in build_dataset, or a path
+    # Custom registrations must land before path/type resolution, as in build_dataloaders, or a path
     # registered only via --custom_dataset_info falls back to plain rows.
     for info_path in dataset_config.custom_dataset_info:
         register_dataset_info(info_path, exist_ok=True)
@@ -567,7 +574,7 @@ def build_prompt_dataloader(rows: Any,
                             seed: int,
                             batch_size: int = 256,
                             shuffle: bool = True) -> Any:
-    """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
+    """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataloaders``.
 
     Each row is shaped by :func:`prompt_row` when drawn -- no encoding (the rollout encodes each
     prompt itself), no prompt list built up front. ``shuffle=False`` preserves input order; the

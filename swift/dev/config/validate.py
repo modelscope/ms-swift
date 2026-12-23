@@ -57,6 +57,7 @@ def validate_configs(
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
     _check_lazy_tokenize(dataset_config)
+    _check_preference_data_mode(dataset_config, rl_config)
     _check_data_sharding(dataset_config)
     _check_streaming(dataset_config)
     _check_train_mixing(dataset_config)
@@ -77,6 +78,7 @@ def validate_configs(
     _check_megatron_recompute(train_config, distributed_config, is_megatron)
     _check_megatron_microbatch_schedule(train_config, distributed_config, is_megatron)
     _check_eval_iters(train_config)
+    _check_decision_packing(model_config, template_config, dataset_config, is_megatron)
     _check_megatron_attn_backend(model_config, template_config, is_megatron)
     _check_attn_impl_availability(model_config)
     _check_attn_dtype_support(model_config, is_megatron)
@@ -435,12 +437,12 @@ def _check_megatron_runtime_configs(megatron_config: Optional['MegatronConfig'],
                                   'Upgrade mcore-bridge/Megatron-LM or remove these options.')
     if megatron_config.manual_gc_steps < 0:
         raise ValueError('manual_gc_steps must be >= 0.')
-    # use_cpu_initialization is owned, not configured: the mcore-bridge backend always builds on CPU
-    # and forces True; the megatron-bridge path never reads it -- an explicit setting is dead on both.
+    # use_cpu_initialization is owned, not configured: the mcore-bridge backend builds on CPU
+    # (except fp4_param); the megatron-bridge path never reads it -- an explicit setting is dead.
     if 'use_cpu_initialization' in _changed_fields(megatron_config):
-        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge always builds on '
-                         'CPU and moves the shards to GPU itself), so an explicit setting would be silently '
-                         'ignored. Remove the flag.')
+        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge builds on '
+                         'CPU except fp4_param and moves the shards to GPU itself), so an explicit setting would '
+                         'be silently ignored. Remove the flag.')
 
 
 def _check_rl_advanced(
@@ -2413,6 +2415,52 @@ def _check_wd_qk_layernorm(model_config: 'ModelConfig', train_config: 'TrainConf
                          f'got model_type={model_type!r}.')
 
 
+def _check_decision_packing(model_config: 'ModelConfig', template_config: 'TemplateConfig',
+                            dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
+    """Use the same family resolution as model construction, including external loaders."""
+    if not (template_config.padding_free or dataset_config.packing):
+        return
+    from swift.dev.model.loader import resolve_loader_cls
+    from swift.dev.model.loader.decision import ScoringLoader
+
+    loader_cls = resolve_loader_cls(model_config.model_type, model_config.model or '')
+    scoring_loader = loader_cls is not None and issubclass(loader_cls, ScoringLoader)
+    if model_config.task_type != 'decision' and not scoring_loader:
+        return
+
+    feature = 'packing' if dataset_config.packing else 'padding_free'
+    if is_megatron:
+        raise ValueError(f'task_type="decision" does not support {feature} on the Megatron backend; '
+                         'use the transformers backend or disable packing / padding_free.')
+    if template_config.sequence_parallel_size > 1:
+        raise ValueError(
+            f'task_type="decision" does not support {feature} with sequence_parallel_size='
+            f'{template_config.sequence_parallel_size}; set sequence_parallel_size=1 or disable {feature}.')
+
+    template_type = template_config.template or getattr(loader_cls, 'template', None)
+    if template_type:
+        from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
+
+        _ensure_registered()
+        template_meta = TEMPLATE_MAPPING.get(template_type)
+        template_cls = getattr(template_meta, 'template_cls', None) if template_meta is not None else None
+        if template_cls is not None and getattr(template_cls, 'support_padding_free', None) is False:
+            raise ValueError(
+                f'Template {template_cls.__name__} (template={template_type!r}) does not support {feature} '
+                '(support_padding_free=False).')
+
+    if scoring_loader:
+        allowed_attn = loader_cls.packing_attn_impls
+        if allowed_attn is not None:
+            if not allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} does not support {feature}.')
+            normalized_attn = 'flash_attention_2' if model_config.attn_impl == 'flash_attn' else model_config.attn_impl
+            if model_config.attn_impl not in allowed_attn and normalized_attn not in allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} with {feature} requires attn_impl in '
+                                 f'{list(allowed_attn)}, got attn_impl={model_config.attn_impl!r}.')
+        loader_cls.validate_packing_config(model_config, template_config, dataset_config)
+
+
 def _check_padding_free_attn(model_config: 'ModelConfig', template_config: 'TemplateConfig',
                              dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
     """padding_free/packing requires a flash attention kernel on the transformers backend;
@@ -2450,6 +2498,20 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
                          'sorts on is only produced by eager encoding (AddLengthPreprocessor).')
 
 
+def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
+    """Offline paired preference types support map-style packing; KTO and streaming packing do not."""
+    if not dataset_config.packing:
+        return
+    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES:
+        return
+    if dataset_config.streaming:
+        raise ValueError(f'{rl_config.rl_type} does not support streaming packing; '
+                         'use a map-style dataset or disable packing.')
+    if rl_config.rl_type == 'kto':
+        raise ValueError('kto does not support packing with the preference encoder; '
+                         'disable packing or use a paired preference rl_type.')
+
+
 def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
     """Explicit lazy_tokenize=True conflicts with packing / streaming.
 
@@ -2468,7 +2530,7 @@ def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
 def _check_data_sharding(dataset_config: 'DatasetConfig') -> None:
     """data_sharding needs a shuffled order to reshuffle; it is a no-op under sequential reads.
 
-    The group_by_length conflict is NOT fatal here: build_dataset warns and downgrades.
+    The group_by_length conflict is NOT fatal here: build_dataloaders warns and downgrades.
     """
     if dataset_config.data_sharding and not dataset_config.train_dataloader_shuffle:
         raise ValueError('data_sharding requires train_dataloader_shuffle=True: it only changes the SCOPE of the '

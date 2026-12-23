@@ -468,6 +468,11 @@ swift export \
 
 ## 🤝 Contributing
 
+The development and maintenance of ms-swift 5.0 have benefited from an **Open Workshop** composed of members from open-source technology teams and community developers, including:
+- [ModelScope](https://modelscope.cn/home) Open Source Community Project Team
+- [China Merchants Bank](https://www.cmbchina.com/) Open Source Technology Team
+- Technical staff from various compute hardware teams
+
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, issue requirements and testing. AI-assisted contributions must also follow [`AGENTS.md`](AGENTS.md); a human must review the changes and submit the PR.
 
 ## 💬 Community & Support

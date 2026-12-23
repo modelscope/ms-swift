@@ -286,9 +286,8 @@ def test_latex_ocr():
     assert_parity(LegacyLatexocr(), LatexOcrPreprocessor(), [{'image': 'a.png', 'text': 'x^2'}])
 
 
-def test_captcha_images_does_not_keep_a_stray_solution_column():
-    """Messages compared against legacy; dev keeps a ``solution`` column only where it is asked
-    for, legacy restored it for every dataset that had one."""
+def test_captcha_images_keeps_solution_column_like_legacy():
+    """``solution`` is a response alias, but legacy also restored it as the reward reference."""
     from swift.dataset.dataset.mllm import CapchaImagesPreprocessor as LegacyCapcha
     from swift.dev.dataset.loader.mllm import CaptchaPreprocessor
     rows = [{'image': 'a.png', 'solution': 'a1b2'}]
@@ -296,7 +295,7 @@ def test_captcha_images_does_not_keep_a_stray_solution_column():
     want = run_legacy(LegacyCapcha(columns={'solution': 'response'}), rows)
     assert got[0]['messages'] == want[0]['messages']
     assert got[0]['images'] == want[0]['images']
-    assert 'solution' not in got[0] and want[0]['solution'] == 'a1b2'
+    assert got[0]['solution'] == want[0]['solution'] == 'a1b2'
 
 
 def test_ocrvqa_picks_one_of_the_questions():

@@ -33,6 +33,19 @@ class TestPlanDeviceGroups:
         all_ranks = [r for _, ranks in groups for r in ranks]
         assert len(all_ranks) == len(set(all_ranks)), 'no rank may serve two groups'
 
+    def test_colocate_overlays_auxiliary_groups(self):
+        from swift.dev.recipe.utils import plan_device_groups
+
+        groups, colocate = plan_device_groups(4, 'colocate', 2, [('teacher', 2), ('extra', 1)])
+
+        assert groups == [
+            ('model', [0, 1, 2, 3]),
+            ('sampler', [0, 1]),
+            ('teacher', [0, 1]),
+            ('extra', [0]),
+        ]
+        assert colocate is True
+
     def test_sampler_wider_than_trainers_rejected(self):
         """A colocate sampler that does not fit within the trainer's GPUs is rejected loudly,
         not silently pinned to ranks the trainer does not own."""

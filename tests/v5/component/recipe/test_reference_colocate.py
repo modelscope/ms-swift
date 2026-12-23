@@ -30,8 +30,12 @@ def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
 def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     """The shared group holds one worker per trainer rank: the reference must be built with the
     trainer's mesh, not the single-rank mesh of its own-card placement."""
-    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig
-    from swift.dev.recipe.rlhf.assembly import _build_reference
+    from types import SimpleNamespace
+
+    import swift.dev.builder as builders
+    import swift.dev.recipe.offline as offline
+    from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RolloutConfig
+    from swift.dev.recipe.rlhf import assembly
 
     built = {}
 
@@ -39,20 +43,31 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
         built.update(kwargs)
         return 'frozen'
 
-    import swift.dev.builder as builders
     monkeypatch.setattr(builders, 'build_ref_model', fake_build_ref_model)
-    configs = dict(
-        template=None,
-        model_config=ModelConfig(model='m'),
-        rl_config=RLConfig(rl_type='dpo', ref_model='m'),
-        tuner_config=None,
-        distributed_config=DistributedConfig(mode='ray', parallel_spec='dp2'),
-        model=object(),
-        remote_group='ref',
-    )
-    assert _build_reference(**configs) == 'frozen'
+    monkeypatch.setattr(offline, 'build_offline_objects',
+                        lambda *args, **kwargs: SimpleNamespace(template=None, model=object()))
+    rl_config = RLConfig(rl_type='dpo', ref_model='m')
+    distributed = DistributedConfig(mode='ray', parallel_spec='dp2')
+
+    def build(colocate):
+        rollout = RolloutConfig(sampler_mode='colocate') if colocate else None
+        configs = SimpleNamespace(
+            model=ModelConfig(model='m'),
+            template=None,
+            distributed=distributed,
+            rl=rl_config,
+            tuner=None,
+            dataset=DatasetConfig(),
+            rollout=rollout,
+            megatron=None,
+            moe=None,
+            train=None)
+        _, reference = assembly.build_preference_objects(configs, recipe='run_dpo')
+        return reference
+
+    assert build(False) == 'frozen'
     assert built['device_mesh'] is None and built['parallel_spec'] is None
-    assert _build_reference(**configs, colocate=True) == 'frozen'
+    assert build(True) == 'frozen'
     assert (built['device_mesh'].world_size, built['device_mesh'].data_world_size) == (2, 2)
     assert built['parallel_spec'] == 'dp2'
 
@@ -151,3 +166,43 @@ def test_cli_flags_land_on_the_configs(monkeypatch):
     ])
     assert configs['rollout_config'].sampler_mode == 'colocate'
     assert configs['rl_config'].offload_ref_model is True
+
+
+@pytest.mark.parametrize(('sampler_mode', 'expected_group'), [
+    (None, (('ref', 1, False), )),
+    ('colocate', (('ref', 2, True), )),
+])
+def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_mode, expected_group):
+    from types import SimpleNamespace
+
+    import swift.dev.builder as builders
+    import swift.dev.recipe.offline as offline
+    from swift.dev.config import DatasetConfig, DistributedConfig, RLConfig, RolloutConfig
+    from swift.dev.recipe.rlhf import assembly
+
+    captured = {}
+
+    def build_offline_objects(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(template=None, model=None)
+
+    monkeypatch.setattr(builders, 'build_ref_model', lambda *args, **kwargs: None)
+    monkeypatch.setattr(offline, 'build_offline_objects', build_offline_objects)
+    configs = SimpleNamespace(
+        model=None,
+        template=None,
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        rl=RLConfig(rl_type='dpo', ref_model='m'),
+        tuner=None,
+        dataset=DatasetConfig(packing=False),
+        rollout=None if sampler_mode is None else RolloutConfig(sampler_mode=sampler_mode),
+        megatron=None,
+        moe=None,
+        train=None,
+    )
+
+    assembly.build_preference_objects(configs, recipe='run_dpo')
+
+    assert captured['encode'] is True
+    assert captured['auxiliary_groups'] == expected_group
+    assert 'shared_auxiliary_groups' not in captured
