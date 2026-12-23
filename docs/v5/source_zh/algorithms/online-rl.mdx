@@ -114,6 +114,7 @@ Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。稳态每步 499.3 秒（最
 
 - 起点选 Instruct 而非基模：格式奖励更快到位，RL 只负责推高正确率；基模应先 SFT 补格式与对话模板再进 RL。
 - 长度即成本：`max_completion_length` 与采样侧最大模型长度越大，显存越高、单步越慢，单步耗时与最大生成长度近似线性；按任务难度设上限，并监控 `clipped_ratio`。
+- `max_completion_length` 超过 `max_length` 时永远达不到：rollout 不会越过序列预算，每轮预算被压到约 `max_length - prompt_length`，长思维链会在答案段之前被截断（配置期会给出告警）。要么抬 `max_length`，要么压 `max_completion_length`。
 - 用两个公式规划训练：总 batch = 进程数 × 单卡 batch × 梯度累积；总步数 = epochs × 数据量 × `num_generations` ÷ 总 batch。lr 调度与 warmup 按总步数设置。
 - lr 与 KL 权重 beta 是两个稳定性参数：越大收敛越快但越易震荡。数学任务的一组可用起点是 lr 5e-7、beta 1e-3；lr 1e-6 配 beta 0.04 曾在约 200 步出现 reward 与格式分骤降的震荡。beta 是 GRPO 损失的构造参数（`set_loss('grpo', beta=...)`），震荡时两者一起下调。
 - 奖励函数分层：格式奖励用内置 `format`，任务正确性自定义 ORM 插件；除 completions 外的入参按数据集列名透传，任务变动只改数据集与奖励两处；解析失败或异常记 0，不抛错中断整批。

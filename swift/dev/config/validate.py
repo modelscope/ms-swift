@@ -114,6 +114,7 @@ def validate_configs(
     _check_rl_advanced(train_config, rl_config, reward_config, rollout_config, distributed_config, model_config)
     _check_online_rl_val_dataset(dataset_config, rl_config)
     _check_grpo_truncation_strategy(template_config, rl_config)
+    _check_rl_completion_budget(template_config, rl_config)
     _check_grpo_cached_dataset(dataset_config, rl_config)
     _check_rl_padding_free(template_config, dataset_config, rl_config)
     _check_rl_padding_side(template_config, rl_config)
@@ -1279,6 +1280,25 @@ def _check_grpo_truncation_strategy(template_config: 'TemplateConfig', rl_config
                      "'right' cuts the end of the prompt -- the part the completion is conditioned on -- "
                      "and 'split' would split one prompt row into two rollout prompts. "
                      'Set --truncation_strategy left or delete.')
+
+
+def _check_rl_completion_budget(template_config: 'TemplateConfig', rl_config: Optional['RLConfig']) -> None:
+    """Warn when the per-turn completion budget can never fit the sequence budget.
+
+    A rollout never grows past ``max_length``: each turn's budget is capped at what the sample
+    still has room for, so the requested ``max_completion_length`` is silently unreachable and a
+    long chain of thought loses its answer segment.
+    """
+    if rl_config is None or rl_config.rl_type not in ONLINE_RL_TYPES:
+        return
+    max_length = template_config.max_length
+    budget = rl_config.max_completion_length
+    if not max_length or not budget or budget <= max_length:
+        return
+    logger.warning(
+        'max_completion_length=%d exceeds max_length=%d: a rollout never grows past the sequence budget, so each '
+        'turn is capped at about max_length - prompt_length and longer rollouts are truncated mid-answer. '
+        'Raise max_length or lower max_completion_length.', budget, max_length)
 
 
 def _check_dynamic_sampling(cfg: 'RLConfig', reward_config: Optional['RewardConfig'] = None) -> None:
