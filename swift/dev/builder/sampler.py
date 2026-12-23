@@ -132,22 +132,28 @@ def build_engine_args(backend: str,
             if backend == 'sglang':
                 key = sglang_rename.get(key, key)
             result[key] = value
-    # Drop only knobs still at their Config default that the installed sglang no longer accepts;
+    # Drop only knobs still at their Config default that the installed engine no longer accepts;
     # a user-changed value is left in and raises at the sampler instead of being silenced.
-    if backend == 'sglang':
-        from twinkle.sampler.sglang_sampler import sglang_engine_arg_names
+    if backend in ('sglang', 'vllm'):
+        if backend == 'sglang':
+            from twinkle.sampler.sglang_sampler import sglang_engine_arg_names
 
-        accepted = sglang_engine_arg_names()
+            accepted = sglang_engine_arg_names()
+        else:
+            from twinkle.sampler.vllm_sampler import vllm_engine_arg_names
+
+            accepted = vllm_engine_arg_names()
         if accepted is not None:
-            own_params = {'tensor_parallel_size', 'data_parallel_size', 'enable_memory_saver'}
+            own_params = {'tensor_parallel_size', 'data_parallel_size', 'enable_memory_saver'
+                          } if backend == 'sglang' else set()
             defaults = {
-                name[len('sglang_'):]: field.default
-                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith('sglang_')
+                name[len(f'{backend}_'):]: field.default
+                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith(f'{backend}_')
             }
             retired = sorted(k for k in result
                              if k not in accepted and k not in own_params and result[k] == defaults.get(k))
             if retired:
-                logger.warning(f'sglang config: dropping retired/unknown engine knobs at default {retired}')
+                logger.warning(f'{backend} config: dropping retired/unknown engine knobs at default {retired}')
                 for k in retired:
                     del result[k]
     engine_kwargs = getattr(rollout_config, f'{prefix}engine_kwargs', None) or {}

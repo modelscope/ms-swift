@@ -437,12 +437,12 @@ def _check_megatron_runtime_configs(megatron_config: Optional['MegatronConfig'],
                                   'Upgrade mcore-bridge/Megatron-LM or remove these options.')
     if megatron_config.manual_gc_steps < 0:
         raise ValueError('manual_gc_steps must be >= 0.')
-    # use_cpu_initialization is owned, not configured: the mcore-bridge backend always builds on CPU
-    # and forces True; the megatron-bridge path never reads it -- an explicit setting is dead on both.
+    # use_cpu_initialization is owned, not configured: the mcore-bridge backend builds on CPU
+    # (except fp4_param); the megatron-bridge path never reads it -- an explicit setting is dead.
     if 'use_cpu_initialization' in _changed_fields(megatron_config):
-        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge always builds on '
-                         'CPU and moves the shards to GPU itself), so an explicit setting would be silently '
-                         'ignored. Remove the flag.')
+        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge builds on '
+                         'CPU except fp4_param and moves the shards to GPU itself), so an explicit setting would '
+                         'be silently ignored. Remove the flag.')
 
 
 def _check_rl_advanced(

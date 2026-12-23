@@ -273,7 +273,10 @@ def prepare_policy_batch(
     teacher = resources.teacher.score_logps(lane) if resources.teacher is not None else None
     old = None
     if rl.rollout_importance_sampling_mode or rl.log_rollout_offpolicy_metrics:
-        old = resources.model.forward_only(inputs=lane, **scoring, **batching)
+        old_scoring = scoring
+        if rl.router_replay_mode == 'R3':
+            old_scoring = {**scoring, 'router_replay_mode': 'R3'}
+        old = resources.model.forward_only(inputs=lane, **old_scoring, **batching)
     targets, summary = resources.advantage(
         lane,
         ref_out=ref,
@@ -362,6 +365,8 @@ _POLICY_HEAD_FIELDS = (
     ('advantage/zero_rows', 'zero_adv', '.0%'),
     ('value_loss', 'value_loss', '.4f'),
     ('train/total_reward', 'reward', '.4f'),
+    ('response/truncated_ratio', 'trunc', '.1%'),
+    ('train/completion_length', 'comp_len', '.0f'),
     ('train/explained_variance', 'explained_variance', '.4f'),
     ('rollout/spec_accept_rate', 'spec_accept', '.1%'),
     ('rollout/spec_accept_length', 'spec_len', '.2f'),

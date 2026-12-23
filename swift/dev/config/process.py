@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Callable, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -176,6 +176,7 @@ def process_configs(
         _derive_colocate_sleep_level(rollout_config)
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
+        _derive_vllm_lora(rollout_config, tuner_config)
 
 
 def process_and_validate_configs(
@@ -742,6 +743,25 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
     if distributed_config.world_size is None:
         return
     rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+
+
+def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
+    """Size vLLM's LoRA slots when the engine owns the adapter.
+
+    Set ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone ``--vllm_enable_lora``
+    flag is retired). vLLM needs the slot count and max rank at build time, so this fills
+    ``max_loras`` and ``max_lora_rank`` from the LoRA tuner when omitted.
+    """
+    kwargs = rollout_config.vllm_engine_kwargs
+    if not kwargs.get('enable_lora'):
+        return
+    if tuner_config is None or getattr(tuner_config, 'tuner', None) != 'lora':
+        raise ValueError('vllm_engine_kwargs.enable_lora needs a LoRA tuner (--tuner lora): the engine hosts '
+                         'the trained adapter and a full-parameter run has none to load.')
+    if kwargs.get('max_loras') is None:
+        kwargs['max_loras'] = 1
+    if kwargs.get('max_lora_rank') is None:
+        kwargs['max_lora_rank'] = int(tuner_config.lora_rank)
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

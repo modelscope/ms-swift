@@ -257,6 +257,7 @@ class MLLMTemplateType:
     deepseek_ocr2 = 'deepseek_ocr2'
     unlimited_ocr = 'unlimited_ocr'
     deepseek_v41 = 'deepseek_v41'
+    deepseek_v41_1017 = 'deepseek_v41_1017'
     glm5_next = 'glm5_next'
     minicpmv4_7 = 'minicpmv4_7'
     minicpm_ocr = 'minicpm_ocr'
