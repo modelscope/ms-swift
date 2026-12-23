@@ -378,6 +378,32 @@ def test_check_json_format_masks_tokens_and_reprs_oddballs():
     assert 'function' in check_json_format(check_json_format)
 
 
+def test_check_json_format_numpy_metrics_round_trip(tmp_path):
+    import json
+    import numpy as np
+
+    from swift.dev.utils import append_to_jsonl, check_json_format
+
+    row = {'loss': np.float32(0.5), 'step': np.int64(3), 'valid': np.bool_(True), 'scores': np.array([[1, 2]])}
+    path = tmp_path / 'metrics.jsonl'
+    append_to_jsonl(str(path), check_json_format(row))
+    result = json.loads(path.read_text(encoding='utf-8'))
+    assert result == {'loss': 0.5, 'step': 3, 'valid': True, 'scores': [[1, 2]]}
+    assert result['valid'] is True
+
+
+@pytest.mark.parametrize('token_safe', [True, False])
+def test_check_json_format_numpy_object_array(token_safe):
+    import numpy as np
+
+    from swift.dev.utils import check_json_format
+
+    rows = np.array([{'access_token': 'secret', 'score': np.array(0.5)}], dtype=object)
+    result = check_json_format(rows, token_safe=token_safe)
+    assert result == [{'access_token': None if token_safe else 'secret', 'score': 0.5}]
+    assert rows[0]['access_token'] == 'secret'
+
+
 def test_split_str_parts_by_literal_and_regex_modes():
     """The response-splitting kernel in both modes, hand-computed: literal prefixes pair with the
     body that follows; regex mode matches the delimiter pattern against each part."""

@@ -88,6 +88,13 @@ def append_to_jsonl(fpath: str, obj: Union[Dict, List[Dict]], *, encoding: str =
 
 
 def check_json_format(obj: Any, token_safe: bool = True) -> Any:  # noqa: C901
+    if isinstance(obj, np.ndarray):
+        # Object arrays may contain nested mappings that still need token masking.
+        return check_json_format(obj.tolist(), token_safe)
+    if isinstance(obj, (np.integer, np.bool_)):
+        return obj.item()
+    if isinstance(obj, np.floating):
+        return float(obj)
     if obj is None or isinstance(obj, (int, float, str, complex)):  # bool is a subclass of int
         return obj
     if isinstance(obj, bytes):
