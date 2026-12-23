@@ -1618,7 +1618,7 @@ class Template(ProcessorMixin):
                     previous = inputs.messages[2 * i - 1]['content']
                     prompt = self._remove_response_separator_overlap(previous, sep) + prompt[len(sep):]
                 query = ''
-            elif template_meta.is_post_system and i == n_round - 1:
+            elif template_meta.is_post_system and system is not None and i == n_round - 1:
                 prompt = template_meta.system_prompt
             else:
                 prompt = template_meta.prompt
