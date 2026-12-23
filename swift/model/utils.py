@@ -295,6 +295,28 @@ if requires_patch:
     _patch_conv3d()
 
 
+_OVERWRITE_SIDECAR_FILES = ('preprocessor_config.json', )
+_BACKFILL_SIDECAR_FILES = ('args.json', 'generation_config.json', 'chat_template.jinja', 'configuration.json')
+
+
+def _copy_sidecar_file(src_file: str, model_dirs: List[str], output_dir: str, *, overwrite: bool) -> None:
+    tgt_path = os.path.join(output_dir, src_file)
+    if not overwrite and os.path.exists(tgt_path):
+        return
+    for model_dir in model_dirs:
+        if not model_dir:
+            continue
+        src_path = os.path.join(model_dir, src_file)
+        if os.path.exists(tgt_path) and os.path.exists(src_path) and os.path.samefile(src_path, tgt_path):
+            return
+        if os.path.isfile(src_path):
+            shutil.copy(src_path, tgt_path)
+            return
+        if os.path.isdir(src_path):
+            shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
+            return
+
+
 def save_checkpoint(model: Optional[PreTrainedModel],
                     processor: Processor,
                     output_dir: str,
@@ -324,31 +346,10 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         model_dirs = model_dirs.copy()
     if model and model.model_dir and model.model_dir not in model_dirs:
         model_dirs.append(model.model_dir)
-    explicit_files = list(additional_saved_files or [])
-    default_saved_files = ['preprocessor_config.json', 'args.json']
-    preserve_if_exists = {'args.json'}
-    if model is None:
-        # When `model` is None (e.g., Megatron `save_safetensors` export),
-        # `model.save_pretrained()` is skipped, so `generation_config.json`
-        # (and optional `chat_template.jinja` / `configuration.json`) would
-        # otherwise be missing from the exported checkpoint.
-        fallback_files = ['generation_config.json', 'chat_template.jinja', 'configuration.json']
-        default_saved_files.extend(f for f in fallback_files if f not in explicit_files)
-        preserve_if_exists.update(f for f in fallback_files if f not in explicit_files)
-    for src_file in explicit_files + default_saved_files:
-        tgt_path = os.path.join(output_dir, src_file)
-        if os.path.exists(tgt_path) and src_file in preserve_if_exists:
-            continue
-        for model_dir in model_dirs:
-            if not model_dir:
-                continue
-            src_path: str = os.path.join(model_dir, src_file)
-            if os.path.isfile(src_path):
-                shutil.copy(src_path, tgt_path)
-                break
-            elif os.path.isdir(src_path):
-                shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
-                break
+    for src_file in (*(additional_saved_files or ()), *_OVERWRITE_SIDECAR_FILES):
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=True)
+    for src_file in _BACKFILL_SIDECAR_FILES:
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=False)
 
 
 def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:

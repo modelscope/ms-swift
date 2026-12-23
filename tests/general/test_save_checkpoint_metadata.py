@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import torch
 import unittest
 
 from swift.model.utils import save_checkpoint
@@ -14,9 +15,10 @@ class _DummyProcessor:
             json.dump({'tokenizer_class': 'DummyTokenizer'}, f)
 
 
-class _DummyModel:
+class _DummyModel(torch.nn.Module):
 
     def __init__(self, model_dir: str):
+        super().__init__()
         self.model_dir = model_dir
 
     def save_pretrained(self, output_dir: str, **kwargs) -> None:
@@ -57,15 +59,37 @@ class TestSaveCheckpointMetadata(unittest.TestCase):
             with open(os.path.join(out_dir, 'generation_config.json')) as f:
                 self.assertEqual(json.load(f), {'source': 'custom'})
 
-    def test_model_save_pretrained_path_unchanged(self):
+    def test_additional_saved_files_overwrites_existing_generation_config(self):
         with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
             with open(os.path.join(src_dir, 'generation_config.json'), 'w') as f:
                 json.dump({'source': 'base'}, f)
+            with open(os.path.join(out_dir, 'generation_config.json'), 'w') as f:
+                json.dump({'source': 'existing'}, f)
+
+            save_checkpoint(
+                None,
+                _DummyProcessor(),
+                out_dir,
+                model_dirs=[src_dir],
+                additional_saved_files=['generation_config.json'],
+            )
+
+            with open(os.path.join(out_dir, 'generation_config.json')) as f:
+                self.assertEqual(json.load(f), {'source': 'base'})
+
+    def test_model_save_pretrained_path_preserves_written_and_backfills_missing(self):
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+            with open(os.path.join(src_dir, 'generation_config.json'), 'w') as f:
+                json.dump({'source': 'base'}, f)
+            with open(os.path.join(src_dir, 'chat_template.jinja'), 'w') as f:
+                f.write('{{ messages }}')
 
             save_checkpoint(_DummyModel(src_dir), _DummyProcessor(), out_dir, model_dirs=[src_dir])
 
             with open(os.path.join(out_dir, 'generation_config.json')) as f:
                 self.assertEqual(json.load(f), {'source': 'model_save_pretrained'})
+            with open(os.path.join(out_dir, 'chat_template.jinja')) as f:
+                self.assertEqual(f.read(), '{{ messages }}')
 
     def test_handles_missing_files_and_none_model_dir_gracefully(self):
         with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
