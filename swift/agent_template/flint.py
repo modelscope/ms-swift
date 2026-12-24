@@ -71,13 +71,19 @@ class FlintAgentTemplate(GLM4_5AgentTemplate):
         if with_action:
             return super(GLM4_5AgentTemplate, self)._format_tool_responses(assistant_content, tool_messages)
         res = []
-        for tool_message in tool_messages:
+        for i, tool_message in enumerate(tool_messages):
+            # The official template renders `<|observation|>` before every tool response; the
+            # first one is already emitted at the end of the assistant tool-call turn.
+            if i > 0:
+                res.append('<|observation|>')
             res.append(f"<tool_response>{tool_message['content']}</tool_response>")
         res.append('<|assistant|>')
         return assistant_content, res
 
     def _format_standalone_tool_responses(self, tool_messages) -> 'Prompt':
-        res = ['<|observation|>']
+        # One `<|observation|>` per tool message, matching the official jinja loop.
+        res = []
         for tool_message in tool_messages:
+            res.append('<|observation|>')
             res.append(f"<tool_response>{tool_message['content']}</tool_response>")
         return res
