@@ -311,9 +311,30 @@ def test_publish_policy_lora_uses_twinkle_manager_sync_signature():
         def sync_weights(self, merge_and_sync=True, skip_base_sync=False):
             calls.append((merge_and_sync, skip_base_sync))
 
-    rollout_config = SimpleNamespace(vllm_engine_kwargs={'enable_lora': True})
+    rollout_config = SimpleNamespace(vllm_engine_kwargs={'enable_lora': True}, rollout_sampler='vllm')
     publish_policy(_Manager(), rollout_config, None, None, colocate=False, merge_and_sync=False)
     assert calls == [(False, True)]
 
-    publish_policy(_Manager(), SimpleNamespace(vllm_engine_kwargs={}), None, None, colocate=False)
+    publish_policy(
+        _Manager(), SimpleNamespace(vllm_engine_kwargs={}, rollout_sampler='vllm'), None, None, colocate=False)
     assert calls == [(False, True), (True, False)]
+
+    # enable_lora turned on by the builder from the tuner, not by engine_kwargs: same protocol.
+    publish_policy(
+        _Manager(),
+        SimpleNamespace(vllm_engine_kwargs={}, rollout_sampler='vllm'),
+        None,
+        None,
+        colocate=False,
+        merge_and_sync=False)
+    assert calls[-1] == (False, True)
+
+    # sglang materializes the adapter to a path and still needs the base once.
+    publish_policy(
+        _Manager(),
+        SimpleNamespace(vllm_engine_kwargs={}, rollout_sampler='sglang'),
+        None,
+        None,
+        colocate=False,
+        merge_and_sync=False)
+    assert calls[-1] == (False, False)

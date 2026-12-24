@@ -83,7 +83,10 @@ def publish_policy(
     from swift.dev.builder.streaming import offload_kwargs
     from swift.dev.recipe.offload import sync_weights_on_shared_devices
 
-    skip_base_sync = bool(rollout_config.vllm_engine_kwargs.get('enable_lora'))
+    # merge_and_sync=False already means the builder turned the engine's LoRA machinery on, whether
+    # enable_lora came from engine_kwargs or from the tuner; reading only engine_kwargs misses the
+    # latter and ships a base the engine loaded from disk itself.
+    skip_base_sync = not merge_and_sync and rollout_config.rollout_sampler == 'vllm'
     if not colocate:
         engine.sync_weights(merge_and_sync=merge_and_sync, skip_base_sync=skip_base_sync)
         return
