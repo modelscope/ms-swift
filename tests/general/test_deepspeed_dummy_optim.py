@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import torch
 import unittest
+from accelerate.utils import is_deepspeed_available
 from types import SimpleNamespace
 from unittest import mock
-
-import torch
-from accelerate.utils import is_deepspeed_available
 
 from swift.optimizers.base import OptimizerCallback
 from swift.trainers.mixin import SwiftMixin
@@ -33,8 +32,14 @@ class TestDeepSpeedDummyOptim(unittest.TestCase):
 
     def test_real_optimizer_still_filters_empty_groups(self):
         optimizer = torch.optim.AdamW([
-            {'params': list(self.model.parameters()), 'lr': 1e-5},
-            {'params': [], 'lr': 1e-5},
+            {
+                'params': list(self.model.parameters()),
+                'lr': 1e-5
+            },
+            {
+                'params': [],
+                'lr': 1e-5
+            },
         ])
         self.trainer.optimizer = optimizer
 
@@ -45,8 +50,14 @@ class TestDeepSpeedDummyOptim(unittest.TestCase):
 
     def test_optimizer_setup_without_deepspeed(self):
         optimizer = torch.optim.AdamW([
-            {'params': list(self.model.parameters()), 'lr': 1e-5},
-            {'params': [], 'lr': 1e-5},
+            {
+                'params': list(self.model.parameters()),
+                'lr': 1e-5
+            },
+            {
+                'params': [],
+                'lr': 1e-5
+            },
         ])
         self.trainer.optimizer = optimizer
 
