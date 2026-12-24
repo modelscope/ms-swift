@@ -5,6 +5,7 @@
     "custom-dataset",
     "template",
     "plugins",
+    "profiling",
     "mp-separation",
     "server-client"
   ]
