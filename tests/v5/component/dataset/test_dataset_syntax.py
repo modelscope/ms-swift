@@ -54,3 +54,22 @@ def test_parse_dataset_syntax_budget_then_path_recheck(tmp_path):
     ])
 def test_split_sample_count(entry, expected):
     assert DatasetLoader.split_sample_count(entry) == expected
+
+
+def test_unshuffled_prefix_uses_lazy_indices():
+    from unittest.mock import MagicMock
+
+    dataset = MagicMock()
+    dataset.__len__.return_value = 1000000
+    DatasetLoader.sample_dataset(dataset, 100)
+    indices = dataset.select.call_args.args[0]
+    assert isinstance(indices, range)
+    assert indices == range(100)
+
+
+@pytest.mark.parametrize('count, expected', [(0, []), (2, [0, 1]), (3, [0, 1, 2]), (5, [0, 1, 2, 0, 1])])
+def test_unshuffled_row_budget(count, expected):
+    from datasets import Dataset
+
+    dataset = Dataset.from_dict({'id': [0, 1, 2]})
+    assert list(DatasetLoader.sample_dataset(dataset, count)['id']) == expected

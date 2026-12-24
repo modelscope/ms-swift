@@ -504,6 +504,9 @@ class DatasetLoader:
         length = len(dataset)
         if sample_count is None or length == 0:
             return dataset
+        if not shuffle and 0 <= sample_count <= length:
+            # A contiguous prefix needs no index array proportional to the entire dataset.
+            return dataset.select(range(sample_count))
         indices = np.tile(np.arange(length), sample_count // length)
         remainder = sample_count % length
         if remainder > 0:
