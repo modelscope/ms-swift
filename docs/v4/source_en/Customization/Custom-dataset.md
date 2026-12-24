@@ -139,6 +139,10 @@ If you want to use channel loss, you need to set `--enable_channel_loss true` an
 
 #### DPO/ORPO/CPO/SimPO/RM
 
+For DPO with the Transformers backend, add `"channel": "math"` at the top level of a preference pair and set `--enable_channel_loss true`. The training metric `loss_math` and evaluation metric `eval_loss_math` report the mean preference loss for that channel. Pairs without a `channel` use `None`. Even with packing, the mean counts each pair processed, including any repeats a distributed sampler adds to fill the last batch.
+
+These metrics apply `loss_weights` only to terms that correspond to individual pairs. They exclude `aot` and `aot_unpaired`, which sort across pairs, as well as batch-level SFT, RPO and router auxiliary terms. If no pairwise terms remain, the trainer reports no channel metrics. Enabling these metrics leaves the training objective unchanged.
+
 ```jsonl
 {"messages": [{"role": "system", "content": "You are a useful and harmless assistant"}, {"role": "user", "content": "Tell me tomorrow's weather"}, {"role": "assistant", "content": "Tomorrow's weather will be sunny"}], "rejected_response": "I don't know"}
 {"messages": [{"role": "system", "content": "You are a useful and harmless math calculator"}, {"role": "user", "content": "What is 1 + 1?"}, {"role": "assistant", "content": "It equals 2"}, {"role": "user", "content": "What about adding 1?"}, {"role": "assistant", "content": "It equals 3"}], "rejected_response": "I don't know"}
