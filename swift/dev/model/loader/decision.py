@@ -248,11 +248,11 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
 
 @register_model
 class ClefLoader(ScoringLoader, Qwen3_5Loader):
-    """Clef: Qwen3.5 backbone + a joint schema head."""
+    """Clef: Qwen3.5 backbone + a joint schema head (clef-flash shares the layout and template)."""
 
     model_type = 'clef'
     head_cls = ClefJointSchemaHead
-    models = ['Cloudflare/clef']
+    models = ['Cloudflare/clef', 'Cloudflare/clef-flash']
     template = 'clef'
     architectures = ()
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']

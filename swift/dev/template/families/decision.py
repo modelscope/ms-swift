@@ -339,10 +339,6 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         meta = inputs.get('decision_meta') if isinstance(inputs, dict) else None
-        if meta is not None and isinstance(inputs, dict) and inputs.get('input_ids') is not None:
-            meta = dict(meta)
-            meta['input_ids'] = inputs['input_ids']
-            inputs = {**inputs, 'decision_meta': meta}
         res = super()._post_encode(model, inputs)
         if meta is not None and isinstance(res, dict):
             res['decision_meta'] = meta
