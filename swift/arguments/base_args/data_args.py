@@ -14,7 +14,10 @@ class DataArguments:
 
     Args:
         dataset (List[str]): A list of dataset IDs or paths. Defaults to [].
-            Format for each dataset: 'dataset_id_or_path:subset#count'. Both subset and count are optional.
+            Format for each dataset: 'dataset_id_or_path[@revision][:subset][#count]'. Revision, subset, and count
+            are optional.
+            - Revision: Pin a hub branch, tag, or commit per dataset (e.g., 'org/dataset@v1.0:subset#100'). Takes
+            precedence over `--dataset_revision` and registered defaults.
             - Subsets: Only effective for dataset IDs or folders. Use '/' to select multiple subsets (e.g.,
             'dataset_id:subset1/subset2') or 'all' to select all registered subsets. If only one subset is
             registered, it will be used by default; otherwise, 'default' is the default.
@@ -25,6 +28,8 @@ class DataArguments:
             sampling.
             - Local datasets: Supports formats like jsonl, csv, json, and folders.
         val_dataset (List[str]): A list of validation dataset IDs or paths. Defaults to [].
+        dataset_revision (Optional[str]): Default hub revision (branch, tag, or commit) for datasets that do not
+            specify `@revision` inline. Defaults to None.
         cached_dataset (List[str]): Use cached datasets to avoid GPU time being occupied by tokenization during
             training/inference on large datasets. This parameter is used to set the folder path(s) of
             cached training datasets, and defaults to `[]`.
@@ -86,6 +91,7 @@ class DataArguments:
     # dataset_id or dataset_dir or dataset_path
     dataset: List[str] = field(default_factory=list)
     val_dataset: List[str] = field(default_factory=list)
+    dataset_revision: Optional[str] = None
     cached_dataset: List[str] = field(default_factory=list)
     cached_val_dataset: List[str] = field(default_factory=list)
     split_dataset_ratio: float = 0.
@@ -169,6 +175,7 @@ class DataArguments:
             'shuffle_buffer_size': self.shuffle_buffer_size,
             'use_hf': self.use_hf,
             'hub_token': self.hub_token,
+            'dataset_revision': self.dataset_revision,
             'download_mode': self.download_mode,
             'columns': self.columns,
             'strict': self.strict,

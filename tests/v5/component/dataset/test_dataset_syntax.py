@@ -11,15 +11,22 @@ from swift.dev.dataset.loader.base import DatasetLoader
 @pytest.mark.parametrize(
     'entry,expected',
     [
-        ('hf://org/name:sub1/sub2#500', ('org/name', ['sub1', 'sub2'], 500, True)),
-        ('ms://org/name#10', ('org/name', [], 10, False)),
-        ('HF://Org/Name', ('Org/Name', [], None, True)),
-        ('org/name:sub', ('org/name', ['sub'], None, None)),
-        ('org/name', ('org/name', [], None, None)),
-        ('id:', ('id', [], None, None)),
-        ('id#0', ('id', [], 0, None)),
-        ('hf://org/name:sub#1e3', ('org/name', ['sub#1e3'], None, True)),  # not digits -> stays in the subset name
-        ('id#-5', ('id#-5', [], None, None)),
+        ('hf://org/name:sub1/sub2#500', ('org/name', ['sub1', 'sub2'], 500, True, None)),
+        ('hf://org/name@v1.0:sub1/sub2#500', ('org/name', ['sub1', 'sub2'], 500, True, 'v1.0')),
+        ('ms://org/name@feature/v2#10', ('org/name', [], 10, False, 'feature/v2')),
+        ('ms://org/name#10', ('org/name', [], 10, False, None)),
+        ('HF://Org/Name', ('Org/Name', [], None, True, None)),
+        ('org/name@master', ('org/name', [], None, None, 'master')),
+        ('org/name@', ('org/name', [], None, None, None)),
+        ('@v1', ('@v1', [], None, None, None)),
+        ('org/name:sub', ('org/name', ['sub'], None, None, None)),
+        ('org/name', ('org/name', [], None, None, None)),
+        ('id:', ('id', [], None, None, None)),
+        ('id#0', ('id', [], 0, None, None)),
+        ('hf://org/name:sub#1e3', ('org/name', ['sub#1e3'], None, True, None)),  # not digits -> stays in subset
+        ('id#-5', ('id#-5', [], None, None, None)),
+        ('/nonexistent/user@corp/data.jsonl', ('/nonexistent/user@corp/data.jsonl', [], None, None, None)),
+        ('s3://bucket/user@corp/data.jsonl#5', ('s3://bucket/user@corp/data.jsonl', [], 5, None, None)),
     ])
 def test_parse_dataset_syntax_matrix(entry, expected):
     assert DatasetLoader.parse_dataset_syntax(entry) == expected
@@ -31,15 +38,15 @@ def test_parse_dataset_syntax_unknown_hub_prefix_is_refused():
 
 
 def test_parse_dataset_syntax_existing_path_wins_over_split_characters(tmp_path):
-    p = tmp_path / 'weird:name#3.jsonl'
+    p = tmp_path / 'weird@rev:name#3.jsonl'
     p.write_text('{}\n')
-    assert DatasetLoader.parse_dataset_syntax(str(p)) == (str(p), [], None, None)
+    assert DatasetLoader.parse_dataset_syntax(str(p)) == (str(p), [], None, None, None)
 
 
 def test_parse_dataset_syntax_budget_then_path_recheck(tmp_path):
-    p = tmp_path / 'data.jsonl'
+    p = tmp_path / 'user@corp.jsonl'
     p.write_text('{}\n')
-    assert DatasetLoader.parse_dataset_syntax(f'{p}#5') == (str(p), [], 5, None)
+    assert DatasetLoader.parse_dataset_syntax(f'{p}#5') == (str(p), [], 5, None, None)
 
 
 @pytest.mark.parametrize(
