@@ -99,6 +99,7 @@ def validate_configs(
     _check_tp_comm_overlap(distributed_config, is_megatron)
     _check_sequence_parallel_tp(distributed_config, is_megatron)
     _check_checkpoint_runtime(
+        train_config,
         checkpoint_config,
         distributed_config,
         tuner_config,
@@ -113,6 +114,7 @@ def validate_configs(
     _check_rl_advanced(train_config, rl_config, reward_config, rollout_config, distributed_config, model_config)
     _check_online_rl_val_dataset(dataset_config, rl_config)
     _check_grpo_truncation_strategy(template_config, rl_config)
+    _check_rl_completion_budget(template_config, rl_config)
     _check_grpo_cached_dataset(dataset_config, rl_config)
     _check_rl_padding_free(template_config, dataset_config, rl_config)
     _check_rl_padding_side(template_config, rl_config)
@@ -1280,6 +1282,25 @@ def _check_grpo_truncation_strategy(template_config: 'TemplateConfig', rl_config
                      'Set --truncation_strategy left or delete.')
 
 
+def _check_rl_completion_budget(template_config: 'TemplateConfig', rl_config: Optional['RLConfig']) -> None:
+    """Warn when the per-turn completion budget can never fit the sequence budget.
+
+    A rollout never grows past ``max_length``: each turn's budget is capped at what the sample
+    still has room for, so the requested ``max_completion_length`` is silently unreachable and a
+    long chain of thought loses its answer segment.
+    """
+    if rl_config is None or rl_config.rl_type not in ONLINE_RL_TYPES:
+        return
+    max_length = template_config.max_length
+    budget = rl_config.max_completion_length
+    if not max_length or not budget or budget <= max_length:
+        return
+    logger.warning(
+        'max_completion_length=%d exceeds max_length=%d: a rollout never grows past the sequence budget, so each '
+        'turn is capped at about max_length - prompt_length and longer rollouts are truncated mid-answer. '
+        'Raise max_length or lower max_completion_length.', budget, max_length)
+
+
 def _check_dynamic_sampling(cfg: 'RLConfig', reward_config: Optional['RewardConfig'] = None) -> None:
     if cfg.rl_type not in POLICY_RL_TYPES:
         return
@@ -2339,10 +2360,10 @@ def _check_attn_impl_availability(model_config: 'ModelConfig') -> None:
     if probe_name is None:
         return
     from transformers.utils import is_flash_attn_2_available as _fa2  # noqa: N813
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     if probe_name == 'flash_attention_2':
-        available = is_torch_npu_available() or _fa2()
+        available = torch_util.is_npu_available() or _fa2()
     elif probe_name == 'flash_attention_3':
         from transformers.utils import is_flash_attn_3_available as probe
 
@@ -2963,7 +2984,10 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
     """
     if not is_megatron:
         return
-    if distributed_config.sequence_parallel and distributed_config.tensor_model_parallel_size <= 1:
+    # parallel_spec is the single declaration of the layout; the per-axis size fields stay at their
+    # defaults when it is used, so read TP from the effective axes rather than the raw field.
+    tp_size = int(distributed_config.parallel_axes.get('tp_size', distributed_config.tensor_model_parallel_size))
+    if distributed_config.sequence_parallel and tp_size <= 1:
         raise ValueError('DistributedConfig.sequence_parallel requires tensor_model_parallel_size > 1: it shards '
                          'activations along the sequence across the tensor-parallel ranks, and with TP=1 there are '
                          'none to shard across. legacy turned sequence_parallel off silently here; dev refuses so '
@@ -2972,6 +2996,7 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
 
 
 def _check_checkpoint_runtime(
+    train_config: 'TrainConfig',
     checkpoint_config: Optional['CheckpointConfig'],
     distributed_config: 'DistributedConfig',
     tuner_config: Optional['TunerConfig'],
@@ -2988,10 +3013,6 @@ def _check_checkpoint_runtime(
 
     normalize_advantage_estimator(rl_config)
     changed = set(_changed_fields(checkpoint_config))
-    if checkpoint_config.save_strategy != 'steps':
-        raise NotImplementedError(
-            f'save_strategy={checkpoint_config.save_strategy!r} is not implemented by the Twinkle training loop. '
-            'Use --save_strategy steps with --save_steps, or use the legacy CLI.')
     # ``resume_only_model=False`` on the CLI is an explicit full-resume request (the legacy --finetune
     # false spelling folds onto it), so without a resume point the run would silently start from scratch.
     if ('resume_only_model' in changed and not checkpoint_config.resume_only_model
@@ -3012,6 +3033,16 @@ def _check_checkpoint_runtime(
     if online and logging_config is not None and logging_config.logging_strategy == 'epoch':
         raise ValueError("logging_strategy='epoch' has no epoch boundary in the online RL family, so the run would "
                          'never log. Use logging_strategy steps (with logging_steps), or no.')
+    # 'best' fires from the offline eval's best-metric tracking; the online streaming family runs no eval pass
+    # at all, and with eval disabled the offline family has none either.
+    if online and checkpoint_config.save_strategy == 'best':
+        raise ValueError("save_strategy='best' saves on an eval improvement, but the online RL family runs no "
+                         'evaluation pass. Use save_strategy steps (with --save_steps), epoch, or no.')
+    if checkpoint_config.save_strategy == 'best' and train_config.eval_strategy == 'no':
+        raise ValueError("save_strategy='best' saves only when an evaluation improves metric_for_best_model, but "
+                         "eval_strategy='no' means no evaluation runs, so nothing would ever be saved. Provide "
+                         'validation data (val_dataset / split_dataset_ratio / eval_dataset), or use another '
+                         'save_strategy.')
     # The online family reads save_steps as a raw step count: a fractional value makes ``step %
     # save_steps`` hit every step, and a non-integer one silently misaligns the cadence.
     if (online and checkpoint_config.save_steps

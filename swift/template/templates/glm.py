@@ -755,6 +755,17 @@ class GLMOCRTemplate(Template):
     end_of_image_token = 59257
     placeholder_tokens = ['<|image|>']
 
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        # The official jinja renders an assistant turn without reasoning as '\n<think></think>' before
+        # its content (the else branch), history turns included; the response prefix already carries
+        # that leading newline.
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) \
+                    and not content.startswith(('<think>', '</think>')):
+                message['content'] = '<think></think>\n' + content
+        return super()._swift_encode(inputs)
+
     def init_processor(self, processor) -> None:
         if processor is None:
             return

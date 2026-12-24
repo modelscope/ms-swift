@@ -5,10 +5,11 @@ import importlib.util
 import pytest
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from swift.dev.model.loader import (MODEL_MAPPING, family_task_type, family_task_types, get_model_loader,
                                     resolve_family_task_types)
-from swift.dev.model.loader.base import _iter_ids
+from swift.dev.model.loader.base import _check_requires, _iter_ids
 
 HEADS = {'causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker', 'decision'}
 
@@ -110,3 +111,48 @@ class TestCatalogEntry:
             assert module._task_type(MODEL_MAPPING['qwen3']) == 'causal_lm'
         finally:
             sys.path.remove(str(scripts))
+
+
+# The oldest transformers the tree is verified on, and a current 5.x release it is also tested on.
+FLOOR = '4.50.0'
+REFERENCE = '5.16.1'
+# Remote-code families transformers 5.x cannot import.
+FOUR_ONLY = {'internlm3', 'minicpmo4_5', 'minicpmv4_5', 'minimax_vl', 'qwen3_tts', 'unlimited-ocr'}
+# Families whose declared floor is newer than the reference.
+ABOVE_REFERENCE = {'flint', 'inkling2_loop', 'minicpm_ocr', 'minicpmv4_7', 'nemo_speechlm', 'qwen4_moe'}
+# Refused at the floor as well: remote code pinned to a 4.x release above the floor, or a range that
+# admits no supported version at all.
+REFUSED_AT_FLOOR = {
+    'deepseek_ocr2',
+    'longchat',
+    'minicpmv',
+    'molmo2',
+    'moss_vl',
+    'ovis2_5',
+    'qwen2_audio',
+    'qwen3_asr',
+    'spark2_5',
+    'step3_vl',
+    'unlimited_ocr',
+} | ABOVE_REFERENCE
+REFUSED_ON_REFERENCE = FOUR_ONLY | ABOVE_REFERENCE | REFUSED_AT_FLOOR
+
+
+def _refused(loader_cls, version: str) -> bool:
+    """The loader's own gate, evaluated as if ``version`` were the installed transformers."""
+    with patch('importlib.metadata.version', return_value=version):
+        try:
+            _check_requires(loader_cls.requires, None)
+        except ValueError:
+            return True
+    return False
+
+
+class TestDeclaredTransformersRange:
+
+    def test_refused_families_match_the_declared_lists(self):
+        """A change to any family's transformers range must land it in (or out of) a list here."""
+        refused_on_reference = {mt for mt, cls in MODEL_MAPPING.items() if _refused(cls, REFERENCE)}
+        assert refused_on_reference == REFUSED_ON_REFERENCE
+        refused_on_floor = {mt for mt, cls in MODEL_MAPPING.items() if _refused(cls, FLOOR)}
+        assert refused_on_floor & refused_on_reference == REFUSED_AT_FLOOR

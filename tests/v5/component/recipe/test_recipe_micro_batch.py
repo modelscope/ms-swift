@@ -49,7 +49,14 @@ class Model:
 
 def state(model=None, max_steps=100):
     result = SimpleNamespace(
-        model=model or Model(2), ga=4, global_step=0, micro_step=0, max_steps=max_steps, max_grad_norm=1.0, history=[])
+        model=model or Model(2),
+        ga=4,
+        global_step=0,
+        micro_step=0,
+        max_steps=max_steps,
+        max_grad_norm=1.0,
+        history=[],
+        save_on_epoch_end=False)
     result.reached_max = lambda: result.max_steps > 0 and result.global_step >= result.max_steps
     result.should_stop = lambda: False
     result.publish_state = lambda: None
