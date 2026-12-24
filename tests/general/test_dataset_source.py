@@ -44,12 +44,13 @@ class TestDatasetSourceSelection(unittest.TestCase):
         self.assertEqual(parsed.subsets, ['sub1', 'sub2'])
         self.assertEqual(parsed.dataset_sample, 500)
         self.assertIs(parsed.use_hf, True)
-        self.assertEqual(parsed.get_raw(), 'org/ds@v1.0sub1/sub2#500')
+        self.assertEqual(parsed.get_raw(), 'org/ds@v1.0:sub1/sub2#500')
 
         branch = DatasetSyntax.parse('org/ds@feature/v2#10')
         self.assertEqual(branch.dataset, 'org/ds')
         self.assertEqual(branch.revision, 'feature/v2')
         self.assertEqual(branch.dataset_sample, 10)
+        self.assertEqual(branch.get_raw(), 'org/ds@feature/v2#10')
 
         self.assertIsNone(DatasetSyntax.parse('org/ds@').revision)
         self.assertEqual(DatasetSyntax.parse('org/ds@').dataset, 'org/ds')
