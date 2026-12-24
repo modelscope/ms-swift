@@ -377,15 +377,21 @@ class TestBuildDatasetLoadOnce:
         from swift.dev.builder.dataset import build_dataloaders
         mock_load.return_value = (make_mock_dataset(10), None)
         dc, tc, dist = self._configs(
-            dataset=['d'], interleave_prob=[0.5, 0.5], columns={'a': 'b'}, model_name=['n'], use_hf=True)
+            dataset=['d'],
+            interleave_prob=[0.5, 0.5],
+            columns={'a': 'b'},
+            model_name=['n'],
+            use_hf=True,
+            dataset_revision='v2')
         build_dataloaders(dc, make_mock_template(), tc, dist)
         kw = mock_load.call_args.kwargs
         for key in ('interleave_prob', 'stopping_strategy', 'shuffle_buffer_size', 'columns', 'use_hf', 'hub_token',
-                    'download_mode', 'model_name', 'model_author'):
+                    'dataset_revision', 'download_mode', 'model_name', 'model_author'):
             assert key in kw, f'{key} not forwarded to load_dataset'
         assert kw['interleave_prob'] == [0.5, 0.5]
         assert kw['columns'] == {'a': 'b'}
         assert kw['use_hf'] is True
+        assert kw['dataset_revision'] == 'v2'
         # The dev dataset framework has no switch for these two -- forwarding them would be a TypeError.
         assert 'remove_unused_columns' not in kw and 'disable_auto_column_mapping' not in kw
 
@@ -1140,3 +1146,52 @@ class TestValidateConfigs:
                                f'{holder}.{field_name} default drifted from the _HF_ONLY off value {off_value!r}')
             overrides.setdefault('distributed_config', DistributedConfig(backend='megatron', parallel_spec='dp1'))
             self._validate(**overrides)
+
+
+class TestDatasetRevision:
+
+    def test_v5_load_dataset_revision_precedence_and_local_path(self, tmp_path):
+        from swift.dev.dataset.loader.base import DatasetLoader, load_dataset
+
+        class _DefaultRevLoader(DatasetLoader):
+            hf_revision = 'default-hf'
+            ms_revision = 'default-ms'
+
+        observed = []
+
+        def fake_load(self):
+            observed.append((self._dataset_info.dataset, self._dataset_info.source, self._dataset_info.revision))
+            return make_mock_dataset(1)
+
+        local_file = tmp_path / 'local.jsonl'
+        local_file.write_text('{}\n', encoding='utf-8')
+
+        entries = ['hf://org/ds1@inline-rev', 'hf://org/ds2', str(local_file)]
+        with patch('swift.dev.dataset.loader.base.DatasetLoader.use_swift_cache_for_temp_files'), \
+                patch('swift.dev.dataset.loader.base.match_dataset_type', return_value=None), \
+                patch('swift.dev.dataset.loader.base.get_dataset_loader', return_value=_DefaultRevLoader), \
+                patch.object(_DefaultRevLoader, 'load', new=fake_load):
+            load_dataset(entries, use_hf=True, dataset_revision='cli-rev')
+            load_dataset('hf://org/ds3', use_hf=True, dataset_revision='  ')
+
+        assert observed == [
+            ('org/ds1', 'hf', 'inline-rev'),
+            ('org/ds2', 'hf', 'cli-rev'),
+            (str(local_file), 'path', None),
+            ('org/ds3', 'hf', 'default-hf'),
+        ]
+
+    def test_v5_hf_hub_load_dataset_honors_explicit_master_revision(self):
+        from swift.dev.utils.hub import HFHub
+
+        calls = []
+
+        def fake_hf_load(*args, **kwargs):
+            calls.append(kwargs.get('revision'))
+            return make_mock_dataset(1)
+
+        with patch('datasets.load_dataset', side_effect=fake_hf_load):
+            HFHub.load_dataset('org/ds', 'default', 'train', revision='master')
+            HFHub.load_dataset('org/ds', 'default', 'train', revision=None)
+
+        assert calls == ['master', 'main']

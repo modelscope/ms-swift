@@ -16,6 +16,7 @@ class DatasetSyntax:
     subsets: List[str] = field(default_factory=list)
     dataset_sample: Optional[int] = None
     use_hf: Optional[bool] = None
+    revision: Optional[str] = None
 
     def __post_init__(self):
         if os.path.isfile(self.dataset):
@@ -24,9 +25,10 @@ class DatasetSyntax:
             self.dataset_type = 'repo'
 
     def get_raw(self):
-        subsets = '/'.join(self.subsets)
+        revision = '' if self.revision is None else f'@{self.revision}'
+        subsets = ':' + '/'.join(self.subsets) if self.subsets else ''
         dataset_sample = '' if self.dataset_sample is None else f'#{self.dataset_sample}'
-        return f'{self.dataset}{subsets}{dataset_sample}'
+        return f'{self.dataset}{revision}{subsets}{dataset_sample}'
 
     @staticmethod
     def _safe_split(s: str,
@@ -52,10 +54,14 @@ class DatasetSyntax:
             assert len(part) == 2
         return part
 
+    @staticmethod
+    def _is_local_path_hint(path: str) -> bool:
+        return os.path.exists(path) or os.path.isabs(path) or path.startswith(('./', '../', '.\\', '..\\', '~'))
+
     @classmethod
     def parse(cls, dataset: str) -> 'DatasetSyntax':
         """Parse the dataset from the command line"""
-        # hf/ms::dataset_id or dataset_path:subset1/subset2/subset3#dataset_sample
+        # hf/ms::dataset_id[@revision] or dataset_path:subset1/subset2/subset3#dataset_sample
         if os.path.exists(dataset):
             use_hf = None
         else:
@@ -71,12 +77,21 @@ class DatasetSyntax:
             dataset, subsets = other, None
         else:
             dataset, subsets = cls._safe_split(other, ':', True)
+        if cls._is_local_path_hint(dataset):
+            revision = None
+        else:
+            parsed_dataset, parsed_revision = cls._safe_split(dataset, '@', True, 'left')
+            if parsed_revision is not None and parsed_dataset.strip():
+                dataset = parsed_dataset
+                revision = parsed_revision.strip() or None
+            else:
+                revision = None
 
         if subsets is not None:
             subsets = [subset.strip() for subset in subsets.split('/')]
         if dataset_sample is not None:
             dataset_sample = int(dataset_sample)
-        return cls(dataset.strip(), subsets or [], dataset_sample, use_hf)
+        return cls(dataset.strip(), subsets or [], dataset_sample, use_hf, revision)
 
     def get_dataset_meta(self, use_hf: bool):
         dataset_meta_mapping = self._get_dataset_meta_mapping()
