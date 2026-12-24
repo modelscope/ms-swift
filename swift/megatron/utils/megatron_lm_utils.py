@@ -27,7 +27,7 @@ from megatron.core.optimizer_param_scheduler import OptimizerParamScheduler
 from megatron.core.transformer.module import Float16Module
 from megatron.core.utils import get_torch_version, is_te_min_version, is_torch_min_version, unwrap_model
 from transformers.utils import is_torch_npu_available
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from swift.utils import check_json_format, get_logger, init_process_group, is_master, safe_snapshot_download, set_device
 from . import megatron_fsdp_checkpoint as fsdp_checkpoint
@@ -105,8 +105,29 @@ def initialize_megatron(args):
         MoEAuxLossAutoScaler.set_loss_scale(torch.ones(1, device=torch.cuda.current_device()))
 
 
-def _get_rng_state(fsdp_dtensor: bool = False, data_parallel_random_init: bool = False):
-    """Collect rng state across data parallel ranks."""
+def _get_rng_state(
+    fsdp_dtensor: bool = False,
+    data_parallel_random_init: bool = False,
+    shard_by_dp_cp: bool = True,
+    ckpt_dp_cp_size: Optional[int] = None,
+):
+    """Collect rng state across parallel ranks.
+
+    When ``shard_by_dp_cp=True`` (default), each ``(PP, TP, DPxCP)`` rank saves its own
+    ``ShardedObject`` shard with ``replica_id=0`` so per-rank RNG divergence (e.g. under
+    Context Parallelism, multimodal ViT dropout, variable-length packing, or
+    ``data_parallel_random_init``) is preserved bit-exactly on resume without an
+    ``all_gather_object`` across DP ranks.
+
+    When loading a ``dp_cp`` checkpoint under a different ``DPxCP`` world size
+    (``ckpt_dp_cp_size != dp_cp_size``), shards are mapped modulo ``ckpt_dp_cp_size``
+    while preserving full non-overlapping main-replica coverage for
+    ``dist_checkpointing`` integrity validation. ``shard_by_dp_cp=False`` builds the
+    legacy 2D ``(PP, TP)`` layout for backward-compatible loading of older checkpoints.
+
+    Note: Older ``ms-swift`` releases that only expect 2D ``(PP, TP)`` RNG keys must pass
+    ``--no_load_rng`` when loading checkpoints saved with ``swift_rng_sharding='dp_cp'``.
+    """
     rng_state = {
         'random_rng_state': random.getstate(),
         'np_rng_state': np.random.get_state(),
@@ -121,6 +142,38 @@ def _get_rng_state(fsdp_dtensor: bool = False, data_parallel_random_init: bool =
             data_parallel_random_init=data_parallel_random_init,
         )
 
+    pp_rank = mpu.get_pipeline_model_parallel_rank()
+    tp_rank = mpu.get_tensor_model_parallel_rank()
+    pp_size = mpu.get_pipeline_model_parallel_world_size()
+    tp_size = mpu.get_tensor_model_parallel_world_size()
+    dp_cp_rank = mpu.get_data_parallel_rank(with_context_parallel=True)
+    dp_cp_size = mpu.get_data_parallel_world_size(with_context_parallel=True)
+
+    if shard_by_dp_cp:
+        target_dp_cp_size = dp_cp_size if ckpt_dp_cp_size is None else ckpt_dp_cp_size
+        if dp_cp_size >= target_dp_cp_size:
+            return ShardedObject(
+                'rng_state',
+                [rng_state],
+                (pp_size, tp_size, target_dp_cp_size),
+                (pp_rank, tp_rank, dp_cp_rank % target_dp_cp_size),
+                replica_id=dp_cp_rank // target_dp_cp_size,
+            )
+        # Scale-down (dp_cp_size < target_dp_cp_size): cover every checkpoint shard across
+        # active ranks with replica_id=0 so validate_sharding_integrity succeeds; index 0
+        # holds shard `dp_cp_rank` for this rank's own RNG restore.
+        return {
+            idx:
+            ShardedObject(
+                'rng_state',
+                [rng_state],
+                (pp_size, tp_size, target_dp_cp_size),
+                (pp_rank, tp_rank, shard_idx),
+                replica_id=0,
+            )
+            for idx, shard_idx in enumerate(range(dp_cp_rank, target_dp_cp_size, dp_cp_size))
+        }
+
     if (data_parallel_random_init and torch.distributed.is_initialized() and mpu.get_data_parallel_world_size() > 1):
         rng_state_list = [None for _ in range(mpu.get_data_parallel_world_size())]
         torch.distributed.all_gather_object(
@@ -131,15 +184,33 @@ def _get_rng_state(fsdp_dtensor: bool = False, data_parallel_random_init: bool =
     else:
         rng_state_list = [rng_state]
 
-    pp_rank = mpu.get_pipeline_model_parallel_rank()
-    tp_rank = mpu.get_tensor_model_parallel_rank()
-    pp_size = mpu.get_pipeline_model_parallel_world_size()
-    tp_size = mpu.get_tensor_model_parallel_world_size()
-    rng_state_list = ShardedObject(
-        'rng_state',
-        rng_state_list, (pp_size, tp_size), (pp_rank, tp_rank),
-        replica_id=mpu.get_data_parallel_rank(with_context_parallel=True))
-    return rng_state_list
+    return ShardedObject('rng_state', rng_state_list, (pp_size, tp_size), (pp_rank, tp_rank), replica_id=dp_cp_rank)
+
+
+def _is_pos_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _resolve_ckpt_rng_topology(
+    ckpt_args,
+    content_metadata: Dict[str, Any],
+) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    """Return ``(dp_cp_size, dp_size, cp_size)`` for a ``swift_rng_sharding='dp_cp'`` checkpoint."""
+    dp_size = content_metadata.get('swift_rng_dp_size')
+    cp_size = content_metadata.get('swift_rng_cp_size')
+    if _is_pos_int(dp_size) and _is_pos_int(cp_size):
+        return dp_size * cp_size, dp_size, cp_size
+    world_size = getattr(ckpt_args, 'world_size', None)
+    tp_size = getattr(ckpt_args, 'tensor_model_parallel_size', None)
+    pp_size = getattr(ckpt_args, 'pipeline_model_parallel_size', None)
+    mp_size = tp_size * pp_size if _is_pos_int(tp_size) and _is_pos_int(pp_size) else 0
+    if _is_pos_int(world_size) and mp_size > 0 and world_size % mp_size == 0:
+        dp_cp_size = world_size // mp_size
+        arg_cp = getattr(ckpt_args, 'context_parallel_size', None)
+        if _is_pos_int(arg_cp) and dp_cp_size % arg_cp == 0:
+            return dp_cp_size, dp_cp_size // arg_cp, arg_cp
+        return dp_cp_size, None, None
+    return None, None, None
 
 
 def _generate_state_dict(args,
@@ -348,6 +419,10 @@ def save_mcore_checkpoint(
     # sharded_state_dict() adds dp_cp_group (a ProcessGroup) to the metadata in-place, and it can't be pickled.
     # Megatron-LM drops it the same way (_clean_metadata_for_serialization) before saving.
     content_metadata = {k: v for k, v in sharded_sd_metadata.items() if k != 'dp_cp_group'}
+    if not args.no_save_rng and rng_state is not None and not fsdp_dtensor:
+        content_metadata['swift_rng_sharding'] = 'dp_cp'
+        content_metadata['swift_rng_dp_size'] = mpu.get_data_parallel_world_size(with_context_parallel=False)
+        content_metadata['swift_rng_cp_size'] = mpu.get_context_parallel_world_size()
     kwargs = {'content_metadata': content_metadata}
     async_save = _resolve_async_save(args.async_save)
     if not models:  # save GPU memory
@@ -561,6 +636,7 @@ def load_mcore_checkpoint(args,
     )
     mismatch_msg = f'(TP, PP) mismatch after resume ({run_tp_pp} vs {ckpt_tp_pp} from checkpoint)'
     # Determine if RNG state will be loaded
+    use_3d_rng = False
     if not finetune and not no_load_rng and not getattr(state_dict['args'], 'no_save_rng', False):
         if fsdp_dtensor:
             gen_sd_rng_state = _get_rng_state(
@@ -568,10 +644,53 @@ def load_mcore_checkpoint(args,
                 data_parallel_random_init=args.data_parallel_random_init,
             )
         elif ckpt_tp_pp == run_tp_pp:
-            gen_sd_rng_state = _get_rng_state(
-                fsdp_dtensor=False,
-                data_parallel_random_init=args.data_parallel_random_init,
-            )  # we can load the rng state
+            content_metadata = state_dict.get('content_metadata')
+            if content_metadata is None or (isinstance(content_metadata, dict)
+                                            and 'swift_rng_sharding' not in content_metadata):
+                gen_sd_rng_state = _get_rng_state(
+                    fsdp_dtensor=False,
+                    data_parallel_random_init=args.data_parallel_random_init,
+                    shard_by_dp_cp=False,
+                )
+            elif not isinstance(content_metadata, dict):
+                gen_sd_rng_state = None
+                logger.warning(f'Invalid checkpoint content_metadata type ({type(content_metadata).__name__}); '
+                               'RNG state will be ignored.')
+            elif content_metadata.get('swift_rng_sharding') == 'dp_cp':
+                run_dp_cp_size = mpu.get_data_parallel_world_size(with_context_parallel=True)
+                run_dp_size = mpu.get_data_parallel_world_size(with_context_parallel=False)
+                run_cp_size = mpu.get_context_parallel_world_size()
+                ckpt_dp_cp_size, ckpt_dp_size, ckpt_cp_size = _resolve_ckpt_rng_topology(
+                    state_dict.get('args'), content_metadata)
+                if ckpt_dp_cp_size is None:
+                    gen_sd_rng_state = None
+                    logger.warning('Cannot determine checkpoint DPxCP world size for swift_rng_sharding="dp_cp"; '
+                                   'RNG state will be ignored.')
+                else:
+                    if ckpt_dp_cp_size != run_dp_cp_size:
+                        logger.warning(
+                            f'DPxCP world size changed after resume ((DP={run_dp_size}, CP={run_cp_size}, '
+                            f'DPxCP={run_dp_cp_size}) vs (DP={ckpt_dp_size}, CP={ckpt_cp_size}, '
+                            f'DPxCP={ckpt_dp_cp_size}) from checkpoint); degrading RNG restore by mapping ranks '
+                            'modulo checkpoint DPxCP shards.')
+                    elif ckpt_cp_size is not None and ckpt_cp_size != run_cp_size:
+                        logger.warning(
+                            f'(DP, CP) topology changed after resume ((DP={run_dp_size}, CP={run_cp_size}) vs '
+                            f'(DP={ckpt_dp_size}, CP={ckpt_cp_size}) from checkpoint with identical '
+                            f'DPxCP={run_dp_cp_size}); per-rank RNG shards will map across reshaped (DP, CP) '
+                            'coordinates and will not be bit-exact.')
+                    use_3d_rng = True
+                    gen_sd_rng_state = _get_rng_state(
+                        fsdp_dtensor=False,
+                        data_parallel_random_init=args.data_parallel_random_init,
+                        shard_by_dp_cp=True,
+                        ckpt_dp_cp_size=ckpt_dp_cp_size,
+                    )
+            else:
+                gen_sd_rng_state = None
+                logger.warning(
+                    f'Unsupported checkpoint swift_rng_sharding={content_metadata.get("swift_rng_sharding")!r}; '
+                    'RNG state will be ignored.')
         else:
             gen_sd_rng_state = None
             logger.info(f'{mismatch_msg}: RNG state will be ignored')
@@ -579,7 +698,14 @@ def load_mcore_checkpoint(args,
         gen_sd_rng_state = None
         if ckpt_tp_pp != run_tp_pp:
             logger.info(f'{mismatch_msg}: RNG state will be ignored')
-    sharded_sd_metadata = get_sharded_sd_metadata(args) if fsdp_dtensor else state_dict.get('content_metadata')
+    if fsdp_dtensor:
+        sharded_sd_metadata = get_sharded_sd_metadata(args)
+    else:
+        raw_content_metadata = state_dict.get('content_metadata')
+        sharded_sd_metadata = ({
+            k: v
+            for k, v in raw_content_metadata.items() if not k.startswith('swift_')
+        } if isinstance(raw_content_metadata, dict) else raw_content_metadata)
     if (not finetune and not no_load_optim and not getattr(state_dict['args'], 'no_save_optim', False)):
         gen_sd_optim = optimizer
         gen_sd_opt_param_scheduler = opt_param_scheduler
@@ -645,15 +771,24 @@ def load_mcore_checkpoint(args,
 
     if not finetune and not no_load_rng:
         if 'rng_state' in state_dict:
+            rng_states = state_dict['rng_state']
+            if isinstance(rng_states, dict):
+                rng_states = rng_states[0]
             if fsdp_dtensor:
                 rng_state = fsdp_checkpoint.select_rng_state(
-                    state_dict['rng_state'],
+                    rng_states,
                     args.data_parallel_random_init,
                 )
-            elif args.data_parallel_random_init:
-                rng_state = state_dict['rng_state'][mpu.get_data_parallel_rank()]
+            elif not use_3d_rng and args.data_parallel_random_init:
+                dp_rank = mpu.get_data_parallel_rank()
+                if dp_rank >= len(rng_states):
+                    logger.warning(
+                        f'DP world size increased with data_parallel_random_init ({len(rng_states)} in checkpoint -> '
+                        f'{mpu.get_data_parallel_world_size()} in current run); rank dp_rank={dp_rank} will reuse '
+                        f'checkpoint RNG shard {dp_rank % len(rng_states)}.')
+                rng_state = rng_states[dp_rank % len(rng_states)]
             else:
-                rng_state = state_dict['rng_state'][0]
+                rng_state = rng_states[0]
             random.setstate(rng_state['random_rng_state'])
             np.random.set_state(rng_state['np_rng_state'])
             torch.set_rng_state(rng_state['torch_rng_state'])
