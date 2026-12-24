@@ -148,15 +148,20 @@ class HY4FlashTemplate(Template):
         if self.template_backend == 'jinja':
             return
         enabled = self._get_enable_thinking(inputs)
+        start, end = self._thinking_marks()
         for message in inputs.messages:
             if message['role'] != 'assistant':
                 continue
             reasoning = message.pop('reasoning', None)
-            if not enabled:
-                message.pop('reasoning_content', None)
-            elif isinstance(reasoning, str) and reasoning:
-                message['reasoning_content'] = reasoning
-        super()._fold_reasoning_content(inputs)
+            fallback = message.pop('reasoning_content', None)
+            if not isinstance(reasoning, str) or not reasoning:
+                reasoning = fallback
+            if not enabled or not isinstance(reasoning, str) or not reasoning:
+                continue
+            content = message.get('content') or ''
+            if not isinstance(content, str):
+                raise ValueError(f'Hy4-flash requires text content with reasoning, got {type(content)}.')
+            message['content'] = f'{start}{reasoning}{end}{content}'
 
     def _jinja_encode(self, inputs: StdTemplateInputs):
         inputs.chat_template_kwargs.update(
@@ -172,7 +177,11 @@ class HY4FlashTemplate(Template):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
 
     def _remove_thinking_content(self, content, thinking_suffix='</think:opensource>'):
-        return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)
+        if content.startswith(self.template_meta.thinking_prefix):
+            _, marker, body = content.partition(thinking_suffix)
+            if marker:
+                content = body
+        return self.template_meta.history_thinking_prefix + content
 
 
 class HY4FlashVLTemplate(HY4FlashTemplate):

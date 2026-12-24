@@ -30,6 +30,14 @@ def _cases():
         ([user, answer], None),
         ([user, reasoned], None),
         ([user, dict(answer, reasoning='R2')], None),
+        ([user, dict(answer, reasoning_content='\nR2\n')], None),
+        ([user, dict(reasoned, content='\n2')], None),
+        ([user, dict(reasoned, content='literal <think> 2')], None),
+        ([user, dict(reasoned, reasoning='preferred')], None),
+        ([user, dict(reasoned, reasoning='')], None),
+        ([user, dict(answer, reasoning_content=42)], None),
+        ([history[0], dict(history[1], content=' 1\n '), user, reasoned], False),
+        ([history[0], dict(history[1], content='1</think:opensource>tail'), user, reasoned], False),
         (history + [user], None),
         (history + [user, reasoned], None),
         (history + [user, reasoned], True),
@@ -63,7 +71,10 @@ def test_hy4_thinking(processor, backend, per_sample, enabled, messages, keep):
         assert '2<｜hy_end:opensource｜>' in target
         if backend == 'swift':
             assert '1+1=?' not in target
-        assert ('R2' in target) == (enabled is not False and 'R2' in messages[-1].values())
+        last = messages[-1]
+        reasoning = last.get('reasoning') or last.get('reasoning_content')
+        if isinstance(reasoning, str) and reasoning:
+            assert (reasoning in target) == (enabled is not False)
         assert ('R1' in target) == (enabled is not False and keep is True)
 
 
