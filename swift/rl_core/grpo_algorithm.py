@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from swift.rl_core.data import GRPOSample
 from swift.utils import get_logger
+from swift.utils.torch_utils import nanstd
 
 logger = get_logger()
 
@@ -131,14 +132,46 @@ def compute_std_for_dynamic_sampling(
     rewards_per_func: torch.Tensor,
     reward_weights: torch.Tensor,
     num_generations: int,
+    scale_rewards: str = 'group',
 ) -> torch.Tensor:
     """Compute per-sample reward std used by dynamic sampling (DAPO).
 
     Returns a ``[N]`` tensor; callers are expected to pass already-global rewards.
+    When ``scale_rewards == 'gdpo'``, each reward function is normalized within
+    each prompt group before computing the weighted sum's group std, matching
+    GDPO's advantage signal rather than the raw reward sum.
     """
-    rewards = (rewards_per_func * reward_weights.unsqueeze(0)).nansum(dim=1)
+    n_samples, n_funcs = rewards_per_func.shape
+    out_dtype = torch.promote_types(rewards_per_func.dtype, reward_weights.dtype)
+    if n_samples == 0 or num_generations <= 1 or n_funcs == 0:
+        return torch.zeros(n_samples, dtype=out_dtype, device=rewards_per_func.device)
 
-    if num_generations > 1:
-        grouped = rewards.view(-1, num_generations)
-        return grouped.std(dim=1).repeat_interleave(num_generations)
-    return torch.zeros_like(rewards)
+    if scale_rewards == 'gdpo':
+        num_groups = n_samples // num_generations
+        weights = reward_weights.to(device=rewards_per_func.device, dtype=out_dtype)
+        summed = torch.zeros((num_groups, num_generations), dtype=out_dtype, device=rewards_per_func.device)
+        active_weight_scale = torch.zeros((num_groups, 1), dtype=out_dtype, device=rewards_per_func.device)
+        for i in range(n_funcs):
+            r_i = rewards_per_func[:, i].to(dtype=out_dtype).view(num_groups, num_generations)
+            is_nan = torch.isnan(r_i)
+            g_max = r_i.masked_fill(is_nan, float('-inf')).amax(dim=1, keepdim=True)
+            g_min = r_i.masked_fill(is_nan, float('inf')).amin(dim=1, keepdim=True)
+            has_var = g_max > g_min
+            g_mean = torch.nanmean(r_i, dim=1, keepdim=True)
+            g_std = nanstd(r_i, dim=1, keepdim=True) + 1e-8
+            centered = torch.where(has_var, r_i - g_mean, torch.zeros_like(r_i))
+            norm_i = torch.nan_to_num(centered / g_std, nan=0.0)
+            w_i = weights[i]
+            summed = summed + w_i * norm_i
+            active_weight_scale = active_weight_scale + torch.where(has_var, w_i.abs(), torch.zeros_like(w_i))
+        group_std = summed.std(dim=1)
+        group_std = torch.where(
+            group_std > 1e-6 * active_weight_scale.squeeze(1),
+            group_std,
+            torch.zeros_like(group_std),
+        )
+        return group_std.repeat_interleave(num_generations)
+
+    rewards = (rewards_per_func * reward_weights.unsqueeze(0)).nansum(dim=1)
+    grouped = rewards.view(-1, num_generations)
+    return grouped.std(dim=1).repeat_interleave(num_generations)
