@@ -191,6 +191,18 @@ def test_response_keeps_rejected_response_flat():
     assert 'rejected_messages' not in rows[0]
 
 
+@pytest.mark.parametrize('key', ['response', 'answer'])
+def test_preference_preserves_response_without_chosen(key):
+    row = convert_rows([{'query': 'q', key: 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
+    assert row['rejected_response'] == 'bad'
+
+
+def test_preference_explicit_chosen_takes_priority():
+    row = convert_rows([{'query': 'q', 'response': 'other', 'chosen': 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
+
+
 # ---- AlpacaConverter -------------------------------------------------------------------------
 
 

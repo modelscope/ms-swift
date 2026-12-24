@@ -40,6 +40,7 @@ class PreferenceConverter(ResponseConverter):
 
     def convert(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.apply_aliases(row)
+        has_chosen = 'chosen' in row
         chosen = self._recover_message_list(row.pop('chosen', None))
         rejected = self._recover_message_list(row.pop('rejected', None))
 
@@ -59,7 +60,9 @@ class PreferenceConverter(ResponseConverter):
             return self._messages_side().convert(row)
         # chosen is a bare reply: the response converter (this class's own base) assembles it with
         # the shared query turn and folds a rejected_response string into place.
-        row['response'] = chosen
+        # A rejected column alone also selects this converter. Keep the existing response in that case.
+        if has_chosen:
+            row['response'] = chosen
         return super().convert(row)
 
     def _messages_side(self) -> OpenAIConverter:
