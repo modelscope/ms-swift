@@ -1207,8 +1207,12 @@ class SwiftMixin:
         logger.info('[adamw-foreach] disabled foreach for DeepSpeed ZeRO on torch<2.9.')
 
     def create_optimizer(self, model=None):
+        from accelerate.utils import DummyOptim
+
         self._optimizer_ori = self.optimizer = self.optimizer_callback.create_optimizer(model=model)
-        if self.optimizer is not None:
+        # DeepSpeed creates a real DummyOptim before its optimizer is initialized.
+        # Preserve it; accessing its nonexistent parameter groups fails training.
+        if self.optimizer is not None and not isinstance(self.optimizer, DummyOptim):
             self.optimizer.param_groups = [pg for pg in self.optimizer.param_groups if len(pg['params']) > 0]
             self._disable_foreach_for_deepspeed()
         return self.optimizer
