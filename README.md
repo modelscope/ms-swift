@@ -116,6 +116,8 @@ swift sft \
     --output_dir output/sft
 ```
 
+See [Deletion Tuning](docs/v4/source_en/Instruction/Use-tuners.md#deletion-tuning) for a v4 external tuner example with SFT and GRPO.
+
 </details>
 
 Choose an entry point:
