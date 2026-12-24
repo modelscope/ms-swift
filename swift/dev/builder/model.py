@@ -986,6 +986,24 @@ def _set_load_kwarg(kwargs: dict, name: str, value) -> None:
     kwargs[name] = value
 
 
+def resolve_effective_attn_impl(model_config: ModelConfig) -> Optional[str]:
+    """The attention implementation the model build will actually run with.
+
+    ``attn_impl`` wins when set: it is forwarded as the explicit ``attn_implementation`` load
+    kwarg, which overrides the config inside ``from_pretrained``. When it is left empty, the
+    build keeps whatever ``model_kwargs['attn_implementation']`` carries (``_set_load_kwarg``
+    no-ops on a None value instead of clobbering it). Config validation imports this resolver
+    so the two sides judge the SAME kernel: reading ``ModelConfig.attn_impl`` alone would
+    misclassify a FA2 task configured through ``model_kwargs`` alone as non-flash and block a
+    launch that the build would have honored.
+    """
+    if model_config.attn_impl:
+        from swift.dev.model.loader.base import ModelLoader
+
+        return ModelLoader.resolve_hf_attn_impl(model_config.attn_impl)
+    return (model_config.model_kwargs or {}).get('attn_implementation')
+
+
 def _add_special_tokens_or_refuse(tokenizer, tokens: List[str]) -> int:
     """Grow the vocabulary, naming the tokenizer when it cannot.
 
@@ -1070,9 +1088,7 @@ def _build_transformers_model(
     # torch_dtype is a Literal, so getattr always resolves; forward to from_pretrained.
     if model_config.torch_dtype:
         _set_load_kwarg(kwargs, 'dtype', getattr(torch, model_config.torch_dtype))
-    from swift.dev.model.loader.base import ModelLoader
-
-    _set_load_kwarg(kwargs, 'attn_implementation', ModelLoader.resolve_hf_attn_impl(model_config.attn_impl))
+    _set_load_kwarg(kwargs, 'attn_implementation', resolve_effective_attn_impl(model_config))
     _set_load_kwarg(kwargs, 'experts_implementation', model_config.experts_impl)
     _set_load_kwarg(kwargs, 'revision', model_config.model_revision)
     _set_load_kwarg(kwargs, 'max_memory', model_config.max_memory)
