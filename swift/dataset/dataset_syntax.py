@@ -26,7 +26,7 @@ class DatasetSyntax:
 
     def get_raw(self):
         revision = '' if self.revision is None else f'@{self.revision}'
-        subsets = '/'.join(self.subsets)
+        subsets = ':' + '/'.join(self.subsets) if self.subsets else ''
         dataset_sample = '' if self.dataset_sample is None else f'#{self.dataset_sample}'
         return f'{self.dataset}{revision}{subsets}{dataset_sample}'
 
