@@ -2,7 +2,9 @@
 import json
 import os
 import pytest
+import sys
 import torch
+from twinkle.utils import torch_util
 from unittest.mock import Mock
 
 from swift.dev.callback import CallbackHandler, ProfilerCallback, build_callbacks
@@ -68,3 +70,42 @@ def test_cleanup_preserves_original_failure(handler, monkeypatch, failure):
         handler.state.training_failed = failure == 'training'
     handler.on_train_end()
     prof.stop.assert_called_once()
+
+
+@pytest.mark.parametrize('device', ['cuda', 'npu'])
+def test_auto_profile_backend(tmp_path, monkeypatch, device):
+    monkeypatch.setenv('SWIFT_PROFILER_DEVICE', 'auto')
+    monkeypatch.setenv('SWIFT_PROFILER_START_STEP', '1')
+    monkeypatch.setenv('SWIFT_PROFILER_WARMUP_STEPS', '0')
+    monkeypatch.setenv('SWIFT_PROFILER_OUTPUT_DIR', str(tmp_path))
+    monkeypatch.setenv('SWIFT_PROFILER_RANKS', '8')
+    monkeypatch.setenv('RANK', '8')
+    monkeypatch.setenv('LOCAL_RANK', '0')
+    monkeypatch.setenv('SWIFT_PROFILER_NPU_ASYNC_MODE', 'true')
+    monkeypatch.setenv('SWIFT_PROFILER_NPU_ANALYSE_FLAG', 'false')
+    monkeypatch.setattr(torch.distributed, 'is_initialized', lambda: False)
+    monkeypatch.setattr(torch_util, 'is_npu_available', lambda: device == 'npu')
+    monkeypatch.setattr(torch_util, 'is_gpu_available', lambda: device == 'cuda')
+    api = Mock()
+    monkeypatch.setitem(sys.modules, 'torch_npu', Mock(profiler=api) if device == 'npu' else None)
+    if device == 'cuda':
+        monkeypatch.setattr(torch, 'profiler', api)
+    callback = ProfilerCallback()
+    h = CallbackHandler([callback])
+    try:
+        h.on_step_begin()
+        h.on_optimizer_step()
+    finally:
+        h.on_train_end()
+    assert callback.trace_dir.parent == tmp_path / 'profile_step_1' / 'rank_8'
+    options = {'async_mode': True, 'analyse_flag': False} if device == 'npu' else {}
+    api.tensorboard_trace_handler.assert_called_once_with(str(callback.trace_dir), **options)
+    assert api.profile.call_args.kwargs['activities'] == [
+        api.ProfilerActivity.CPU, getattr(api.ProfilerActivity, device.upper())
+    ]
+
+
+def test_invalid_window_fails_before_profiling(monkeypatch):
+    monkeypatch.setenv('SWIFT_PROFILER_WARMUP_STEPS', '1.5')
+    with pytest.raises(ValueError, match='SWIFT_PROFILER_WARMUP_STEPS.*1[.]5'):
+        build_callbacks(TrainConfig(callbacks=['profiler']))

@@ -14,7 +14,7 @@ from unittest.mock import Mock
 
 @pytest.fixture
 def profiler(monkeypatch):
-    import swift._profiler as profiler
+    from swift.utils import profiler
 
     for name in list(os.environ):
         if name.startswith('SWIFT_PROFILER_'):
@@ -196,8 +196,21 @@ assert optional.intersection(sys.modules) == loaded
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize('device', ['cuda', 'npu'])
+def test_unavailable_explicit_device(profiler, monkeypatch, device):
+    monkeypatch.setattr(profiler, f'is_torch_{device}_available', lambda: False)
+    with pytest.raises(RuntimeError, match='profiler requested'):
+        profiler._resolve_device(device, SimpleNamespace(device='cpu'))
+
+
+def test_cpu_hint_overrides_accelerators(profiler, monkeypatch):
+    monkeypatch.setattr(profiler, 'is_torch_npu_available', lambda: True)
+    monkeypatch.setattr(profiler, 'is_torch_cuda_available', lambda: True)
+    assert profiler._resolve_device('auto', SimpleNamespace(device='cpu')) == ('cpu', torch.profiler)
+
+
 def test_cuda_does_not_import_torch_npu(profiler, monkeypatch):
-    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(profiler, 'is_torch_cuda_available', lambda: True)
     importer = Mock(side_effect=AssertionError('CUDA must not import torch_npu'))
     monkeypatch.setattr(profiler.importlib, 'import_module', importer)
     device, api = profiler._resolve_device('auto', SimpleNamespace(device=torch.device('cuda:0')))
@@ -238,7 +251,7 @@ def test_npu_analysis_settings_do_not_affect_other_devices(profiler, monkeypatch
     monkeypatch.setenv('SWIFT_PROFILER_START_STEP', '1')
     monkeypatch.setenv('SWIFT_PROFILER_NPU_ASYNC_MODE', str(async_mode))
     monkeypatch.setenv('SWIFT_PROFILER_NPU_ANALYSE_FLAG', str(analyse_flag))
-    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(profiler, 'is_torch_cuda_available', lambda: True)
     importer = Mock(side_effect=AssertionError('CUDA/CPU must not import torch_npu'))
     monkeypatch.setattr(profiler.importlib, 'import_module', importer)
     # Use the real handler signature so NPU-only kwargs would raise on CUDA/CPU.
@@ -312,8 +325,7 @@ def test_invalid_npu_boolean_env_values(profiler, monkeypatch, name):
 
 
 def test_npu_auto_detection_and_global_rank(profiler, monkeypatch):
-    npu = SimpleNamespace(is_available=lambda: True)
-    monkeypatch.setattr(torch, 'npu', npu, raising=False)
+    monkeypatch.setattr(profiler, 'is_torch_npu_available', lambda: True)
     api = SimpleNamespace()
     monkeypatch.setattr(profiler.importlib, 'import_module', lambda name: SimpleNamespace(profiler=api))
     device, resolved_api = profiler._resolve_device('auto', SimpleNamespace())

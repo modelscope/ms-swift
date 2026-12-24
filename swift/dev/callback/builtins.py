@@ -12,7 +12,7 @@ from swift.dev.utils.plugin import PluginRegistry
 
 logger = get_logger()
 
-__all__ = ['EarlyStopCallback', 'PerfLogCallback', 'GracefulExitCallback', 'ProfilerCallback']
+__all__ = ['EarlyStopCallback', 'PerfLogCallback', 'GracefulExitCallback']
 
 
 def _greater_is_better(metric_name: Optional[str], explicit: Optional[bool]) -> bool:
@@ -133,26 +133,3 @@ class GracefulExitCallback(TrainCallback):
         if self._requested:
             control.should_training_stop = True
             control.should_save = True
-
-
-@PluginRegistry.register('callback', 'profiler')
-class ProfilerCallback(TrainCallback):
-    '''Record optimizer windows before periodic evaluation and checkpointing.'''
-
-    def __init__(self, args=None, **kwargs):
-        super().__init__(args=args, **kwargs)
-        from swift._profiler import ProfilerSession
-        self.session = ProfilerSession(args, 'v5')
-
-    def on_step_begin(self, state: CallbackState, control: CallbackControl) -> None:
-        self.session.begin_step(state.global_step, output_dir=state.output_dir)
-
-    def on_optimizer_step(self, state: CallbackState, control: CallbackControl) -> None:
-        # on_step_end runs after periodic saves and evaluation in step_tail.
-        self.session.end_step()
-
-    def on_train_end(self, state: CallbackState, control: CallbackControl) -> None:
-        if state.training_failed:
-            self.session.safe_close()
-        else:
-            self.session.train_end()

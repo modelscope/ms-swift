@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared profiling session for the built-in v4 and v5 training callbacks."""
+"""Step-based profiling for v5 training recipes."""
 
 import atexit
-import importlib
 import json
 import os
 import socket
@@ -10,6 +9,11 @@ import time
 import torch
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from twinkle.utils import torch_util
+
+from swift.dev.callback.base import CallbackControl, CallbackState, TrainCallback
+from swift.dev.utils import get_dist_setting
+from swift.dev.utils.plugin import PluginRegistry
 
 
 def _env(name, default):
@@ -88,59 +92,36 @@ class ProfilerConfig:
         )
 
 
-def _global_rank(args):
-    if torch.distributed.is_available() and torch.distributed.is_initialized():
-        return torch.distributed.get_rank()
-    for name in ('process_index', 'rank'):
-        value = getattr(args, name, None)
-        if value is not None and int(value) >= 0:
-            return int(value)
-    return max(0, int(os.environ.get('RANK', '0')))
-
-
-def _device_type(device):
-    return str(getattr(device, 'type', device)).split(':')[0]
-
-
-def _resolve_device(requested, args):
-    device = requested
+def _resolve_device(device):
     if device == 'auto':
-        # TrainingArguments.device is authoritative, including CPU training on a GPU host.
-        hint = _device_type(getattr(args, 'device', None))
-        if hint in {'cuda', 'npu', 'cpu'}:
-            device = hint
-        elif hasattr(torch, 'npu') and torch.npu.is_available():
+        if torch_util.is_npu_available():
             device = 'npu'
-        elif torch.cuda.is_available():
+        elif torch_util.is_gpu_available():
             device = 'cuda'
         else:
-            try:
-                importlib.import_module('torch_npu')
-            except ModuleNotFoundError as exc:
-                if exc.name != 'torch_npu':
-                    raise
-            if hasattr(torch, 'npu') and torch.npu.is_available():
-                device = 'npu'
-            else:
-                raise RuntimeError('No CUDA/NPU device found; use SWIFT_PROFILER_DEVICE=cpu for CPU tracing')
+            raise RuntimeError('No CUDA/NPU device found; use SWIFT_PROFILER_DEVICE=cpu for CPU tracing')
+    elif device == 'npu' and not torch_util.is_npu_available():
+        raise RuntimeError('NPU profiler requested but no NPU is available')
+    elif device == 'cuda' and not torch_util.is_gpu_available():
+        raise RuntimeError('CUDA profiler requested but no GPU is available')
+
     if device == 'npu':
-        torch_npu = importlib.import_module('torch_npu')
-        if not torch.npu.is_available():
-            raise RuntimeError('NPU profiler requested but torch.npu.is_available() is False')
+        import torch_npu
         return device, torch_npu.profiler
-    if device == 'cuda' and not torch.cuda.is_available():
-        raise RuntimeError('CUDA profiler requested but torch.cuda.is_available() is False')
     return device, torch.profiler
 
 
-class ProfilerSession:
-    """One collection window per process, independent of trainer callback signatures."""
+@PluginRegistry.register('callback', 'profiler')
+class ProfilerCallback(TrainCallback):
+    '''Record optimizer windows before periodic evaluation and checkpointing.'''
 
-    def __init__(self, args, backend, config=None):
-        self.args = args
-        self.backend = backend
-        self.config = config if config is not None else ProfilerConfig.from_env()
-        self.rank = _global_rank(args)
+    def __init__(self, args=None, **kwargs):
+        super().__init__(args=args, **kwargs)
+        self.config = ProfilerConfig.from_env()
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            self.rank = torch.distributed.get_rank()
+        else:
+            self.rank = max(0, get_dist_setting()[0])
         self.prof = None
         self.finished = False
         self.steps = 0
@@ -148,13 +129,14 @@ class ProfilerSession:
         self.selected = (
             self.config.ranks == 'all' or self.rank in {int(rank)
                                                         for rank in self.config.ranks.split(',')})
-        self._log(f'created: backend={backend}, start_step={self.config.start_step}, '
+        self._log(f'created: backend=v5, start_step={self.config.start_step}, '
                   f'warmup={self.config.warmup_steps}, active={self.config.active_steps}, selected={self.selected}')
 
     def _log(self, message):
         print(f'[SwiftProfiler] rank={self.rank} {message}', flush=True)
 
-    def begin_step(self, completed_steps, *, output_dir=None):
+    def on_step_begin(self, state: CallbackState, control: CallbackControl) -> None:
+        completed_steps = state.global_step
         if not self.selected or self.finished or self.prof is not None:
             return
         trigger = self.config.start_step - self.config.warmup_steps - 1
@@ -166,18 +148,18 @@ class ProfilerSession:
             self._log(f'skipped: requested window begins after {trigger} completed steps; '
                       f'already completed={completed_steps}. Set a future START_STEP.')
             return
-        self._start(output_dir)
+        self._start(state.output_dir)
 
     def _start(self, output_dir):
         cfg = self.config
-        device, api = _resolve_device(cfg.device, self.args)
-        root = cfg.output_dir or str(Path(output_dir or self.args.output_dir) / 'profiling')
+        device, api = _resolve_device(cfg.device)
+        root = cfg.output_dir or str(Path(output_dir) / 'profiling')
         run_name = f'{socket.gethostname()}_{os.getpid()}_{time.time_ns()}'
         self.trace_dir = Path(root) / f'profile_step_{cfg.start_step}' / f'rank_{self.rank}' / run_name
         self.trace_dir.mkdir(parents=True, exist_ok=True)
         metadata = dict(
             config=asdict(cfg),
-            backend=self.backend,
+            backend='v5',
             device=device,
             rank=self.rank,
             torch_version=str(torch.__version__),
@@ -212,7 +194,8 @@ class ProfilerSession:
             raise
         self._log(f'started: device={device}, output={self.trace_dir}')
 
-    def end_step(self):
+    def on_optimizer_step(self, state: CallbackState, control: CallbackControl) -> None:
+        # on_step_end runs after periodic saves and evaluation in step_tail.
         if self.prof is None:
             return
         try:
@@ -233,7 +216,10 @@ class ProfilerSession:
         prof.stop()
         self._log(f'stopped: completed_window_steps={self.steps}, output={self.trace_dir}')
 
-    def train_end(self):
+    def on_train_end(self, state: CallbackState, control: CallbackControl) -> None:
+        if state.training_failed:
+            self.safe_close()
+            return
         if self.selected and not self.finished and self.prof is None:
             self._log('training ended before requested collection window')
         self.close()
