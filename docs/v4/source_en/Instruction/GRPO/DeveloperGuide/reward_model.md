@@ -70,7 +70,7 @@ class RMPlugin(DefaultRMPlugin):
 
 We provide a simple example of a generative reward model (`GenRMPlugin`) in [rm_plugin.py](https://github.com/modelscope/ms-swift/blob/main/swift/rewards/rm_plugin.py).
 
-You can customize your reward model plugin in [plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py) and register it using the `external_plugins` parameter.
+You can customize your reward model plugin in [plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py) and register it using the `external_plugins` parameter.
 
 Note:
 1. In `GRPOTrainer`, the reward_model will be appended to reward_funcs one by one. Therefore, the order of `reward_weights` corresponds to `[reward_funcs, reward_model]`.

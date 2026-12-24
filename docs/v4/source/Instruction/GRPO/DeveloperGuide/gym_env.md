@@ -101,7 +101,7 @@ USE_SWIFT_V5=0 megatron rlhf --vllm_mode server --vllm_server_pass_dataset true 
 
 [FrozenLake](https://gymnasium.farama.org/environments/toy_text/frozen_lake/) 是 OpenAI Gym 中的经典任务：智能体从起点出发，需要穿过一片冰湖到达终点，途中要避开冰窟。原始环境如上图所示。下面以纯文本版本（把上图网格直接渲染成 ASCII 字符）为例。
 
-以下完整代码参考完整代码：[frozen_lake_plugin](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/multi_turn/frozen_lake_plugin.py)。
+以下完整代码参考完整代码：[frozen_lake_plugin](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/multi_turn/frozen_lake_plugin.py)。
 
 **1. 定义 Env**
 
@@ -200,7 +200,7 @@ USE_SWIFT_V5=0 megatron rlhf ... --use_gym_env true --reward_funcs format --rewa
 
 **6. 训练**
 
-运行脚本参考：[`examples/megatron/grpo/multi_turn/frozen_lake.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/multi_turn/frozen_lake.sh)
+运行脚本参考：[`examples/v4/megatron/grpo/multi_turn/frozen_lake.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/multi_turn/frozen_lake.sh)
 
 
 ## OpenEnv 环境训练
@@ -231,7 +231,7 @@ USE_SWIFT_V5=0 megatron rlhf ... --use_gym_env true --reward_funcs format --rewa
 
 ### 示例：Sudoku 环境
 
-以 TextArena Sudoku 为例，模型需要通过 `[row col number]` 格式下棋，在 9x9 数独棋盘上填入数字。完整代码参考：[sudoku_scheduler.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/openenv/sudoku_scheduler.py)。
+以 TextArena Sudoku 为例，模型需要通过 `[row col number]` 格式下棋，在 9x9 数独棋盘上填入数字。完整代码参考：[sudoku_scheduler.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/openenv/sudoku_scheduler.py)。
 
 **1. 启动 OpenEnv 服务器**
 
@@ -342,7 +342,7 @@ USE_SWIFT_V5=0 swift rlhf \
     ...
 ```
 
-运行脚本参考：[`examples/train/grpo/plugin/openenv/run_grpo_sudoku.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/openenv/run_grpo_sudoku.sh)
+运行脚本参考：[`examples/v4/train/grpo/plugin/openenv/run_grpo_sudoku.sh`](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/openenv/run_grpo_sudoku.sh)
 
 ### 注意事项
 

@@ -84,8 +84,8 @@ USE_SWIFT_V5=0 swift rlhf \
 
 训练脚本参考
 
-- [swift](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/internal/sapo.sh)
-- [megatron swift](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/sapo.sh)
+- [swift](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/sapo.sh)
+- [megatron swift](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/sapo.sh)
 
 > SAPO 的软门控机制仅在 off-policy 训练下生效。
 > SAPO 中的重要性采样粒度为 token 级别（即 importance_sampling_level 默认设置为 token），与 GSPO 冲突。

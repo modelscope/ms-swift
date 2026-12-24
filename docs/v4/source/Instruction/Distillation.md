@@ -285,10 +285,10 @@ GKD 多轮训练，与 GRPO 共享同一套 `MultiTurnScheduler` 基础设施。
 
 **参考脚本**
 
-- 基础训练：[examples/train/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/gkd/)
-- 多轮训练：[examples/train/rlhf/gkd/multi_turn.sh](https://github.com/modelscope/ms-swift/blob/main/examples/train/rlhf/gkd/multi_turn.sh)
-- 多模态：[examples/train/multimodal/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal/rlhf/gkd/)
-- Megatron：[examples/megatron/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/gkd/)
+- 基础训练：[examples/v4/train/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/gkd/)
+- 多轮训练：[examples/v4/train/rlhf/gkd/multi_turn.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/gkd/multi_turn.sh)
+- 多模态：[examples/v4/train/multimodal/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal/rlhf/gkd/)
+- Megatron：[examples/v4/megatron/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/gkd/)
 
 
 ---
@@ -323,9 +323,9 @@ $$
 
 **参考脚本**
 
-- HF：[examples/train/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/opd_rl.sh)
-- Megatron：[examples/megatron/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/grpo/opd_rl.sh)
-- Ray：[examples/ray/grpo/run_opd.sh](https://github.com/modelscope/ms-swift/tree/main/examples/ray/grpo/run_opd.sh)
+- HF：[examples/v4/train/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/opd_rl.sh)
+- Megatron：[examples/v4/megatron/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/opd_rl.sh)
+- Ray：[examples/v4/ray/grpo/run_opd.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/ray/grpo/run_opd.sh)
 
 
 ---
@@ -383,8 +383,8 @@ register_dataset(DatasetMeta(
 
 **参考脚本**
 
-- HF：[examples/train/rlhf/opsd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/opsd/)
-- Megatron：[examples/megatron/rlhf/gkd/opsd.sh](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/gkd/opsd.sh)
+- HF：[examples/v4/train/rlhf/opsd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/opsd/)
+- Megatron：[examples/v4/megatron/rlhf/gkd/opsd.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/rlhf/gkd/opsd.sh)
 
 
 ---

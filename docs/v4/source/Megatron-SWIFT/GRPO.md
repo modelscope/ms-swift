@@ -39,4 +39,4 @@ Megatron GRPO 当前已支持以下功能：
 
 更多参数请参考[命令行文档](./Command-line-parameters.md#grpo参数)
 
-训练脚本请参考[Megatron GRPO 脚本](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo)
+训练脚本请参考[Megatron GRPO 脚本](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/grpo)
