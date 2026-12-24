@@ -6,15 +6,15 @@ ms-swift incorporates Megatron's parallelization techniques to accelerate the tr
 | Method                 | Full-Parameter | LoRA | MoE  | Multimodal | FP8  |
 | ---------------------- | -------------- | ---- | ---- | ---------- | ---- |
 | Pre-training           | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [Supervised Fine-Tuning](https://github.com/modelscope/ms-swift/tree/main/examples/megatron) | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/grpo)                   | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/gkd)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [DPO](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/dpo)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [KTO](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/kto)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [RM](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/rm)                     | ✅              | ✅    | ✅    | ✅          | ✅    |
-| [Embedding](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/embedding) | ✅ | ✅| ✅ | ✅ | ✅ |
-| [Reranker](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/reranker) | ✅ | ✅| ✅ | ✅ | ✅ |
-| [Sequence Classification](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/seq_cls)    | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [Supervised Fine-Tuning](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron) | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/grpo)                   | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/gkd)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [DPO](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/dpo)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [KTO](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/kto)                    | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [RM](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/rm)                     | ✅              | ✅    | ✅    | ✅          | ✅    |
+| [Embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/embedding) | ✅ | ✅| ✅ | ✅ | ✅ |
+| [Reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/reranker) | ✅ | ✅| ✅ | ✅ | ✅ |
+| [Sequence Classification](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/seq_cls)    | ✅              | ✅    | ✅    | ✅          | ✅    |
 
 ## Environment Setup
 
@@ -86,7 +86,7 @@ Recommended Operating Environment:
 | torch        | >=2.0        |                 |                    |
 | transformer-engine    | >=2.3       |  2.16.0  |                  |
 | apex |   |  0.1 | |
-| megatron-core    |    >=0.18,<0.21    | 0.20.0      |  or dev branch    |
+| megatron-core    |    >=0.18,<0.22    | 0.20.0      |  or dev branch    |
 | mcore-bridge    |    >=1.6.5    |   1.6.5   |                  |
 | flash-attn    |        | 2.8.3/4.0.0b15   |                  |
 | transformers | >=4.33       | 5.23.0          |                    |
@@ -241,7 +241,7 @@ USE_SWIFT_V5=0 swift infer \
 
 - For pretraining, you can use `megatron pt` instead of `megatron sft`, which will use a generative template for training.
 - Megatron-SWIFT uses the same dataset and template processing modules as ms-swift, thus supporting techniques such as packing, loss scale, and agent training. For custom dataset formats, please refer to the [Custom Dataset Documentation](../Customization/Custom-dataset.md).
-- **More Examples**: Including packing, multi-node training, 32K context length, DPO, MoE models, and pre-training, can be found [here](https://github.com/modelscope/ms-swift/tree/main/examples/megatron).
+- **More Examples**: Including packing, multi-node training, 32K context length, DPO, MoE models, and pre-training, can be found [here](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron).
 
 
 ## Training Tips
@@ -256,7 +256,7 @@ USE_SWIFT_V5=0 swift infer \
 
 
 ## Benchmark
-The training speed comparison for full-parameter dense models with 8K context length, using `megatron sft` and `swift sft`, under a single-node, eight-GPU A800 environment is as follows: ([shell](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/benchmark/deepspeed.sh))
+The training speed comparison for full-parameter dense models with 8K context length, using `megatron sft` and `swift sft`, under a single-node, eight-GPU A800 environment is as follows: ([shell](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/benchmark/deepspeed.sh))
 
 **Dense** Qwen2.5-14B:
 

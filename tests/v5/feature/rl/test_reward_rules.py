@@ -173,3 +173,51 @@ class TestCodeExecutionReward:
 
         with pytest.raises(ValueError, match='test_cases'):
             asyncio.run(CodeExecutionReward()([_row('```python\nprint(1)\n```')]))
+
+
+class TestToolbenchReward:
+    """ToolbenchReward scores JSON action inputs by exact dict F1 and plain-text inputs by ROUGE-L in [0, 1]."""
+
+    def test_plain_text_action_inputs(self):
+        from swift.dev.reward.rules import ToolbenchReward
+
+        rule = ToolbenchReward()
+        reference = 'Action: search\nAction Input: New York weather'
+        predictions = [
+            reference,
+            'Action: search\nAction Input: New York weather today',
+            'Action: search\nAction Input: unrelated words',
+            'Action: other_tool\nAction Input: New York weather',
+        ]
+        expected = [1.0, 1.0, 0.0, 0.0]
+        assert rule([_row(text, ground_truth=reference) for text in predictions]) == expected
+        assert rule([_row(text, solution=reference) for text in predictions]) == expected
+
+    @pytest.mark.parametrize(
+        'score,expected',
+        [(None, False), (0.0, False), (0.09, False), (0.1, False), (0.19, False), (0.2, True), (0.5, True),
+         (1.0, True)],
+    )
+    def test_normalized_rouge_thresholds(self, monkeypatch, score, expected):
+        from swift.dev.reward.rules import ToolbenchReward
+
+        monkeypatch.setattr(ToolbenchReward, 'evaluate_rougel', staticmethod(lambda *_: score))
+        assert ToolbenchReward.evaluate_action_reward(['search'], ['search'], ['query'], ['query']) is expected
+
+    @pytest.mark.parametrize(
+        'prediction,reference,expected',
+        [
+            ('{"city": "New York"}', '{"city": "New York"}', True),
+            ('{"city": "New York"}', '{"city": "London"}', False),
+            ('{"city": "New York", "unit": "C"}', '{"city": "New York"}', False),
+            ('{}', '{}', True),
+            ('{}', '{"city": "New York"}', False),
+            ('New York', '{"city": "New York"}', False),
+            ('[1, 2]', '[1, 2]', False),
+            ('', '', False),
+        ],
+    )
+    def test_json_and_invalid_input_controls(self, prediction, reference, expected):
+        from swift.dev.reward.rules import ToolbenchReward
+
+        assert ToolbenchReward.evaluate_action_reward(['search'], ['search'], [prediction], [reference]) is expected

@@ -237,7 +237,7 @@ print()
 ```
 
 
-使用transformers后端训练MoE的例子参考：https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/transformers.sh
+使用transformers后端训练MoE的例子参考：https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/transformers.sh
 
 ### Moe模型
 Qwen3.5-35B-A3B Megatron训练，环境的准备请参考[Megatron-SWIFT快速开始文档](../Megatron-SWIFT/Quick-start.md)。你可以在15分钟内跑完以下案例：
@@ -317,13 +317,13 @@ USE_SWIFT_V5=0 swift infer \
 ```
 
 Megatron-SWIFT训练Qwen3.5的提示：
-- 全参数训练：参考[这个例子](https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/packing.sh)。
+- 全参数训练：参考[这个例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/packing.sh)。
 - CP支持：支持 GDN 的 CP 训练，需安装 megatron-core [dev分支](https://github.com/NVIDIA/Megatron-LM/tree/dev)。
 - Transformers/FSDP packing 验证：Qwen3.5-4B 已在 8 卡 Atlas 900 A2 上使用 LoRA、BF16、`alpaca-gpt4-data-zh`、`packing=true`、`max_length=512`、每卡 batch size 1、梯度累积 1 完成 300 steps 训练；loss/grad_norm 全程为有限值，并成功保存 checkpoint。在相同配置下，NPU 与 GPU 对照实验的 loss 变化趋势对齐。
-- padding_free/packing的支持：packing可以提升训练速度。参考[这个例子](https://github.com/modelscope/ms-swift/tree/main/examples/models/qwen3_5/packing.sh)。
+- padding_free/packing的支持：packing可以提升训练速度。参考[这个例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/packing.sh)。
   - Qwen3-Next 的 Megatron GatedDeltaNet 支持来源参考[这个 PR](https://github.com/modelscope/mcore-bridge/pull/76)。
 - apply_wd_to_qk_layernorm: 对 qk layernorm 应用权重衰减。默认为False。
-- 关于FP8训练：参考[这个例子](https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/fp8.sh)，并设置参数`--linear_decoupled_in_proj true`，将`in_proj`解耦为`in_proj_qkvz`, `in_proj_ba`，其中`in_proj_ba`仍使用原始精度训练。
+- 关于FP8训练：参考[这个例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/fp8.sh)，并设置参数`--linear_decoupled_in_proj true`，将`in_proj`解耦为`in_proj_qkvz`, `in_proj_ba`，其中`in_proj_ba`仍使用原始精度训练。
 
 
 ## 强化学习（RL）
@@ -333,7 +333,7 @@ Megatron-SWIFT训练Qwen3.5的提示：
 ### GRPO
 
 #### Dense 模型
-使用 GRPO 进行全参数训练，以 `gsm8k_accuracy` 和 `gsm8k_format` 作为奖励函数。奖励函数的实现参考 [gsm8k_plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/gsm8k/gsm8k_plugin.py)。
+使用 GRPO 进行全参数训练，以 `gsm8k_accuracy` 和 `gsm8k_format` 作为奖励函数。奖励函数的实现参考 [gsm8k_plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/gsm8k/gsm8k_plugin.py)。
 
 ```shell
 SYSTEM_PROMPT="""You are a helpful math assistant. Solve the problem step by step and put your final answer within \\boxed{}."""

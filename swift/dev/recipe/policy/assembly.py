@@ -9,6 +9,7 @@ from swift.dev.config.process import effective_temperature, normalize_advantage_
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import build_policy_stream
 from swift.dev.recipe.preparation import prepare_training_model
+from swift.dev.recipe.reference import build_reference, reference_parallel_spec, uses_shared_reference
 from swift.dev.recipe.resources import PolicyResources
 from swift.dev.recipe.utils import CRITIC_GROUP, REF_GROUP, auxiliary_mesh, build_rl_sampler, resolve_reward_scorers
 
@@ -27,16 +28,11 @@ def needs_critic(rl: RLConfig) -> bool:
     return rl.advantage_estimator == 'gae'
 
 
-def ref_parallel_spec(rl: RLConfig, configs: RecipeConfigs) -> Optional[str]:
-    """The reference model's layout.
-
-    A frozen reference is laid out as written (None = one rank). Under --sync_ref_model the reference
-    is kept in step with the policy weight for weight, so it has to share the policy's sharding:
-    None inherits the policy's layout, and a written one has to describe the same one (validate).
-    """
-    if not rl.sync_ref_model:
-        return rl.ref_parallel_spec
-    return rl.ref_parallel_spec or configs.distributed.layout_spec
+def _uses_reference(rl: RLConfig) -> bool:
+    """Whether the policy recipe needs a reference forward lane for its KL term."""
+    if needs_critic(rl):
+        return rl.kl_coef != 0.0
+    return bool(rl.beta and rl.calculate_KL is not False)
 
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
@@ -47,12 +43,12 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     assert rl is not None and reward is not None
     normalize_rl_type(rl)
     requests = []
-    disable = has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model
-    if needs_critic(rl):
+    has_critic = needs_critic(rl)
+    if has_critic:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
-    if needs_critic(rl) or (rl.beta and rl.calculate_KL is not False):
-        if not disable and (rl.ref_model or needs_critic(rl)):
-            requests.append((REF_GROUP, ref_parallel_spec(rl, configs)))
+    if _uses_reference(rl) and not uses_shared_reference(configs):
+        parallel_spec = reference_parallel_spec(configs)
+        requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
     requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
     # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
@@ -236,7 +232,7 @@ def build_policy_objects(
     from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
     from twinkle.sampler.vllm_sampler.quant_sync import check_quantized_weight_sync
 
-    from swift.dev.builder import build_dp_mesh, build_ref_model
+    from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import (CONTROL_GROUP, build_rollout, effective_colocate, inflight_rows,
                                              rollout_sampling_params)
     from swift.dev.builder.teacher import build_teacher_cluster
@@ -279,6 +275,11 @@ def build_policy_objects(
             device_mesh=auxiliary_mesh(CRITIC_GROUP, rl.critic_parallel_spec, auxiliary_meshes),
         ) if needs_critic(rl) else None)
     colocate = effective_colocate(rollout_config, resource_plan)
+    if colocate:
+        # vLLM checks free GPU memory at engine init, so offload the resident policy first; the sampler loads
+        # weights from the checkpoint and the training loop reloads/syncs the policy before each step.
+        from swift.dev.builder.streaming import offload_kwargs
+        model.offload_to_cpu(**offload_kwargs(rollout_config))
     sampler = build_rl_sampler(
         model_config=configs.model,
         rollout_config=rollout_config,
@@ -289,6 +290,7 @@ def build_policy_objects(
         router_replay_mode=rl.router_replay_mode,
         distributed_config=configs.distributed,
         template_config=configs.template,
+        tuner_config=configs.tuner,
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(
@@ -330,27 +332,24 @@ def build_policy_objects(
             'scorers': scorers
         } if scorers else {}),
     )
-    ref_spec = ref_parallel_spec(rl, configs)
     reference = None
-    if critic is not None or (rl.beta and rl.calculate_KL is not False):
-        reference = build_ref_model(
-            name=REF_GROUP,
-            model_id=rl.ref_model or (configs.model.model if critic is not None else None),
-            model_config=configs.model,
-            template=template,
-            template_config=configs.template,
-            distributed_config=configs.distributed,
-            device_mesh=auxiliary_mesh(REF_GROUP, ref_spec, auxiliary_meshes),
-            parallel_spec=ref_spec,
-            adapters=tuple(rl.ref_adapters or ()),
-            policy_model=model,
-            disable_adapter=has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model,
-            model_type=rl.ref_model_type,
-            model_revision=rl.ref_model_revision,
-            megatron_config=configs.megatron,
-            moe_config=configs.moe,
-            train_config=configs.train,
-        )
+    if _uses_reference(rl):
+        if uses_shared_reference(configs):
+            reference = model
+        else:
+            parallel_spec = reference_parallel_spec(configs)
+            model_id = rl.ref_model or (configs.model.model if needs_critic(rl) else None)
+            if model_id is None:
+                raise ValueError('A policy reference needs an explicit --ref_model (or a platform default derived '
+                                 'from the policy model); process_configs normally fills it. Pass --ref_model '
+                                 'explicitly if config processing was bypassed.')
+            reference = build_reference(
+                configs,
+                template,
+                model_id=model_id,
+                device_mesh=auxiliary_mesh(REF_GROUP, parallel_spec, auxiliary_meshes),
+                parallel_spec=parallel_spec,
+            )
     privileged = PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None
     teacher = build_teacher_cluster(
         configs,

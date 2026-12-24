@@ -31,6 +31,13 @@ def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
         assert row['messages'][0]['content'].startswith(source['query'])
 
 
+def test_solution_column_survives_as_reward_reference():
+    """A legacy dataset using ``solution`` as both response and reward reference keeps the column."""
+    got = convert_rows([{'problem': '1+1?', 'solution': '2'}])
+    assert got[0]['messages'][-1]['content'] == '2'
+    assert got[0]['solution'] == '2'
+
+
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 
@@ -177,11 +184,38 @@ def test_response_collapses_a_multi_answer_list_to_the_first():
     assert rows[0]['messages'][-1] == {'role': 'assistant', 'content': 'a1'}
 
 
+@pytest.mark.parametrize('role_key', ['speaker', 'role', 'from'])
+def test_preference_detects_dialogues_with_configured_role_key(role_key):
+    from swift.dev.dataset.format_converter import get_converter
+
+    options = {'role_key': role_key} if role_key == 'speaker' else {}
+    converter = get_converter(['chosen', 'rejected'], content_key='text', **options)
+
+    def dialogue(answer):
+        return [{role_key: 'human', 'text': 'q'}, {role_key: 'gpt', 'text': answer}]
+
+    row = converter.convert({'chosen': dialogue('yes'), 'rejected': dialogue('no')})
+    for key, answer in [('messages', 'yes'), ('rejected_messages', 'no')]:
+        assert row[key] == [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': answer}]
+
+
 def test_response_keeps_rejected_response_flat():
     """The template owns expanding ``rejected_response``; the converter must not do it early."""
     rows = convert_rows([{'query': 'q', 'response': 'a', 'rejected_response': 'bad'}])
     assert rows[0]['rejected_response'] == 'bad'
     assert 'rejected_messages' not in rows[0]
+
+
+@pytest.mark.parametrize('key', ['response', 'answer'])
+def test_preference_preserves_response_without_chosen(key):
+    row = convert_rows([{'query': 'q', key: 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
+    assert row['rejected_response'] == 'bad'
+
+
+def test_preference_explicit_chosen_takes_priority():
+    row = convert_rows([{'query': 'q', 'response': 'other', 'chosen': 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
 
 
 # ---- AlpacaConverter -------------------------------------------------------------------------
@@ -266,6 +300,133 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
             },
         ]
     }]
+
+
+def test_openai_parallel_tool_responses_align_by_tool_call_id():
+    """Out-of-order OpenAI tool responses align to the call order before IDs are discarded."""
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    raw = [
+        {
+            'role': 'user',
+            'content': 'weather in NYC and Tokyo?'
+        },
+        {
+            'role':
+            'assistant',
+            'content':
+            None,
+            'tool_calls': [
+                {
+                    'id': 'call_nyc',
+                    'type': 'function',
+                    'function': {
+                        'name': 'get_weather',
+                        'arguments': '{"city": "NYC"}'
+                    }
+                },
+                {
+                    'id': 'call_tyo',
+                    'type': 'function',
+                    'function': {
+                        'name': 'get_weather',
+                        'arguments': '{"city": "Tokyo"}'
+                    }
+                },
+            ],
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'call_tyo',
+            'content': 'Tokyo: 20C'
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'call_nyc',
+            'content': 'NYC: 10C'
+        },
+    ]
+    converted = OpenAIConverter().convert({'messages': raw})
+    assert [m['content'] for m in converted['messages'] if m['role'] == 'tool_response'] == ['NYC: 10C', 'Tokyo: 20C']
+
+    # ShareGPT role/content aliases align the same way.
+    aliased = [
+        {
+            'from': 'human',
+            'value': 'q'
+        },
+        {
+            'from':
+            'gpt',
+            'value':
+            None,
+            'tool_calls': [
+                {
+                    'id': 'c1',
+                    'function': {
+                        'name': 'f',
+                        'arguments': '{"x": 1}'
+                    }
+                },
+                {
+                    'id': 'c2',
+                    'function': {
+                        'name': 'f',
+                        'arguments': '{"x": 2}'
+                    }
+                },
+            ],
+        },
+        {
+            'from': 'observation',
+            'tool_call_id': 'c2',
+            'value': 'r2'
+        },
+        {
+            'from': 'observation',
+            'tool_call_id': 'c1',
+            'value': 'r1'
+        },
+    ]
+    converted_aliased = OpenAIConverter().convert({'conversations': aliased})
+    assert [m['content'] for m in converted_aliased['messages'] if m['role'] == 'tool_response'] == ['r1', 'r2']
+
+    # Incomplete or ID-less batches stay in arrival order.
+    incomplete = [
+        {
+            'role': 'user',
+            'content': 'q'
+        },
+        {
+            'role':
+            'assistant',
+            'content':
+            None,
+            'tool_calls': [
+                {
+                    'id': 'c1',
+                    'function': {
+                        'name': 'f',
+                        'arguments': '{}'
+                    }
+                },
+                {
+                    'id': 'c2',
+                    'function': {
+                        'name': 'f',
+                        'arguments': '{}'
+                    }
+                },
+            ],
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'c2',
+            'content': 'only-c2'
+        },
+    ]
+    converted_incomplete = OpenAIConverter().convert({'messages': incomplete})
+    assert [m['content'] for m in converted_incomplete['messages'] if m['role'] == 'tool_response'] == ['only-c2']
 
 
 # ---- OpenAIConverter: the anthropic dialect (auto-detected) ----------------------------------
@@ -356,6 +517,132 @@ def test_anthropic_url_image_block_yields_a_plain_url():
     rows = convert_rows([{'messages': raw}])
     assert rows[0]['images'] == [{'bytes': None, 'path': 'http://x/y.png'}]
     assert rows[0]['messages'][0]['content'] == 'look<image>'
+
+
+def test_anthropic_parallel_tool_results_align_by_tool_use_id_with_images():
+    """Out-of-order Anthropic tool_result blocks align to tool_use order together with lifted images."""
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    raw = [
+        {
+            'role': 'user',
+            'content': 'compare charts'
+        },
+        {
+            'role':
+            'assistant',
+            'content': [
+                {
+                    'type': 'tool_use',
+                    'id': 'tu_1',
+                    'name': 'render',
+                    'input': {
+                        'id': 1
+                    }
+                },
+                {
+                    'type': 'tool_use',
+                    'id': 'tu_2',
+                    'name': 'render',
+                    'input': {
+                        'id': 2
+                    }
+                },
+            ],
+        },
+        {
+            'role':
+            'user',
+            'content': [
+                {
+                    'type':
+                    'tool_result',
+                    'tool_use_id':
+                    'tu_2',
+                    'content': [
+                        {
+                            'type': 'text',
+                            'text': 'chart-2:'
+                        },
+                        {
+                            'type': 'image',
+                            'source': {
+                                'type': 'url',
+                                'url': 'http://x/2.png'
+                            }
+                        },
+                    ],
+                },
+                {
+                    'type':
+                    'tool_result',
+                    'tool_use_id':
+                    'tu_1',
+                    'content': [
+                        {
+                            'type': 'text',
+                            'text': 'chart-1:'
+                        },
+                        {
+                            'type': 'image',
+                            'source': {
+                                'type': 'url',
+                                'url': 'http://x/1.png'
+                            }
+                        },
+                    ],
+                },
+                {
+                    'type': 'text',
+                    'text': 'summarize both'
+                },
+            ],
+        },
+    ]
+    converted = OpenAIConverter().convert({'messages': raw})
+    responses = [m['content'] for m in converted['messages'] if m['role'] == 'tool_response']
+    assert responses == ['chart-1:<image>', 'chart-2:<image>']
+    assert converted['images'] == ['http://x/1.png', 'http://x/2.png']
+    assert converted['messages'][-1] == {'role': 'user', 'content': 'summarize both'}
+
+    # ID-less or incomplete Anthropic result batches remain in arrival order.
+    id_less = [
+        {
+            'role':
+            'assistant',
+            'content': [
+                {
+                    'type': 'tool_use',
+                    'name': 'f',
+                    'input': {
+                        'k': 1
+                    }
+                },
+                {
+                    'type': 'tool_use',
+                    'name': 'f',
+                    'input': {
+                        'k': 2
+                    }
+                },
+            ],
+        },
+        {
+            'role': 'user',
+            'content': [
+                {
+                    'type': 'tool_result',
+                    'content': 'second'
+                },
+                {
+                    'type': 'tool_result',
+                    'content': 'first'
+                },
+            ],
+        },
+    ]
+    converted_id_less = OpenAIConverter().convert({'messages': id_less})
+    assert [m['content'] for m in converted_id_less['messages'] if m['role'] == 'tool_response'] == ['second', 'first']
 
 
 def test_mixed_content_rows_survive_a_pooled_map():

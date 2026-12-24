@@ -172,8 +172,10 @@ class MLLMTemplateType:
     qwen3_vl_emb = 'qwen3_vl_emb'
     qwen3_vl_reranker = 'qwen3_vl_reranker'
     qwen3_5 = 'qwen3_5'
+    qwen3_5_nothinking = 'qwen3_5_nothinking'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
 
     qwen2_gme = 'qwen2_gme'
     qvq = 'qvq'
@@ -255,6 +257,7 @@ class MLLMTemplateType:
     deepseek_ocr2 = 'deepseek_ocr2'
     unlimited_ocr = 'unlimited_ocr'
     deepseek_v41 = 'deepseek_v41'
+    deepseek_v41_1017 = 'deepseek_v41_1017'
     glm5_next = 'glm5_next'
     minicpmv4_7 = 'minicpmv4_7'
     minicpm_ocr = 'minicpm_ocr'
@@ -315,6 +318,7 @@ class MLLMTemplateType:
     thx02 = 'thx02'
     startlux = 'startlux'
     h2o = 'h2o'
+    d3 = 'd3'
 
 
 class TemplateType(LLMTemplateType, MLLMTemplateType, RMTemplateType):

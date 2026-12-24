@@ -9,28 +9,15 @@ from tests.v5.component.processor.test_chat_template_parity import _CaseSkip, _r
 
 MSG = [{'role': 'user', 'content': 'hi'}]
 
+# deepseek_vl2, deepseek_janus_pro and sail_vl2 stay out of the PR matrix until their
+# registered transformers/ModelScope environment blockers are resolved.
 OPENERS = {
-    'deepseek_vl2': 'Assistant:',
-    'deepseek_janus_pro': 'Assistant:',
     'glm_edge_v': '<|assistant|>',
-    'sail_vl2': '<|im_start|>assistant',
-}
-
-# Static environment-blocker reasons keep the PR tier off the network / remote-code git fetch that
-# attempting these representatives would trigger.
-BLOCKED = {
-    'deepseek_vl2': 'ENV: transformers 5.16.1 removed is_flash_attn_2_available; DeepSeek-VL2 remote '
-    'siglip_vit.py:15 imports it (processor load fails, load_model=False)',
-    'deepseek_janus_pro': "ENV: Python 3.12 dataclass mutable default 'params' in Janus VisionConfig "
-    '(modeling_vlm.py:73) via transformers 5.x PretrainedConfig.__init_subclass__',
-    'sail_vl2': 'ENV: modelscope 404 record-not-found for SAIL-VL2-2B and all siblings; cached snapshot empty',
 }
 
 
-@pytest.mark.parametrize('tpl', ['deepseek_vl2', 'deepseek_janus_pro', 'glm_edge_v', 'sail_vl2'])
+@pytest.mark.parametrize('tpl', list(OPENERS))
 def test_opener_appears_exactly_once(tpl):
-    if tpl in BLOCKED:
-        pytest.skip(BLOCKED[tpl])
     dev, tokenizer, renderer, skip = _setup_template(tpl)
     if skip is not None:
         pytest.skip(skip)

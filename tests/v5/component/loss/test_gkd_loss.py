@@ -101,6 +101,88 @@ def test_the_topk_path_gathers_the_students_matching_logits():
     assert float(total) == pytest.approx(expected, rel=1e-6)
 
 
+@pytest.mark.parametrize('k, saves_rows', [(3, False), (8, True)])
+def test_topk_aligns_opsd_tokens_and_only_saves_full_vocab_rows_for_wide_k(k, saves_rows):
+    generator = torch.Generator().manual_seed(4)
+    student = torch.randn(2, 512, 3, generator=generator).transpose(1, 2).requires_grad_()
+    labels = torch.tensor([[-100, 1, 2], [3, -100, -100]])
+    teacher_labels = torch.tensor([[1, -100, 2, -100], [-100, -100, -100, 3]])
+    # Only the first and last response tokens are covered. Never gather the sentinel IDs.
+    values = torch.full((2, 4, k), -torch.inf)
+    indices = torch.full((2, 4, k), -1)
+    values[[0, 1], [0, 3]] = torch.randn(2, k, generator=generator)
+    indices[[0, 1], [0, 3]] = torch.stack([torch.arange(k), student.size(-1) - 1 - torch.arange(k)])
+    indices[0, 0, 1] = 0  # Repeated ID.
+    teacher = TeacherOutput(topk_logprobs=values, topk_indices=indices, labels=teacher_labels)
+    saved_shapes = []
+
+    def record(tensor):
+        saved_shapes.append(tensor.shape)
+        return tensor.detach()
+
+    with torch.autograd.graph.saved_tensors_hooks(record, lambda tensor: tensor):
+        total, count = gkd_loss(student, teacher, labels, beta=0.5, temperature=2.)
+    assert int(count) == 2
+    assert ((2, student.size(-1)) in saved_shapes) == saves_rows
+    assert student.shape not in saved_shapes
+    rows = student[[0, 1], [1, 0]]
+    gathered = rows.gather(-1, indices[[0, 1], [0, 3]])
+    expected = jsd_loss(gathered / 2, values[[0, 1], [0, 3]] / 2, 0.5)
+    torch.testing.assert_close(total, expected, rtol=0, atol=0)
+    grad, = torch.autograd.grad(total, student)
+    expected_grad, = torch.autograd.grad(expected, student)
+    torch.testing.assert_close(grad, expected_grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('dtype', [torch.float16, torch.bfloat16])
+def test_topk_repeated_ids_preserve_cpu_gather_gradients(dtype):
+    student = torch.arange(512, dtype=dtype).view(1, 1, 512).requires_grad_()
+    labels = torch.tensor([[1]])
+    indices = torch.tensor([[[0, 0, 0, 1]]])
+    values = torch.tensor([[[1., 2., 4., 3.]]])
+    teacher = TeacherOutput(topk_logprobs=values, topk_indices=indices, labels=labels)
+    total, _ = gkd_loss(student, teacher, labels, beta=1., temperature=1.)
+    expected = jsd_loss(student[0].gather(-1, indices[0]), values[0], 1.)
+    grad, = torch.autograd.grad(total, student)
+    expected_grad, = torch.autograd.grad(expected, student)
+    torch.testing.assert_close(grad, expected_grad, rtol=0, atol=0)
+
+
+def test_topk_rejects_indices_missing_the_candidate_dimension():
+    teacher = _topk_teacher(k=1)
+    teacher.topk_indices = teacher.topk_indices.squeeze(-1)
+    with pytest.raises(RuntimeError):
+        gkd_loss(torch.zeros(1, 3, 512), teacher, LABELS, 0.0, 1.0)
+
+
+def test_topk_rejects_negative_ids_at_covered_positions():
+    teacher = _topk_teacher()
+    teacher.topk_indices[0, 0, 0] = -1
+    with pytest.raises((RuntimeError, IndexError)):
+        gkd_loss(torch.zeros(1, 3, 512), teacher, LABELS, 0.0, 1.0)
+
+
+def test_topk_requires_the_student_mask_to_match_logit_positions():
+    with pytest.raises(IndexError):
+        gkd_loss(torch.zeros(1, 4, 512), _topk_teacher(), LABELS, 0.0, 1.0)
+
+
+def test_custom_topk_gather_receives_covered_rows_and_global_ids():
+    student = STUDENT.repeat(1, 1, 128)
+    teacher = _topk_teacher()
+    teacher.topk_indices += student.size(-1)
+    teacher.topk_logprobs[0, 0] = -torch.inf
+
+    def gather(logits, indices):
+        torch.testing.assert_close(logits, student[:, 2])
+        torch.testing.assert_close(indices, teacher.topk_indices[:, 2])
+        return logits.gather(-1, indices - student.size(-1))
+
+    total, count = gkd_loss(student, teacher, LABELS, 0.0, 1.0, gather_fn=gather)
+    assert int(count) == 1
+    assert torch.isfinite(total)
+
+
 def test_a_topk_position_with_no_signal_is_dropped():
     """All ``-inf`` means the teacher covered none of the student's support there, so the position is
     removed from both sides rather than contributing a fabricated loss."""

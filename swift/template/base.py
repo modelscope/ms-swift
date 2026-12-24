@@ -23,10 +23,10 @@ from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import strtobool
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
-from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, remove_arrow_padding, remove_response,
-                         retry_decorator, to_device)
+from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, get_packed_seq_params,
+                         remove_arrow_padding, remove_response, retry_decorator, to_device)
 from .template_inputs import StdTemplateInputs, TemplateInputs
-from .utils import (Context, ContextType, StopWordsCriteria, fetch_one, findall, get_last_user_round,
+from .utils import (Context, ContextType, ResponseTokens, StopWordsCriteria, fetch_one, findall, get_last_user_round,
                     get_token_backed_response_ids, split_str_parts_by)
 from .vision_utils import _check_path, load_audio, load_batch, load_image, rescale_image
 
@@ -1065,20 +1065,36 @@ class Template(ProcessorMixin):
     def _remove_response_separator_overlap(self, response: Context,
                                            extra_context_list: Optional[List[Context]]) -> List[Context]:
         """Keep sampled terminal tokens while removing their overlap from a template separator."""
-        response_ids = get_token_backed_response_ids(response)
-        if not response_ids or not extra_context_list:
-            return extra_context_list or []
-        if any(not isinstance(context, str) for context in extra_context_list):
-            return extra_context_list
+        if not extra_context_list:
+            return []
+        response_ids = ResponseTokens.trailing_ids(response)
+        text = None
+        if response_ids is not None:
+            # Whitespace-only separators are layout, even if the sampled text ends with a newline.
+            if all(isinstance(piece, str) and not piece.strip() for piece in extra_context_list):
+                return extra_context_list
+            # Match the stop even when the model omitted leading layout (e.g. DeepSeek Coder).
+            if len(extra_context_list) == 1 and isinstance(extra_context_list[0], str):
+                text = extra_context_list[0].lstrip()
+        else:
+            response_ids = get_token_backed_response_ids(response)
+            if not response_ids or any(not isinstance(piece, str) for piece in extra_context_list):
+                return extra_context_list
 
         separator_ids = []
-        for context in extra_context_list:
-            separator_ids.extend(self._tokenize(context))
+        for context in [text] if text else extra_context_list:
+            separator_ids.extend(self._tokenize(context) if isinstance(context, str) else context)
         max_overlap = min(len(response_ids), len(separator_ids))
         for overlap in range(max_overlap, 0, -1):
             if response_ids[-overlap:] == separator_ids[:overlap]:
-                remaining_ids = separator_ids[overlap:]
-                return [remaining_ids] if remaining_ids else []
+                if overlap == len(separator_ids):
+                    return []
+                # Keep trailing text in the same BPE run as the next query.
+                if text:
+                    prefix = self.tokenizer.decode(separator_ids[:overlap])
+                    if prefix and text.startswith(prefix):
+                        return [text[len(prefix):]]
+                return [separator_ids[overlap:]]
         return extra_context_list
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
@@ -1257,9 +1273,11 @@ class Template(ProcessorMixin):
                         f'num_media: {num_media}, num_media_tags: {num_media_tags}, total_content: {total_content}. '
                         'We will only replace the frontmost media_tags while keeping the subsequent media_tags.')
 
-    def _encode_context_list(self,
-                             context_list: List[Context],
-                             loss_scale_list: Optional[List[float]] = None) -> Tuple[List[int], List[int], List[float]]:
+    def _encode_context_list(
+            self,
+            context_list: List[Context],
+            loss_scale_list: Optional[List[float]] = None,
+            protected_boundaries: Optional[set[int]] = None) -> Tuple[List[int], List[int], List[float]]:
         is_binary_loss_scale = self.is_binary_loss_scale
         if is_binary_loss_scale is None:
             is_binary_loss_scale = self.loss_scale.is_binary_loss_scale
@@ -1274,6 +1292,12 @@ class Template(ProcessorMixin):
             else:
                 token_list = context
             input_ids += token_list
+            if protected_boundaries is not None and isinstance(context, ResponseTokens) and token_list:
+                # A masked response can start immediately after a supervised prompt (loss_scale=all).
+                if loss_weight <= 0 and labels and labels[-1] >= 0:
+                    protected_boundaries.add(len(labels))
+                elif loss_weight > 0 and (i + 1 == len(loss_scale_list) or loss_scale_list[i + 1] <= 0):
+                    protected_boundaries.add(len(input_ids))
             if loss_scale_list[i] > 0.0:
                 labels += token_list
             else:
@@ -1285,13 +1309,17 @@ class Template(ProcessorMixin):
         return input_ids, labels, loss_scale
 
     @staticmethod
-    def _add_dynamic_eos(input_ids: List[int], labels: List[int], loss_scale: Optional[List[int]],
-                         suffix_tokens_id: List[int]) -> None:
+    def _add_dynamic_eos(input_ids: List[int],
+                         labels: List[int],
+                         loss_scale: Optional[List[int]],
+                         suffix_tokens_id: List[int],
+                         protected_boundaries: Optional[set[int]] = None) -> None:
         suffix_len = len(suffix_tokens_id)
         start = 0
         for i in range(1, len(labels) + 1):
             if labels[i - 1] >= 0 and i < len(labels) and labels[i] == -100:
-                start = i
+                # Only restore text SFT separators, never a masked or unsampled rollout token.
+                start = 0 if protected_boundaries and i in protected_boundaries else i
             elif start > 0 and labels[i - 1] == -100 and (i == len(labels) or labels[i] >= 0):
                 # [0, 1, 2, -100(start), -100, 3(i), 4]
                 length = i - start
@@ -1528,6 +1556,10 @@ class Template(ProcessorMixin):
         """
         return
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        """Return the final answer suffix, or the boundary to supervise between turns if no message is given."""
+        return self.template_meta.suffix
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -1540,6 +1572,12 @@ class Template(ProcessorMixin):
         else:
             system = None
         self._get_std_messages(inputs.messages)
+        # The next rollout prompt normally omits add_eos. Replay its history as in training.
+        eos_policy = inputs.extra_kwargs.get('add_eos')
+        exact_ids = eos_policy is False or (eos_policy is None and not self.is_training
+                                            and self.task_type == 'causal_lm')
+        if exact_ids:
+            ResponseTokens.mark_responses(inputs.messages)
         self._on_messages_ready(inputs)
         n_round = len(inputs.messages) // 2
         if n_round > 1 and not self.template_meta.support_multi_round:
@@ -1578,6 +1616,11 @@ class Template(ProcessorMixin):
             assert response_role in {'assistant'}, f'response_role: "{response_role}"'
             if query_role == 'tool':
                 prompt = query
+                # Tool renderers may put the preceding turn separator in the tool prompt.
+                sep = template_meta.chat_sep
+                if i and exact_ids and sep and isinstance(prompt, list) and prompt[:len(sep)] == sep:
+                    previous = inputs.messages[2 * i - 1]['content']
+                    prompt = self._remove_response_separator_overlap(previous, sep) + prompt[len(sep):]
                 query = ''
             elif template_meta.is_post_system and i == n_round - 1:
                 prompt = template_meta.system_prompt
@@ -1618,7 +1661,7 @@ class Template(ProcessorMixin):
                     add_eos = (self.is_training or add_eos == 'auto'
                                or self.task_type != 'causal_lm') and not sep_token and not endswith_stop_words
                 if add_eos:
-                    extra_context_list = template_meta.suffix
+                    extra_context_list = self._get_response_suffix(response_message)
                     extra_context_type = ContextType.SUFFIX
             elif response_prefix:
                 # final round and during inference.
@@ -1763,6 +1806,7 @@ class Template(ProcessorMixin):
         res_context_list, loss_scale_list, answer_len = (
             self._swift_encode(inputs) if template_backend == 'swift' else self._jinja_encode(inputs))
         encoded = {}
+        protected_boundaries = set()
         if self.is_encoder_decoder:
             total_len = len(res_context_list)
             for key, _slice in zip(['prompt', 'answer'],
@@ -1770,7 +1814,10 @@ class Template(ProcessorMixin):
                                     slice(total_len - answer_len, total_len)]):
                 context_list, loss_scale = self._simplify_context_list(res_context_list[_slice],
                                                                        loss_scale_list[_slice], inputs)
-                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale)
+                ends = set()
+                input_ids, labels, loss_scale = self._encode_context_list(context_list, loss_scale, ends)
+                offset = len(encoded.get('prompt_input_ids', []))
+                protected_boundaries.update(offset + end for end in ends)
                 encoded[f'{key}_input_ids'] = input_ids
                 encoded[f'{key}_labels'] = labels
                 encoded[f'{key}_loss_scale'] = loss_scale
@@ -1781,8 +1828,10 @@ class Template(ProcessorMixin):
                 loss_scale = encoded['prompt_loss_scale'] + encoded['answer_loss_scale']
         else:
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
-            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list)
-        self._add_dynamic_eos(input_ids, labels, loss_scale, self._encode_context_list(self.template_meta.suffix)[0])
+            input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
+                                                                      protected_boundaries)
+        suffix = self._encode_context_list(self._get_response_suffix())[0]
+        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels
@@ -2317,6 +2366,12 @@ class Template(ProcessorMixin):
         res.update(self._data_collator_mm_data(batch))
         if self.use_megatron:
             res['seq_lens'] = real_seq_lens  # CP locates the last token.
+        # Padding free: build the varlen metadata once per batch (on CPU) so that
+        # each attention layer does not derive it from position_ids on the GPU.
+        if (self.padding_free and not self.use_megatron and 'cu_seq_lens_q' not in res
+                and isinstance(res.get('position_ids'), torch.Tensor) and res['position_ids'].ndim == 2
+                and res['position_ids'].shape[0] == 1):
+            res.update(get_packed_seq_params(res['position_ids']))
         return res
 
     def _pad_3d_position_ids(self,

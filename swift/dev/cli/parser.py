@@ -489,6 +489,13 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _same_value(current: Any, checkpoint: Any) -> bool:
+    """args.json round-trips tuples to lists; a list/tuple pair of equal items is not a conflict."""
+    if isinstance(current, (list, tuple)) and isinstance(checkpoint, (list, tuple)):
+        return list(current) == list(checkpoint)
+    return current == checkpoint
+
+
 def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool) -> None:
     """Apply legacy ``load_args_from_ckpt`` semantics to atomic dev Configs."""
     mapped = _config_mapping(configs)
@@ -563,10 +570,19 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
         config = mapped.get(config_name)
         if config is None:
             continue
+        explicit_fields = getattr(config, '_explicit_fields', set())
         for entry in names:
             key, field_name = entry if isinstance(entry, tuple) else (entry, entry)
-            if key in old_args and (old_args[key] is not None or key == 'gkd_logits_topk'):
-                setattr(config, field_name, old_args[key])
+            if key not in old_args or (old_args[key] is None and key != 'gkd_logits_topk'):
+                continue
+            # A forced field the command line also sets to a different value would be silently
+            # ignored, and the run would proceed as the checkpoint dictates: refuse it instead.
+            if field_name in explicit_fields and not _same_value(getattr(config, field_name, None), old_args[key]):
+                raise ValueError(f'--{field_name} {getattr(config, field_name, None)!r} conflicts with {args_path}, '
+                                 f'which declares {key}={old_args[key]!r}; the checkpoint value wins for this '
+                                 f'field, so the flag would be ignored. Drop --{field_name} to use the '
+                                 f'checkpoint value, or pass --load_args false to ignore {args_path}.')
+            setattr(config, field_name, old_args[key])
     for config_name, names in load_fields.items():
         config = mapped.get(config_name)
         if config is None:

@@ -15,6 +15,7 @@ from swift.dev.template.families.qwen import Qwen2VLTemplate, Qwen3_5Template
 def test_text_positions_match_transformers(mask):
     template = object.__new__(Qwen3_5Template)
     model = SimpleNamespace(config=Qwen3_5Config())
+    template.config = model.config
     template._get_get_rope_index = lambda: partial(Qwen3_5Model.get_rope_index, model)
     inputs = {'input_ids': torch.tensor([[10, 11, 12, 13]]), 'mm_token_type_ids': torch.zeros(1, 4, dtype=torch.long)}
     if mask is not None:

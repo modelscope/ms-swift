@@ -68,7 +68,7 @@ def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, c
     trunc = build_template(TemplateConfig(template='qwen2_5', max_length=48, truncation_strategy='left'), proc)
 
     def _raw(self, source):
-        print(f'F14_17F1_REV_MARKER pid={os.getpid()} ns={time.time_ns()}', flush=True)
+        print(f'REV_MARKER pid={os.getpid()} ns={time.time_ns()}', flush=True)
         chosen = source.chosen if isinstance(source, TemplateInputs) else TemplateInputs.from_dict(dict(source)).chosen
         systems = [{'role': 'system', 'content': s} for s in (chosen.system.split('\n\n') if chosen.system else [])]
         return systems + list(chosen.messages)  # unfolded: leading systems NOT folded
@@ -76,7 +76,7 @@ def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, c
     monkeypatch.setattr(Template, '_rendered_messages', _raw)
     enc = trunc.encode(_TWO_SYSTEM_ROW, intent=TRAIN)
     captured = capsys.readouterr()
-    assert 'F14_17F1_REV_MARKER' in captured.out
+    assert 'REV_MARKER' in captured.out
     roles = [m['role'] for m in enc['messages']]
     assert roles != ['system', 'user', 'assistant'], 'pre-fix must mis-place the system head'
     assert roles.count('system') == 2, roles  # the spurious unfolded second head

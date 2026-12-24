@@ -24,7 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from dataclasses import dataclass
 from transformers.modeling_outputs import ModelOutput
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 QUESTION_TYPES = {'noul': 0, 'choice': 1, 'score': 2}
 KIND_NAMES = ('noul', 'choice', 'score')
@@ -32,6 +32,142 @@ KIND_NAMES = ('noul', 'choice', 'score')
 #: The subdirectory under a MERGED / exported model dir that carries the head artifacts, so
 #: the merged root stays a pure base checkpoint while loaders still find the head.
 HEAD_EXPORT_SUBDIR = 'scoring_head'
+
+#: Fixed size of the D3 answer-code vocabulary; the release readout is [D3_NUM_CODES, hidden].
+D3_NUM_CODES = 255
+
+
+@dataclass(frozen=True)
+class RecordLayout:
+    """Stateless view over packed, left-padded, or right-padded decision batch coordinates."""
+
+    is_packed: bool
+    batch_size: int
+    total_len: int
+    seq_lens: Tuple[int, ...]
+    offsets: Tuple[int, ...]
+    left_padding: bool
+    device: torch.device
+
+    @property
+    def num_records(self) -> int:
+        return len(self.seq_lens)
+
+    @classmethod
+    def from_meta(
+        cls,
+        meta: Dict[str, Any],
+        batch_size: int,
+        seq_len: int,
+        device: torch.device,
+    ) -> 'RecordLayout':
+        batch_size = int(batch_size)
+        seq_len = int(seq_len)
+        if batch_size <= 0 or seq_len <= 0:
+            raise ValueError(f'RecordLayout requires positive batch_size and seq_len, got ({batch_size}, {seq_len}).')
+        packed = meta.get('packed_lengths')
+        if packed is not None:
+            if batch_size != 1:
+                raise ValueError(f'Packed decision layout requires batch_size=1, got {batch_size}.')
+            if meta.get('left_padding') is True:
+                raise ValueError('Packed decision layout is incompatible with left_padding=True.')
+            lengths = tuple(int(length) for length in packed)
+            if not lengths or any(length <= 0 for length in lengths):
+                raise ValueError(f'packed_lengths must be non-empty positive integers, got {list(lengths)!r}.')
+            if sum(lengths) > seq_len:
+                raise ValueError(f'sum(packed_lengths)={sum(lengths)} exceeds tensor seq_len={seq_len}.')
+            offsets: List[int] = []
+            cursor = 0
+            for length in lengths:
+                offsets.append(cursor)
+                cursor += length
+            return cls(
+                is_packed=True,
+                batch_size=1,
+                total_len=seq_len,
+                seq_lens=lengths,
+                offsets=tuple(offsets),
+                left_padding=False,
+                device=device,
+            )
+
+        left_padding = bool(meta.get('left_padding', False))
+        raw_seq_lens = meta.get('seq_lens')
+        if raw_seq_lens is None:
+            lengths = (seq_len, ) * batch_size
+        else:
+            lengths = tuple(int(s) for s in raw_seq_lens)
+            if len(lengths) != batch_size:
+                raise ValueError(f'seq_lens length ({len(lengths)}) does not match batch_size ({batch_size}).')
+            if any(length <= 0 or length > seq_len for length in lengths):
+                raise ValueError(f'seq_lens values must satisfy 0 < s <= {seq_len}, got {list(lengths)!r}.')
+        offsets_t = tuple((seq_len - length) if left_padding else 0 for length in lengths)
+        return cls(
+            is_packed=False,
+            batch_size=batch_size,
+            total_len=seq_len,
+            seq_lens=lengths,
+            offsets=offsets_t,
+            left_padding=left_padding,
+            device=device,
+        )
+
+    def _validate_record(self, rec: int) -> int:
+        ri = int(rec)
+        if not 0 <= ri < self.num_records:
+            raise ValueError(f'record_index {ri} out of range for {self.num_records} records.')
+        return ri
+
+    def last_positions(self, record_index: Sequence[int]) -> Tuple[torch.Tensor, torch.Tensor]:
+        rows: List[int] = []
+        cols: List[int] = []
+        for rec in record_index:
+            ri = self._validate_record(rec)
+            rows.append(0 if self.is_packed else ri)
+            cols.append(self.offsets[ri] + self.seq_lens[ri] - 1)
+        return (
+            torch.as_tensor(rows, dtype=torch.long, device=self.device),
+            torch.as_tensor(cols, dtype=torch.long, device=self.device),
+        )
+
+    def relative_positions(
+        self,
+        record_index: Sequence[int],
+        rel_positions: Sequence[int],
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if len(record_index) != len(rel_positions):
+            raise ValueError(
+                f'record_index ({len(record_index)}) and rel_positions ({len(rel_positions)}) length mismatch.')
+        rows: List[int] = []
+        cols: List[int] = []
+        for rec, pos in zip(record_index, rel_positions):
+            ri = self._validate_record(rec)
+            rel = int(pos)
+            if not 0 <= rel < self.seq_lens[ri]:
+                raise ValueError(f'relative position {rel} out of range for record {ri} (seq_len={self.seq_lens[ri]}).')
+            rows.append(0 if self.is_packed else ri)
+            cols.append(self.offsets[ri] + rel)
+        return (
+            torch.as_tensor(rows, dtype=torch.long, device=self.device),
+            torch.as_tensor(cols, dtype=torch.long, device=self.device),
+        )
+
+    def flat_relative_indices(
+        self,
+        record_index: Sequence[int],
+        rel_positions: Sequence[int],
+    ) -> torch.Tensor:
+        rows, cols = self.relative_positions(record_index, rel_positions)
+        return rows * self.total_len + cols
+
+    def iter_record_slices(self, tensor: torch.Tensor) -> Iterator[Tuple[int, torch.Tensor]]:
+        if tensor.ndim < 2 or int(tensor.shape[0]) != self.batch_size or int(tensor.shape[1]) != self.total_len:
+            raise ValueError(f'tensor leading shape {tuple(tensor.shape[:2])} does not match layout '
+                             f'({self.batch_size}, {self.total_len}).')
+        for rec in range(self.num_records):
+            row = 0 if self.is_packed else rec
+            start = self.offsets[rec]
+            yield rec, tensor[row, start:start + self.seq_lens[rec]]
 
 
 @dataclass
@@ -205,6 +341,10 @@ class ScoringHead(nn.Module):
     # Set by subclasses over an encoder-style backbone: the forward already returns
     # `last_hidden_state` and no lm logits, so the loader's wrapper reads it directly.
     encoder_backbone: bool = False
+    # Set by subclasses whose reference implementation reads the backbone's FINAL-NORM hidden
+    # states (e.g. clef's joint schema head). The wrapper then normalizes `hidden_states[-1]`
+    # (pre-norm, the only form a CausalLM forward exposes) before feeding the head.
+    final_norm_hidden: bool = False
     head_type: Optional[str] = None
     # (filename, environment override, optional subdirectory). Any factory artifact takes
     # precedence over saved metadata, including incomplete factories, which must still fail.
@@ -532,7 +672,8 @@ class JevVerbalizerHead(ScoringHead):
         if lm_logits is None:
             raise ValueError('JevVerbalizerHead requires lm_logits (needs_lm_logits must be True).')
         record_index = [int(r) for r in meta['record_index']]
-        rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], lm_logits.device)
+        rows, cols = self._readout_positions(
+            record_index, meta, lm_logits.shape[1], lm_logits.device, batch_size=int(lm_logits.shape[0]))
         read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
         return self.forward_readout(read_logits, meta)
 
@@ -590,20 +731,20 @@ class JevVerbalizerHead(ScoringHead):
         )
 
     @staticmethod
-    def _readout_positions(record_index: List[int], meta: Dict[str, Any], padded_len: int,
-                           device) -> Tuple[torch.Tensor, torch.Tensor]:
-        left_padding = bool(meta.get('left_padding', False))
-        seq_lens = meta.get('seq_lens')
-        cols = []
-        for ri in record_index:
-            if left_padding:
-                cols.append(padded_len - 1)
+    def _readout_positions(record_index: List[int],
+                           meta: Dict[str, Any],
+                           padded_len: int,
+                           device,
+                           batch_size: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+        if batch_size is None:
+            if meta.get('packed_lengths') is not None:
+                batch_size = 1
+            elif meta.get('seq_lens') is not None:
+                batch_size = len(meta['seq_lens'])
             else:
-                sl = int(seq_lens[ri]) if seq_lens is not None else padded_len
-                cols.append(sl - 1)
-        rows = torch.as_tensor(record_index, dtype=torch.long, device=device)
-        cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
-        return rows, cols_t
+                batch_size = max((int(r) for r in record_index), default=-1) + 1
+        layout = RecordLayout.from_meta(meta, batch_size=batch_size, seq_len=padded_len, device=device)
+        return layout.last_positions(record_index)
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
@@ -714,10 +855,7 @@ class StartLuxLetterHead(JevVerbalizerHead):
             with open(config_file, 'r') as f:
                 prompt_attention = json.load(f).get('jev_prompt_attention')
         if prompt_attention == 'bidirectional':
-            raise ValueError(f'{model_dir!r} is an Instant (prompt-bidirectional) StartLux-Decision folder: its '
-                             'prompt is read with bidirectional attention in the full-attention layers, which this '
-                             'loader does not implement. Use an AutoThink checkpoint (causal) or the official '
-                             'startlux-decide package for Instant models.')
+            raise ValueError(f'{model_dir!r} uses bidirectional attention. Use --model_type startlux_instant.')
 
     @classmethod
     def _from_factory(  # noqa: C901
@@ -734,7 +872,7 @@ class StartLuxLetterHead(JevVerbalizerHead):
             raise FileNotFoundError(
                 f'StartLux decision_config.json not found under {model_dir!r}. The letter token ids and the '
                 'per-kind read-out temperatures ship in the model folder beside the weights; point --model at a '
-                'StartLuxAI/StartLux-Decision-v1.1-*-AutoThink checkpoint (or set STARTLUX_DECISION_CONFIG).')
+                'StartLux-Decision checkpoint (or set STARTLUX_DECISION_CONFIG).')
         with open(head_file, 'r') as f:
             head = json.load(f)
         cls._check_prompt_attention(model_dir, os.path.join(os.path.dirname(head_file), 'config.json'), head)
@@ -786,6 +924,28 @@ class StartLuxLetterHead(JevVerbalizerHead):
         }
         with open(os.path.join(export_dir, 'decision_config.json'), 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
+
+
+class StartLuxInstantHead(StartLuxLetterHead):
+    head_type = 'startlux_instant'
+
+    def forward(self, hidden_states: Optional[torch.Tensor], lm_logits: Optional[torch.Tensor],
+                meta: Dict[str, Any]) -> ScoringOutput:
+        if meta.get('packed_lengths') is not None:
+            raise ValueError(
+                'StartLux Instant uses bidirectional full attention and does not support packing / padding_free yet.')
+        return super().forward(hidden_states, lm_logits, meta)
+
+    @staticmethod
+    def _check_prompt_attention(model_dir: str, config_file: str, head: Dict[str, Any]) -> None:
+        # Exported letter weights can live under scoring_head/, but the backbone config stays at the root.
+        backbone_config = os.path.join(model_dir, 'config.json')
+        if not os.path.isfile(backbone_config):
+            raise ValueError(f'StartLux Instant needs {backbone_config!r} to verify bidirectional prompt attention.')
+        with open(backbone_config, encoding='utf-8') as f:
+            attention = json.load(f).get('jev_prompt_attention')
+        if attention != 'bidirectional' or head.get('prompt_attention', attention) != attention:
+            raise ValueError(f'{model_dir!r}: StartLux Instant requires bidirectional prompt attention.')
 
 
 class EvidenceRoutingLayer(nn.Module):
@@ -974,6 +1134,9 @@ class ClefJointSchemaHead(ScoringHead):
     needs_output_embeddings = True
     needs_lm_logits = False
     keep_fp32 = False
+    # This head's readout is defined against post-final-norm hidden states; the wrapper
+    # applies the backbone's final norm before feeding the head.
+    final_norm_hidden = True
     head_type = 'clef'
     factory_artifacts = (
         ('joint_head_config.json', 'CLEF_JOINT_HEAD_CONFIG', None),
@@ -1045,8 +1208,8 @@ class ClefJointSchemaHead(ScoringHead):
                                                                                                  Any]) -> ScoringOutput:
         input_ids = meta.get('input_ids')
         if input_ids is None:
-            raise ValueError('ClefJointSchemaHead requires meta["input_ids"] '
-                             '(stashed by ClefTemplate._post_encode before the base drops it).')
+            raise ValueError('ClefJointSchemaHead requires meta["input_ids"] (the collated token ids the '
+                             'model forward carries alongside decision_meta).')
         if getattr(self, '_output_embeddings', None) is None:
             raise RuntimeError('ClefJointSchemaHead needs output embeddings; the loader must call '
                                'set_output_embeddings (needs_output_embeddings=True).')
@@ -1069,35 +1232,54 @@ class ClefJointSchemaHead(ScoringHead):
         question_spans = meta['question_spans']
         option_spans = meta['option_spans']
         record_index = [int(r) for r in meta['record_index']]
-        num_records = int(hidden_states.shape[0])
-        padded_len = int(hidden_states.shape[1])
-        left_padding = bool(meta.get('left_padding', False))
-        seq_lens = meta.get('seq_lens') or [padded_len] * num_records
+        layout = RecordLayout.from_meta(
+            meta,
+            batch_size=int(hidden_states.shape[0]),
+            seq_len=int(hidden_states.shape[1]),
+            device=device,
+        )
         output_embedding_weight = self._output_embeddings.weight
 
-        if (_batched_enabled('SWIFT_CLEF_BATCHED') and torch.is_tensor(input_ids)
-                and set(record_index) == set(range(num_records)) and record_index == sorted(record_index)
+        if (not layout.is_packed and _batched_enabled('SWIFT_CLEF_BATCHED') and torch.is_tensor(input_ids)
+                and set(record_index) == set(range(layout.num_records)) and record_index == sorted(record_index)
                 and min(n_options) >= 1):
             return self._forward_batched(hidden_states, meta, input_ids, output_embedding_weight)
 
-        by_record: List[List[int]] = [[] for _ in range(num_records)]
+        by_record: List[List[int]] = [[] for _ in range(layout.num_records)]
         for qi in range(total_q):
-            by_record[record_index[qi]].append(qi)
+            rec = record_index[qi]
+            if not 0 <= rec < layout.num_records:
+                raise ValueError(f'Clef record_index {rec} out of range for {layout.num_records} records.')
+            by_record[rec].append(qi)
 
         normalized_hidden = self.hidden_norm(hidden_states)
+        if torch.is_tensor(input_ids):
+            input_ids = input_ids.to(device=device)
+            if layout.is_packed and input_ids.ndim == 1:
+                input_ids = input_ids.unsqueeze(0)
+            if (input_ids.ndim != 2 or int(input_ids.shape[0]) != layout.batch_size
+                    or int(input_ids.shape[1]) != layout.total_len):
+                raise ValueError(f'Clef input_ids shape {tuple(input_ids.shape)} does not match layout '
+                                 f'({layout.batch_size}, {layout.total_len}).')
         per_question: List[torch.Tensor] = []
         per_kind: List[int] = []
-        for rec in range(num_records):
+        for rec, sequence_hidden in layout.iter_record_slices(normalized_hidden):
             qidxs = by_record[rec]
             if not qidxs:
                 continue
-            seq_len = int(seq_lens[rec])
-            pad_offset = (padded_len - seq_len) if left_padding else 0
-            sequence_hidden = normalized_hidden[rec, pad_offset:pad_offset + seq_len]
+            start = layout.offsets[rec]
+            end = start + layout.seq_lens[rec]
+            if torch.is_tensor(input_ids):
+                input_ids_slice = input_ids[0 if layout.is_packed else rec, start:end]
+            elif layout.is_packed:
+                row_ids = input_ids[0] if len(input_ids) == 1 and isinstance(input_ids[0], (list, tuple)) else input_ids
+                input_ids_slice = torch.as_tensor(row_ids[start:end], dtype=torch.long, device=device)
+            else:
+                input_ids_slice = torch.as_tensor(input_ids[rec][start:end], dtype=torch.long, device=device)
             record_logits = self._score_record(
                 sequence_hidden,
-                input_ids[rec],
-                pad_offset,
+                input_ids_slice,
+                0,
                 qidxs,
                 question_spans,
                 option_spans,
@@ -1128,6 +1310,18 @@ class ClefJointSchemaHead(ScoringHead):
         output_embedding_weight: torch.Tensor,
     ) -> List[torch.Tensor]:
         """Per-record scoring body for the joint schema head."""
+        seq_len = int(sequence_hidden.shape[0])
+        if len(input_ids_row) < pad_offset + seq_len:
+            raise ValueError(
+                f'Clef input_ids_row length ({len(input_ids_row)}) is shorter than required {pad_offset + seq_len}.')
+        for qi in qidxs:
+            q_start, q_end = int(question_spans[qi][0]), int(question_spans[qi][1])
+            if not 0 <= q_start < q_end <= seq_len:
+                raise ValueError(f'Clef question span {(q_start, q_end)} out of range for seq_len={seq_len}.')
+            for o_start, o_end in option_spans[qi]:
+                if not 0 <= int(o_start) < int(o_end) <= seq_len:
+                    raise ValueError(
+                        f'Clef option span {(int(o_start), int(o_end))} out of range for seq_len={seq_len}.')
         memory = self.memory_projection(sequence_hidden).unsqueeze(0)  # [1, seq_len, width]
         global_vector = sequence_hidden[-1]  # [H]
         question_vectors = torch.stack([self._mean_span(sequence_hidden, question_spans[qi]) for qi in qidxs])
@@ -1880,37 +2074,30 @@ def _compile_kev_batch_layout(
     n_options: List[int],
     decide_idx: Sequence[int],
     opt_idx: Sequence[Sequence[int]],
-    seq_lens: List[int],
-    padded_len: int,
-    left_padding: bool,
-    device: torch.device,
+    layout: RecordLayout,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Flat ``</decide>`` row per question + padded [total_q, o_max] ``</opt>`` row grid"""
     total_q = len(n_options)
     o_max = max(n_options)
-    decide_rows = [0] * total_q
-    opt_rows = [[0] * o_max for _ in range(total_q)]
     for qi in range(total_q):
         if len(opt_idx[qi]) != n_options[qi]:
             raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
                              f'{len(opt_idx[qi])} </opt> positions.')
+    decide_rows = layout.flat_relative_indices(record_index, [int(pos) for pos in decide_idx])
+    opt_records: List[int] = []
+    opt_rel_pos: List[int] = []
+    for qi in range(total_q):
         rec = record_index[qi]
-        offset = (padded_len - int(seq_lens[rec])) if left_padding else 0
-        decide_col = offset + int(decide_idx[qi])
-        if not 0 <= decide_col < padded_len:
-            raise ValueError(f'Kev decide_idx {decide_idx[qi]} out of range for record {rec} '
-                             f'(padded_len={padded_len}, left_padding={left_padding}).')
-        decide_rows[qi] = rec * padded_len + decide_col
-        for option, pos in enumerate(opt_idx[qi]):
-            opt_col = offset + int(pos)
-            if not 0 <= opt_col < padded_len:
-                raise ValueError(f'Kev opt_idx position {pos} (question {qi}, option {option}) out of range '
-                                 f'for record {rec} (padded_len={padded_len}, left_padding={left_padding}).')
-            opt_rows[qi][option] = rec * padded_len + opt_col
-    return (
-        torch.as_tensor(decide_rows, dtype=torch.long, device=device),
-        torch.as_tensor(opt_rows, dtype=torch.long, device=device),
-    )
+        positions = [int(pos) for pos in opt_idx[qi]]
+        opt_records.extend([rec] * len(positions))
+        opt_rel_pos.extend(positions)
+        pad_count = o_max - len(positions)
+        if pad_count > 0:
+            # Reuse the first valid option for unused pad columns (sliced away after scoring).
+            opt_records.extend([rec] * pad_count)
+            opt_rel_pos.extend([positions[0]] * pad_count)
+    opt_rows = layout.flat_relative_indices(opt_records, opt_rel_pos).view(total_q, o_max)
+    return decide_rows, opt_rows
 
 
 class KevPointerHead(ScoringHead):
@@ -1931,7 +2118,7 @@ class KevPointerHead(ScoringHead):
     def _pointer_logits(self, h_decide: torch.Tensor, h_opts: torch.Tensor) -> torch.Tensor:
         """The pointer score: q(decide) · k(option) scaled; temperature (eval-time only) applied."""
         z = (self.k(h_opts) * self.q(h_decide)).sum(-1) * self.scale
-        if not self.training and float(self.temperature) != 1.0:
+        if not self.training:
             z = z / self.temperature
         return z
 
@@ -1981,54 +2168,58 @@ class KevPointerHead(ScoringHead):
         record_index = [int(r) for r in meta['record_index']]
         decide_idx = meta['decide_idx']
         opt_idx = meta['opt_idx']
-        padded_len = int(hidden_states.shape[1])
-        num_records = int(hidden_states.shape[0])
-        left_padding = bool(meta.get('left_padding', False))
-        seq_lens = meta.get('seq_lens') or [padded_len] * num_records
+        layout = RecordLayout.from_meta(
+            meta,
+            batch_size=int(hidden_states.shape[0]),
+            seq_len=int(hidden_states.shape[1]),
+            device=device,
+        )
         if _batched_enabled('SWIFT_KEV_BATCHED') and min(n_options) >= 1:
-            return self._forward_batched(hidden_states, meta)
+            return self._forward_batched(hidden_states, meta, layout=layout)
 
-        hidden = hidden_states.float()
+        flat_hidden = hidden_states.float().reshape(-1, hidden_states.shape[-1])
+        decide_flat = layout.flat_relative_indices(record_index, [int(d) for d in decide_idx])
+        decide_hidden = flat_hidden.index_select(0, decide_flat)
 
         per_question: List[torch.Tensor] = []
         for qi in range(total_q):
             if len(opt_idx[qi]) != n_options[qi]:
                 raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
                                  f'{len(opt_idx[qi])} </opt> positions.')
-            rec = record_index[qi]
-            seq_len = int(seq_lens[rec])
-            offset = (padded_len - seq_len) if left_padding else 0
-            if offset + int(decide_idx[qi]) >= padded_len:
-                raise ValueError(f'Kev decide_idx {decide_idx[qi]} out of range for record {rec} '
-                                 f'(padded_len={padded_len}, left_padding={left_padding}).')
-            h_decide = hidden[rec, offset + int(decide_idx[qi])]  # [d]
-            h_opts = hidden[rec, [offset + int(o) for o in opt_idx[qi]]]  # [K, d]
-            per_question.append(self._pointer_logits(h_decide, h_opts))
+            opt_flat = layout.flat_relative_indices([record_index[qi]] * n_options[qi], [int(o) for o in opt_idx[qi]])
+            h_opts = flat_hidden[opt_flat]  # [K, d]
+            per_question.append(self._pointer_logits(decide_hidden[qi], h_opts))
 
         return self._assemble(per_question, kinds, counts, max_opt, device)
 
-    def _forward_batched(self, hidden_states: torch.Tensor, meta: Dict[str, Any]) -> ScoringOutput:
+    def _forward_batched(
+        self,
+        hidden_states: torch.Tensor,
+        meta: Dict[str, Any],
+        layout: Optional[RecordLayout] = None,
+    ) -> ScoringOutput:
         """Whole-batch pointer scoring, numerically equivalent to the per-question loop above"""
         device = hidden_states.device
         n_options = [int(n) for n in meta['n_options']]
-        padded_len = int(hidden_states.shape[1])
-        batch = int(hidden_states.shape[0])
-        seq_lens = [int(s) for s in (meta.get('seq_lens') or [padded_len] * batch)]
+        if layout is None:
+            layout = RecordLayout.from_meta(
+                meta,
+                batch_size=int(hidden_states.shape[0]),
+                seq_len=int(hidden_states.shape[1]),
+                device=device,
+            )
         decide_rows, opt_rows = _compile_kev_batch_layout(
             [int(r) for r in meta['record_index']],
             n_options,
             meta['decide_idx'],
             meta['opt_idx'],
-            seq_lens,
-            padded_len,
-            bool(meta.get('left_padding', False)),
-            device,
+            layout,
         )
         flat = hidden_states.float().reshape(-1, hidden_states.shape[-1])
         queries = self.q(flat[decide_rows])  # [total_q, P]
         keys = self.k(flat[opt_rows])  # [total_q, o_max, P]
         scores = (keys * queries.unsqueeze(1)).sum(-1) * self.scale
-        if not self.training and float(self.temperature) != 1.0:
+        if not self.training:
             scores = scores / self.temperature
         per_question = [scores[qi, :n] for qi, n in enumerate(n_options)]
         return self._assemble(
@@ -2276,3 +2467,191 @@ class LayaHead(ScoringHead):
             temperatures=head_config.get('temperature') or (1.0, 1.0, 1.0),
             temperature_by_options=head_config.get('temperature_by_options') or {},
         )
+
+
+def _positive(value, field):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f'D3 {field} must be a positive finite number.')
+    return float(value)
+
+
+def validate_d3_config(config, tokenizer=None):
+    expected = {
+        'format_version': 1,
+        'format_id': 'd3-code-readout-v1',
+        'prompt': 'd3',
+        'attention_mode': 'noncausal_full_attention',
+        'pooling': 'last',
+        'readout_dtype': 'float32',
+    }
+    for key, value in expected.items():
+        if config.get(key) != value:
+            raise ValueError(f'D3 decision_config.{key}: expected {value!r}, got {config.get(key)!r}.')
+    codes, ids = config.get('codes'), config.get('token_ids')
+    if not isinstance(codes, list) or len(codes) != D3_NUM_CODES or any(not isinstance(c, str) or not c for c in codes):
+        raise ValueError(f'D3 decision_config.codes must contain {D3_NUM_CODES} nonempty strings.')
+    if len(set(codes)) != D3_NUM_CODES:
+        raise ValueError('D3 answer codes must be unique.')
+    if not isinstance(ids, list) or len(ids) != D3_NUM_CODES or any(type(i) is not int or i < 0 for i in ids):
+        raise ValueError(f'D3 token_ids must contain {D3_NUM_CODES} nonnegative integers.')
+    if len(set(ids)) != D3_NUM_CODES:
+        raise ValueError('D3 answer token IDs must be unique.')
+    _positive(config.get('temperature'), 'temperature')
+    maximum = config.get('max_length')
+    if maximum is not None and (type(maximum) is not int or maximum <= 0):
+        raise ValueError('D3 max_length must be null or a positive integer.')
+    if tokenizer is not None:
+        prefix = tokenizer.apply_chat_template([{
+            'role': 'user',
+            'content': 'Choose an option.'
+        }],
+                                               tokenize=False,
+                                               add_generation_prompt=True,
+                                               enable_thinking=False)
+        prefix_ids = tokenizer.encode(prefix, add_special_tokens=False)
+        for code, token_id in zip(codes, ids):
+            if (tokenizer.encode(code, add_special_tokens=False) != [token_id]
+                    or tokenizer.encode(prefix + code, add_special_tokens=False) != prefix_ids + [token_id]):
+                raise ValueError(f'D3 tokenizer does not match answer code {code!r} / token {token_id}.')
+    return config
+
+
+def load_d3_config(model_dir, tokenizer=None):
+    path = os.path.join(model_dir, 'decision_config.json')
+    with open(path, encoding='utf-8') as handle:
+        config = json.load(handle)
+    if not isinstance(config, dict):
+        raise ValueError(f'{path} must contain a D3 configuration object.')
+    return validate_d3_config(config, tokenizer)
+
+
+def validate_d3_weights(model_dir, hidden_size):
+    """Inspect headers before the backbone is allocated; never allow a missing random readout."""
+    from safetensors import safe_open
+    with safe_open(os.path.join(model_dir, 'readout.safetensors'), framework='pt', device='cpu') as handle:
+        if list(handle.keys()) != ['weight']:
+            raise ValueError('D3 readout.safetensors must contain only weight.')
+        tensor = handle.get_slice('weight')
+        if tensor.get_shape() != [D3_NUM_CODES, hidden_size] or tensor.get_dtype() != 'F32':
+            raise ValueError(f'D3 readout must be FP32 [{D3_NUM_CODES}, {hidden_size}].')
+    index = os.path.join(model_dir, 'model.safetensors.index.json')
+    if os.path.isfile(index):
+        with open(index, encoding='utf-8') as handle:
+            weight_map = json.load(handle)['weight_map']
+        if not weight_map or not any(k.startswith('language_model.') for k in weight_map):
+            raise ValueError('D3 backbone index lacks language_model weights.')
+        if any(not k.startswith(('language_model.', 'visual.')) for k in weight_map):
+            raise ValueError('D3 backbone must use native language_model/visual keys without lm_head.')
+        filenames = set(weight_map.values())
+        for filename in filenames:
+            if os.path.basename(filename) != filename or not os.path.isfile(os.path.join(model_dir, filename)):
+                raise FileNotFoundError(f'D3 missing or invalid backbone shard: {filename!r}.')
+    else:
+        weight_map = None
+        filenames = {'model.safetensors'}
+    shapes = {}
+    for filename in filenames:
+        with safe_open(os.path.join(model_dir, filename), framework='pt', device='cpu') as handle:
+            for key in handle.keys():
+                if key in shapes or not key.startswith(('language_model.', 'visual.')):
+                    raise ValueError(f'D3 unexpected or duplicate backbone tensor: {key}.')
+                if weight_map is not None and weight_map.get(key) != filename:
+                    raise ValueError(f'D3 backbone index does not match shard tensor {key}.')
+                shapes[key] = handle.get_slice(key).get_shape()
+    if weight_map is not None and set(weight_map) != set(shapes):
+        raise ValueError('D3 backbone index references missing tensors.')
+    if not any(key.startswith('language_model.') for key in shapes):
+        raise ValueError('D3 backbone lacks language_model tensors.')
+    return shapes
+
+
+class D3ReadoutHead(ScoringHead):
+    """D3 inline readout: a FIXED 255 x hidden FP32 matrix projected from the last hidden state
+    of the native Qwen3_5 release backbone (left padding; one question per sequence)."""
+
+    needs_output_embeddings = False
+    needs_lm_logits = False
+    keep_fp32 = True
+    head_type = 'd3'
+    factory_artifacts = (('readout.safetensors', '', None), ('decision_config.json', '', None))
+
+    def __init__(self,
+                 hidden_size: int,
+                 decision_config: Dict[str, Any],
+                 head_temperature: float = 1.,
+                 temperatures: Optional[Dict[str, float]] = None) -> None:
+        super().__init__()
+        self.decision_config = validate_d3_config(dict(decision_config))
+        self.readout = nn.Linear(hidden_size, D3_NUM_CODES, bias=False, dtype=torch.float32)
+        self.temperature = _positive(decision_config['temperature'], 'temperature')
+        self.register_buffer('head_temperature', torch.tensor(1., dtype=torch.float32), persistent=False)
+        self.register_buffer('temperatures', torch.ones(3, dtype=torch.float32), persistent=False)
+        self._apply_calibration_meta({
+            'head_temperature': head_temperature,
+            'temperatures': temperatures or dict.fromkeys(KIND_NAMES, 1.),
+        })
+
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
+        if not meta.get('left_padding', False):
+            raise ValueError('D3 readout requires left padding metadata.')
+        n_options = meta['n_options']
+        batch, width = hidden_states.shape[:2]
+        if (len(n_options) != batch or meta['record_index'] != list(range(batch)) or meta['counts'] != [1] * batch):
+            raise ValueError('D3 requires exactly one question per sequence.')
+        lengths = meta['seq_lens']
+        if (len(lengths) != batch or any(not 0 < n <= width for n in lengths)
+                or any(not 1 <= n <= D3_NUM_CODES for n in n_options)):
+            raise ValueError('D3 invalid sequence length or option count.')
+        if self.readout.weight.dtype != torch.float32:
+            raise ValueError('D3 readout weights must remain FP32; do not cast the entire model.')
+        kinds = torch.as_tensor(meta['kinds'], dtype=torch.long, device=hidden_states.device)
+        # keep_fp32 only protects storage; autocast must also be disabled for the projection.
+        with torch.autocast(device_type=hidden_states.device.type, enabled=False):
+            code_logits = self.readout(hidden_states[:, -1].float())
+            global_temperature = self.head_temperature.to(hidden_states.device)
+            calibration = global_temperature * self.temperatures.to(hidden_states.device)[kinds]
+            code_logits = code_logits / self.temperature / calibration[:, None]
+        logits, mask = pad_option_logits([row[:n] for row, n in zip(code_logits, n_options)])
+        return ScoringOutput(
+            logits=logits,
+            option_mask=mask,
+            kinds=kinds,
+            counts=torch.ones(batch, dtype=torch.long, device=hidden_states.device))
+
+    def extra_state_for_save(self) -> Dict[str, Any]:
+        return {
+            'hidden_size': self.readout.in_features,
+            'decision_config': self.decision_config,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                kind: float(self.temperatures[i])
+                for i, kind in enumerate(KIND_NAMES)
+            },
+        }
+
+    def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
+        temperature = _positive(meta['head_temperature'], 'head_temperature')
+        temps = meta['temperatures']
+        if set(temps) != set(KIND_NAMES):
+            raise ValueError('D3 checkpoint requires temperatures for noul, choice and score.')
+        values = [_positive(temps[k], f'temperatures.{k}') for k in KIND_NAMES]
+        self.head_temperature.fill_(temperature)
+        self.temperatures.copy_(self.temperatures.new_tensor(values))
+
+    @classmethod
+    def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> 'D3ReadoutHead':
+        from safetensors.torch import load_file
+
+        # The factory artifacts ride at the top level of the release directory and under
+        # HEAD_EXPORT_SUBDIR in a deployment export; _locate resolves both layouts.
+        weights_file = cls._locate(model_dir, 'readout.safetensors', '')
+        config_file = cls._locate(model_dir, 'decision_config.json', '')
+        if weights_file is None:
+            raise FileNotFoundError(f'D3 readout.safetensors not found under {model_dir!r}.')
+        if config_file is None:
+            raise FileNotFoundError(f'D3 decision_config.json not found under {model_dir!r}.')
+        hidden_size = config.text_config.hidden_size
+        head = cls(hidden_size, load_d3_config(os.path.dirname(config_file)))
+        head.readout.load_state_dict(load_file(weights_file), strict=True)
+        return head

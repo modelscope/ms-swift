@@ -57,6 +57,7 @@ def validate_configs(
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
     _check_lazy_tokenize(dataset_config)
+    _check_preference_data_mode(dataset_config, rl_config)
     _check_data_sharding(dataset_config)
     _check_streaming(dataset_config)
     _check_train_mixing(dataset_config)
@@ -77,6 +78,7 @@ def validate_configs(
     _check_megatron_recompute(train_config, distributed_config, is_megatron)
     _check_megatron_microbatch_schedule(train_config, distributed_config, is_megatron)
     _check_eval_iters(train_config)
+    _check_decision_packing(model_config, template_config, dataset_config, is_megatron)
     _check_megatron_attn_backend(model_config, template_config, is_megatron)
     _check_attn_impl_availability(model_config)
     _check_attn_dtype_support(model_config, is_megatron)
@@ -97,6 +99,7 @@ def validate_configs(
     _check_tp_comm_overlap(distributed_config, is_megatron)
     _check_sequence_parallel_tp(distributed_config, is_megatron)
     _check_checkpoint_runtime(
+        train_config,
         checkpoint_config,
         distributed_config,
         tuner_config,
@@ -111,6 +114,7 @@ def validate_configs(
     _check_rl_advanced(train_config, rl_config, reward_config, rollout_config, distributed_config, model_config)
     _check_online_rl_val_dataset(dataset_config, rl_config)
     _check_grpo_truncation_strategy(template_config, rl_config)
+    _check_rl_completion_budget(template_config, rl_config)
     _check_grpo_cached_dataset(dataset_config, rl_config)
     _check_rl_padding_free(template_config, dataset_config, rl_config)
     _check_rl_padding_side(template_config, rl_config)
@@ -435,12 +439,12 @@ def _check_megatron_runtime_configs(megatron_config: Optional['MegatronConfig'],
                                   'Upgrade mcore-bridge/Megatron-LM or remove these options.')
     if megatron_config.manual_gc_steps < 0:
         raise ValueError('manual_gc_steps must be >= 0.')
-    # use_cpu_initialization is owned, not configured: the mcore-bridge backend always builds on CPU
-    # and forces True; the megatron-bridge path never reads it -- an explicit setting is dead on both.
+    # use_cpu_initialization is owned, not configured: the mcore-bridge backend builds on CPU
+    # (except fp4_param); the megatron-bridge path never reads it -- an explicit setting is dead.
     if 'use_cpu_initialization' in _changed_fields(megatron_config):
-        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge always builds on '
-                         'CPU and moves the shards to GPU itself), so an explicit setting would be silently '
-                         'ignored. Remove the flag.')
+        raise ValueError('use_cpu_initialization is owned by the megatron backends (mcore-bridge builds on '
+                         'CPU except fp4_param and moves the shards to GPU itself), so an explicit setting would '
+                         'be silently ignored. Remove the flag.')
 
 
 def _check_rl_advanced(
@@ -1276,6 +1280,25 @@ def _check_grpo_truncation_strategy(template_config: 'TemplateConfig', rl_config
                      "'right' cuts the end of the prompt -- the part the completion is conditioned on -- "
                      "and 'split' would split one prompt row into two rollout prompts. "
                      'Set --truncation_strategy left or delete.')
+
+
+def _check_rl_completion_budget(template_config: 'TemplateConfig', rl_config: Optional['RLConfig']) -> None:
+    """Warn when the per-turn completion budget can never fit the sequence budget.
+
+    A rollout never grows past ``max_length``: each turn's budget is capped at what the sample
+    still has room for, so the requested ``max_completion_length`` is silently unreachable and a
+    long chain of thought loses its answer segment.
+    """
+    if rl_config is None or rl_config.rl_type not in ONLINE_RL_TYPES:
+        return
+    max_length = template_config.max_length
+    budget = rl_config.max_completion_length
+    if not max_length or not budget or budget <= max_length:
+        return
+    logger.warning(
+        'max_completion_length=%d exceeds max_length=%d: a rollout never grows past the sequence budget, so each '
+        'turn is capped at about max_length - prompt_length and longer rollouts are truncated mid-answer. '
+        'Raise max_length or lower max_completion_length.', budget, max_length)
 
 
 def _check_dynamic_sampling(cfg: 'RLConfig', reward_config: Optional['RewardConfig'] = None) -> None:
@@ -2337,10 +2360,10 @@ def _check_attn_impl_availability(model_config: 'ModelConfig') -> None:
     if probe_name is None:
         return
     from transformers.utils import is_flash_attn_2_available as _fa2  # noqa: N813
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     if probe_name == 'flash_attention_2':
-        available = is_torch_npu_available() or _fa2()
+        available = torch_util.is_npu_available() or _fa2()
     elif probe_name == 'flash_attention_3':
         from transformers.utils import is_flash_attn_3_available as probe
 
@@ -2413,6 +2436,52 @@ def _check_wd_qk_layernorm(model_config: 'ModelConfig', train_config: 'TrainConf
                          f'got model_type={model_type!r}.')
 
 
+def _check_decision_packing(model_config: 'ModelConfig', template_config: 'TemplateConfig',
+                            dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
+    """Use the same family resolution as model construction, including external loaders."""
+    if not (template_config.padding_free or dataset_config.packing):
+        return
+    from swift.dev.model.loader import resolve_loader_cls
+    from swift.dev.model.loader.decision import ScoringLoader
+
+    loader_cls = resolve_loader_cls(model_config.model_type, model_config.model or '')
+    scoring_loader = loader_cls is not None and issubclass(loader_cls, ScoringLoader)
+    if model_config.task_type != 'decision' and not scoring_loader:
+        return
+
+    feature = 'packing' if dataset_config.packing else 'padding_free'
+    if is_megatron:
+        raise ValueError(f'task_type="decision" does not support {feature} on the Megatron backend; '
+                         'use the transformers backend or disable packing / padding_free.')
+    if template_config.sequence_parallel_size > 1:
+        raise ValueError(
+            f'task_type="decision" does not support {feature} with sequence_parallel_size='
+            f'{template_config.sequence_parallel_size}; set sequence_parallel_size=1 or disable {feature}.')
+
+    template_type = template_config.template or getattr(loader_cls, 'template', None)
+    if template_type:
+        from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
+
+        _ensure_registered()
+        template_meta = TEMPLATE_MAPPING.get(template_type)
+        template_cls = getattr(template_meta, 'template_cls', None) if template_meta is not None else None
+        if template_cls is not None and getattr(template_cls, 'support_padding_free', None) is False:
+            raise ValueError(
+                f'Template {template_cls.__name__} (template={template_type!r}) does not support {feature} '
+                '(support_padding_free=False).')
+
+    if scoring_loader:
+        allowed_attn = loader_cls.packing_attn_impls
+        if allowed_attn is not None:
+            if not allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} does not support {feature}.')
+            normalized_attn = 'flash_attention_2' if model_config.attn_impl == 'flash_attn' else model_config.attn_impl
+            if model_config.attn_impl not in allowed_attn and normalized_attn not in allowed_attn:
+                raise ValueError(f'Model family {loader_cls.model_type!r} with {feature} requires attn_impl in '
+                                 f'{list(allowed_attn)}, got attn_impl={model_config.attn_impl!r}.')
+        loader_cls.validate_packing_config(model_config, template_config, dataset_config)
+
+
 def _check_padding_free_attn(model_config: 'ModelConfig', template_config: 'TemplateConfig',
                              dataset_config: 'DatasetConfig', is_megatron: bool) -> None:
     """padding_free/packing requires a flash attention kernel on the transformers backend;
@@ -2450,6 +2519,20 @@ def _check_group_by_length(dataset_config: 'DatasetConfig', template_config: 'Te
                          'sorts on is only produced by eager encoding (AddLengthPreprocessor).')
 
 
+def _check_preference_data_mode(dataset_config: 'DatasetConfig', rl_config: Optional['RLConfig']) -> None:
+    """Offline paired preference types support map-style packing; KTO and streaming packing do not."""
+    if not dataset_config.packing:
+        return
+    if rl_config is None or rl_config.rl_type not in PREFERENCE_RL_TYPES:
+        return
+    if dataset_config.streaming:
+        raise ValueError(f'{rl_config.rl_type} does not support streaming packing; '
+                         'use a map-style dataset or disable packing.')
+    if rl_config.rl_type == 'kto':
+        raise ValueError('kto does not support packing with the preference encoder; '
+                         'disable packing or use a paired preference rl_type.')
+
+
 def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
     """Explicit lazy_tokenize=True conflicts with packing / streaming.
 
@@ -2468,7 +2551,7 @@ def _check_lazy_tokenize(dataset_config: 'DatasetConfig') -> None:
 def _check_data_sharding(dataset_config: 'DatasetConfig') -> None:
     """data_sharding needs a shuffled order to reshuffle; it is a no-op under sequential reads.
 
-    The group_by_length conflict is NOT fatal here: build_dataset warns and downgrades.
+    The group_by_length conflict is NOT fatal here: build_dataloaders warns and downgrades.
     """
     if dataset_config.data_sharding and not dataset_config.train_dataloader_shuffle:
         raise ValueError('data_sharding requires train_dataloader_shuffle=True: it only changes the SCOPE of the '
@@ -2901,7 +2984,10 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
     """
     if not is_megatron:
         return
-    if distributed_config.sequence_parallel and distributed_config.tensor_model_parallel_size <= 1:
+    # parallel_spec is the single declaration of the layout; the per-axis size fields stay at their
+    # defaults when it is used, so read TP from the effective axes rather than the raw field.
+    tp_size = int(distributed_config.parallel_axes.get('tp_size', distributed_config.tensor_model_parallel_size))
+    if distributed_config.sequence_parallel and tp_size <= 1:
         raise ValueError('DistributedConfig.sequence_parallel requires tensor_model_parallel_size > 1: it shards '
                          'activations along the sequence across the tensor-parallel ranks, and with TP=1 there are '
                          'none to shard across. legacy turned sequence_parallel off silently here; dev refuses so '
@@ -2910,6 +2996,7 @@ def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_mega
 
 
 def _check_checkpoint_runtime(
+    train_config: 'TrainConfig',
     checkpoint_config: Optional['CheckpointConfig'],
     distributed_config: 'DistributedConfig',
     tuner_config: Optional['TunerConfig'],
@@ -2926,10 +3013,6 @@ def _check_checkpoint_runtime(
 
     normalize_advantage_estimator(rl_config)
     changed = set(_changed_fields(checkpoint_config))
-    if checkpoint_config.save_strategy != 'steps':
-        raise NotImplementedError(
-            f'save_strategy={checkpoint_config.save_strategy!r} is not implemented by the Twinkle training loop. '
-            'Use --save_strategy steps with --save_steps, or use the legacy CLI.')
     # ``resume_only_model=False`` on the CLI is an explicit full-resume request (the legacy --finetune
     # false spelling folds onto it), so without a resume point the run would silently start from scratch.
     if ('resume_only_model' in changed and not checkpoint_config.resume_only_model
@@ -2950,6 +3033,16 @@ def _check_checkpoint_runtime(
     if online and logging_config is not None and logging_config.logging_strategy == 'epoch':
         raise ValueError("logging_strategy='epoch' has no epoch boundary in the online RL family, so the run would "
                          'never log. Use logging_strategy steps (with logging_steps), or no.')
+    # 'best' fires from the offline eval's best-metric tracking; the online streaming family runs no eval pass
+    # at all, and with eval disabled the offline family has none either.
+    if online and checkpoint_config.save_strategy == 'best':
+        raise ValueError("save_strategy='best' saves on an eval improvement, but the online RL family runs no "
+                         'evaluation pass. Use save_strategy steps (with --save_steps), epoch, or no.')
+    if checkpoint_config.save_strategy == 'best' and train_config.eval_strategy == 'no':
+        raise ValueError("save_strategy='best' saves only when an evaluation improves metric_for_best_model, but "
+                         "eval_strategy='no' means no evaluation runs, so nothing would ever be saved. Provide "
+                         'validation data (val_dataset / split_dataset_ratio / eval_dataset), or use another '
+                         'save_strategy.')
     # The online family reads save_steps as a raw step count: a fractional value makes ``step %
     # save_steps`` hit every step, and a non-integer one silently misaligns the cadence.
     if (online and checkpoint_config.save_steps

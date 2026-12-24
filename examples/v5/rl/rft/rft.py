@@ -153,7 +153,7 @@ def main() -> None:
                 break
             # PUBLISH, GENERATE + SCORE, SELECT: one publication per round, one driver over the whole
             # prompt set, then the rejection rule; only kept trajectories are materialised.
-            publish_policy(cluster.engine, rollout, colocate=cluster.colocate)
+            publish_policy(cluster.engine, rollout, cluster.model, cluster.sampler, colocate=cluster.colocate)
             driver = build_rft_driver(
                 configs,
                 cluster=cluster,

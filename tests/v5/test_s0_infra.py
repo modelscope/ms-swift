@@ -10,6 +10,8 @@ from tests.v5._runners import Runners
 from tests.v5._twinkle_runtime import reset_twinkle_runtime
 from tests.v5.tiny import TinyData, TinyModel
 
+pytestmark = pytest.mark.slow
+
 #: The repo root, where editable-installed ``swift.dev`` resolves from and where subprocess pytest
 #: runs must sit so the working tree shadows the installed copy.
 REPO_ROOT = Path(__file__).resolve().parents[2]

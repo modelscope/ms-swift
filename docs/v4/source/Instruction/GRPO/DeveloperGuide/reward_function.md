@@ -44,7 +44,7 @@ orms['dummy']= DummyLengthRewardFunction
 
 可以在`swift/examples/v4/train/grpo/plugin/plugin.py`中加入该奖励函数，使用参数`--external_plugins examples/v4/train/grpo/plugin/plugin.py`进行注册，并通过 reward_funcs 参数进行指定
 
-执行脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/run_external_reward_func.sh)
+执行脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/run_external_reward_func.sh)
 
 ## 异步奖励函数
 
@@ -79,7 +79,7 @@ swift 支持同时使用同步和异步奖励函数。训练器会自动检测�
 - 同步奖励函数按顺序执行
 - 异步奖励函数使用 `asyncio.gather` 并行执行
 
-[plugin](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py)文件中提供了一个调用`swift deploy`服务的生成式奖励模型的例子(async_genrm)
+[plugin](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)文件中提供了一个调用`swift deploy`服务的生成式奖励模型的例子(async_genrm)
 
 ## 内置奖励函数
 swift内置了五种基于规则的奖励函数(代码见swift/rewards/orm.py)

@@ -777,6 +777,19 @@ register_template(
 
 register_template(
     QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_nothinking,
+        template_cls=Qwen3_5Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        # Qwen3.5-0.8B/2B (and their Base models) ship a chat template that defaults
+        # to non-thinking; the larger Qwen3.5 models default to thinking.
+        default_enable_thinking=False,
+        agent_template='qwen3_5',
+        is_thinking=True))
+
+register_template(
+    QwenTemplateMeta(
         MLLMTemplateType.qwen3_8,
         template_cls=Qwen3_8Template,
         default_system=None,
@@ -1384,6 +1397,19 @@ class Qwen3ASRTemplate(Template):
                     inputs: StdTemplateInputs) -> List[Context]:
         assert media_type == 'audio'
         return ['<|audio_start|><|audio_pad|><|audio_end|>']
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # Qwen3-ASR generates "language {Language}<asr_text>{transcript}"; prepend that envelope
+        # to training responses lacking it (a bare transcript fights the pretrained prior).
+        if not self.is_training:
+            return
+        language = inputs.chat_template_kwargs.get('language', 'Chinese')
+        envelope = f'language {language}<asr_text>'
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) and '<asr_text>' not in content:
+                message['content'] = envelope + content
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)

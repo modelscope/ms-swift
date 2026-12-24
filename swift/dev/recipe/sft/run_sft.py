@@ -49,6 +49,24 @@ def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
     return micro_step_kwargs
 
 
+def _sft_loss_type(model_config: 'ModelConfig', train_config: 'TrainConfig') -> str:
+    """``--loss``; else the loss the family requires; else the text default."""
+    from swift.dev.loss import liger_fused_ce_enabled
+    from swift.dev.model.loader.base import get_model_loader, match_model_type
+
+    model_type = model_config.model_type or match_model_type(model_config.model)
+    required = getattr(get_model_loader(model_type), 'loss_type', None) if model_type else None
+    if required is None:
+        return train_config.loss or 'cross_entropy'
+    if train_config.loss not in (None, required):
+        raise ValueError(f'--loss {train_config.loss!r} is not supported by model_type {model_type!r}: the '
+                         f'family requires the {required!r} loss.')
+    if liger_fused_ce_enabled(train_config):
+        raise ValueError(f'model_type {model_type!r} requires the {required!r} loss; the fused '
+                         'linear cross-entropy does not apply to it.')
+    return required
+
+
 def run_sft(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -74,11 +92,12 @@ def run_sft(
     # Liger's fused-linear-CE is a loss choice, nothing more: the loss declares ``fused_lm_head``
     # and twinkle's forward skips the lm_head GEMM whenever that loss is the only logits consumer.
     fused_ce = liger_fused_ce_enabled(train_config)
+    loss_type = _sft_loss_type(model_config, train_config)
 
     def sft_loss(model) -> None:
         configure_loss(
             model,
-            loss_type=train_config.loss or 'cross_entropy',
+            loss_type=loss_type,
             enable_channel_loss=train_config.enable_channel_loss,
             dft=train_config.enable_dft_loss,
             fused_linear_cross_entropy=fused_ce,
@@ -422,7 +441,8 @@ def _bind_temperature_calibration(handler, template, model, eval_dataloader, mic
                 # Decision-only callback: whole-batch forward_only -- readout tasks cannot be
                 # split at sample level, so len(batch) micro-batching would trip the readout guard.
                 outputs = model.forward_only(**micro_step_fn(batch, micro_batch_size=None), return_logits=True)
-                rows = [{k: v for k, v in feat.items() if v is not None} for feat in batch]
+                flat_batch = [row for item in batch for row in (item if isinstance(item, (list, tuple)) else [item])]
+                rows = [{k: v for k, v in feat.items() if v is not None} for feat in flat_batch]
                 inputs = template.finalize_batch(template.collate_media([template.pop_media(r) for r in rows]))
                 yield inputs, outputs
         finally:

@@ -10,10 +10,9 @@ export USE_SWIFT_V5=0
 #        NNODES=2 NODE_RANK=1 NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=2,3 bash megatron_grpo.sh
 #
 # 2. Install (conda env, Python 3.12):
-#      # rollout needs a vLLM build with native DeepSeek-V4.1 support -- use the official image (no pip
-#      # wheel yet): vllm/vllm-openai:deepseekv41-flash
-#      pip install "git+https://github.com/tastelikefeet/Megatron-LM.git@dsv41-pr7224-engram-local"
-#      pip install -e . && pip install -e mcore-bridge                       # ms-swift + V4.1 bridge/loader
+#      # rollout needs native DeepSeek-V4.1 support in vLLM (release >= 0.35)
+#      pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
+#      pip install -e . && pip install git+https://github.com/modelscope/mcore-bridge.git  # ms-swift + V4.1 bridge/loader
 #      # transformer_engine must be built for your GPU's real compute capability (the driver value from
 #      # torch.cuda.get_device_capability, which can differ from nvidia-smi), else its multi_tensor optimizer
 #      # kernels die at optimizer.step() with "no kernel image is available for execution on the device":

@@ -336,8 +336,9 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
         model = Swift.prepare_model(model, fourier_config)
         logger.info(f'fourier_config: {fourier_config}')
     elif args.tuner_type == 'reft':
+        model_arch = model.model_meta.model_arch
         reft_config = ReftConfig(
-            model_type=model.model_meta.model_arch,
+            model_type=getattr(model_arch, 'arch_name', model_arch),
             layer_key=args.reft_layer_key,
             r=args.reft_rank,
             layers=args.reft_layers,
@@ -432,19 +433,4 @@ class TunerMixin:
                 args.galore_target_modules += find_embedding(model)
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
-        model = apply_model_prepare_hooks(args, model)
-        # Non-FSDP runs already placed the table at load time, making this an idempotent no-op;
-        # FSDP needs it here because the tuner decides trainability first, and a host-resident
-        # table cannot receive gradients.
-        if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
-            from swift.model.models.qwen import _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host
-            from swift.template import Template
-            if is_deepspeed_zero3_enabled():
-                logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
-                               'before it can be moved to host memory. Use `--fsdp fsdp2` to train this model with '
-                               'the table offloaded.')
-            elif args.tuner_type == 'full' and _parse_qwen4_exp_ple_cpu_offload():
-                logger.warning('The PLE n-gram table is offloaded to host memory and frozen. '
-                               'Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to train it on the accelerator.')
-            _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))
-        return model
+        return apply_model_prepare_hooks(args, model)

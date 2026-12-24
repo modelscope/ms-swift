@@ -366,6 +366,8 @@ def get_packed_seq_params(position_ids: torch.Tensor):
     ])
 
     max_length = cu_seqlens.diff().max()  # position_ids_f.max() + 1
+    if max_length.device.type == 'cpu':
+        max_length = int(max_length)  # computed in the collator: an int, so no layer syncs on it
     return {
         'cu_seq_lens_q': cu_seqlens,
         'cu_seq_lens_k': cu_seqlens,

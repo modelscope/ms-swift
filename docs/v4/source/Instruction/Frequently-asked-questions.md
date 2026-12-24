@@ -28,7 +28,7 @@ ValueError: assistant_message: {'role' :'assistant', 'content': ''}
 设置命令行参数`--load_from_cache_file True`，可以加快数据集的加载速度（非初次加载），尤其是在多模态数据集、数据集本身数据量较大等场景。在debug或修改preprocessor时，设置为false，以确保代码改动生效。更多说明请在[命令行参数文档](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html)中搜索该参数。
 
 ### Q4: 多模态模型数据集相关问题
-- 多模态模型训练的[例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal)。支持纯文本或图文数据训练，也支持两种数据混合进行训练。图像、视频、音频相关的参数，如，最大像素、fps等请查看[特定模型参数](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html#id19)。
+- 多模态模型训练的[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal)。支持纯文本或图文数据训练，也支持两种数据混合进行训练。图像、视频、音频相关的参数，如，最大像素、fps等请查看[特定模型参数](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html#id19)。
 - Grounding任务中通用数据格式支持了一个物体对应多个bbox，参考文档[自定义数据集](https://swift.readthedocs.io/zh-cn/latest/Customization/Custom-dataset.html#grounding)。训练时SWIFT会对超过`--max_pixels`的图像进行调整，并保存预处理前和后的图像，同时对bbox进行调整，推理阶段不会进行调整，需要提前手动处理图像。
 
 ### Q5: 大规模数据集相关问题
@@ -92,7 +92,7 @@ result = sft_main(SftArguments(
 ```
 
 ### Q5: SWIFT如何使用python脚本训练？
-参考[notebook示例](https://github.com/modelscope/ms-swift/tree/main/examples/notebook)。
+参考[notebook示例](https://github.com/modelscope/ms-swift/tree/main/examples/v4/notebook)。
 
 ### Q6: SWIFT如何使用UI界面训练？
 - 使用`swift web-ui`命令启动UI界面，界面训练、自定义数据集使用与命令行一致，界面上的参数请查看[命令行参数文档](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html)。
@@ -101,13 +101,13 @@ result = sft_main(SftArguments(
 ### Q7: 多模态模型训练相关问题
 - VLM模型训练如果需要减少显存使用，请配置`--freeze_vit true`，以及限制最大像素`--max_pixels`。如果没有训练VIT，抛出`warning: none of the inputs have requires_grad=True`是正常的，如果训练了，则不应该抛出。
 - `--freeze_vit`，`--freeze_aligner`，`--freeze_llm`这几个参数详见[命令行参数文档](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html#tuner)。
-- 全参数微调visual encoder+LoRA微调LLM，参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal/lora_llm_full_vit)。
+- 全参数微调visual encoder+LoRA微调LLM，参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal/lora_llm_full_vit)。
 
 ### Q8: 单机多卡训练相关问题
-SWIFT多卡训练底层依赖torchrun。`deepspeed` 和 `device_map`不兼容，两个只能选1个。更多细节请查看代码库中的[单机多卡例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-gpu)。
+SWIFT多卡训练底层依赖torchrun。`deepspeed` 和 `device_map`不兼容，两个只能选1个。更多细节请查看代码库中的[单机多卡例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-gpu)。
 
 ### Q9: 多机多卡训练相关问题
-- 多机多卡训练时，只有主节点有日志。更多细节请查看代码库中的[多机多卡例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-node)。
+- 多机多卡训练时，只有主节点有日志。更多细节请查看代码库中的[多机多卡例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-node)。
 - 多机训练速度缓慢，如，使用DeepSpeed ZeRO3训练会出现严重的速度下降，请查看[issue](https://github.com/modelscope/ms-swift/issues/1825)。
 
 ### Q10: 断点续训相关问题
@@ -148,13 +148,13 @@ USE_SWIFT_V5=0 swift sft \
 - `--freeze_parameters_ratio`这个参数的机制是从embedding开始从下往上冻结参数。
 
 ### Q16: 序列并行相关问题
-- pt，sft，dpo，grpo均支持sequence parallel。命令行例子请参考[sequence_parallel](https://github.com/modelscope/ms-swift/tree/main/examples/train/sequence_parallel)。
+- pt，sft，dpo，grpo均支持sequence parallel。命令行例子请参考[sequence_parallel](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/sequence_parallel)。
 - VLM模型目前仅支持flash-attn，纯文本支持flash-attn和sdpa。
 - sequence parallel可以和Liger kernel同时使用。
 - sequence parallel下自定义loss不起作用时，可能是由于sequence parallel走了自己的loss，可以根据情况修改[per_token_loss_func_sp](https://github.com/modelscope/ms-swift/blob/main/swift/trainers/utils.py)。
 
 ### Q17: 扩充词表
-用SWIFT框架扩充词表需要设置命令行参数`--new_special_tokens <path/to/tokens.txt>`配合`--modules_to_save embed_tokens lm_head`来解冻对应参数进行训练，详见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/new_special_tokens)。
+用SWIFT框架扩充词表需要设置命令行参数`--new_special_tokens <path/to/tokens.txt>`配合`--modules_to_save embed_tokens lm_head`来解冻对应参数进行训练，详见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/new_special_tokens)。
 
 ### Q18: tuners相关问题
 - SWIFT中的LlamaPro对多模态做了适配。
@@ -162,8 +162,8 @@ USE_SWIFT_V5=0 swift sft \
 - LoRA训练和`--trainable_parameters`参数不兼容，需要额外训练LoRA模块之外的其他参数用`--modules_to_save`。
 
 ### Q19: embedding/reranker训练相关问题
-- [embedding训练例子](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding)。
-- [reranker训练例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/reranker)。
+- [embedding训练例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/embedding)。
+- [reranker训练例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/reranker)。
 - embedding/reranker数据格式见[自定义数据集](https://swift.readthedocs.io/zh-cn/latest/Customization/Custom-dataset.html)。
 
 ### Q20: classification训练相关问题
@@ -175,11 +175,11 @@ USE_SWIFT_V5=0 swift sft \
 查看这个[issue](https://github.com/modelscope/ms-swift/issues/4030)。
 
 ### Q22: SWIFT支持蒸馏吗？
-参考这个[例子](https://github.com/modelscope/ms-swift/blob/main/examples/sampler/distill/distill.sh)。
+参考这个[例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/sampler/distill/distill.sh)。
 
 ### Q23: GKD训练相关问题
 - GKD训练支持student model和teacher model的model_type不一致，只需要词表一样即可（带MoE会比较慢）。
-- SWIFT v4版本以后支持teacher model和student model实行不同的并行配置。详情请见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/ray/gkd)。
+- SWIFT v4版本以后支持teacher model和student model实行不同的并行配置。详情请见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/gkd)。
 
 ### Q24: GRPO训练相关问题
 - SWIFT现在支持多模态的GRPO训练。GRPO训练过程中loss接近0是正常情况，参考[issue](https://github.com/huggingface/open-r1/issues/239#issuecomment-2646297851)。
@@ -195,7 +195,7 @@ USE_SWIFT_V5=0 swift sft \
 
 ### Q25: Reward函数（模型）相关问题
 - `--reward_model`和`--reward_funcs`可以一起使用，最终会通过加权求和得到一个总reward。加权权重可以通过`--reward_weights`指定，权重顺序为reward_func1、reward_func2、..、reward_funcn、reward_model。
-- 自定义reward函数参考[examples/train/grpo/plugin/plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py)。
+- 自定义reward函数参考[examples/v4/train/grpo/plugin/plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)。
 - 针对math问题，数据集里需要存在solution字段，不然影响accuracy的计算。
 - 如果在ORM的自定义reward函数中需要传入数据集中的某个字段，请将该字段放到与messages同级的位置，之后可以从reward_kwargs中拿到该字段。
 - 在GRPO训练的过程中如果需要指定一个llm-judge模型来做打分，请参考[奖励模型的文档](https://swift.readthedocs.io/zh-cn/latest/Instruction/GRPO/DeveloperGuide/reward_model.html)来实现。
@@ -230,7 +230,7 @@ all-router不是通配符匹配模块名，而是一个特殊关键字，告诉�
 - ViT用的是transformers的模型结构，目前不走Megatron并行。训练遇到OOM时可以通过`--decoder_first_pipeline_num_layers`参数来降低LLM decoder层数，留更多显存给ViT来缓解。
 - Megatron-SWIFT支持新增模型，但是目前没有教程，请查看新增模型的PR了解配置方式。
 - Megatron-SWIFT的sequence parallel不是独立设置的，并行度等于tensor parallel的度数，即通过`--tensor_parallel_size`设置。
-- 支持Block-wise FP8，参考[examples/megatron/fp8例子](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/fp8)。
+- 支持Block-wise FP8，参考[examples/v4/megatron/fp8例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/fp8)。
 - 断点续训需要配置如下参数。
 ```shell
 --mcore_model <path/to/checkpoint-xxx>   # 加载模型权重
@@ -247,9 +247,9 @@ all-router不是通配符匹配模块名，而是一个特殊关键字，告诉�
 - 多模态的MTP目前还没支持。
 
 ### Q33: 量化模型训练相关问题
-- QLoRA微调参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/qlora)。
+- QLoRA微调参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/qlora)。
 - GPTQ等int类型的量化方式导致参数无法参与求导，所以无法进行全参数微调，只能附着LoRA等额外结构参与更新。
-- QLoRA训练后的模型merge参考[QLoRA例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/qlora)。
+- QLoRA训练后的模型merge参考[QLoRA例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/qlora)。
 - Megatron-SWIFT不支持QLoRA训练。
 
 ### Q34: 一些特殊模型的训练
@@ -295,7 +295,7 @@ RuntimeError: ColumnParallelLinear was called with gradient_accumulation_fusion 
 如果多模态的token展开发生在模型外部，则可用；如果发生在模型forward内部，就报错。
 
 ### Q44: 从qwen base模型微调成chat模型有没有实践文档，有什么要特别配置的吗?
-使用`swift sft`即可，没有其他需要特别配置的，参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/train/base_to_chat)。
+使用`swift sft`即可，没有其他需要特别配置的，参考[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/base_to_chat)。
 
 ### Q45: 模型训练后，回复重复了很多内容怎么办？
 请参考[预训练与微调](https://swift.readthedocs.io/zh-cn/latest/Instruction/Pre-training-and-Fine-tuning.html)。如果训练过程中出现重复的情况，可以考虑多训练几个epoch, 清洗数据, 全参数训练或者采用RLHF的方式来缓解。
@@ -408,7 +408,7 @@ SWIFT支持python脚本、命令行、ui界面推理，详见[推理和部署](h
 - 如果需要保留推理数据集中非messages字段的额外字段，请设置`--remove_unused_columns false`。
 
 ### Q3: SWIFT如何设置批量推理？
-如果infer_backend为transformers，通过设置命令行参数`--max_batch_size 16`，但需要注意该参数设置的是每张卡上的batch_size，不是全局的。或参考[demo](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo.py)。
+如果infer_backend为transformers，通过设置命令行参数`--max_batch_size 16`，但需要注意该参数设置的是每张卡上的batch_size，不是全局的。或参考[demo](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo.py)。
 
 ### Q4: SWIFT如何设置流式推理？
 使用`--stream true`，此时推理结果将逐条写入jsonl文件。<br>
@@ -435,7 +435,7 @@ temperature等参数默认从generation_config.json中读取。也可以通过`-
 ```text
 {"messages": [{"role": "system", "content": "<system>"}, {"role": "user", "content": "<query1>"}, {"role": "assistant", "content": "answer1, "}]}
 ```
-参考[examples/infer/demo_agent](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_agent.py)。
+参考[examples/v4/infer/demo_agent](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_agent.py)。
 
 ### Q11: 多模态模型推理时如何限制最大像素，以减少显存占用？
 设置命令行参数`--max_pixels xxx`、环境变量`MAX_PIXELS=xxx`、或特定模型参数`--model_kwargs '{"max_pixels": xxx}'`。其中环境变量仅对文档中对应的模型生效，详见文档[特定模型参数](https://swift.readthedocs.io/zh-cn/latest/Instruction/Command-line-parameters.html#id19)。
@@ -454,8 +454,8 @@ request_config = RequestConfig(..., logprobs=True, top_logprobs=2)
 SWIFT的template是对齐transformers的。检查推理参数是否对其。此外，VllmEngine和TransformersEngine是有差异的。
 
 ### Q15: embedding/reranker模型推理
-- embedding模型推理参考这里的[例子](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_embedding.py)。
-- reranker模型推理参考这里的[例子](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_reranker.py)。
+- embedding模型推理参考这里的[例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_embedding.py)。
+- reranker模型推理参考这里的[例子](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_reranker.py)。
 
 ### Q16: 使用python脚本推理时，如何使用cpu?
 设置环境变量，`os.environ['CUDA_VISIBLE_DEVICES'] = '-1'`。
@@ -464,7 +464,7 @@ SWIFT的template是对齐transformers的。检查推理参数是否对其。此�
 如果单节点放得下模型，外面封装k8s就行。如果单节点放不下就不支持。
 
 ### Q18: swift sample的时候，是否支持batch？
-这个[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/train/rft/rft.py)，可以用多进程对数据集拆分采样。
+这个[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rft/rft.py)，可以用多进程对数据集拆分采样。
 
 ### Q19: 特殊模型依赖版本相关问题
 - Qwen2-Audio推理结果出现混乱，请使用transformers4.48。
@@ -512,13 +512,13 @@ factorization could not be completed because the input is not positive-definite(
 - LoRA训练后未合并的模型，`--modelmodel/id/or/path>`指定基模路径的同时设置`--adapters <path/to/adapter>`。
 
 ### Q2: SWIFT如何进行多卡部署？
-详见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/deploy)。如果是transformers engine，不支持DDP，不能多卡部署。此外，不支持异构部署，如不同型号的显卡、各显卡设置不同的存储占比等。
+详见[例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy)。如果是transformers engine，不支持DDP，不能多卡部署。此外，不支持异构部署，如不同型号的显卡、各显卡设置不同的存储占比等。
 
 ### Q3: 通过--system参数指定system prompt与数据集中每个数据前加system prompt以及template的system prompt是否选一操作即可？这些方式对模型来说，优先级是否一样？
 system优先级：数据集中的>命令行的>template中默认的。
 
 ### Q4: 客户端多模态输入相关问题
-- 客户端传入图片、音频等，见[客户端例子](https://github.com/modelscope/ms-swift/tree/main/examples/deploy/client/mllm)。
+- 客户端传入图片、音频等，见[客户端例子](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy/client/mllm)。
 - 如果图片url非法，可以通过设置环境变量`SWIFT_TIMEOUT`，或者`InferClient`中传参数来设置请求的超时时间。
 
 ### Q5: 生成参数设置相关问题
@@ -526,7 +526,7 @@ system优先级：数据集中的>命令行的>template中默认的。
 - 引擎/部署参数（TP 数、显存占比、最大长度）只能在部署启动时设置，运行后不可改。
 
 ### Q6: SWIFT部署的模型怎么设置流式生成？
-是由客户端控制的，详情请查看[examples/deploy/client](https://github.com/modelscope/ms-swift/tree/main/examples/deploy/client)。
+是由客户端控制的，详情请查看[examples/v4/deploy/client](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy/client)。
 
 ### Q7: SWIFT部署如何输出token的概率？
 首先服务端需要设置`--logprobs true`，其次客户端需要传以下参数：

@@ -167,6 +167,7 @@ class MLLMModelType:
     qwen3_5_moe = 'qwen3_5_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
     qwen4_exp = 'qwen4_exp'
     qwen4_moe = 'qwen4_moe'
 
@@ -178,6 +179,7 @@ class MLLMModelType:
     thx02 = 'thx02'
     startlux = 'startlux'
     h2o = 'h2o'
+    d3 = 'd3'
 
     qwen2_gme = 'qwen2_gme'
     ovis1_6 = 'ovis1_6'
