@@ -696,9 +696,38 @@ _SAMPLER_ENGINE_FIELDS = {
 }
 
 
+def colocate_sampler_parallel_spec(distributed_config: 'DistributedConfig') -> Optional[str]:
+    """Project a trainer layout onto the axes a sampler engine supports (tp/pp/dp).
+
+    TP and PP are inherited (the trainer may need them to fit the model), while trainer-only axes
+    (fsdp/cp/ep/etp/epfsdp/vpp/ul/sp) are dropped and the remaining cards become DP replicas.
+    """
+    world_size = distributed_config.world_size
+    if world_size is None:
+        return None
+    axes = distributed_config.parallel_axes
+    tp = int(axes.get('tp_size', 1) or 1)
+    pp = int(axes.get('pp_size', 1) or 1)
+    if tp < 1 or pp < 1:
+        raise ValueError(f'colocated sampler layout requires positive tp/pp, got tp={tp}, pp={pp}.')
+    if world_size % (tp * pp):
+        raise ValueError(
+            f'cannot derive colocated sampler layout: trainer world_size={world_size} is not divisible by '
+            f'tp*pp={tp * pp} (trainer layout: {distributed_config.layout_spec!r}).')
+    dp = world_size // (tp * pp)
+    parts = []
+    if tp > 1:
+        parts.append(f'tp{tp}')
+    if pp > 1:
+        parts.append(f'pp{pp}')
+    if dp > 1 or not parts:
+        parts.append(f'dp{dp}')
+    return ''.join(parts)
+
+
 def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollout_config: 'RolloutConfig') -> None:
-    """Under colocate the sampler shares the trainer's cards: with no layout of its own it takes all
-    of them, one replica per card.
+    """Under colocate the sampler shares the trainer's cards: with no layout of its own it inherits
+    the trainer's tp/pp and uses the remaining cards as dp replicas.
 
     A layout of its own -- ``sampler_parallel_spec`` or an explicitly set engine width knob -- is
     left alone, and so is every non-manual ``resource_mode``, whose estimator owns the layout.
@@ -715,11 +744,9 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if set(engine_fields.values()) & set(_changed_fields(rollout_config)):
         return
-    if distributed_config.world_size is None:
-        return
-    # The sampler engine has no fsdp/cp/ep training axis (and defaults to one replica per card):
-    # copy the trainer's card count, not its layout.
-    rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
+    spec = colocate_sampler_parallel_spec(distributed_config)
+    if spec is not None:
+        rollout_config.sampler_parallel_spec = spec
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

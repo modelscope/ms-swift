@@ -62,8 +62,9 @@ class RolloutConfig(Config):
     # Which engine backs the independent-process samplers; 'vllm' and 'sglang' are both wired
     # (weight-sync via CheckpointEngineManager). 'transformers' cannot be weight-synced.
     rollout_sampler: Literal['vllm', 'sglang'] = 'vllm'
-    # The sampler's own layout (tp/pp/dp). None = under colocate every trainer card holds one
-    # replica; without colocation it must be given (or the engine's own width knobs must be).
+    # The sampler's own layout (tp/pp/dp). None = under colocate inherit the trainer's tp/pp and use
+    # the remaining cards as dp replicas (trainer-only axes are dropped); without colocation it must
+    # be given (or the engine's own width knobs must be).
     sampler_parallel_spec: Optional[str] = None
 
     # === Async & Scheduling ===

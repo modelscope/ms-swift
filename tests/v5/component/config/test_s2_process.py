@@ -914,19 +914,61 @@ def test_colocate_sampler_defaults_to_one_replica_per_card():
     assert rollout.vllm_data_parallel_size == 2
 
 
-def test_colocate_sampler_ignores_the_trainer_fsdp_axis():
-    """The sampler engine has no fsdp axis: an FSDP2 trainer still gets one replica per card."""
+@pytest.mark.parametrize(
+    'trainer_spec, expected_sampler_spec, expected_dp',
+    [
+        ('dp2', 'dp2', 2),
+        ('fsdp2', 'dp2', 2),
+        ('tp2', 'tp2', 1),
+        ('tp2pp2', 'tp2pp2', 1),
+        ('dp2tp2', 'tp2dp2', 2),
+        ('fsdp2tp2', 'tp2dp2', 2),
+        ('tp2cp2', 'tp2dp2', 2),
+        ('vpp2pp2', 'pp2', 1),
+        ('tp2ep2', 'tp2', 1),
+        ('tp2sp', 'tp2', 1),
+    ],
+)
+def test_colocate_sampler_projects_trainer_layout(trainer_spec, expected_sampler_spec, expected_dp):
+    """Keep trainer tp/pp, drop trainer-only axes, and use the remaining cards as dp replicas."""
     rollout = RolloutConfig(sampler_mode='colocate')
     process_configs(
         ModelConfig(model='m'),
         TemplateConfig(),
         DatasetConfig(),
         TrainConfig(),
-        DistributedConfig(parallel_spec='fsdp2'),
+        DistributedConfig(parallel_spec=trainer_spec),
         rollout_config=rollout,
     )
-    assert rollout.sampler_parallel_spec == 'dp2'
-    assert rollout.vllm_data_parallel_size == 2
+    assert rollout.sampler_parallel_spec == expected_sampler_spec
+    assert rollout.vllm_data_parallel_size == expected_dp
+
+
+def test_colocate_sampler_uses_axis_knobs_and_rejects_untileable_world_size():
+    from types import SimpleNamespace
+
+    from swift.dev.config.process import colocate_sampler_parallel_spec
+
+    knobbed = SimpleNamespace(world_size=4, parallel_axes={'tp_size': 2}, layout_spec='tp2')
+    assert colocate_sampler_parallel_spec(knobbed) == 'tp2dp2'
+    untileable = SimpleNamespace(world_size=3, parallel_axes={'tp_size': 2}, layout_spec='tp2')
+    with pytest.raises(ValueError, match='not divisible by'):
+        colocate_sampler_parallel_spec(untileable)
+
+
+def test_colocate_sampler_keeps_an_explicit_engine_width_knob():
+    rollout = _explicit(RolloutConfig(sampler_mode='colocate'), 'vllm_tensor_parallel_size')
+    rollout.vllm_tensor_parallel_size = 2
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='tp2pp2'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec is None
+    assert rollout.vllm_tensor_parallel_size == 2
 
 
 def test_colocate_sampler_spec_leaves_an_engine_it_cannot_split_to_validation():
