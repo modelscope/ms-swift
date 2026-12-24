@@ -9,7 +9,7 @@ from swift.megatron.utils import load_mcore_checkpoint
 from swift.rlhf_trainers.utils import identity_data_collator
 from swift.utils import get_current_device, get_logger, safe_snapshot_download
 from .base import BaseMegatronTrainer
-from .utils import compute_per_token_logps_fn, reconstruct_tensor_cp
+from .utils import compute_per_token_logps_fn, get_local_cu_seqlens_cp, reconstruct_tensor_cp
 
 logger = get_logger()
 
@@ -83,7 +83,9 @@ class MegatronRLHFTrainer(BaseMegatronTrainer):
             return per_token_logps
 
         if args.padding_free:
-            cu_seqlens = packed_seq_params.cu_seqlens_q[:num_samples + 1] // args.context_parallel_size
+            cu_seqlens = get_local_cu_seqlens_cp(packed_seq_params.cu_seqlens_q[:num_samples + 1],
+                                                 per_token_logps.shape[1], args.context_parallel_size,
+                                                 mpu.get_context_parallel_rank(), args.cp_partition_mode)
             all_logps = per_token_logps.new_zeros((num_samples, ))
             for i in range(num_samples):
                 start, end = cu_seqlens[i], cu_seqlens[i + 1]
