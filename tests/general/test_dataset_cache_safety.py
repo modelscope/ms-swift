@@ -51,6 +51,13 @@ def _iter_messages(row):
         yield json.loads(message) if isinstance(message, str) else message
 
 
+class PidPreprocessor(RowPreprocessor):
+
+    def preprocess(self, row):
+        row['worker_pid'] = os.getpid()
+        return row
+
+
 class TestDatasetCacheSafety(unittest.TestCase):
     """Cache-file identity tests for the preprocessed (map_cache) arrow files.
 
@@ -78,6 +85,11 @@ class TestDatasetCacheSafety(unittest.TestCase):
 
     def _map_cache_dir(self):
         return os.path.join(self.cache_dir, 'datasets', 'map_cache')
+
+    def test_single_process_preprocessing_runs_in_the_caller(self):
+        dataset = Dataset.from_list(SAMPLE)
+        processed = PidPreprocessor()(dataset, num_proc=1, load_from_cache_file=False, strict=True)
+        self.assertEqual(list(processed['worker_pid']), [os.getpid()] * len(dataset))
 
     def test_cache_file_name_is_versioned(self):
         dataset = Dataset.from_list(SAMPLE)
