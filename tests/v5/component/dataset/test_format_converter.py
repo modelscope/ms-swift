@@ -302,6 +302,29 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
     }]
 
 
+@pytest.mark.parametrize('role_key, content_key', [('role', 'content'), ('from', 'value'), ('speaker', 'text')])
+def test_openai_tool_calls_preserve_assistant_text(role_key, content_key):
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    kwargs = {'role_key': role_key, 'content_key': content_key} if role_key == 'speaker' else {}
+    raw = [{
+        role_key: 'human',
+        content_key: 'Weather?'
+    }, {
+        role_key: 'gpt',
+        content_key: 'Let me check.',
+        'tool_calls': [{
+            'function': {
+                'name': 'weather'
+            }
+        }]
+    }]
+    messages = OpenAIConverter(**kwargs).convert({'messages': raw})['messages']
+    assert [m['role'] for m in messages] == ['user', 'assistant', 'tool_call']
+    assert messages[1]['content'] == 'Let me check.'
+    assert messages[2]['content'] == {'name': 'weather', 'arguments': {}}
+
+
 def test_openai_parallel_tool_responses_align_by_tool_call_id():
     """Out-of-order OpenAI tool responses align to the call order before IDs are discarded."""
     from swift.dev.dataset.format_converter import OpenAIConverter
