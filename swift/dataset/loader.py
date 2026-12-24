@@ -82,6 +82,7 @@ class DatasetLoader(BaseDatasetLoader):
             retry = 1
             load_context = nullcontext
             use_hf = True
+            revision = None
             dataset_str = f'Use local folder, dataset_dir: {dataset_id}'
             # The dataset downloaded from modelscope will have an additional dataset_infos.json file.
             with safe_ddp_context('dataset_infos_rename'):
@@ -174,7 +175,8 @@ class DatasetLoader(BaseDatasetLoader):
             )
         else:
             subsets: List[SubsetDataset] = self._select_subsets(dataset_syntax.subsets, dataset_meta)
-            revision = dataset_meta.hf_revision if use_hf else dataset_meta.ms_revision
+            default_revision = dataset_meta.hf_revision if use_hf else dataset_meta.ms_revision
+            revision = dataset_syntax.revision if dataset_syntax.revision is not None else default_revision
             datasets = []
             for subset in subsets:
                 dataset = self._load_repo_dataset(
@@ -264,6 +266,7 @@ def load_dataset(
     shuffle_buffer_size: int = 1000,
     use_hf: Optional[bool] = None,
     hub_token: Optional[str] = None,
+    dataset_revision: Optional[str] = None,
     strict: bool = False,
     download_mode: Literal['force_redownload', 'reuse_dataset_if_exists'] = 'reuse_dataset_if_exists',
     columns: Optional[Dict[str, str]] = None,  # columns_mapping
@@ -307,6 +310,8 @@ def load_dataset(
             it is controlled by the environment variable `USE_HF`, which defaults to '0'.
             Default: None.
         hub_token: Authentication token for accessing private datasets on the hub. Default: None.
+        dataset_revision: Default hub revision (branch, tag, or commit) for datasets that do not
+            specify ``@revision`` inline. Takes precedence over registered dataset defaults. Default: None.
         strict: If True, raise exceptions when encountering malformed data rows.
             If False, skip invalid rows with warnings. Default: False.
         download_mode: How to handle existing cached datasets:
@@ -357,8 +362,12 @@ def load_dataset(
     use_hf_default = use_hf
     if use_hf_default is None:
         use_hf_default = True if use_hf_hub() else False
+    if isinstance(dataset_revision, str):
+        dataset_revision = dataset_revision.strip() or None
     for dataset in datasets:
         dataset_syntax = DatasetSyntax.parse(dataset)
+        if dataset_syntax.revision is None and dataset_revision is not None:
+            dataset_syntax.revision = dataset_revision
         use_hf = dataset_syntax.use_hf if dataset_syntax.use_hf is not None else use_hf_default
         # compat dataset_name
         if dataset_syntax.dataset in DATASET_MAPPING:
