@@ -2336,7 +2336,14 @@ def collate_to_grpo_micro_batch(
     batch_size = len(samples)
     logits_to_keep = None
     if use_logits_to_keep:
-        logits_to_keep = int((labels.shape[-1] - (torch.ne(labels, -100).int().argmax(-1))).max().item())
+        # The first input token has no causal predictor. Fully masked rows do not
+        # widen the scored suffix, while an all-masked batch keeps one masked slot.
+        supervised = labels[..., 1:].ne(-100)
+        if supervised.size(-1) == 0:
+            raise ValueError('GRPO scoring requires at least two input tokens')
+        suffix_lengths = supervised.size(-1) - supervised.int().argmax(-1)
+        suffix_lengths.masked_fill_(~supervised.any(-1), 0)
+        logits_to_keep = max(1, int(suffix_lengths.max().item()))
     completion_mask, seq_lengths, max_seq_len = build_completion_mask_and_seq_lengths(
         labels,
         batch_size,
