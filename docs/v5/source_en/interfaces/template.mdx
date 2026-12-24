@@ -111,6 +111,8 @@ USE_SWIFT_V5=1 swift infer --model Qwen/Qwen3.5-4B \
 
 `enable_thinking` can also be set in a sample's `chat_template_kwargs`, along with the media arguments the model supports. The automatic empty thinking mask can be turned off with `disable_ignore_empty_think`; policies written explicitly in `loss_scale` still take effect.
 
+Hy4-flash defaults to `reasoning_effort=high`. Set `enable_thinking=false` to select `no_think` and exclude structured reasoning from training targets. Without tools, historical reasoning is dropped by default. Set `preserve_thinking=true` to keep it when thinking is enabled.
+
 ## Multimodal and tool messages
 
 ```jsonl

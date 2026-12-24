@@ -111,6 +111,8 @@ USE_SWIFT_V5=1 swift infer --model Qwen/Qwen3.5-4B \
 
 也可以在样本的 `chat_template_kwargs` 中设置 `enable_thinking`，以及模型支持的媒体参数。自动空 thinking mask 可通过 `disable_ignore_empty_think` 关闭；显式写在 `loss_scale` 里的策略仍然生效。
 
+Hy4-flash 默认使用 `reasoning_effort=high`。设置 `enable_thinking=false` 会切换到 `no_think`，训练目标中将排除结构化的推理内容。未使用工具时，默认丢弃历史推理内容。开启思考模式后，可设置 `preserve_thinking=true` 保留历史推理内容。
+
 ## 多模态与工具消息
 
 ```jsonl

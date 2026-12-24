@@ -118,6 +118,56 @@ register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_c
 
 class HY4FlashTemplate(Template):
 
+    def _get_enable_thinking(self, inputs=None):
+        effort = self._get_chat_template_arg('reasoning_effort', inputs)
+        enabled = super()._get_enable_thinking(inputs)
+        if effort is None:
+            return enabled
+        if effort not in ('high', 'no_think'):
+            raise ValueError(f'Invalid Hy4-flash reasoning_effort: {effort!r}')
+        if self._explicit_enable_thinking or self._get_chat_template_arg('enable_thinking', inputs) is not None:
+            if enabled != (effort == 'high'):
+                raise ValueError(f'Conflicting enable_thinking={enabled} and reasoning_effort={effort!r}')
+        return effort == 'high'
+
+    def _get_preserve_thinking(self, inputs=None):
+        if not self._get_enable_thinking(inputs):
+            return False
+        preserve = self._get_chat_template_arg('preserve_thinking', inputs, 'preserved_thinking')
+        if preserve is None:
+            preserve = self.preserve_thinking
+        return bool(inputs and inputs.tools) if preserve is None else preserve
+
+    def _get_system(self, inputs: StdTemplateInputs) -> str:
+        system = super()._get_system(inputs) or ''
+        effort = 'high' if self._get_enable_thinking(inputs) else 'no_think'
+        return f'{system}<｜reasoning_mode:opensource｜>reasoning_effort:{effort}'
+
+    def _fold_reasoning_content(self, inputs: StdTemplateInputs) -> None:
+        # The checkpoint Jinja renders structured reasoning itself.
+        if self.template_backend == 'jinja':
+            return
+        enabled = self._get_enable_thinking(inputs)
+        for message in inputs.messages:
+            if message['role'] != 'assistant':
+                continue
+            reasoning = message.pop('reasoning', None)
+            if not enabled:
+                message.pop('reasoning_content', None)
+            elif isinstance(reasoning, str) and reasoning:
+                message['reasoning_content'] = reasoning
+        super()._fold_reasoning_content(inputs)
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        inputs.chat_template_kwargs.update(
+            reasoning_effort='high' if self._get_enable_thinking(inputs) else 'no_think',
+            preserved_thinking=self._get_preserve_thinking(inputs))
+        return super()._jinja_encode(inputs)
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # Every assistant turn, including history, needs a think block.
+        return -1
+
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
 
@@ -195,7 +245,9 @@ for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl',
             response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
             chat_sep=['<｜hy_end:opensource｜>'],
             suffix=['<｜hy_end:opensource｜>'],
-            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
+            is_thinking=True,
+            default_enable_thinking=True,
+            history_thinking_prefix='<think:opensource></think:opensource>',
             thinking_prefix='<think:opensource>',
             non_thinking_prefix='<think:opensource></think:opensource>',
             train_final_think_block='<think:opensource></think:opensource>',
