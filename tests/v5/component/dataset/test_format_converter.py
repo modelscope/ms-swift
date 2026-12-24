@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import os
 import pytest
 from datasets import Dataset as HfDataset
@@ -260,7 +261,8 @@ def test_openai_turn_pairs_expand_one_message_per_party():
 # ---- OpenAIConverter: the openai (tool_calls) dialect ----------------------------------------
 
 
-def test_openai_tool_calls_expand_into_a_tool_call_message():
+@pytest.mark.parametrize('serialize', [None, repr, json.dumps], ids=['native', 'python', 'json'])
+def test_openai_tool_calls_expand_into_a_tool_call_message(serialize):
     raw = [{
         'role': 'user',
         'content': 'weather?'
@@ -277,7 +279,7 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
         'role': 'tool',
         'content': 'sunny'
     }]
-    rows = convert_rows([{'messages': raw}])
+    rows = convert_rows([{'messages': serialize(raw) if serialize else raw}])
     assert rows == [{
         'messages': [
             {
