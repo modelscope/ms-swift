@@ -605,14 +605,15 @@ class DatasetLoader:
         A *fraction* only means something once a row budget bounds it: given ``#N``, the first
         ``N * ratio`` rows become validation. Without a budget only ratios 0 and 1 have an answer.
         """
+        if sample_count is not None:
+            dataset = dataset.take(sample_count)
+        if split_dataset_ratio <= 0:
+            return dataset, None
+        if split_dataset_ratio >= 1:
+            return None, dataset
         if sample_count is None:
-            if split_dataset_ratio <= 0:
-                return dataset, None
-            if split_dataset_ratio >= 1:
-                return None, dataset
             raise ValueError('A streaming dataset can only be split into train/val when a `#N` row '
                              'budget bounds it, e.g. `my-dataset#10000`.')
-        dataset = dataset.take(sample_count)
         val_count = int(sample_count * split_dataset_ratio)
         if val_count == 0:
             return dataset, None

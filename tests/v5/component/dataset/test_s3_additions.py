@@ -329,6 +329,17 @@ class _Sliced:
         return iter(rows[:self._take] if self._take is not None else rows)
 
 
+@pytest.mark.parametrize('budget', [0, 2, 5])
+def test_streaming_validation_only_respects_row_budget(budget):
+    from swift.dev.dataset.loader.base import DatasetInfo, DatasetLoader
+
+    loader = DatasetLoader(DatasetInfo(dataset='example', source='path', sample_count=budget))
+    stream = HfDataset.from_dict({'i': [0, 1, 2]}).to_iterable_dataset()
+    train, val = loader.post_process(stream, split_dataset_ratio=1.0)
+    assert train is None
+    assert [row['i'] for row in val] == [0, 1, 2][:budget]
+
+
 def test_streaming_split_semantics():
     """A fractional ratio needs a ``#N`` budget (refused without one); with ``#N`` the first
     N*ratio rows become validation; the degenerate ratios 0/1 answer without a budget."""
