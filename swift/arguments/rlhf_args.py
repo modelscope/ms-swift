@@ -271,6 +271,8 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
             training_args['world_size'] = self.global_world_size
 
     def __post_init__(self):
+        if self.truncation_strategy == 'message_right':
+            raise ValueError("truncation_strategy='message_right' is only supported for SFT training, not RLHF/GRPO.")
         self._process_loss_type()
         self._init_grpo()
         self._init_rm()
