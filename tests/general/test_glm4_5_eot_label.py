@@ -112,6 +112,27 @@ class TestGLM4_5EndOfTurnLabel(unittest.TestCase):
         template = get_template(self.tokenizer, template_type='glm4_5')
         self.assertEqual(template.template_meta.stop_token_id, self.tokenizer.eos_token_id)
 
+    def test_preference_answers_train_the_turn_terminator(self):
+        stop = self.tokenizer.convert_tokens_to_ids('<|user|>')
+        for mode, extra, sides in (
+            ('rlhf', {
+                'rejected_response': 'goodbye'
+            }, ('chosen', 'rejected')),
+            ('kto', {
+                'label': True
+            }, ('chosen', )),
+        ):
+            with self.subTest(mode=mode):
+                template = get_template(self.tokenizer, template_type='glm4_5')
+                template.set_mode(mode)
+                messages = [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'hello'}]
+                encoded = template.encode({'messages': messages, **extra})
+                for side in sides:
+                    self.assertEqual(encoded[f'{side}_input_ids'][-1], stop)
+                    self.assertEqual(encoded[f'{side}_labels'][-1], stop)
+                if mode == 'kto':
+                    self.assertIs(encoded['label'], True)
+
 
 if __name__ == '__main__':
     unittest.main()

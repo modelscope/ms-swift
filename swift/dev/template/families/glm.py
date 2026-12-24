@@ -302,6 +302,26 @@ register_template(GLM4vTemplateMeta(MLLMTemplateType.glm4v, template_cls=GLM4VTe
 
 class GLM4_5Template(GLM4Template):
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        if (self.template_meta.template_type != LLMTemplateType.glm4_5 or not self.is_training
+                or self.task_type != 'causal_lm' or not self.use_chat_template):
+            return super()._get_response_suffix(response_message)
+        # Only append to supervised text. Token-backed responses can carry their own per-token masks.
+        if response_message is not None:
+            content = response_message['content']
+            if isinstance(content, list) and content:
+                content = content[-1]
+            if not isinstance(content, str):
+                return []
+            for key in ('loss', 'loss_scale'):
+                value = response_message.get(key)
+                if isinstance(value, list):
+                    value = value[-1] if value else None
+                if value is not None and value <= 0:
+                    return []
+        # Reuse the next user's opener between turns and teach the same stop token on the final answer.
+        return ['<|user|>']
+
     def _jinja_encode(self, inputs: StdTemplateInputs):
         for message in inputs.messages:
             if (message['role'] == 'assistant' and isinstance(message['content'], str)

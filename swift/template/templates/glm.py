@@ -320,7 +320,7 @@ register_template(GLM4TemplateMeta(MLLMTemplateType.glm4v, template_cls=GLM4VTem
 class GLM4_5Template(GLM4Template):
 
     def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
-        if (self.template_meta.template_type != LLMTemplateType.glm4_5 or self.mode != 'train'
+        if (self.template_meta.template_type != LLMTemplateType.glm4_5 or not self.is_training
                 or self.task_type != 'causal_lm' or not self.use_chat_template):
             return super()._get_response_suffix(response_message)
         # Only append to supervised text. Token-backed responses can carry their own per-token masks.
