@@ -3,17 +3,22 @@ import pytest
 import torch
 import torch.nn.functional as F
 from accelerate import Accelerator
-from transformers import GPT2Config, GPT2LMHeadModel
+from collections import defaultdict
+from tokenizers import Tokenizer, models
+from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 from types import SimpleNamespace
 
+from swift.metrics import MeanMetric
 from swift.rlhf_trainers.dpo_trainer import DPOTrainer
+from swift.template import get_template
 
 
 def _trainer(loss_types, loss_weights, label_smoothing=0.0):
     # Exercise the real forward and mixed-loss paths without downloading a model.
     trainer = object.__new__(DPOTrainer)
     trainer.accelerator = Accelerator(cpu=True)
-    trainer.args = SimpleNamespace(use_logits_to_keep=False, ld_alpha=None, rpo_alpha=None)
+    trainer.args = SimpleNamespace(
+        use_logits_to_keep=False, ld_alpha=None, rpo_alpha=None, enable_channel_loss=False, tuner_type='full')
     trainer.template = SimpleNamespace(sequence_parallel_size=1, padding_free=False)
     trainer.loss_type = loss_types
     trainer.loss_weights = loss_weights
@@ -26,6 +31,7 @@ def _trainer(loss_types, loss_weights, label_smoothing=0.0):
     trainer.label_pad_token_id = -100
     trainer.use_weighting = False
     trainer._peft_has_been_casted_to_bf16 = False
+    trainer.custom_metrics = {mode: defaultdict(MeanMetric) for mode in ('train', 'eval')}
     config = GPT2Config(
         vocab_size=16,
         bos_token_id=1,
@@ -58,6 +64,75 @@ def _loss_and_grad(trainer):
     loss.backward()
     gradients = torch.cat([parameter.grad.flatten() for parameter in trainer.model.parameters()])
     return loss.detach(), gradients
+
+
+@pytest.mark.parametrize('packing', [False, True])
+def test_dpo_collator_keeps_one_channel_per_pair(packing):
+    vocab = {'<pad>': 0, '<eos>': 1, 'q': 2, 'a': 3, 'b': 4}
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(models.WordLevel(vocab)), pad_token='<pad>', eos_token='<eos>')
+    processor = SimpleNamespace(
+        tokenizer=tokenizer,
+        model_info=SimpleNamespace(config={}, task_type='causal_lm', max_model_len=16),
+        model_meta=SimpleNamespace(is_multimodal=False))
+    template = get_template(processor, template_type='default', use_chat_template=False, padding_free=packing)
+    template.set_mode('rlhf')
+    template.packing = packing
+    messages = [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]
+    rows = [
+        template.encode(dict(messages=messages, rejected_response='b', **extra), return_length=True)
+        for extra in ({
+            'channel': 'math'
+        }, {}, {
+            'channel': 'code'
+        })
+    ]
+    batch = [rows[:1], rows[1:]] if packing else rows
+    trainer = _trainer(['sigmoid'], None)
+    assert 'channel' not in trainer._get_data_collator(trainer.args, template)(batch)
+    trainer.args.enable_channel_loss = True
+    collate = trainer._get_data_collator(trainer.args, template)
+    assert collate(batch)['channel'] == ['math', None, 'code']
+
+
+def test_dpo_channel_loss_tracks_pairs_without_changing_gradients():
+    trainer = _trainer(['sigmoid', 'exo_pair'], [0.7, 0.3])
+    batch = _batch()
+    # Separate forwards give an independent reference for each chosen/rejected pair.
+    expected = []
+    for i in range(2):
+        pair = {k: v[[i, i + 2]] for k, v in batch.items()}
+        expected.append(trainer.get_batch_loss_metrics(trainer.model, pair)[0].item())
+    scale = torch.tensor(0.4)
+    control, _ = trainer.get_batch_loss_metrics(trainer.model, batch, pair_loss_scale=scale)
+    trainer.args.enable_channel_loss = True
+    batch['channel'] = ['math', None]
+    loss, _ = trainer.get_batch_loss_metrics(trainer.model, batch, pair_loss_scale=scale)
+    torch.testing.assert_close(loss, control, rtol=0, atol=0)
+    params = tuple(trainer.model.parameters())
+    torch.testing.assert_close(torch.autograd.grad(loss, params), torch.autograd.grad(control, params), rtol=0, atol=0)
+
+    batch['channel'] = ['math', 'math']
+    trainer.get_batch_loss_metrics(trainer.model, batch)
+    trainer.get_batch_loss_metrics(trainer.model, batch, train_eval='eval')
+    train = trainer.compute_custom_metrics(trainer.custom_metrics['train'])
+    assert train == pytest.approx({'loss_math': (2 * expected[0] + expected[1]) / 3, 'loss_None': expected[1]})
+    assert trainer.compute_custom_metrics(trainer.custom_metrics['eval'],
+                                          'eval_') == pytest.approx({'eval_loss_math': sum(expected) / 2})
+
+
+def test_dpo_channel_loss_excludes_sorted_and_batch_level_terms():
+    trainer = _trainer(['sigmoid'], [0.6])
+    batch = _batch()
+    expected, _ = trainer.get_batch_loss_metrics(trainer.model, batch)
+    trainer.args.enable_channel_loss = True
+    trainer.args.rpo_alpha = 0.2
+    trainer.loss_type += ['aot', 'aot_unpaired', 'sft']
+    trainer.loss_weights += [0.1, 0.1, 0.2]
+    batch['channel'] = ['code', 'code']
+    trainer.get_batch_loss_metrics(trainer.model, batch)
+    assert trainer.compute_custom_metrics(trainer.custom_metrics['train']) == pytest.approx(
+        {'loss_code': expected.item()})
 
 
 @pytest.mark.parametrize('label_smoothing', [0.0, 0.2])
