@@ -380,6 +380,9 @@ class Qwen4ExpLoader(Qwen3VLLoader):
     mcore_model_type = 'qwen4_exp'
     trust_remote_code = True
     models = ['Qwen/Qwen3.8-Flash-Next', 'Qwen/Qwen3.8-Flash-Next-FP8']
+    # The PLE n-gram table is pinned to host by prepare_model_for_training; a ZeRO-3 partitioner
+    # running during from_pretrained flattens it first and the offload is then skipped.
+    needs_full_params_during_load = True
 
     @property
     def model_arch(self) -> ModelArch:

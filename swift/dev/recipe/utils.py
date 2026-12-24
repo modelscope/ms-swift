@@ -5,7 +5,9 @@ import json
 import math
 import os
 import sys
+import threading
 import time
+import traceback
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -73,12 +75,29 @@ def finalize_rl_resources(
         auxiliary_closers = (*auxiliary_closers, *resources.closers())
     orig = sys.exc_info()
     errors = []
+    teardown_timeout = float(os.environ.get('SWIFT_TEARDOWN_TIMEOUT_S', '120'))
 
     def _guard(label, fn):
-        try:
-            fn()
-        except BaseException as e:
-            logger.warning('%s cleanup %s failed: %s', recipe, label, e, exc_info=True)
+        # A cleanup call can block forever on a peer that died inside a collective, which would
+        # swallow the in-flight training exception and keep the devices reserved. Bound each call
+        # and carry on; the worker is a daemon so a stuck one cannot block interpreter exit.
+        box = []
+
+        def _run():
+            try:
+                fn()
+            except BaseException as e:
+                box.append((e, traceback.format_exc()))
+
+        worker = threading.Thread(target=_run, name=f'teardown-{label}', daemon=True)
+        worker.start()
+        worker.join(teardown_timeout)
+        if worker.is_alive():
+            logger.warning('%s cleanup %s timed out after %ss; continuing teardown', recipe, label, teardown_timeout)
+            errors.append(TimeoutError(f'{label} cleanup timed out after {teardown_timeout}s'))
+        elif box:
+            e, tb = box[0]
+            logger.warning('%s cleanup %s failed: %s\n%s', recipe, label, e, tb)
             errors.append(e)
 
     closed = set()

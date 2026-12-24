@@ -55,8 +55,11 @@ def sync_weights_on_shared_devices(engine: Any,
     # Release it before the trainer reloads, otherwise the export's gather buffers have no room.
     sleep_for_rollout(sampler, sleep_level)
     # Export reads live parameter views; a trainer offloaded so the sampler could initialize
-    # holds empty views until its parameters are back on the device.
-    model.reload_to_gpu()
+    # holds empty views until its parameters are back on the device. An adapter-only publication
+    # brings back just the adapter it reads, so the base stays offloaded instead of sharing the
+    # device with the sampler's weights.
+    if not skip_base_sync:
+        model.reload_to_gpu()
     if sleep_level > 0:
         sampler.wake_up(tags=['weights'])
     result = engine.sync_weights(merge_and_sync=merge_and_sync, skip_base_sync=skip_base_sync)
