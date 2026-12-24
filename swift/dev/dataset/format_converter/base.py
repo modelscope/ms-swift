@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from typing import Any, Collection, Dict, List, Optional, Sequence, Type
 
 __all__ = [
@@ -140,7 +141,7 @@ class FormatConverter:
 
     @staticmethod
     def parse_literal(value: Any) -> Any:
-        """Parse a Python literal that arrived as a string, else pass the value through.
+        """Parse a JSON array or Python literal stored as a string, else pass the value through.
 
         DataFrame dumps store a list column as its ``repr`` (``history`` comes back as
         ``"[['q', 'a']]"``). A string that is not a literal yields ``None`` -- safe only for
@@ -148,6 +149,12 @@ class FormatConverter:
         list-or-string case.
         """
         if isinstance(value, str):
+            # JSON-encoded message lists may contain null assistant content or boolean tool arguments.
+            if value.lstrip().startswith('['):
+                try:
+                    return json.loads(value)
+                except json.JSONDecodeError:
+                    pass
             try:
                 return ast.literal_eval(value)
             except (ValueError, SyntaxError):
