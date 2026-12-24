@@ -237,9 +237,13 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
 
         if getattr(self, 'accelerator_config', None) is None:
             self.accelerator_config = {'dispatch_batches': False}
+        elif isinstance(self.accelerator_config, str) and self.accelerator_config.lstrip().startswith('{'):
+            # Transformers distinguishes inline JSON from file paths by the first character.
+            self.accelerator_config = self.accelerator_config.lstrip()
         if not (self.eval_dataset or self._val_dataset_exists):
             self.eval_strategy = 'no'
         self.training_args = TrainerFactory.get_training_args(self)
+        self._init_fsdp2_accelerator_config()
         self.training_args.remove_unused_columns = False
         self._add_version()
 
@@ -330,7 +334,7 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
         self.fsdp_config = fsdp_config_dict.get('fsdp_config', {})
 
         # Set FSDP_VERSION environment variable for accelerate to recognize FSDP2
-        fsdp_version = self.fsdp_config.get('fsdp_version', 2)
+        fsdp_version = self.fsdp_config.get('fsdp_version', self.fsdp_config.get('version', 2))
         os.environ['FSDP_VERSION'] = str(fsdp_version)
 
         # Model loading happens before the Trainer/Accelerator is created, so wire up the env vars read by
@@ -346,6 +350,32 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
         self._check_fsdp2_compatibility()
 
         logger.info(f'Using FSDP2: fsdp={self.fsdp}, fsdp_config={self.fsdp_config}')
+
+    def _init_fsdp2_accelerator_config(self) -> None:
+        """Avoid no_sync on accumulated microbatches for multimodal models with nested output layers."""
+        args = self.training_args
+        if not self.model_meta.is_multimodal or args.deepspeed_plugin is not None:
+            return
+
+        if self.fsdp:
+            if args.fsdp_plugin_args is None or args.fsdp_plugin_args['fsdp_version'] != 2:
+                return
+        elif os.environ.get('ACCELERATE_USE_FSDP', '').lower() != 'true' or os.environ.get('FSDP_VERSION') != '2':
+            return
+
+        config = args.accelerator_config
+        kwargs = config.gradient_accumulation_kwargs or {}
+        # GRPO scales the accumulation window by the sequence parallel size after Trainer initialization.
+        grpo_sp = getattr(self, 'rlhf_type', None) == 'grpo' and self.sequence_parallel_size > 1
+        if args.gradient_accumulation_steps == 1 and kwargs.get('num_steps', 1) == 1 and not grpo_sp:
+            return
+
+        if 'sync_each_batch' not in kwargs:
+            config.gradient_accumulation_kwargs = {**kwargs, 'sync_each_batch': True}
+            logger.info('Setting sync_each_batch=True for multimodal FSDP2 gradient accumulation.')
+        elif kwargs['sync_each_batch'] is False:
+            logger.warning('Explicit sync_each_batch=False enables FSDP2 no_sync during gradient accumulation. '
+                           'This can cause incorrect forward outputs on some multimodal models.')
 
     def _check_fsdp2_compatibility(self):
         """Check for incompatible argument combinations with FSDP2.
