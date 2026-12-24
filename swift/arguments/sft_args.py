@@ -13,7 +13,6 @@ from .base_args import BaseArguments
 from .tuner_args import TunerArguments
 
 logger = get_logger()
-_FSDP2_SYNC_EACH_BATCH_MODEL_TYPES = frozenset({'qwen4', 'qwen4_moe', 'qwen4_exp'})
 
 
 @dataclass
@@ -238,10 +237,13 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
 
         if getattr(self, 'accelerator_config', None) is None:
             self.accelerator_config = {'dispatch_batches': False}
-        self._init_fsdp2_accelerator_config()
+        elif isinstance(self.accelerator_config, str) and self.accelerator_config.lstrip().startswith('{'):
+            # Transformers distinguishes inline JSON from file paths by the first character.
+            self.accelerator_config = self.accelerator_config.lstrip()
         if not (self.eval_dataset or self._val_dataset_exists):
             self.eval_strategy = 'no'
         self.training_args = TrainerFactory.get_training_args(self)
+        self._init_fsdp2_accelerator_config()
         self.training_args.remove_unused_columns = False
         self._add_version()
 
@@ -332,7 +334,7 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
         self.fsdp_config = fsdp_config_dict.get('fsdp_config', {})
 
         # Set FSDP_VERSION environment variable for accelerate to recognize FSDP2
-        fsdp_version = self.fsdp_config.get('fsdp_version', 2)
+        fsdp_version = self.fsdp_config.get('fsdp_version', self.fsdp_config.get('version', 2))
         os.environ['FSDP_VERSION'] = str(fsdp_version)
 
         # Model loading happens before the Trainer/Accelerator is created, so wire up the env vars read by
@@ -349,66 +351,31 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
 
         logger.info(f'Using FSDP2: fsdp={self.fsdp}, fsdp_config={self.fsdp_config}')
 
-    def _is_fsdp2_enabled(self) -> bool:
-        if self.fsdp:
-            fsdp_config = getattr(self, 'fsdp_config', None) or {}
-            return str(fsdp_config.get('fsdp_version', 2)) == '2'
-        return (not self.deepspeed and os.environ.get('ACCELERATE_USE_FSDP', '').lower() == 'true'
-                and os.environ.get('FSDP_VERSION') == '2')
-
     def _init_fsdp2_accelerator_config(self) -> None:
-        """Default ``sync_each_batch=True`` for Qwen4 models under FSDP2 gradient accumulation.
-
-        Under ``accelerate`` FSDP2, ``_find_final_norm`` misses Qwen4's nested
-        ``hyper_connection_mixer`` (``Qwen4*TextGatedResidual``), leaving it in the root
-        FSDP parameter group (``reshard_after_forward=False``). Skipping gradient sync with
-        ``no_sync`` (``set_requires_gradient_sync(False)``) across accumulated microbatches
-        can corrupt ``hyper_connection_mixer`` forward outputs on subsequent microbatches,
-        whereas syncing each microbatch stays bit-exact. Respects any explicit user
-        ``sync_each_batch`` setting.
-        """
-        if not self._is_fsdp2_enabled():
-            return
-        if getattr(self, 'model_type', None) not in _FSDP2_SYNC_EACH_BATCH_MODEL_TYPES:
+        """Avoid no_sync on accumulated microbatches for multimodal models with nested output layers."""
+        args = self.training_args
+        if not self.model_meta.is_multimodal or args.deepspeed_plugin is not None:
             return
 
-        acc_cfg = self.accelerator_config
-        if isinstance(acc_cfg, str):
-            acc_cfg = json_parse_to_dict(acc_cfg, strict=False)
-            if not isinstance(acc_cfg, dict):
+        if self.fsdp:
+            if args.fsdp_plugin_args is None or args.fsdp_plugin_args['fsdp_version'] != 2:
                 return
-        elif hasattr(acc_cfg, 'to_dict'):
-            acc_cfg = acc_cfg.to_dict()
-        elif isinstance(acc_cfg, dict):
-            acc_cfg = dict(acc_cfg)
-        else:
+        elif os.environ.get('ACCELERATE_USE_FSDP', '').lower() != 'true' or os.environ.get('FSDP_VERSION') != '2':
             return
 
-        raw_grad_acc_kwargs = acc_cfg.get('gradient_accumulation_kwargs')
-        if raw_grad_acc_kwargs is not None and not isinstance(raw_grad_acc_kwargs, dict):
-            return
-        grad_acc_kwargs = dict(raw_grad_acc_kwargs or {})
-
-        has_grad_accum = (
-            self.gradient_accumulation_steps is None or self.gradient_accumulation_steps > 1
-            or (grad_acc_kwargs.get('num_steps') or 1) > 1 or getattr(self, 'sequence_parallel_size', 1) > 1)
-        if not has_grad_accum:
+        config = args.accelerator_config
+        kwargs = config.gradient_accumulation_kwargs or {}
+        # GRPO scales the accumulation window by the sequence parallel size after Trainer initialization.
+        grpo_sp = getattr(self, 'rlhf_type', None) == 'grpo' and self.sequence_parallel_size > 1
+        if args.gradient_accumulation_steps == 1 and kwargs.get('num_steps', 1) == 1 and not grpo_sp:
             return
 
-        if 'sync_each_batch' in grad_acc_kwargs:
-            if grad_acc_kwargs['sync_each_batch'] is False:
-                logger.warning('Explicit accelerator_config.gradient_accumulation_kwargs.sync_each_batch=False '
-                               f'is set for model_type={self.model_type!r} under FSDP2. '
-                               'Disabling per-microbatch gradient sync with FSDP2 no_sync can corrupt '
-                               'hyper_connection_mixer forward outputs on accumulated microbatches.')
-            return
-
-        grad_acc_kwargs['sync_each_batch'] = True
-        acc_cfg['gradient_accumulation_kwargs'] = grad_acc_kwargs
-        self.accelerator_config = acc_cfg
-        logger.info('Setting accelerator_config.gradient_accumulation_kwargs.sync_each_batch=True '
-                    f'for model_type={self.model_type!r} under FSDP2 to avoid FSDP2 no_sync '
-                    'forward corruption on hyper_connection_mixer.')
+        if 'sync_each_batch' not in kwargs:
+            config.gradient_accumulation_kwargs = {**kwargs, 'sync_each_batch': True}
+            logger.info('Setting sync_each_batch=True for multimodal FSDP2 gradient accumulation.')
+        elif kwargs['sync_each_batch'] is False:
+            logger.warning('Explicit sync_each_batch=False enables FSDP2 no_sync during gradient accumulation. '
+                           'This can cause incorrect forward outputs on some multimodal models.')
 
     def _check_fsdp2_compatibility(self):
         """Check for incompatible argument combinations with FSDP2.
