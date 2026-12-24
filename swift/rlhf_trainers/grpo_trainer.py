@@ -2233,14 +2233,18 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         args = self.args
         device = self.accelerator.device
 
-        if not isinstance(reward_funcs, list):
-            reward_funcs = [reward_funcs]
+        # Keep the caller's configuration reusable across trainer instances.
+        reward_funcs = list(reward_funcs) if isinstance(reward_funcs, list) else [reward_funcs]
 
         if reward_funcs:
             for i, reward_func in enumerate(reward_funcs):
                 if reward_func in orms:
                     reward_func_class = orms[reward_func]
                     reward_funcs[i] = reward_func_class(args=args)
+                elif isinstance(reward_func, str) and reward_func == 'rlpr':
+                    # Only the Transformers trainer can supply the live policy to this reward.
+                    from .rlpr import RLPR
+                    reward_funcs[i] = RLPR(self)
                 elif not callable(reward_func):
                     raise ValueError(f'reward_function {reward_func} is not implemented in swift.rewards')
 

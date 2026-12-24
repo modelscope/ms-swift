@@ -145,6 +145,18 @@ A conversation between User and Assistant. The user asks a question, and the Ass
 - soft_max_length: 论文中的L_max，模型的最大生成长度，默认等于max_completion_length
 - soft_cache_length: 论文中的L_cache，控制长度惩罚区间，区间为[soft_max_length-soft_cache_length, soft_max_length]
 
+### 6. **rlpr**
+
+在 Transformers GRPO 中使用 `--reward_funcs rlpr`，适用于 Swift 模板后端的单轮文本生成。数据集需要用非空字符串 `solution` 提供参考答案，例如
+
+```json
+{"messages": [{"role": "user", "content": "6 乘 7 等于多少？请在 <think>...</think> 中推理，再给出答案。"}], "solution": "42"}
+```
+
+按照 [RLPR 论文公式 2 和 4](https://arxiv.org/abs/2506.18254)，当前策略分别在有、无生成推理过程的条件下预测同一参考答案。只统计参考答案各 token 的概率，取两组算术平均值之差并截断到 `[0, 1]`。若推理后使用 `<answer>` 标签，两种条件下都保留该开始标签。
+
+回复开头没有非空 `<think>...</think>` 块时奖励为零。每条样本增加两次无梯度前向计算，两组分别组批。评分使用此时的策略权重，原有的 GRPO 采样及优势估计设置保持不变。
+
 ## 注意事项
 
 如果需要在奖励函数中加载模型，默认会使用训练的 deepspeed 插件（transformers逻辑），zero3下可能会导致模型无法正常推理，参考该[issue](https://github.com/modelscope/ms-swift/issues/4580)来跳过 deepspeed 初始化环境
