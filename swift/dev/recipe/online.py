@@ -78,12 +78,14 @@ def publish_policy(
     so only the policy holds the shared devices while it publishes. ``merge_and_sync`` selects the
     publication protocol: False publishes the base once and the adapter alone after that, which is
     what an adapter run wants; True folds the adapter into the base and publishes the whole model.
+    A vLLM engine serving LoRA loaded the base checkpoint itself, so the base is not shipped to it.
     """
     from swift.dev.builder.streaming import offload_kwargs
     from swift.dev.recipe.offload import sync_weights_on_shared_devices
 
+    skip_base_sync = bool(rollout_config.vllm_engine_kwargs.get('enable_lora'))
     if not colocate:
-        engine.sync_weights(merge_and_sync=merge_and_sync)
+        engine.sync_weights(merge_and_sync=merge_and_sync, skip_base_sync=skip_base_sync)
         return
     for companion in companion_models:
         companion.offload_to_cpu(**offload_kwargs(rollout_config))
@@ -95,7 +97,8 @@ def publish_policy(
         sampler,
         offload_kwargs=offload_kwargs(rollout_config),
         sleep_level=rollout_config.sleep_level,
-        merge_and_sync=merge_and_sync)
+        merge_and_sync=merge_and_sync,
+        skip_base_sync=skip_base_sync)
     if on_lend is not None:
         on_lend()
 

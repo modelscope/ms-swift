@@ -2375,6 +2375,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         """
         return
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        """Return the final answer suffix, or the boundary to supervise between turns if no message is given."""
+        return self.template_meta.suffix
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -2520,7 +2524,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     add_eos = ((self.is_training or self.task_type != 'causal_lm') and not sep_token
                                and not endswith_stop_words)
                 if add_eos:
-                    extra_context_list = template_meta.suffix
+                    extra_context_list = self._get_response_suffix(response_message)
                     extra_context_type = ContextType.SUFFIX
             elif response_prefix:
                 # final round and during inference.
@@ -2685,7 +2689,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
             input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
                                                                       protected_boundaries)
-        suffix = self._encode_context_list(self.template_meta.suffix)[0]
+        suffix = self._encode_context_list(self._get_response_suffix())[0]
         self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids

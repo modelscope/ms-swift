@@ -1,7 +1,32 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+from transformers import PretrainedConfig
+
 from .base import ModelArch, ModelLoader, register_model
+
+try:
+    from huggingface_hub.dataclasses import strict
+    _HAS_HF_STRICT = True
+except ImportError:
+    _HAS_HF_STRICT = False
+
+    def strict(cls):
+        return cls
+
+
+try:
+    from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
+    _HAS_DEEPSEEK_V4_CONFIG = True
+except ImportError:
+    _HAS_DEEPSEEK_V4_CONFIG = False
+    DeepseekV4Config = PretrainedConfig
+
+
+def _require_v41_native_deps() -> None:
+    if not (_HAS_DEEPSEEK_V4_CONFIG and _HAS_HF_STRICT):
+        raise ImportError('DeepSeek-V4.1 requires transformers/models/deepseek_v4 and '
+                          'huggingface_hub.dataclasses.strict; install a newer transformers/huggingface_hub.')
 
 
 @register_model
@@ -479,9 +504,9 @@ def register_v41_auto() -> None:
 @register_model
 class DeepseekV41Loader(ModelLoader):
     """DeepSeek-V4.1: a composite ``deepseek_v41`` config (text + vision) whose ``model_type``s are
-    unknown to transformers. ``build_config`` registers lightweight config classes so AutoConfig can
-    load the on-disk config; the text config subclasses the native DeepseekV4Config and only adds
-    the CSA2 source-layer routing fields."""
+    unknown to transformers. The lightweight config classes above register themselves on import
+    (the text config subclasses the native DeepseekV4Config and only adds the CSA2 source-layer
+    routing fields); ``build_config`` adds the matching model-class registration."""
 
     model_type = 'deepseek_v41'
     model_cls = 'transformers:AutoModelForCausalLM'
@@ -490,7 +515,7 @@ class DeepseekV41Loader(ModelLoader):
     tags = ['vision']
     is_multimodal = True
     worker_setup_hooks = (f'{__name__}:register_v41_auto', )
-    models = [('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash')]
+    models = [('deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1214')]
 
     @property
     def model_arch(self) -> ModelArch:
@@ -501,6 +526,7 @@ class DeepseekV41Loader(ModelLoader):
         )
 
     def build_config(self, model_dir: str, **kwargs):
+        _require_v41_native_deps()
         register_v41_auto()
 
         # Rollout requires vLLM's native DeepSeek-V4.1 implementation: reusing the V4 model omits Engram/CSA2 and
@@ -512,6 +538,8 @@ class DeepseekV41Loader(ModelLoader):
         from transformers import AutoModelForCausalLM
         from transformers.models.deepseek_v4.modeling_deepseek_v4 import DeepseekV4ForCausalLM
 
+        # AutoModelForCausalLM(config) needs a registered class for the composite config;
+        # a thin text-only wrapper suffices for enumerating LoRA targets.
         class DeepseekV41ForCausalLM(DeepseekV4ForCausalLM):
             config_class = config_cls
 
@@ -530,6 +558,25 @@ class DeepseekV41Loader(ModelLoader):
         if config is not None:
             cls._register_v41_causal_lm(type(config))
         return super().resolve_model_cls(config)
+
+
+@register_model
+class DeepseekV411017Loader(DeepseekV41Loader):
+    """DeepSeek-V4.1 base / 1017: same weights layout as 1214, older tokenizer boundary semantics.
+
+    ``config.json`` is identical to 1214, so official repo ids are the default selector; a local
+    directory or custom repo id must pass ``--model_type deepseek_v41_1017`` (or ``--template
+    deepseek_v41_1017``) explicitly.
+    """
+
+    model_type = 'deepseek_v41_1017'
+    template = 'deepseek_v41_1017'
+    architectures = []  # template variant of deepseek_v41
+    mcore_model_type = 'deepseek_v41'
+    models = [
+        ('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash'),
+        ('deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'),
+    ]
 
 
 @register_model

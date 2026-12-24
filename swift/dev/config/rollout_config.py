@@ -31,7 +31,7 @@ class RolloutConfig(Config):
     vllm_disable_cascade_attn: bool = False
     vllm_mm_processor_cache_gb: Optional[float] = None
     vllm_speculative_config: Optional[Dict[str, Any]] = None
-    vllm_engine_kwargs: Optional[Dict[str, Any]] = None
+    vllm_engine_kwargs: Dict[str, Any] = field(default_factory=dict)
     vllm_data_parallel_size: int = 1
 
     # === SGLang Engine Parameters ===

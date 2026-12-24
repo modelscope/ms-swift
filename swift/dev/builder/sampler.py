@@ -89,8 +89,8 @@ _POOLING_TASK_MAP = {
     'embedding': 'embed',
     'seq_cls': 'classify',
     'reranker': 'classify',
-    # System-1 scoring: only SGLang serves the decision pooler, and only for the kev / clef
-    # families; other families fall back to the transformers forward in the inferencer.
+    # System-1 scoring: vLLM serves the d3 / clef poolers, SGLang the kev / clef ones; an explicit
+    # sampler that cannot score the record's family is refused in the inferencer's decision router.
     'decision': 'decision',
 }
 
@@ -296,11 +296,6 @@ def build_sampler(
     if task_type not in _GENERATIVE_TASK_TYPES and not is_pooling:
         raise ValueError(f'build_sampler got task_type={task_type!r}; expected one of the generation tasks '
                          f'{list(_GENERATIVE_TASK_TYPES)} or the pooling tasks {sorted(_POOLING_TASK_MAP)}.')
-    if task_type == 'decision' and isinstance(backend, str) and backend != 'sglang':
-        # A custom sampler (a class, not a built-in name) owns its own decision support; the built-in
-        # vLLM pooling runner has no decision head and transformers has no pooling head at all.
-        raise ValueError(f'task_type="decision" is served by the SGLang sampler only, got backend={backend!r}. '
-                         'Use --sampler sglang for a kev / clef checkpoint, or the transformers forward.')
     if backend == 'openai':
         return _build_openai_sampler(model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
     sampler_cls, engine = _resolve_sampler(backend)

@@ -105,4 +105,4 @@ USE_SWIFT_V5=0 swift export \
 ## 了解更多
 
 - 更多Shell脚本：[https://github.com/modelscope/ms-swift/tree/main/examples](https://github.com/modelscope/ms-swift/tree/main/examples)
-- 使用Python：[https://github.com/modelscope/ms-swift/blob/main/examples/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb](https://github.com/modelscope/ms-swift/blob/main/examples/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb)
+- 使用Python：[https://github.com/modelscope/ms-swift/blob/main/examples/v4/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb](https://github.com/modelscope/ms-swift/blob/main/examples/v4/notebook/qwen2_5-self-cognition/self-cognition-sft.ipynb)

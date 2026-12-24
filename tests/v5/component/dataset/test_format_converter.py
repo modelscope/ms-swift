@@ -31,6 +31,13 @@ def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
         assert row['messages'][0]['content'].startswith(source['query'])
 
 
+def test_solution_column_survives_as_reward_reference():
+    """A legacy dataset using ``solution`` as both response and reward reference keeps the column."""
+    got = convert_rows([{'problem': '1+1?', 'solution': '2'}])
+    assert got[0]['messages'][-1]['content'] == '2'
+    assert got[0]['solution'] == '2'
+
+
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 
@@ -177,11 +184,38 @@ def test_response_collapses_a_multi_answer_list_to_the_first():
     assert rows[0]['messages'][-1] == {'role': 'assistant', 'content': 'a1'}
 
 
+@pytest.mark.parametrize('role_key', ['speaker', 'role', 'from'])
+def test_preference_detects_dialogues_with_configured_role_key(role_key):
+    from swift.dev.dataset.format_converter import get_converter
+
+    options = {'role_key': role_key} if role_key == 'speaker' else {}
+    converter = get_converter(['chosen', 'rejected'], content_key='text', **options)
+
+    def dialogue(answer):
+        return [{role_key: 'human', 'text': 'q'}, {role_key: 'gpt', 'text': answer}]
+
+    row = converter.convert({'chosen': dialogue('yes'), 'rejected': dialogue('no')})
+    for key, answer in [('messages', 'yes'), ('rejected_messages', 'no')]:
+        assert row[key] == [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': answer}]
+
+
 def test_response_keeps_rejected_response_flat():
     """The template owns expanding ``rejected_response``; the converter must not do it early."""
     rows = convert_rows([{'query': 'q', 'response': 'a', 'rejected_response': 'bad'}])
     assert rows[0]['rejected_response'] == 'bad'
     assert 'rejected_messages' not in rows[0]
+
+
+@pytest.mark.parametrize('key', ['response', 'answer'])
+def test_preference_preserves_response_without_chosen(key):
+    row = convert_rows([{'query': 'q', key: 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
+    assert row['rejected_response'] == 'bad'
+
+
+def test_preference_explicit_chosen_takes_priority():
+    row = convert_rows([{'query': 'q', 'response': 'other', 'chosen': 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
 
 
 # ---- AlpacaConverter -------------------------------------------------------------------------

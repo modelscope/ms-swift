@@ -298,3 +298,22 @@ def test_an_epoch_end_delivery_saves_unless_the_run_ends_there(loop):
     state.save_on_epoch_end = True
     _fit_with_epoch_save(state, _Driver(loop, []), loop)
     assert loop == ['publish', 'batch', 'state', 'close']
+
+
+def test_publish_policy_lora_uses_twinkle_manager_sync_signature():
+    """vLLM enable_lora must not pass twinkle CheckpointEngineManager an unknown kwarg."""
+    from swift.dev.recipe.online import publish_policy
+
+    calls = []
+
+    class _Manager:
+
+        def sync_weights(self, merge_and_sync=True, skip_base_sync=False):
+            calls.append((merge_and_sync, skip_base_sync))
+
+    rollout_config = SimpleNamespace(vllm_engine_kwargs={'enable_lora': True})
+    publish_policy(_Manager(), rollout_config, None, None, colocate=False, merge_and_sync=False)
+    assert calls == [(False, True)]
+
+    publish_policy(_Manager(), SimpleNamespace(vllm_engine_kwargs={}), None, None, colocate=False)
+    assert calls == [(False, True), (True, False)]

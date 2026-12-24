@@ -359,7 +359,7 @@ class MuseGlimmerLoader(ModelLoader):
     requires = ['transformers>=5.15']
     tags = ['vision', 'video']
     is_multimodal = True
-    models = ['meta-models/Muse-Glimmer-30B']
+    models = ['meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-1.5-30B']
 
     @property
     def model_arch(self) -> ModelArch:

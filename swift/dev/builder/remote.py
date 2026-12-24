@@ -479,7 +479,12 @@ class RemoteWeightSync:
             if uri in self._snapshots:
                 self._unconfirmed.setdefault(uri, set()).add(request_id)
 
-    def sync_weights(self, merge_and_sync: bool = True) -> None:
+    def sync_weights(self, merge_and_sync: bool = True, skip_base_sync: bool = False) -> None:
+        """Publish the remote policy snapshot to the sampler.
+
+        Remote publish always ships a full snapshot; ``merge_and_sync`` / ``skip_base_sync``
+        exist for WeightSync protocol compatibility and are intentionally unused.
+        """
         with self._publish_lock:
             if self._closed:
                 raise RuntimeError('Remote weight sync is closed.')

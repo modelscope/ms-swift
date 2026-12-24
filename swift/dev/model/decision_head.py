@@ -341,6 +341,10 @@ class ScoringHead(nn.Module):
     # Set by subclasses over an encoder-style backbone: the forward already returns
     # `last_hidden_state` and no lm logits, so the loader's wrapper reads it directly.
     encoder_backbone: bool = False
+    # Set by subclasses whose reference implementation reads the backbone's FINAL-NORM hidden
+    # states (e.g. clef's joint schema head). The wrapper then normalizes `hidden_states[-1]`
+    # (pre-norm, the only form a CausalLM forward exposes) before feeding the head.
+    final_norm_hidden: bool = False
     head_type: Optional[str] = None
     # (filename, environment override, optional subdirectory). Any factory artifact takes
     # precedence over saved metadata, including incomplete factories, which must still fail.
@@ -1130,6 +1134,9 @@ class ClefJointSchemaHead(ScoringHead):
     needs_output_embeddings = True
     needs_lm_logits = False
     keep_fp32 = False
+    # This head's readout is defined against post-final-norm hidden states; the wrapper
+    # applies the backbone's final norm before feeding the head.
+    final_norm_hidden = True
     head_type = 'clef'
     factory_artifacts = (
         ('joint_head_config.json', 'CLEF_JOINT_HEAD_CONFIG', None),
@@ -1201,8 +1208,8 @@ class ClefJointSchemaHead(ScoringHead):
                                                                                                  Any]) -> ScoringOutput:
         input_ids = meta.get('input_ids')
         if input_ids is None:
-            raise ValueError('ClefJointSchemaHead requires meta["input_ids"] '
-                             '(stashed by ClefTemplate._post_encode before the base drops it).')
+            raise ValueError('ClefJointSchemaHead requires meta["input_ids"] (the collated token ids the '
+                             'model forward carries alongside decision_meta).')
         if getattr(self, '_output_embeddings', None) is None:
             raise RuntimeError('ClefJointSchemaHead needs output embeddings; the loader must call '
                                'set_output_embeddings (needs_output_embeddings=True).')

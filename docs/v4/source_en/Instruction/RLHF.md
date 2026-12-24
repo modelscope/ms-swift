@@ -15,7 +15,7 @@ For RLHF training of text models or multimodal large models using a custom datas
 ## GRPO
 [Paper on arXiv](https://arxiv.org/abs/2402.03300)
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo).
+Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/grpo).
 
 ## DPO
 [Paper on arXiv](https://arxiv.org/abs/2305.18290)
@@ -38,8 +38,8 @@ By setting the hyperparameter `rpo_alpha`, a certain proportion of SFT loss can 
 
 Training script references:
 
-- [DPO script](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/dpo)
-- [MPO script](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/mpo.sh)
+- [DPO script](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/dpo)
+- [MPO script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/mpo.sh)
 
 ## RM
 [Paper on arXiv](https://arxiv.org/abs/2203.02155)
@@ -62,7 +62,7 @@ $
 - $m$: Margin term that encourages the model to distinguish between samples of different difficulty levels. The dataset needs to provide a `margin` column for this; by default, it is 0. This term is also introduced in [the paper](https://arxiv.org/pdf/2307.09288).
 
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/rm).
+Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/rm).
 
 ## PPO
 [Paper on arXiv](https://arxiv.org/abs/2203.02155)
@@ -103,7 +103,7 @@ Let $n_D$ and $n_U$ represent the number of preferred and rejected samples in th
 Training script:
 Train using data in the $(x,y,\text{label})$ format.
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/kto.sh).
+Reference the training script [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/kto.sh).
 
 ## CPO
 [Paper on arXiv](https://arxiv.org/abs/2401.08417)
@@ -113,7 +113,7 @@ Hyperparameters:
 - beta: Coefficient before the implicit reward, default is 0.1.
 - cpo_alpha: Coefficient for NLL loss, default is 1.0.
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/cpo.sh).
+Reference the training script [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/cpo.sh).
 
 ## ORPO
 [Paper on arXiv](https://arxiv.org/abs/2403.07691)
@@ -124,7 +124,7 @@ Hyperparameters:
 
 Note: ORPO uses the parameter `--beta` to pass the hyperparameter `lambda`.
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/orpo.sh).
+Reference the training script [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/orpo.sh).
 
 ## SimPO
 [Paper on arXiv](https://arxiv.org/abs/2405.14734)
@@ -135,4 +135,4 @@ Hyperparameters:
 - simpo_gamma: Reward margin term, default is 1.0.
 - cpo_alpha: The mixed CPO NLL loss for improving training stability; defaults to 1.0, set to 0.0 to use the original SimPO algorithm.
 
-Reference the training script [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/simpo.sh).
+Reference the training script [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/simpo.sh).

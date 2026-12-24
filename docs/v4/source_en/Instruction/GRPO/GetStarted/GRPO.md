@@ -106,7 +106,7 @@ optimizer.step()
 </details>
 
 
-For training script examples, refer to [examples](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo).
+For training script examples, refer to [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/grpo).
 
 For GRPO parameters, refer to the [documentation](../../../Instruction/Command-line-parameters.md#grpo-arguments)
 

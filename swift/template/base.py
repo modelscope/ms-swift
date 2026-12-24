@@ -23,8 +23,8 @@ from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import strtobool
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
-from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, remove_arrow_padding, remove_response,
-                         retry_decorator, to_device)
+from swift.utils import (Processor, ProcessorMixin, get_env_args, get_logger, get_packed_seq_params,
+                         remove_arrow_padding, remove_response, retry_decorator, to_device)
 from .template_inputs import StdTemplateInputs, TemplateInputs
 from .utils import (Context, ContextType, ResponseTokens, StopWordsCriteria, fetch_one, findall, get_last_user_round,
                     get_token_backed_response_ids, split_str_parts_by)
@@ -1556,6 +1556,10 @@ class Template(ProcessorMixin):
         """
         return
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        """Return the final answer suffix, or the boundary to supervise between turns if no message is given."""
+        return self.template_meta.suffix
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -1657,7 +1661,7 @@ class Template(ProcessorMixin):
                     add_eos = (self.is_training or add_eos == 'auto'
                                or self.task_type != 'causal_lm') and not sep_token and not endswith_stop_words
                 if add_eos:
-                    extra_context_list = template_meta.suffix
+                    extra_context_list = self._get_response_suffix(response_message)
                     extra_context_type = ContextType.SUFFIX
             elif response_prefix:
                 # final round and during inference.
@@ -1826,7 +1830,7 @@ class Template(ProcessorMixin):
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
             input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
                                                                       protected_boundaries)
-        suffix = self._encode_context_list(self.template_meta.suffix)[0]
+        suffix = self._encode_context_list(self._get_response_suffix())[0]
         self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids
@@ -2362,6 +2366,12 @@ class Template(ProcessorMixin):
         res.update(self._data_collator_mm_data(batch))
         if self.use_megatron:
             res['seq_lens'] = real_seq_lens  # CP locates the last token.
+        # Padding free: build the varlen metadata once per batch (on CPU) so that
+        # each attention layer does not derive it from position_ids on the GPU.
+        if (self.padding_free and not self.use_megatron and 'cu_seq_lens_q' not in res
+                and isinstance(res.get('position_ids'), torch.Tensor) and res['position_ids'].ndim == 2
+                and res['position_ids'].shape[0] == 1):
+            res.update(get_packed_seq_params(res['position_ids']))
         return res
 
     def _pad_3d_position_ids(self,

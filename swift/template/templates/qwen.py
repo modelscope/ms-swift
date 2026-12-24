@@ -777,6 +777,19 @@ register_template(
 
 register_template(
     QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_nothinking,
+        template_cls=Qwen3_5Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        # Qwen3.5-0.8B/2B (and their Base models) ship a chat template that defaults
+        # to non-thinking; the larger Qwen3.5 models default to thinking.
+        default_enable_thinking=False,
+        agent_template='qwen3_5',
+        is_thinking=True))
+
+register_template(
+    QwenTemplateMeta(
         MLLMTemplateType.qwen3_8,
         template_cls=Qwen3_8Template,
         default_system=None,
