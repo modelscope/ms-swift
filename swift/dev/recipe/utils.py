@@ -1922,7 +1922,7 @@ def build_rl_sampler(
         # The policy trains its adapter in process and publishes it over the weight-sync channel, so
         # the engine has to accept LoRA before its first request; the protocol half of the same
         # decision (merge_and_sync) is taken where the run publishes.
-        enable_synced_lora(sampler_engine_args, tuner_config)
+        enable_synced_lora(sampler_engine_args, backend, tuner_config)
     if resource_plan is not None:
         return build_sampler(
             model_config,

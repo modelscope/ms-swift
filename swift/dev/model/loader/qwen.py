@@ -398,7 +398,6 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         import torch
         import torch.distributed as dist
         from peft import PeftModel
-        from twinkle.model.transformers.strategy import DeepSpeedStrategy, NativeFSDPStrategy
 
         from ._qwen4_exp import attach_host_tables, iter_ple_tables, maybe_offload, parse_cpu_offload
 
@@ -413,18 +412,12 @@ class Qwen4ExpLoader(Qwen3VLLoader):
                                          } and not getattr(module, '_swift_no_grad', False):
                 module.forward = torch.no_grad()(module.forward)
                 module._swift_no_grad = True
-        tables = list(iter_ple_tables(model))
-        if not tables:
+        if not list(iter_ple_tables(model)):
             return
-        offload = parse_cpu_offload()
-        if offload and isinstance(strategy, DeepSpeedStrategy) and strategy.is_zero_stage(3):
-            logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
-                           'before it can be moved to host memory. Use FSDP2 to train this model with '
-                           'the table offloaded.')
-        elif offload and any(table.weight.requires_grad for _, _, table in tables):
-            logger.warning('The PLE n-gram table is offloaded to host memory and frozen. '
-                           'Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to train it on the accelerator.')
-        if offload and isinstance(strategy, NativeFSDPStrategy):
+        if parse_cpu_offload():
+            # Both helpers decide from the table itself -- a deferred one is materialized from the base
+            # checkpoint, a materialized one is offloaded by ``maybe_offload`` -- so no strategy is asked
+            # which one applies.
             error = None
             try:
                 attach_host_tables(model, self.model_info.model_dir)

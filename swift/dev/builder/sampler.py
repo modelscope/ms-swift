@@ -132,22 +132,26 @@ def build_engine_args(backend: str,
             if backend == 'sglang':
                 key = sglang_rename.get(key, key)
             result[key] = value
-    # Drop only knobs still at their Config default that the installed sglang no longer accepts;
-    # a user-changed value is left in and raises at the sampler instead of being silenced.
-    if backend == 'sglang':
-        from twinkle.sampler.sglang_sampler import sglang_engine_arg_names
-
-        accepted = sglang_engine_arg_names()
-        if accepted is not None:
+    # Drop only knobs still at their Config default that the installed engine no longer accepts; a
+    # user-changed value is left in and raises at the sampler instead of being silenced. A knob the
+    # twinkle engine takes itself is not engine-version detail, so it is exempt from the drop.
+    if backend in ('sglang', 'vllm'):
+        if backend == 'sglang':
+            from twinkle.sampler.sglang_sampler import sglang_engine_arg_names as engine_arg_names
             own_params = {'tensor_parallel_size', 'data_parallel_size', 'enable_memory_saver'}
+        else:
+            from twinkle.sampler.vllm_sampler import vllm_engine_arg_names as engine_arg_names
+            own_params = set()
+        accepted = engine_arg_names()
+        if accepted is not None:
             defaults = {
-                name[len('sglang_'):]: field.default
-                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith('sglang_')
+                name[len(prefix):]: field.default
+                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith(prefix)
             }
             retired = sorted(k for k in result
                              if k not in accepted and k not in own_params and result[k] == defaults.get(k))
             if retired:
-                logger.warning(f'sglang config: dropping retired/unknown engine knobs at default {retired}')
+                logger.warning(f'{backend} config: dropping retired/unknown engine knobs at default {retired}')
                 for k in retired:
                     del result[k]
     engine_kwargs = getattr(rollout_config, f'{prefix}engine_kwargs', None) or {}
@@ -441,7 +445,8 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
         kwargs.setdefault('max_lora_rank', _max_adapter_rank(adapters))
     elif backend == 'sglang':
         kwargs.setdefault('enable_lora', True)
-        kwargs.setdefault('max_loras_per_batch', len(adapters))
+        # The sampler maps this engine-neutral slot cap to the installed sglang's own knob.
+        kwargs.setdefault('max_loras', len(adapters))
         # sglang requires max_lora_rank and lora_target_modules up front; derive the TRAINED
         # suffixes from the weights (not the config regex). Explicit engine_args win via setdefault.
         kwargs.setdefault('max_lora_rank', _max_adapter_rank(adapters))
@@ -451,17 +456,17 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
 def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) -> bool:
     """Whether a rollout engine on ``backend`` can take the policy adapter alone over its LoRA channel.
 
-    An online-RL policy publishes its base once and the adapter alone after that, and the engine
-    loads that adapter from tensors: only vLLM does (sglang registers adapters from a path). vLLM's
-    PEFTHelper then refuses everything but plain LoRA -- no DoRA, no adapter bias, no
-    modules_to_save -- so every other tuner keeps publishing merged weights.
+    An online-RL policy publishes its base once and the adapter alone after that: vLLM loads the
+    adapter from tensors, sglang materializes it to a path and registers it there. Either way plain
+    LoRA only -- no DoRA, no adapter bias, no modules_to_save -- so every other tuner keeps
+    publishing merged weights.
     """
-    if backend != 'vllm' or tuner_config is None or tuner_config.tuner != 'lora':
+    if backend not in ('vllm', 'sglang') or tuner_config is None or tuner_config.tuner != 'lora':
         return False
     return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
 
 
-def enable_synced_lora(kwargs: Dict[str, Any], tuner_config: 'TunerConfig') -> None:
+def enable_synced_lora(kwargs: Dict[str, Any], backend: str, tuner_config: 'TunerConfig') -> None:
     """Turn on the engine's LoRA machinery for an adapter that arrives over the weight-sync channel.
 
     Unlike :func:`_enable_lora` there is no adapter directory to read ``r`` from -- the policy trains
@@ -469,8 +474,21 @@ def enable_synced_lora(kwargs: Dict[str, Any], tuner_config: 'TunerConfig') -> N
     gate on :func:`supports_synced_lora`; explicit engine_args still win via setdefault.
     """
     kwargs.setdefault('enable_lora', True)
-    kwargs.setdefault('max_loras', 1)
     kwargs.setdefault('max_lora_rank', tuner_config.lora_rank)
+    if backend == 'sglang':
+        kwargs.setdefault('lora_target_modules', _synced_lora_target_modules(tuner_config))
+    # One resident adapter is all a synced policy needs; the sampler maps this engine-neutral cap to the
+    # installed engine's own knob.
+    kwargs.setdefault('max_loras', 1)
+
+
+def _synced_lora_target_modules(tuner_config: 'TunerConfig') -> List[str]:
+    """sglang's ``lora_target_modules`` for an in-process adapter: the tuner's own targets, with the
+    ``all`` / ``all-linear`` sentinels folded into sglang's ``all``."""
+    targets = [module for module in (tuner_config.target_modules or []) if module]
+    if not targets or any(module in ('all', 'all-linear') for module in targets):
+        return ['all']
+    return targets
 
 
 def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
