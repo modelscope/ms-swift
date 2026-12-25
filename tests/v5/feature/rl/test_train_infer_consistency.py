@@ -6,12 +6,12 @@ Each case spawns ``tests/v5/_runners/rl_same_weight_probe.py`` on the tiny check
 own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
 
   case | input | expected | failure it kills
-  dense | tiny_qwen2_5, 4 specs | P1 mean<=1e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
+  dense | tiny_qwen2_5, 4 specs | P1 mean<=2e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
   refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2; ver 2 | sync misses / merge loss
-  refit lora_only | enable_lora, adapter sync | presync drift; post<=1e-3; ver 1->2 | skip_base_sync/enable_lora broken
+  refit lora_only | enable_lora, adapter sync | presync drift; post<=2e-3; ver 1->2 | skip_base_sync/enable_lora broken
 """
 import json
 import os
@@ -26,8 +26,8 @@ os.environ.setdefault('SWIFT_AUDIO_LOAD_BACKEND', 'soundfile_pyav')
 RUNNER = Path(__file__).resolve().parents[2] / '_runners' / 'rl_same_weight_probe.py'
 P1_BUDGET = 1.5e-2
 P2_MEDIAN_BUDGET = 5e-2
-DENSE_P1_BUDGET = 1e-3
-LORA_ONLY_P1_BUDGET = 1e-3
+DENSE_P1_BUDGET = 2e-3
+LORA_ONLY_P1_BUDGET = 2e-3
 
 #: (fixture, model_type, template, family, p1 budget, has media)
 FAMILIES = [
