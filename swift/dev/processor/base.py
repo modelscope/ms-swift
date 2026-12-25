@@ -415,17 +415,6 @@ class InputProcessor(TwinkleInputProcessor):
     def split_cp(self, inputs, **kwargs):
         return self._process_extra_sequence_fields(inputs, super().split_cp, **kwargs)
 
-    def postprocess_tensor_gather(self, tensor: torch.Tensor, dim: int = 1) -> torch.Tensor:
-        if self.device_mesh is None:
-            return tensor
-        sp_size = getattr(self.device_mesh, 'sp_world_size', 1)
-        if sp_size > 1 and self.framework == 'transformers':
-            raise NotImplementedError(f'transformers-backend sequence parallelism (sp_world_size={sp_size}) is not '
-                                      'implemented in this phase: the output all-gather here has never been validated '
-                                      'against a single-device reference, and a wrong gather would corrupt logits '
-                                      'silently. It will be enabled together with the SP dataloader path.')
-        return tensor
-
     def _pool_last_valid_token(self, features, inputs, reduce_fn=None):
         """twinkle's last-valid-token pooling with the endpoint moved back by the pooling offset.
 

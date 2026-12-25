@@ -769,7 +769,9 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
 
     A layout of its own -- ``sampler_parallel_spec`` or an explicitly set engine width knob -- is
     left alone, and so is every non-manual ``resource_mode``, whose estimator owns the layout.
-    Idempotent.
+    Idempotent. Only the axes the sampler engine has (tp/pp/dp) are inherited: the trainer's
+    cp/ep/etp/vpp/sp describe sharding inside the model, which the sampler engine has no such
+    dimension for.
     """
     if (rollout_config.sampler_mode != 'colocate' or rollout_config.resource_mode != 'manual'
             or rollout_config.sampler_parallel_spec is not None):
@@ -784,7 +786,11 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if distributed_config.world_size is None:
         return
-    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+    from twinkle import DeviceMesh
+
+    axes = DeviceMesh.parse_spec(distributed_config.replica_spec)
+    rollout_config.sampler_parallel_spec = ''.join(
+        f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES if kwarg in axes) or f'dp{distributed_config.world_size}'
 
 
 def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:

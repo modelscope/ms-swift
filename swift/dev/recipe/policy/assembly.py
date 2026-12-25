@@ -161,16 +161,6 @@ def build_critic(configs: RecipeConfigs,
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
-        # The per-axis knobs still describe the policy; other readers (processor padding width,
-        # DeepSpeed batch size) consult them, so spell the critic's layout there too.
-        from twinkle import DeviceMesh
-
-        axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
-        value_dist.tensor_model_parallel_size = axes.get('tp_size', 1)
-        value_dist.pipeline_model_parallel_size = axes.get('pp_size', 1)
-        value_dist.context_parallel_size = axes.get('cp_size', 1)
-        value_dist.expert_model_parallel_size = axes.get('ep_size', 1)
-        value_dist.sequence_parallel = bool(axes.get('sequence_parallel', False))
         if has_adapter(configs.tuner) and configs.tuner.tuner == 'lora':
             value_tuner = configs.tuner
         # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Optional, get_args
 
 from swift.dev.utils.logger import get_logger
 from .adapter_config import has_adapter
+from .distributed_config import _AXIS_SIZE_FIELDS
 from .rl_config import (DISTILL_RL_TYPES, F_DIVERGENCE_TYPE, ONLINE_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES,
                         RL_TYPES_DROPPING_REF_AT_BETA_ZERO, RL_TYPES_USING_REF_MODEL, STREAMING_RL_TYPES)
 
@@ -97,7 +98,7 @@ def validate_configs(
     _check_pipeline_decoder_layers(distributed_config, is_megatron)
     _check_freeze_ratio_pp(train_config, distributed_config, is_megatron, tuner_config)
     _check_tp_comm_overlap(distributed_config, is_megatron)
-    _check_sequence_parallel_tp(distributed_config, is_megatron)
+    _check_parallel_axes(distributed_config, is_megatron)
     _check_checkpoint_runtime(
         train_config,
         checkpoint_config,
@@ -1339,7 +1340,7 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
         if any(
                 int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
-                for key in ref_axes.keys() | policy_axes.keys()):
+                for key in ref_axes.keys() | policy_axes.keys() if key != 'dp_size'):
             raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
                              f'({distributed_config.layout_spec}), got {ref_spec!r}. Leave '
                              f'ref_parallel_spec unset to inherit it, or describe the same layout.')
@@ -2013,7 +2014,7 @@ def _check_megatron_fsdp(distributed_config: 'DistributedConfig', is_megatron: b
     # Megatron-FSDP with context parallelism is NOT refused here: megatron asserts that pairing only
     # for hybrid CP, so an ordinary CP run stays legal; a failure under cp > 1 is a bug to fix.
 
-    model_parallel = max(distributed_config.tensor_model_parallel_size, distributed_config.pipeline_model_parallel_size)
+    model_parallel = max(distributed_config.parallel_axes.get('tp_size', 1), distributed_config.parallel_axes.get('pp_size', 1))
     if model_parallel > 1:
         raise ValueError('DistributedConfig.use_megatron_fsdp requires tensor_model_parallel_size=1 and '
                          'pipeline_model_parallel_size=1: mcore 0.20 FSDP supports neither (its distributed '
@@ -2860,13 +2861,12 @@ _MEGATRON_PARALLEL_SIZES = (
 
 
 def _context_parallel_size(distributed_config: 'DistributedConfig') -> int:
-    """The context-parallel width the run will actually have.
+    """The context-parallel width the run will actually have, read from the one resolved layout.
 
-    Two knobs spell it: ``context_parallel_size`` and the ``cp`` axis of ``parallel_spec`` (never
-    written back to the size fields). Every CP gate reads this one, so ``--parallel_spec dp1cp2``
-    cannot walk past a gate.
+    ``parallel_axes`` is the layout after ``parallel_spec`` and the ``context_parallel_size`` field have
+    been reconciled, so every CP gate reads this one.
     """
-    return max(distributed_config.context_parallel_size or 1, int(distributed_config.parallel_axes.get('cp_size', 1)))
+    return int(distributed_config.parallel_axes.get('cp_size', 1))
 
 
 def _check_backend_specific(
@@ -2934,7 +2934,7 @@ def _check_pipeline_decoder_layers(distributed_config: 'DistributedConfig', is_m
 
     With pipeline_model_parallel_size == 1 both stages are the whole model, so there is nothing to move.
     """
-    if not is_megatron or distributed_config.pipeline_model_parallel_size > 1:
+    if not is_megatron or int(distributed_config.parallel_axes.get('pp_size', 1)) > 1:
         return
     for attr in ('decoder_first_pipeline_num_layers', 'decoder_last_pipeline_num_layers'):
         if getattr(distributed_config, attr) is not None:
@@ -2955,10 +2955,11 @@ def _check_freeze_ratio_pp(
     """
     if not is_megatron or has_adapter(tuner_config):
         return
-    if train_config.freeze_parameters_ratio and distributed_config.pipeline_model_parallel_size > 1:
+    pp_size = int(distributed_config.parallel_axes.get('pp_size', 1))
+    if train_config.freeze_parameters_ratio and pp_size > 1:
         raise ValueError(
             'TrainConfig.freeze_parameters_ratio cannot be combined with Megatron '
-            f'pipeline_model_parallel_size={distributed_config.pipeline_model_parallel_size} > 1: each pipeline '
+            f'pipeline_model_parallel_size={pp_size} > 1: each pipeline '
             'rank holds different layers, so freezing a fraction by element count selects a different slice per '
             'stage. Use freeze_parameters / freeze_parameters_regex (name-based, consistent across stages), or '
             'drop pipeline parallelism.')
@@ -2977,16 +2978,25 @@ def _check_tp_comm_overlap(distributed_config: 'DistributedConfig', is_megatron:
                          'off there is nothing to overlap.')
 
 
-def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
-    """Sequence parallelism splits activations across the TP ranks, so it needs TP > 1.
+def _check_parallel_axes(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
+    """The layout is declared once, and sequence parallelism (which needs TP > 1) is not dropped silently.
 
-    Raises rather than silently turning it off -- the memory profile must not be a surprise.
+    A per-axis size field set beside ``parallel_spec`` is a second spelling of the same axis. The spec
+    wins when the two agree; a different value means the user believes in a layout that will not run,
+    so it is refused rather than ignored. Raises rather than silently turning sequence_parallel off --
+    the memory profile must not be a surprise.
     """
+    if distributed_config.parallel_spec:
+        axes = distributed_config.parallel_axes
+        for field_name, axis in _AXIS_SIZE_FIELDS:
+            size = getattr(distributed_config, field_name) or 1
+            if size > 1 and int(axes.get(axis, 1)) != size:
+                raise ValueError(f'DistributedConfig.{field_name}={size} disagrees with parallel_spec='
+                                 f'{distributed_config.parallel_spec!r} ({axis}={axes.get(axis, 1)} there). Declare the '
+                                 'layout in parallel_spec alone.')
     if not is_megatron:
         return
-    # parallel_spec is the single declaration of the layout; the per-axis size fields stay at their
-    # defaults when it is used, so read TP from the effective axes rather than the raw field.
-    tp_size = int(distributed_config.parallel_axes.get('tp_size', distributed_config.tensor_model_parallel_size))
+    tp_size = int(distributed_config.parallel_axes.get('tp_size', 1))
     if distributed_config.sequence_parallel and tp_size <= 1:
         raise ValueError('DistributedConfig.sequence_parallel requires tensor_model_parallel_size > 1: it shards '
                          'activations along the sequence across the tensor-parallel ranks, and with TP=1 there are '
