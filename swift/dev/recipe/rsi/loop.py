@@ -20,17 +20,26 @@ from .checkpoints import Checkpoints
 from .review import checked, validate_review
 
 SHIM = str(Path(__file__).parent / 'shim.py')
+AUDIT_TOOLS = str(Path(__file__).parent / 'audit_tools.py')
 COCKPIT = str(Path(__file__).parent / 'cockpit.py')
 
 
-def _runs_shim(path):
-    """Whether an argv entry runs the rsi shim's own logic. The shim may be frozen into
-    the run root -- the read whitelist covers the run root, not this repository -- so
-    content equality, not path equality, is the contract."""
+def _runs_script(path, source):
+    """Whether an argv entry runs the given rsi script's own logic. These scripts may be
+    frozen into the run root -- the read whitelist covers the run root, not this
+    repository -- so content equality, not path equality, is the contract."""
     try:
-        return file_sha(path) == file_sha(SHIM)
+        return file_sha(path) == file_sha(source)
     except OSError:
         return False
+
+
+def _runs_shim(path):
+    return _runs_script(path, SHIM)
+
+
+def _runs_audit_tools(path):
+    return _runs_script(path, AUDIT_TOOLS)
 
 
 def function(name, description, properties, required):
@@ -256,6 +265,29 @@ class ResearchLoop:
                     raise ValueError(f'{step["kind"]} steps must run the rsi shim {action} entry')
                 spec_path = self.path(argv[3])
                 spec = read_json(spec_path)
+            if step['kind'] == 'eval':
+                # The shim reads dev_paths directly, beyond the tool whitelist: a spec naming
+                # the sealed test set (or any file outside the read roots) would score the
+                # test set under selection pressure, so the submit gate rejects it here.
+                dev_paths = spec.get('dev_paths')
+                if (not isinstance(dev_paths, list) or not dev_paths
+                        or not all(isinstance(path, str) for path in dev_paths)):
+                    raise ValueError('the eval spec needs a "dev_paths" list of held-out jsonl files')
+                for dev_path in dev_paths:
+                    self.path(dev_path)
+                if str(spec_path) not in [x if isinstance(x, str) else x['path'] for x in step['inputs']]:
+                    raise ValueError('Bind the eval spec in frozen inputs')
+            if step['kind'] == 'select':
+                if len(argv) < 4 or argv[2] != 'select' or not _runs_audit_tools(argv[1]):
+                    raise ValueError('select steps must run the rsi audit_tools select entry')
+                spec_path = self.path(argv[3])
+                spec = read_json(spec_path)
+                if spec.get('min_improvement') != self.config.get('min_improvement'):
+                    raise ValueError(f'select spec "min_improvement" must be exactly config.json\'s '
+                                     f'{self.config.get("min_improvement")!r}: it is the adoption bar '
+                                     'this run was configured with')
+                if str(spec_path) not in [x if isinstance(x, str) else x['path'] for x in step['inputs']]:
+                    raise ValueError('Bind the select spec in frozen inputs')
             if step['kind'] == 'sft':
                 if spec.get('model_config', {}).get('model') != active or spec.get('parent_model') != active:
                     raise ValueError('Train the selected checkpoint; the shim trains full-parameter SFT only')

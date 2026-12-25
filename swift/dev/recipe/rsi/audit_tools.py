@@ -336,7 +336,12 @@ def _select(spec: Dict[str, Any]) -> None:
         raise ValueError('the two eval passes scored different capability sets; refusing the comparison.')
     parent_score = macro_accuracy(parent['scores'])
     candidate_score = macro_accuracy(best['scores'])
-    accepted = candidate_score >= parent_score + spec['min_improvement']
+    min_improvement = spec['min_improvement']
+    if type(min_improvement) not in (int, float) or min_improvement < 0:
+        raise ValueError('the select spec needs a non-negative numeric "min_improvement" '
+                         '(copy it from config.json); it is the adoption bar this run was '
+                         'configured with.')
+    accepted = candidate_score >= parent_score + min_improvement
     write_splits(
         spec['out_path'], {
             'decided': True,

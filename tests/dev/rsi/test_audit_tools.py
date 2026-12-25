@@ -66,6 +66,16 @@ def test_select_refuses_a_candidate_that_is_not_a_dev_pass(tmp_path):
         audit_tools._select(spec(tmp_path, parent, candidate))
 
 
+@pytest.mark.parametrize('bad', [-1.0, '0.1', None])
+def test_select_refuses_an_invalid_min_improvement(tmp_path, bad):
+    parent = receipt(tmp_path / 'p.json', 'parent', .5, {'q1': True, 'q2': False})
+    candidate = receipt(tmp_path / 'c.json', 'candidate', 1.0, {'q1': True, 'q2': True})
+    payload = spec(tmp_path, parent, candidate)
+    payload['min_improvement'] = bad
+    with pytest.raises(ValueError, match='min_improvement'):
+        audit_tools._select(payload)
+
+
 def prepare_spec(tmp_path, pool_rows, min_rows=4, dev_question=None, test_question=None):
     pool = tmp_path / 'pool.jsonl'
     pool.write_text(''.join(

@@ -192,6 +192,7 @@ def run(root, parent, nodes, per_node):
         'contracts': str(contracts),
         'request_file': None,
         'test_paths': [],
+        'min_improvement': 0.0,
         # The research engine runs outside the step allocation; the environment may repoint it
         # at its own cards (RSI_FIXTURE_ENGINE_CVD) and tune its reservation (RSI_FIXTURE_GMU)
         # so the engine and the GPU steps can share one card.
@@ -446,6 +447,12 @@ def run(root, parent, nodes, per_node):
             }
             select_path = work / 'select_spec.json'
             atomic_json(select_path, select_spec)
+            baseline_step = step(
+                'baseline', 'eval',
+                [sys.executable, str(shim), 'eval', str(baseline_path)], baseline['receipt_path'])
+            # The eval submit gate freezes each spec into its step's inputs; the dev step
+            # already carries its spec, the baseline follows the same shape.
+            baseline_step['inputs'] = [str(baseline_path), str(shim)]
             # No extra artifact rows: the progress block already owns progress.json (the
             # shim writes it under the training output), and the result alone is the step
             # artifact, the same face the 443 fixture shows.
@@ -467,25 +474,16 @@ def run(root, parent, nodes, per_node):
                                 str(select_path)], work / 'selection.json', ('dev', ))
             select_step['inputs'] = [str(select_path), str(baseline_path), str(candidate_path), str(audit_tools)]
             execute_plan({
-                'schema_version':
-                1,
-                'id':
-                'fixture-sft-dev-select',
-                'run_root':
-                str(root),
-                'researcher_checkpoint':
-                parent,
-                'training_parent':
-                parent,
+                'schema_version': 1,
+                'id': 'fixture-sft-dev-select',
+                'run_root': str(root),
+                'researcher_checkpoint': parent,
+                'training_parent': parent,
                 'capacity': {
                     'gpus': world,
                     'cpu_slots': 1
                 },
-                'steps': [
-                    step('baseline', 'eval',
-                         [sys.executable, str(shim), 'eval', str(baseline_path)], baseline['receipt_path']), sft_step,
-                    dev_step, select_step
-                ]
+                'steps': [baseline_step, sft_step, dev_step, select_step]
             })
             # The swift train base names its final output checkpoint-final (twinkle's sft
             # writes final); adopt and the resume assertions follow that name.

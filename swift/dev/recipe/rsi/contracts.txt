@@ -85,8 +85,10 @@ Plan JSON (submit_experiment_plan)
 Write the plan file into the workspace first -- the write whitelist covers only the
 workspace -- then submit its path.
 {"schema_version": 1, "id": <fresh unique name>, "researcher_checkpoint": <active>,
- "run_root": <run dir from state>, "capacity": {"gpus": <config.json gpus>, "cpu_slots": >=1},
- "steps": [...]}
+ "training_parent": <active>, "run_root": <run dir from state>,
+ "capacity": {"gpus": <config.json gpus>, "cpu_slots": >=1}, "steps": [...]}
+- "researcher_checkpoint" and "training_parent" name the active checkpoint verbatim; copy
+  both from the turn's state. A plan that trains is refused while training_parent differs.
 - capacity copies config.json's gpus verbatim -- the run's allocation, NOT the sum of the
   steps' gpus -- and "steps" is a list of step objects (never a mapping).
 - steps run as subprocesses with argv[0] absolute; every step binds "inputs" --
@@ -168,6 +170,11 @@ entry of its `candidates` list this step scores; a panel names nobody -- the con
 writes its own). The receipt carries {"status","model","evaluation_role",
 "scores": {capability: {"value","n","metric"}}, "per_question", "answered"}; per_question
 keys the folded question text, which is what pairs two passes row by row.
+The loop checks, before submitting:
+- dev_paths is a nonempty list of jsonl files inside the read roots; the sealed test set
+  and anything outside them is refused -- scoring the test set yourself would put it
+  under selection pressure;
+- the spec file itself is in the step's frozen inputs.
 
 Selection (kind select, `python <swift>/audit_tools.py select <spec>`)
 ----------------------------------------------------------------------
@@ -179,6 +186,10 @@ parent_score/candidate_score/paired/per_capability/dev_sha256/dev_receipt/metric
 of the winning candidate's dev receipt -- computed here at selection time, so adoption
 re-binds the same report you scored; dev_receipt names that receipt's path, which a
 handoff adoption (below) is checked against.
+The loop checks, before submitting: the step runs `python <swift>/audit_tools.py select
+<spec>` (content equality with the repository script, frozen copies included), the spec's
+min_improvement is exactly config.json's value, and the spec file is in the step's frozen
+inputs.
 
 Adoption (adopt_checkpoint)
 ---------------------------

@@ -170,6 +170,7 @@ def _run_config(snapshots: Dict[str, Dict[str, Any]], rsi_config: 'RsiConfig', d
             'top_p': rsi_config.rsi_top_p,
             'top_k': rsi_config.rsi_top_k,
             'gpu_memory_utilization': rsi_config.rsi_gpu_memory_utilization,
+            'template_options': rsi_config.rsi_template_options,
         },
     }
 

@@ -9,7 +9,7 @@ is the recipe's anchor: it must exist before ``run_rsi`` starts and it is never 
 when present, the controller scores the adopted checkpoint on them after every adoption.
 """
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -58,6 +58,10 @@ class RsiConfig:
     #: The engine's vLLM KV-cache reservation. Cards dedicated to the engine can keep the
     #: default; a single-card run sharing the card with harness steps must lower it.
     rsi_gpu_memory_utilization: float = 0.85
+    #: Chat-template kwargs for the researcher engine's decision calls, forwarded to
+    #: ``apply_chat_template``. Qwen3-family models spend a thinking pass on every decision
+    #: unless {"enable_thinking": False} keeps the output budget for the tool call.
+    rsi_template_options: Optional[Dict[str, Any]] = None
     # --- The cockpit: the pluggable inner harness of the prepare stage.
     #: None keeps the builtin shape: the researcher writes its own prepare scripts. 'agent'
     #: runs the cockpit launcher: its agent authors rows itself, or through the data API
@@ -97,6 +101,10 @@ class RsiConfig:
             raise ValueError('rsi_gpu_memory_utilization must be within (0, 1).')
         if type(self.rsi_max_output_tokens) is not int or not 256 <= self.rsi_max_output_tokens:
             raise ValueError('rsi_max_output_tokens must be an integer of at least 256.')
+        if type(self.rsi_eval_max_new_tokens) is not int or not 256 <= self.rsi_eval_max_new_tokens:
+            raise ValueError('rsi_eval_max_new_tokens must be an integer of at least 256.')
+        if self.rsi_template_options is not None and not isinstance(self.rsi_template_options, dict):
+            raise ValueError('rsi_template_options must be a dict of chat-template kwargs or None.')
         if self.rsi_cockpit is not None and self.rsi_cockpit != 'agent' and ':' not in self.rsi_cockpit:
             raise ValueError("rsi_cockpit must be None, 'agent', or a dotted 'pkg.mod:func' path.")
         if (self.rsi_data_api_base == '') != (self.rsi_data_api_model == ''):

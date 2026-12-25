@@ -10,7 +10,7 @@ from twinkle.harness.engine import Harness, atomic_json, digest, file_sha
 from types import SimpleNamespace
 
 from swift.dev.recipe.rsi.checkpoints import Checkpoints
-from swift.dev.recipe.rsi.loop import ResearchLoop
+from swift.dev.recipe.rsi.loop import AUDIT_TOOLS, SHIM, ResearchLoop
 
 
 def model(path):
@@ -63,7 +63,12 @@ def loop(tmp_path):
     candidate = model(tmp_path / 'candidate')
     root = tmp_path / 'run'
     Checkpoints(root).initialize(parent)
-    atomic_json(root / 'config.json', {'gpus': 2, 'contracts': 'local-interface-contract', 'read_roots': []})
+    atomic_json(root / 'config.json', {
+        'gpus': 2,
+        'contracts': 'local-interface-contract',
+        'read_roots': [],
+        'min_improvement': 0.0
+    })
     policy, backend = Policy(), Backend(tmp_path)
     agent = ResearchLoop(root, policy, backend)
     dev = {
@@ -402,6 +407,7 @@ def test_run_config_keeps_the_test_set_out_of_the_read_roots(tmp_path):
         rsi_top_p=0.95,
         rsi_top_k=20,
         rsi_gpu_memory_utilization=0.35,
+        rsi_template_options={'enable_thinking': False},
     )
     snapshots = {'model_config': {}, 'template_config': {}, 'distributed_config': {}}
     config = _run_config(snapshots, knobs, 'd' * 64, 't' * 64, tmp_path / 'contracts.txt')
@@ -410,3 +416,109 @@ def test_run_config_keeps_the_test_set_out_of_the_read_roots(tmp_path):
     assert str(test.resolve()) not in config['read_roots']
     assert config['test_paths'] == [str(test.resolve())]
     assert config['sealed_paths'] == [str(test.resolve())]
+    assert config['inference']['template_options'] == {'enable_thinking': False}
+
+
+def one_step_plan(agent, step):
+    """A minimal submit-ready plan around one step: the skeleton checks pass and the
+    step loop's kind-specific gates fire before the harness's own plan validation."""
+    active = agent.checkpoints.load()['checkpoint']
+    plan = {
+        'schema_version': 1,
+        'id': 'gate-check',
+        'run_root': str(agent.root),
+        'researcher_checkpoint': active,
+        'training_parent': active,
+        'capacity': {
+            'gpus': 2,
+            'cpu_slots': 1
+        },
+        'steps': [step],
+    }
+    path = agent.work / 'gate_plan.json'
+    atomic_json(path, plan)
+    return str(path)
+
+
+def eval_step(agent, spec_path, inputs):
+    return {
+        'id': 'eval',
+        'kind': 'eval',
+        'evaluation_role': 'independent_dev',
+        'gpus': 2,
+        'cwd': str(agent.work),
+        'result_path': str(agent.work / 'gate_receipt.json'),
+        'argv': [sys.executable, SHIM, 'eval', str(spec_path)],
+        'inputs': inputs,
+        'artifacts': [{
+            'path': str(agent.work / 'gate_receipt.json')
+        }],
+        'depends_on': [],
+    }
+
+
+def test_eval_spec_cannot_score_the_sealed_test_set(loop):
+    agent, _, _ = loop
+    test_rows = agent.root / 'sealed' / 'test.jsonl'
+    test_rows.parent.mkdir(exist_ok=True)
+    test_rows.write_text('{"question": "1+1", "answer": 2}\n')
+    spec = agent.work / 'eval_spec.json'
+    atomic_json(spec, {'dev_paths': [str(test_rows)]})
+    with pytest.raises(ValueError, match='sealed'):
+        agent.submit(one_step_plan(agent, eval_step(agent, spec, [str(spec)])))
+
+
+def test_eval_spec_must_freeze_its_spec(loop):
+    agent, _, _ = loop
+    dev_rows = agent.root / 'dev_rows.jsonl'
+    dev_rows.write_text('{"question": "1+1", "answer": 2}\n')
+    spec = agent.work / 'eval_spec.json'
+    atomic_json(spec, {'dev_paths': [str(dev_rows)]})
+    with pytest.raises(ValueError, match='Bind the eval spec'):
+        agent.submit(one_step_plan(agent, eval_step(agent, spec, [str(dev_rows)])))
+
+
+def test_select_steps_run_the_audit_tools_entry_with_the_configured_bar(loop):
+    agent, _, _ = loop
+    spec_path = agent.work / 'select_spec.json'
+    step = {
+        'id': 'select',
+        'kind': 'select',
+        'gpus': 0,
+        'cwd': str(agent.work),
+        'result_path': str(agent.work / 'gate_selection.json'),
+        'inputs': [str(spec_path)],
+        'artifacts': [{
+            'path': str(agent.work / 'gate_selection.json')
+        }],
+        'decision': {
+            'path': str(agent.work / 'gate_selection.json'),
+            'field': '/accepted',
+            'op': 'eq',
+            'value': True
+        },
+        'depends_on': [],
+    }
+    with pytest.raises(ValueError, match='audit_tools select entry'):
+        atomic_json(spec_path, {'min_improvement': 0.0})
+        step['argv'] = [sys.executable, str(spec_path), 'select', str(spec_path)]
+        agent.submit(one_step_plan(agent, step))
+    with pytest.raises(ValueError, match='min_improvement'):
+        step['argv'] = [sys.executable, AUDIT_TOOLS, 'select', str(spec_path)]
+        atomic_json(spec_path, {'min_improvement': 0.5})
+        agent.submit(one_step_plan(agent, step))
+    with pytest.raises(ValueError, match='Bind the select spec'):
+        atomic_json(spec_path, {'min_improvement': 0.0})
+        step['inputs'] = []
+        agent.submit(one_step_plan(agent, step))
+
+
+def test_rsi_config_validates_the_engine_knobs():
+    from swift.dev.config.rsi_config import RsiConfig
+    base = dict(rsi_train_pool=['pool.jsonl'], rsi_dev_dataset=['dev.jsonl'])
+    with pytest.raises(ValueError, match='rsi_eval_max_new_tokens'):
+        RsiConfig(**base, rsi_eval_max_new_tokens=0)
+    with pytest.raises(ValueError, match='rsi_template_options'):
+        RsiConfig(**base, rsi_template_options='thinking-off')
+    config = RsiConfig(**base, rsi_template_options={'enable_thinking': False})
+    assert config.rsi_template_options == {'enable_thinking': False}
