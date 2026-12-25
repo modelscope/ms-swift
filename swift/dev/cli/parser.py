@@ -182,7 +182,8 @@ def _parse_kernels(value):
                         continue
                     name = self.construct_object(key)
                     if name in seen:
-                        raise ValueError(f'Duplicate kernel configuration key {name!r} on line {key.start_mark.line + 1}')
+                        line = key.start_mark.line + 1
+                        raise ValueError(f'Duplicate kernel configuration key {name!r} on line {line}')
                     seen.add(name)
                 return super().construct_mapping(node, deep=deep)
 

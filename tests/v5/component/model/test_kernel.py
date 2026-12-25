@@ -34,8 +34,8 @@ def test_kernel_worker_kwargs(monkeypatch, tmp_path):
     path = tmp_path / 'kernels.yaml'
     path.write_text('pkg.Layer.forward: worker_only:replacement')
     configs = parse_sft_configs([
-        '--model', 'dummy', '--dataset', 'd', '--load_args', 'false', '--kernels', str(path),
-        '--use_liger_kernel', 'true', '--liger_kernel_config', '{"rotary":false}'
+        '--model', 'dummy', '--dataset', 'd', '--load_args', 'false', '--kernels',
+        str(path), '--use_liger_kernel', 'true', '--liger_kernel_config', '{"rotary":false}'
     ])
     path.unlink()  # Only the driver can read the file.
     model, train = configs['model_config'], configs['train_config']

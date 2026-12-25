@@ -16,7 +16,10 @@ def test_kernel_mapping_config():
 
     config = ModelConfig(
         model='dummy',
-        kernels={'pkg.Norm': {'op': 'rms_norm', 'backends': ['npu']}},
+        kernels={'pkg.Norm': {
+            'op': 'rms_norm',
+            'backends': ['npu']
+        }},
     )
 
     assert config.kernels['pkg.Norm']['backends'] == ['npu']
