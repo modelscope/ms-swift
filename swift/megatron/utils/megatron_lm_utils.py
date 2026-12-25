@@ -29,7 +29,7 @@ from megatron.core.utils import get_torch_version, is_te_min_version, is_torch_m
 from transformers.utils import is_torch_npu_available
 from typing import Any, Callable, Dict, Optional
 
-from swift.utils import check_json_format, get_logger, init_process_group, is_master, set_device
+from swift.utils import check_json_format, get_logger, init_process_group, is_master, safe_snapshot_download, set_device
 from . import megatron_fsdp_checkpoint as fsdp_checkpoint
 from .patcher import patch_merge_fn
 
@@ -473,6 +473,49 @@ def _load_iteration(tracker_path: str):
     return iteration
 
 
+def _reload_offloaded_ple_tables(args, models, load_arg: str = 'mcore_model') -> int:
+    """Reload frozen CPU-offloaded PLE n-gram host tables from HF dir after Megatron distcp load."""
+    if not models:
+        return 0
+    bridge = getattr(getattr(models[0], 'config', None), 'bridge', None)
+    if not hasattr(bridge, 'load_offloaded_ple_tables'):
+        return 0
+    expected_ple_targets = 0
+    for mg_model in models:
+        for module in mg_model.modules():
+            ple = getattr(module, 'ple', None)
+            ple_emb = getattr(ple, 'ple_embedding', None) if ple is not None else None
+            if (ple_emb is not None and getattr(ple_emb, 'cpu_offload', False)
+                    and not getattr(ple_emb, '_host_table_loaded', True)
+                    and getattr(module, 'layer_number', None) is not None):
+                expected_ple_targets += 1
+    if expected_ple_targets == 0:
+        return 0
+    model_dir = getattr(args, 'model_dir', None)
+    if not model_dir:
+        model_info = getattr(args, 'model_info', None)
+        model_dir = getattr(model_info, 'model_dir', None)
+    if load_arg == 'mcore_ref_model' and getattr(args, 'ref_model', None):
+        ref_model = args.ref_model
+        if os.path.isdir(ref_model):
+            model_dir = ref_model
+        elif ref_model != getattr(args, 'model', None):
+            model_dir = safe_snapshot_download(
+                ref_model,
+                use_hf=getattr(args, 'use_hf', None),
+                hub_token=getattr(args, 'hub_token', None),
+            )
+    if not model_dir:
+        raise RuntimeError(f'Found {expected_ple_targets} unloaded CPU-offloaded PLE table(s) after loading '
+                           f'Megatron checkpoint ({load_arg}), but could not resolve an HF model directory '
+                           '(`args.model_dir` / `args.model_info.model_dir`) to reload them from.')
+    loaded_ple_tables = bridge.load_offloaded_ple_tables(models, model_dir)
+    if loaded_ple_tables < expected_ple_targets:
+        raise RuntimeError(f'Expected to reload {expected_ple_targets} CPU-offloaded PLE table(s) from '
+                           f'{model_dir!r}, but `load_offloaded_ple_tables` only loaded {loaded_ple_tables}.')
+    return loaded_ple_tables
+
+
 def load_mcore_checkpoint(args,
                           ddp_models: list,
                           optimizer=None,
@@ -588,6 +631,9 @@ def load_mcore_checkpoint(args,
             if f'model{i}' not in state_dict:
                 continue
             m.load_state_dict(state_dict[f'model{i}'])
+
+    if not peft_format and models:
+        _reload_offloaded_ple_tables(args, models, load_arg=load_arg)
 
     if not finetune and not no_load_optim:
         if optimizer is not None:

@@ -21,6 +21,9 @@ class GLMTemplateMeta(TemplateMeta):
 class GLM4Template(Template):
     strip_newline = True
 
+    def _strip_newline_before_observation(self) -> bool:
+        return True
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
         if self.strip_newline:
@@ -28,8 +31,9 @@ class GLM4Template(Template):
                 # The last round or is tool_call.
                 if isinstance(res_context, str) and (res_context.endswith('<|assistant|>\n')
                                                      or res_context.endswith('<think></think>\n')) and (
-                                                         i + 1 >= len(res_context_list)
-                                                         or '<|observation|>' in res_context_list[i + 1]):
+                                                         i + 1 >= len(res_context_list) or
+                                                         (self._strip_newline_before_observation()
+                                                          and '<|observation|>' in res_context_list[i + 1])):
                     res_context_list[i] = res_context_list[i][:-len('\n')]
         return res_context_list, loss_scale_list, answer_len
 
@@ -315,6 +319,42 @@ register_template(GLM4TemplateMeta(MLLMTemplateType.glm4v, template_cls=GLM4VTem
 
 class GLM4_5Template(GLM4Template):
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        if (self.template_meta.template_type != LLMTemplateType.glm4_5 or not self.is_training
+                or self.task_type != 'causal_lm' or not self.use_chat_template):
+            return super()._get_response_suffix(response_message)
+        # Only append to supervised text. Token-backed responses can carry their own per-token masks.
+        if response_message is not None:
+            content = response_message['content']
+            if isinstance(content, list) and content:
+                content = content[-1]
+            if not isinstance(content, str):
+                return []
+            for key in ('loss', 'loss_scale'):
+                value = response_message.get(key)
+                if isinstance(value, list):
+                    value = value[-1] if value else None
+                if value is not None and value <= 0:
+                    return []
+        # Reuse the next user's opener between turns and teach the same stop token on the final answer.
+        return ['<|user|>']
+
+    def _strip_newline_before_observation(self) -> bool:
+        # only glm4_5 keeps `<|assistant|>\n` in front of a tool call; 4.7/5.x stay unchanged
+        return self.template_meta.template_type != 'glm4_5'
+
+    def _remove_history_thinking(self, inputs, keep_tool_call_history: bool = False) -> None:
+        super()._remove_history_thinking(inputs, keep_tool_call_history)
+        if self.template_meta.template_type != 'glm4_5':
+            return
+        # A merged tool-call turn already starts its next frame with `\n`; a history turn reduced to
+        # the think prefix would otherwise emit two newlines in front of `<tool_call>`.
+        for message in inputs.messages:
+            content = message.get('content')
+            if (message['role'] == 'assistant' and isinstance(content, list) and len(content) > 1
+                    and isinstance(content[0], str) and content[0].endswith('\n')):
+                content[0] = content[0][:-1]
+
     def _jinja_encode(self, inputs: StdTemplateInputs):
         for message in inputs.messages:
             if message['role'] == 'assistant' and isinstance(message['content'],
@@ -323,7 +363,12 @@ class GLM4_5Template(GLM4Template):
         return super()._jinja_encode(inputs)
 
 
-register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template))
+register_template(
+    GLM4_5TemplateMeta(
+        LLMTemplateType.glm4_5,
+        template_cls=GLM4_5Template,
+        # The official render ends at the response text. The training terminator is not an inference suffix.
+        suffix=[]))
 
 
 @dataclass
@@ -695,10 +740,12 @@ class GLMEdgeVTemplate(Template):
 register_template(
     ChatGLM4TemplateMeta(
         MLLMTemplateType.glm_edge_v,
-        prompt=['<|user|>\\n{{QUERY}}\\n<|assistant|>\\n'],
-        chat_sep=['\\n'],
-        system_prefix=['<|system|>\\n{{SYSTEM}}\\n'],
-        suffix=['<|endoftext|>'],
+        prompt=['<|user|>\n{{QUERY}}<|assistant|>\n'],
+        # each turn opens with its own `<|user|>`, so no separator
+        chat_sep=[],
+        system_prefix=['<|system|>\n{{SYSTEM}}'],
+        # the jinja stops after the response
+        suffix=[],
         template_cls=GLMEdgeVTemplate,
     ))
 
@@ -707,6 +754,17 @@ class GLMOCRTemplate(Template):
     begin_of_image_token = 59256
     end_of_image_token = 59257
     placeholder_tokens = ['<|image|>']
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        # The official jinja renders an assistant turn without reasoning as '\n<think></think>' before
+        # its content (the else branch), history turns included; the response prefix already carries
+        # that leading newline.
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) \
+                    and not content.startswith(('<think>', '</think>')):
+                message['content'] = '<think></think>\n' + content
+        return super()._swift_encode(inputs)
 
     def init_processor(self, processor) -> None:
         if processor is None:

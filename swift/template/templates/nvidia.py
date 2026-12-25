@@ -300,6 +300,8 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.nemotron_h_omni,
         template_cls=NemotronHOmniTemplate,
+        # the jinja always renders the system turn, empty when the sample has none
+        prefix=['<|im_start|>system\n<|im_end|>\n'],
         default_system=None,
         is_thinking=True,
         thinking_prefix='<think>\n',

@@ -67,6 +67,8 @@ class ModelMeta:
     architectures: List[str] = field(default_factory=list)
     # Additional files that need to be saved for full parameter training/merge-lora.
     additional_saved_files: List[str] = field(default_factory=list)
+    # Module-name fragments that `all-linear` must not adapt (router, gates, heads, ...).
+    lora_exclude_modules: Tuple[str, ...] = ()
     torch_dtype: Optional[torch.dtype] = None
 
     is_multimodal: bool = False

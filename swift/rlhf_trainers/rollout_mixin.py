@@ -375,7 +375,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         self.use_fast_infer = args.use_vllm
         # Initialize default values
         self.enable_offload = False
-        self.use_gym_env = False
+        explicit_use_gym_env = getattr(args, 'use_gym_env', None)
+        self.use_gym_env = bool(explicit_use_gym_env)
         self.enable_server_multi_turn = False
         self.rollout_enable_lora = False
         self.vllm_use_async_engine = False
@@ -406,10 +407,6 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         if not self.vllm_version_ge_0_10_2 and getattr(self.args, 'rollout_importance_sampling_mode', None) is not None:
             raise ValueError('rollout_importance_sampling_mode is not supported in vLLM version < 0.10.2, '
                              'please update vLLM to 0.10.2 or later.')
-
-        explicit_use_gym_env = getattr(args, 'use_gym_env', None)
-        if explicit_use_gym_env is not None:
-            self.use_gym_env = bool(explicit_use_gym_env)
 
         if self.vllm_mode == 'server':
             if self.accelerator.is_main_process:

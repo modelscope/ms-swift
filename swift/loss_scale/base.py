@@ -3,7 +3,7 @@ import json
 import os
 from typing import List, Literal, Optional, Tuple
 
-from swift.template import ContextType, Messages, get_last_user_round
+from swift.template.utils import ContextType, Messages, ResponseTokens, get_last_user_round
 from .utils import calculate_loss_scale
 
 ALL_BASE_STRATEGY = ['default', 'last_round', 'all']
@@ -93,27 +93,49 @@ class LossScale:
             is_last_round = 2 * i >= last_user_round
             query, loss, loss_scale = None, None, None
             if context_type == ContextType.RESPONSE:
+                if 2 * i + 1 >= len(messages):
+                    raise ValueError('More response contexts than assistant messages: one round can carry '
+                                     'exactly one `{{RESPONSE}}`; render multiple frames (thinking/text/tool) '
+                                     'as one response string instead of several contexts.')
                 query = messages[2 * i]['content']
                 # Currently, we only support applying loss/mask to the response part.
                 loss = messages[2 * i + 1].get('loss')
                 loss_scale = messages[2 * i + 1].get('loss_scale')
-                assert context == messages[2 * i + 1]['content']
+                assert context == messages[2 * i + 1]['content'], (
+                    'response context does not match the assistant message: one round can carry exactly one '
+                    'response context, and its content must still be the message content (frames belong to '
+                    'one string, not to several contexts).')
                 i += 1
             if not isinstance(context, list) or (len(context) > 0 and isinstance(context[0], int)):
                 context = [context]
+            has_prior = False
             for j in range(len(context)):
+                part = context[j]
                 new_context, new_loss_scale = self._inner_call(
-                    context[j], context_type, query, loss[j] if isinstance(loss, list) else loss,
-                    loss_scale[j] if isinstance(loss_scale, list) else loss_scale, is_last_round)
+                    part,
+                    context_type,
+                    query,
+                    loss[j] if isinstance(loss, list) else loss,
+                    loss_scale[j] if isinstance(loss_scale, list) else loss_scale,
+                    is_last_round,
+                    is_start=not has_prior)
                 res_context_list += new_context
                 res_loss_scale += new_loss_scale
+                if isinstance(part, dict):
+                    has_prior = has_prior or bool(part.get('token_ids'))
+                elif part:
+                    has_prior = True
 
         # The values in loss_scale_list correspond one-to-one with the values in context_list.
         return res_context_list, res_loss_scale
 
-    def _inner_call(self, context, context_type, query, loss, loss_scale, is_last_round):
+    def _inner_call(self, context, context_type, query, loss, loss_scale, is_last_round, is_start: bool = True):
         if isinstance(context, dict) and 'loss_scale' in context:
-            new_context = [[token] for token in context['token_ids']]
+            ids = context['token_ids']
+            if isinstance(ids, ResponseTokens):
+                new_context = [ResponseTokens([token]) for token in ids]
+            else:
+                new_context = [[token] for token in ids]
             loss_scale = context['loss_scale']
         else:
             if isinstance(context, dict) and 'token_ids' in context:
@@ -123,7 +145,7 @@ class LossScale:
                                          (self.base_strategy == 'default' and is_assistant) or
                                          (self.base_strategy == 'last_round' and is_assistant and is_last_round)):
                 if loss_scale is None:
-                    new_context, loss_scale = self.get_loss_scale(context, query=query)
+                    new_context, loss_scale = self.get_loss_scale(context, query=query, is_start=is_start)
                 else:
                     new_context, loss_scale = [context], [loss_scale]
             else:
@@ -178,7 +200,7 @@ class ConfigLossScale(LossScale):
             return True
         return all(scale in {0.0, 1.0} for lst in self.loss_scale_map.values() for scale in lst)
 
-    def get_loss_scale(self, context: str, *, query: Optional[str] = None, **kwargs):
+    def get_loss_scale(self, context: str, *, query: Optional[str] = None, is_start: bool = True, **kwargs):
         """Calculate loss scale using the loaded configuration.
 
         If context is a string, uses the configuration map to calculate loss scales
@@ -189,13 +211,15 @@ class ConfigLossScale(LossScale):
             context: The input context string.
             query: The user query for the current round, used to determine
                 appropriate loss scaling based on the configuration.
+            is_start: Whether ``context`` starts at the beginning of the response.
+                When False, start-anchored regex patterns (``^`` / ``\\A``) are skipped.
 
         Returns:
             Tuple[List[str], List[float]]: List of context segments and their
                 corresponding loss scale values.
         """
         if isinstance(context, str):
-            return calculate_loss_scale(query, context, self.loss_scale_map)
+            return calculate_loss_scale(query, context, self.loss_scale_map, is_start=is_start)
         return super().get_loss_scale(context)
 
 
@@ -217,16 +241,22 @@ class ConcatLossScale(LossScale):
         self.loss_scales = loss_scales
 
     def get_loss_scale(self, context, **kwargs):
+        base_is_start = kwargs.get('is_start', True)
         contexts = [context]
         weights = [1.0]
         for ls in self.loss_scales:
             new_contexts: List = []
             new_weights: List[float] = []
+            has_prior = not base_is_start
             for c, w in zip(contexts, weights):
-                sub_contexts, sub_weights = ls.get_loss_scale(c, **kwargs)
+                sub_contexts, sub_weights = ls.get_loss_scale(c, **{**kwargs, 'is_start': not has_prior})
                 for sc, sw in zip(sub_contexts, sub_weights):
                     new_contexts.append(sc)
                     new_weights.append(w * sw)
+                if isinstance(c, dict):
+                    has_prior = has_prior or bool(c.get('token_ids'))
+                elif c:
+                    has_prior = True
             contexts = new_contexts
             weights = new_weights
         return contexts, weights

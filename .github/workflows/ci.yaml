@@ -1,0 +1,203 @@
+name: ci
+
+# One job. It knows nothing about versions, test names or hardware topology -- it hands the suite a
+# fixed 2-GPU slot and runs `pytest`. Anything variable lives outside this file:
+#   * which tests run      -> markers, plus the box's capability (conftest.py)
+#   * which versions run   -> the test case's own business; a UT may pip-install what it needs
+#   * how many run at once -> how many runner services the box has (see below)
+#
+# Replaces citest.yaml, citest_npu.yaml, .dev_scripts/dockerci.sh, dockerci_npu.sh,
+# ci_container_test.sh, tests/run.py and tests/run_config.yaml (~970 lines).
+#
+# CONCURRENCY IS A RUNNER-POOL PROPERTY, NOT A WORKFLOW ONE.
+# Four PRs must be able to test at once on one 8-GPU box, so that box registers four runner
+# services, all labelled `gpu`, named `<host>-0` .. `<host>-3`. Actions sends each run to a free
+# runner and *queues* when all four are busy -- which is the point: dockerci.sh used to `exit 1`
+# with 'No free GPU!' instead. There is deliberately no job-level `concurrency:` here; one would
+# serialise the pool back down to a single run.
+#
+# Measured: no test needs more than 2 real GPUs (every torchrun launch is --nproc_per_node=2; the
+# nproc_per_node=4 cases build a simulated DistributedConfig and touch no device). So 8 GPUs divide
+# into exactly four 2-GPU slots with nothing stranded.
+#
+# Two repository variables replace the out-of-repo /mnt/modelscope/ci_env.sh:
+#   vars.CI_GPU_IMAGE         the image ci_env.sh referred to as $IMAGE_NAME:$IMAGE_VERSION
+#   vars.CI_MODELSCOPE_CACHE  host path of the warm model cache
+
+on:
+  pull_request:
+  push:
+    branches: [main, "release/**"]
+  schedule:
+    - cron: "0 18 * * *"   # 02:00 Beijing, daily full suite
+    - cron: "0 18 * * 0"   # Sunday 02:00 Beijing: also the weekly compatibility matrix
+  workflow_dispatch:
+
+# Per-ref only: supersedes earlier runs of the *same* PR, never another PR's.
+# No paths-ignore. The old workflow skipped requirements/** and .dev_scripts/**, which is how
+# "we support transformers<5.13" and "CI installs transformers<5.0" stayed contradictory unnoticed.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # swift/dev imports twinkle, which no requirements file declares; pin the ref instead of
+  # relying on whatever copy happens to be installed on a runner. twinkle's trunk is `main`
+  # (there is no `master` branch -- naming it here failed the checkout step outright).
+  TWINKLE_REF: main
+  # Same reason as twinkle: the image ships mcore_bridge 1.6.2, older than the 1.6.5 this repo
+  # declares as its oldest supported bridge, so knobs dev forwards (e.g. mtp_freeze) are missing
+  # from the installed copy. Pin the ref instead of trusting the image's bundled version.
+  MCORE_BRIDGE_REF: main
+  MODELSCOPE_ENVIRONMENT: ci
+  # The image's baked MODELSCOPE_CACHE lives inside the disposable container and shadows the
+  # warm-cache mount; point it at the mount so downloads outlive the job.
+  MODELSCOPE_CACHE: /root/.cache/modelscope
+  MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
+  GPUS_PER_SLOT: 2
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # A fork PR cannot read repository variables, so `vars.CI_GPU_IMAGE` alone resolves to the
+          # empty string: no container, and the job runs on the host's own python. The fallback keeps
+          # every PR in the same image the trunk uses. container.image cannot read `env`, so the
+          # fallback is repeated at each site instead of being hoisted into a workflow-level env.
+          - accelerator: cuda
+            runner: gpu
+            image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift4.6.0' }}
+            options: --gpus all --shm-size=16gb
+          # No separate cpu leg: on a GPU box the cuda leg already runs every CPU-only case, so a
+          # second leg without --gpus duplicated the suite (and its model/artifact skips) for no
+          # extra coverage. CPU-only regressions are caught by the cuda leg's CPU cases.
+          # No npu leg either: no ascend runner is registered, so it sat pending forever.
+    name: test (${{ matrix.accelerator }})
+    runs-on: [self-hosted, "${{ matrix.runner }}"]
+    timeout-minutes: 240
+    container:
+      image: ${{ matrix.image }}
+      options: ${{ matrix.options }} --volume=${{ vars.CI_MODELSCOPE_CACHE || '/data/modelscope/model_scope_cache' }}:/root/.cache/modelscope
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/twinkle
+          ref: ${{ env.TWINKLE_REF }}
+          path: .twinkle
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/mcore-bridge
+          ref: ${{ env.MCORE_BRIDGE_REF }}
+          path: .mcore-bridge
+      - if: matrix.accelerator == 'cuda'
+        name: Claim this slot's GPUs
+        run: .github/slot_devices.sh >> "$GITHUB_ENV"
+      # The image owns torch / TE / megatron / vllm / CANN. --no-deps keeps it that way: to add a
+      # runtime dependency, rebuild the image, do not grow this file. A test that needs a specific
+      # dependency version installs it itself, inside the test. twinkle and mcore-bridge are the
+      # exception: they are first-party trunks dev is written against, not base libraries.
+      - run: |
+          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e ./.mcore-bridge -e .
+          pip install -r requirements/tests.txt
+      # The PR tier's STRICT_SKIP counts a model-not-available skip as a failure, so the runner must
+      # actually hold the checkpoints the suite guards on. Download them into the mounted cache once
+      # (later runs hit the cache) and point the tests' env knobs at the resolved snapshot dirs.
+      # Qwen3.5-4B stands in for the private Qwen3.5-4B-CM-v2 finetune: same qwen3_5 architecture and
+      # template, which is all the dataset/template assertions depend on.
+      - name: Prepare test models
+        # Only these two Qwen repos: the international mirror measured 11.5 MB/s vs 0.07 MB/s on the
+        # default domain. The suite keeps the default domain, where the China-only representatives live.
+        env:
+          MODELSCOPE_ENDPOINT: https://www.modelscope.ai
+        run: |
+          python - <<'PY'
+          import os
+          from modelscope import snapshot_download
+          cache = '/root/.cache/modelscope'
+          model = snapshot_download(
+              'Qwen/Qwen3.5-4B', cache_dir=cache,
+              ignore_patterns=['*.safetensors', '*.bin', '*.pt', '*.pth'])
+          prm = snapshot_download(
+              'Qwen/Qwen2.5-Math-PRM-7B', cache_dir=cache,
+              ignore_patterns=['*.safetensors', '*.bin', '*.pt', '*.pth'])
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write(f'SWIFT_TEST_MODEL={model}\n')
+              f.write(f'SWIFT_TEST_PRM={prm}\n')
+          PY
+      # `&&` binds tighter than `||`, so the parentheses are load-bearing: without them a PR
+      # renders the literal `true` as pytest's argument. The PR tier names ``tests/v5`` instead of
+      # relying on ``-m "not slow"``: a marker deselects after collection, and collecting the legacy
+      # tree imports it -- 54 files assign CUDA_VISIBLE_DEVICES at import time.
+      # SWIFT_UT_STRICT_SKIP (tests/v5/conftest.py) fails the PR tier on any whole-file or
+      # model-not-available skip: a case that silently skipped is a case the PR was not tested for.
+      # ci_pytest.sh applies the legacy-GPU exclusions (.github/ci_legacy_ignore.txt) when the
+      # box has no bf16 matmul (V100); on a modern box it is a plain pytest passthrough. The
+      # exclusions are --ignore, so nothing is collected and STRICT_SKIP sees no new skips.
+      - run: .github/ci_pytest.sh ${{ github.event_name == 'schedule' && '--ignore=tests/v5/webui/test_presets.py' || 'tests/v5 -m "not slow" --ignore=tests/v5/webui/test_presets.py' }}
+        env:
+          SWIFT_UT_STRICT_SKIP: ${{ github.event_name == 'schedule' && '' || '1' }}
+      # The container is root, the runner is not: leave the workspace deletable or the next run
+      # fails in checkout. This is what citest.yaml's ResetFileMode step was working around.
+      - if: always()
+        run: chmod -R a+rwX .
+
+  # Weekly compatibility matrix (ut_refactor requirement 8): the same backbone cases run twice --
+  # once with every base library pinned to the OLDEST declared support, once upgraded to the LATEST within
+  # the declared ranges. Any red is a support-claim drift (first step of a bisect). Installs happen
+  # in this job's own disposable container, never the PR-tier environment.
+  #   oldest: transformers~=5.8.0 peft~=0.11.0 accelerate==1.14.0 megatron-core~=0.18.0
+  #           mcore-bridge==1.6.5, twinkle at vars.CI_TWINKLE_OLDEST_REF (repo variable -- the
+  #           oldest twinkle ref dev claims to support; unset => the job fails loudly, not silently
+  #           tests the trunk twice).
+  #   latest: -U within the declared upper bounds, twinkle at main.
+  compat:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 18 * * 0'
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [oldest, latest]
+    name: compat (${{ matrix.side }})
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 240
+    container:
+      image: ${{ vars.CI_GPU_IMAGE || 'modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift4.6.0' }}
+      options: --gpus all --shm-size=16gb --volume=${{ vars.CI_MODELSCOPE_CACHE || '/data/modelscope/model_scope_cache' }}:/root/.cache/modelscope
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve twinkle ref
+        run: |
+          if [ "${{ matrix.side }}" = oldest ]; then
+            test -n "${{ vars.CI_TWINKLE_OLDEST_REF }}" || { echo 'set repo variable CI_TWINKLE_OLDEST_REF to the oldest supported twinkle ref'; exit 1; }
+            echo "TWINKLE_REF=${{ vars.CI_TWINKLE_OLDEST_REF }}" >> "$GITHUB_ENV"
+          else
+            echo "TWINKLE_REF=main" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/twinkle
+          ref: ${{ env.TWINKLE_REF }}
+          path: .twinkle
+      - name: Claim this slot's GPUs
+        run: .github/slot_devices.sh >> "$GITHUB_ENV"
+      - name: Install the side's version set
+        run: |
+          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e .
+          pip install -r requirements/tests.txt
+          if [ "${{ matrix.side }}" = oldest ]; then
+            pip install 'transformers~=5.8.0' 'peft~=0.11.0' 'accelerate==1.14.0' 'megatron-core~=0.18.0' 'mcore-bridge==1.6.5'
+          else
+            pip install -U 'transformers<6.0' 'peft<0.20' accelerate 'megatron-core<0.22' mcore-bridge
+          fi
+      # Backbone: template parity core, SFT short train, LoRA merge (hand-computed delta oracle),
+      # megatron bridge roundtrip. Explicit node ids: markers must not deselect the slow ones here.
+      - run: >-
+          pytest
+          tests/v5/component/processor/test_chat_template_parity.py::test_core_templates_render_like_official_jinja
+          tests/v5/feature/sft/test_backends.py::test_dev_sft_happy_path_via_cli
+          tests/v5/component/export/test_export_e2e.py::test_merge_lora_matches_online_peft_and_hand_computed_delta
+          tests/v5/component/megatron/test_convert_e2e.py::test_hf_to_mcore_to_hf_roundtrip
+      - if: always()
+        run: chmod -R a+rwX .

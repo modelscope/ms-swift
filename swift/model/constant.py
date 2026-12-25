@@ -130,6 +130,7 @@ class LLMModelType:
     laya = 'laya'
 
     lfm3 = 'lfm3'
+    nanbeige = 'nanbeige'
 
 
 class BertModelType:
@@ -147,6 +148,7 @@ class RMModelType:
 
 
 class MLLMModelType:
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
@@ -165,7 +167,9 @@ class MLLMModelType:
     qwen3_5_moe = 'qwen3_5_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
     qwen4_exp = 'qwen4_exp'
+    qwen4_moe = 'qwen4_moe'
 
     # typed-decision (System-1 scoring) task_type models
     gs1 = 'gs1'
@@ -176,6 +180,7 @@ class MLLMModelType:
     thx02 = 'thx02'
     startlux = 'startlux'
     h2o = 'h2o'
+    d3 = 'd3'
 
     qwen2_gme = 'qwen2_gme'
     ovis1_6 = 'ovis1_6'

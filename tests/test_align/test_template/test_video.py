@@ -387,6 +387,38 @@ def test_qwen3_vl():
     assert response == response2 == response3
 
 
+def _run_lfm3_vl_hf(query, video, model, processor):
+    from transformers.video_utils import load_video
+    messages = [{'role': 'user', 'content': [{'type': 'video'}, {'type': 'text', 'text': query}]}]
+    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    frames, metadata = load_video(video, backend='pyav')
+    inputs = processor(
+        text=[text],
+        videos=[torch.from_numpy(frames).permute(0, 3, 1, 2)],
+        video_metadata=[metadata],
+        return_tensors='pt').to(model.device)
+    inputs['pixel_values_videos'] = inputs['pixel_values_videos'].to(model.dtype)
+    generated_ids = model.generate(**inputs, max_new_tokens=128, do_sample=False)
+    return processor.decode(generated_ids[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+
+
+def test_lfm3_vl():
+    engine = TransformersEngine('LiquidAI/LFM3-VL-2B')
+    # The checkpoint's remote code decodes garbage with the KV cache on (plain HF generate too,
+    # transformers 5.24/5.25), so the three paths are compared without it.
+    engine.model.generation_config.use_cache = False
+    videos = ['https://modelscope-open.oss-cn-hangzhou.aliyuncs.com/images/baby.mp4']
+    query = 'describe this video.'
+    messages = [{'role': 'user', 'content': f'<video>{query}'}]
+    response = _infer_model(engine, messages=messages, videos=videos)
+    engine.template.template_backend = 'jinja'
+    response2 = _infer_model(engine, messages=messages, videos=videos)
+    response3 = _run_lfm3_vl_hf(query, videos[0], engine.model, engine.processor)
+    # The swift response keeps the '<think>' that ends the generation prompt.
+    assert response == response2
+    assert response.removeprefix('<think>') == response3
+
+
 def test_qwen3_vl_moe():
     engine = TransformersEngine('Qwen/Qwen3-VL-30B-A3B-Instruct')
     response = _infer_model(engine)
@@ -418,5 +450,6 @@ if __name__ == '__main__':
     # test_interns1()
     # test_internvl3_5()
     # test_minicpmv4_5()
-    test_qwen3_vl()
+    # test_qwen3_vl()
     # test_qwen3_vl_moe()
+    test_lfm3_vl()

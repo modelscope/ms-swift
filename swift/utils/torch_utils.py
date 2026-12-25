@@ -254,6 +254,27 @@ def get_physical_device_count() -> int:
                 return count
         except Exception:
             pass
+        # MetaX: pymxsml/mx-smi enumerate physical GPUs at the driver level and are
+        # not filtered by CUDA_VISIBLE_DEVICES / MACA_VISIBLE_DEVICES masks.
+        try:
+            import pymxsml
+            pymxsml.mxSmlInit()
+            try:
+                count = pymxsml.mxSmlGetDeviceCount()
+            finally:
+                pymxsml.mxSmlShutdown()
+            if count > 0:
+                return count
+        except Exception:
+            pass
+        try:
+            import subprocess
+            out = subprocess.check_output(['mx-smi', '-L'], stderr=subprocess.DEVNULL, timeout=5)
+            count = len([line for line in out.decode().splitlines() if line.startswith('GPU#')])
+            if count > 0:
+                return count
+        except Exception:
+            pass
 
     return get_device_count()
 

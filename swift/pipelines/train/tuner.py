@@ -102,17 +102,20 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
                 freeze_vit=args.freeze_vit,
                 freeze_aligner=args.freeze_aligner,
                 include_embedding='all-embedding' in target_modules)
-            if args.model_type == 'qwen4_exp':
+            if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
                 target_regex = r'^(?!.*\bindexer\.)' + target_regex
             return target_regex
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            excludes = getattr(getattr(model, 'model_meta', None), 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
     target_modules = _drop_mamba_incompatible_targets(target_modules, model)
-    if args.model_type == 'qwen4_exp' and 'all-linear' in args.target_modules:
+    if args.model_type in {'qwen4_exp', 'qwen4_moe'} and 'all-linear' in args.target_modules:
         targets = '|'.join(re.escape(name) for name in target_modules)
         return rf'^(?!.*\bindexer\.)(?:.*\.)?(?:{targets})$'
     return target_modules
@@ -333,8 +336,9 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
         model = Swift.prepare_model(model, fourier_config)
         logger.info(f'fourier_config: {fourier_config}')
     elif args.tuner_type == 'reft':
+        model_arch = model.model_meta.model_arch
         reft_config = ReftConfig(
-            model_type=model.model_meta.model_arch,
+            model_type=getattr(model_arch, 'arch_name', model_arch),
             layer_key=args.reft_layer_key,
             r=args.reft_rank,
             layers=args.reft_layers,
@@ -429,9 +433,4 @@ class TunerMixin:
                 args.galore_target_modules += find_embedding(model)
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
-        model = apply_model_prepare_hooks(args, model)
-        if (args.model_type == 'qwen4_exp' and args.fsdp and args.fsdp_config.get('fsdp_version', 2) == 2):
-            from swift.model.models.qwen import _pin_qwen4_exp_ple_ngram_on_host
-            from swift.template import Template
-            _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))
-        return model
+        return apply_model_prepare_hooks(args, model)

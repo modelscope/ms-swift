@@ -144,8 +144,7 @@ def test_extract_active_non_opsd_uses_student_labels():
     """Non-OPSD: teacher_output.labels is None (Ray GKD non-OPSD path).
 
     The student label mask should apply to both student and teacher.
-    This is the Critical #1 regression test: before the fix, extract_active
-    crashed with TypeError on ``None != -100``.
+    Before the fix, extract_active crashed with TypeError on ``None != -100``.
     """
     V, k = 8, 3
     # student: length 5, 3 response positions (indices 2,3,4)
@@ -192,7 +191,7 @@ def test_megatron_assemble_teacher_outputs_api_topk_rolls_labels():
     """
     try:
         from swift.megatron.trainers.gkd_trainer import MegatronGKDTrainer
-    except Exception as e:  # noqa: megatron-core not installed in this env
+    except Exception as e:  # noqa
         print(f'SKIP test_megatron_assemble_teacher_outputs_api_topk_rolls_labels: {e}')
         return
 

@@ -40,8 +40,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from swift.dataset import RowPreprocessor
 from swift.rewards import orms, rm_plugins
 from swift.rl_core.advantage import (apply_rlsd_reweight, compute_advantages, compute_advantages_dynamic,
-                                     compute_reward_metrics, compute_sdar_loss, compute_teacher_kl_per_token,
-                                     expand_advantage_to_per_token)
+                                     compute_reference_kl_per_token, compute_reward_metrics, compute_sdar_loss,
+                                     compute_teacher_kl_per_token, expand_advantage_to_per_token)
 from swift.rl_core.data import GRPOBatch, GRPOSample
 from swift.rl_core.grpo_algorithm import score_completions
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_completion_logprobs, build_opsd_samples,
@@ -166,12 +166,15 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         return identity_data_collator
 
     def _get_train_sampler(self, train_dataset=None):
-        if self.template.sequence_parallel_size > 1:
+        resample_mode = getattr(self, '_resample_mode', False)
+        if self.template.sequence_parallel_size > 1 or resample_mode:
+            repeat_count = (1 if resample_mode else self.num_iterations * self.args.steps_per_generation
+                            * sequence_parallel.world_size)
             return RepeatSampler(
                 data_source=train_dataset or self.train_dataset,
                 mini_repeat_count=self.num_generations,
                 batch_size=self.args.generation_batch_size // self.num_generations,
-                repeat_count=self.num_iterations * self.args.steps_per_generation * sequence_parallel.world_size,
+                repeat_count=repeat_count,
                 shuffle=self.shuffle_dataset,
                 seed=self.args.seed,
             )
@@ -973,8 +976,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         per_token_kl = None
         if self.beta != 0.0 and not self.kl_in_reward:
             ref_per_token_logps = grpo_batch.ref_per_token_logps
-            safe_ratio = torch.clamp(ref_per_token_logps - per_token_logps, min=-20, max=20)
-            per_token_kl = torch.clamp(torch.exp(safe_ratio) - safe_ratio - 1, min=-10, max=10)
+            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
 
         advantages = grpo_batch.advantages
         old_per_token_logps = (
@@ -2307,14 +2309,20 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                     yield x
 
         @contextmanager
-        def seed_context():
-            # Use a different seed to ensure the resample dataset does not overlap with train_dataset
+        def resample_context():
+            # Use a different seed to ensure the resample dataset does not overlap with train_dataset,
+            # and disable RepeatSampler batch repetition when drawing resample batches.
             seed = self.args.seed
-            self.args.seed = seed + 1
-            yield
-            self.args.seed = seed
+            origin_resample_mode = getattr(self, '_resample_mode', False)
+            try:
+                self.args.seed = seed + 1
+                self._resample_mode = True
+                yield
+            finally:
+                self.args.seed = seed
+                self._resample_mode = origin_resample_mode
 
-        with seed_context():
+        with resample_context():
             if self.args.dynamic_sample:
                 self.dynamic_resample_iterator = cyclic_iter(self.get_train_dataloader())
 

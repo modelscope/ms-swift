@@ -295,8 +295,8 @@ class TestGLMToolUserFollowup(unittest.TestCase):
                     assistant = '<|assistant|>'
                     call = data['messages'][1]['content']
                     result = (newline + '<tool_response>' + newline + 'result_0' + newline + '</tool_response>')
-                    expected = ('[gMASK]<sop>' + user + 'question' + assistant + call + result + user + 'followup_0'
-                                + user + 'followup_1' + assistant + newline + 'final_answer<|user|>')
+                    expected = ('[gMASK]<sop>' + user + 'question' + assistant + newline + call + result + user
+                                + 'followup_0' + user + 'followup_1' + assistant + newline + 'final_answer<|user|>')
                     self.assertEqual(text, expected)
                     supervised = self.tokenizer.decode([t for t in encoded['labels'] if t != -100])
                     self.assertEqual(supervised, (call if strategy == 'default' else '') + 'final_answer<|user|>')

@@ -148,7 +148,15 @@ class BaseMegatronTrainer(ABC):
                 moe_layer_freq=config.moe_layer_freq,
                 mtp_num_layers=args.mtp_num_layers)
         if args.mtp_num_layers:
-            mtp_loss_scale = 1 / args.num_microbatches / n_steps
+            # In per-token normalization mode, MTPLossLoggingHelper already computes
+            # sum(loss) / sum(tokens) across all microbatches and logging steps.
+            # Passing 1 / num_microbatches / n_steps would under-report mtp_*_loss on
+            # Megatron-Core versions where track_mtp_metrics still multiplies by loss_scale.
+            mtp_tracker = getattr(MTPLossLoggingHelper, 'tracker', {})
+            if mtp_tracker.get('calculate_per_token_loss', False) or mtp_tracker.get('per_token', False):
+                mtp_loss_scale = 1.0
+            else:
+                mtp_loss_scale = 1 / args.num_microbatches / n_steps
             mtp_logs = {}
             MTPLossLoggingHelper.track_mtp_metrics(mtp_loss_scale, self.state.iteration, None, None, mtp_logs)
             logs.update({k.replace(' ', '_'): v for k, v in mtp_logs.items()})

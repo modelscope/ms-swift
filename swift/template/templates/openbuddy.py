@@ -1,7 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
+from ..base import Template
 from ..constant import LLMTemplateType
 from ..register import TemplateMeta, register_template
+from ..template_inputs import StdTemplateInputs
 
 OPENBUDDY_DEFAULT_SYSTEM = (
     'You are a helpful, respectful and honest INTP-T AI Assistant named Buddy. You are talking to a human User.\n'
@@ -26,6 +28,24 @@ register_template(
         default_system=OPENBUDDY_DEFAULT_SYSTEM,
         system_prefix=['{{SYSTEM}}\n\n'],
         auto_add_bos=True))
+
+
+class OpenBuddyV18Template(Template):
+
+    def _query_turn_boundary(self) -> str:
+        # two user turns are two `User:` blocks; no eos in between
+        return '\n' + self._query_turn_prefix()
+
+
+register_template(
+    TemplateMeta(
+        LLMTemplateType.openbuddy_v18,
+        prefix=[],
+        prompt=['User: {{QUERY}}\nAssistant:'],
+        chat_sep=['</s>\n'],
+        suffix=[],
+        system_prefix=['{{SYSTEM}}\n'],
+        template_cls=OpenBuddyV18Template))
 
 OPENBUDDY2_DEFAULT_SYSTEM = (
     'You(assistant) are a helpful, respectful and honest INTP-T AI Assistant named Buddy. '

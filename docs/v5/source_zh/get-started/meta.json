@@ -1,0 +1,12 @@
+{
+  "title": "🚀 开始使用",
+  "pages": [
+    "quick-start",
+    "scaffolds",
+    "installation",
+    "docker",
+    "models-and-datasets",
+    "migration",
+    "performance"
+  ]
+}

@@ -1,0 +1,70 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""A run receipt's ``optimizer_steps`` counts only the steps THIS call fired (not the cumulative
+committed total); ``group_width`` must name a declared param and match the upstream driver at
+submit time."""
+import dataclasses
+import pytest
+from types import SimpleNamespace
+
+# --- run receipt: only this call's fired steps ---------------------------------------------------
+
+
+def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
+    from tests.v5.webui._fakes import base_declaration, build_controller
+    controller, fakes, _events, _recorded = build_controller(base_declaration(), batches=8)
+    controller.run_component('train')  # an earlier click fires (and reports) its own share
+    train_before = len(fakes['train'].invocations)
+    trainq_before = len(fakes['train_q'].invocations)
+    receipt = controller.run()
+    train_delta = len(fakes['train'].invocations) - train_before
+    trainq_delta = len(fakes['train_q'].invocations) - trainq_before
+    # the receipt is what THIS run() fired, i.e. the invocation delta ...
+    assert receipt['optimizer_steps'] == train_delta + trainq_delta
+    assert receipt['optimizer_steps'] > 0
+    # ... NOT the cumulative committed total (which still carries the earlier click's share).
+    cumulative = sum(fakes['driver'].commits) + sum(fakes['chall'].commits)
+    assert receipt['optimizer_steps'] < cumulative
+    # every turned circle acknowledges exactly one real trained step.
+    assert fakes['driver'].commits and all(c == 1 for c in fakes['driver'].commits)
+
+
+# --- group_width declarations and submit-time validation -----------------------------------------
+
+
+def test_17d4a_group_width_naming_an_undeclared_param_raises():
+    from swift.dev.webui.registry import REGISTRY
+    with pytest.raises(ValueError, match='group_width'):
+        dataclasses.replace(REGISTRY['advantage'], group_width='missing')
+
+
+@pytest.mark.parametrize('type_key', ['streaming_driver', 'generate', 'advantage', 'select'])
+def test_17d4b_group_width_declared_and_surfaced(type_key):
+    from swift.dev.webui.registry import REGISTRY
+    descriptor = REGISTRY[type_key]
+    assert descriptor.group_width == 'num_generations'
+    assert 'group_width' in descriptor.to_dict()
+    assert descriptor.to_dict()['group_width'] == 'num_generations'
+
+
+def _declaration_with_adv_width(width):
+    from tests.v5.webui._fakes import base_declaration
+    decl = base_declaration()
+    for node in decl['nodes']:
+        if node['id'] == 'adv':
+            node.setdefault('params', {})['num_generations'] = width
+    return decl
+
+
+def test_17d4c_mismatched_group_width_refused_at_submit():
+    from swift.dev.webui.graph import Graph, GraphValidationError
+
+    # adv consumes num_generations=4 while the upstream driver defaults to 8 -> refuse, naming adv.
+    with pytest.raises(GraphValidationError) as excinfo:
+        Graph.from_declaration(_declaration_with_adv_width(4))
+    message = str(excinfo.value)
+    assert '组宽不一致' in message and 'adv' in message
+
+
+def test_17d4c_matching_group_width_passes():
+    from swift.dev.webui.graph import Graph
+    Graph.from_declaration(_declaration_with_adv_width(8))  # aligned with the driver default -> ok

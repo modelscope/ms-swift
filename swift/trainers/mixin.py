@@ -48,6 +48,7 @@ from swift.hub import get_hub
 from swift.loss import loss_map
 from swift.metrics import MeanMetric, compute_acc, eval_metrics_map
 from swift.model import get_llm_model, get_lm_head_model, save_checkpoint
+from swift.model.host_state import merge_host_state
 from swift.model.patcher import (gather_sequence_parallel_outputs, patch_frozen_module, revert_padding_free,
                                  transformers_seq_cls_forward)
 from swift.optimizers import OptimizerCallback, optimizers_map
@@ -59,8 +60,9 @@ from swift.utils import (HfConfigFactory, copy_files_by_pattern, deep_getattr, g
                          get_current_device, get_logger, get_packed_seq_params, is_dist, is_mp, is_mp_ddp,
                          ms_logger_context, seed_worker, update_last_checkpoint_symlink)
 from .arguments import TrainingArguments
-from .utils import (accepts_parameter, can_return_loss, dynamic_gradient_checkpointing, find_labels, get_function,
-                    get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout, replace_index_file)
+from .utils import (accepts_parameter, align_state_dict_keys_to_model, can_return_loss, dynamic_gradient_checkpointing,
+                    find_labels, get_function, get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout,
+                    replace_index_file, verify_saved_checkpoint_keys)
 
 logger = get_logger()
 
@@ -346,10 +348,10 @@ class SwiftMixin:
         safe_serialization = self.args.safe_serialization
         use_flash_ckpt = self.args.use_flash_ckpt
 
-        if self.args.tuner_type == 'full' and getattr(getattr(self.model, 'model_meta', None), 'model_type',
-                                                      None) == 'qwen4_exp':
-            from swift.model.models.qwen import _restore_qwen4_exp_ple_state_dict
-            state_dict = _restore_qwen4_exp_ple_state_dict(self.model, state_dict)
+        # Host-resident tables (e.g. an offloaded embedding) are not part of `state_dict()`;
+        # merge them in for every full-parameter save. No-op for models without one.
+        if self.args.tuner_type == 'full':
+            state_dict = merge_host_state(self.model, state_dict)
 
         if not isinstance(self.model, supported_classes) and self.model.__class__.__name__ not in supported_names:
             if state_dict is None:
@@ -357,6 +359,7 @@ class SwiftMixin:
 
             _unwrap_model = unwrap_model(self.model)
             if isinstance(_unwrap_model, supported_classes):
+                state_dict = align_state_dict_keys_to_model(state_dict, _unwrap_model)
                 save_kwargs = {'state_dict': state_dict, 'max_shard_size': self.args.max_shard_size}
                 if isinstance(_unwrap_model, PeftModel):
                     save_kwargs['selected_adapters'] = ['default']
@@ -368,6 +371,8 @@ class SwiftMixin:
                         **save_kwargs)
                 else:
                     _unwrap_model.save_pretrained(output_dir, safe_serialization=safe_serialization, **save_kwargs)
+                if not use_flash_ckpt and isinstance(_unwrap_model, PreTrainedModel):
+                    verify_saved_checkpoint_keys(output_dir, _unwrap_model)
             else:
                 logger.info('Trainer.model is not a `PreTrainedModel`, only saving its state dict.')
                 if use_flash_ckpt:
@@ -394,6 +399,8 @@ class SwiftMixin:
                 self.model, output_dir, state_dict=state_dict, safe_serialization=safe_serialization)
         else:
             if self.model.__class__.__name__ != 'SentenceTransformer':
+                if state_dict is not None and isinstance(self.model, PreTrainedModel):
+                    state_dict = align_state_dict_keys_to_model(state_dict, self.model)
                 save_kwargs = {'state_dict': state_dict, 'max_shard_size': self.args.max_shard_size}
                 if isinstance(self.model, PeftModel):
                     save_kwargs['selected_adapters'] = ['default']
@@ -405,6 +412,8 @@ class SwiftMixin:
                         **save_kwargs)
                 else:
                     self.model.save_pretrained(output_dir, safe_serialization=safe_serialization, **save_kwargs)
+                if not use_flash_ckpt and isinstance(self.model, PreTrainedModel):
+                    verify_saved_checkpoint_keys(output_dir, self.model)
             else:
                 # `Trainer.save_model` calls `self._save(output_dir)` without a state_dict
                 # on the plain/DDP path (transformers only passes one for FSDP/DeepSpeed).
@@ -443,7 +452,8 @@ class SwiftMixin:
 
     def _save(self, output_dir: Optional[str] = None, state_dict=None):
         """Compatible with swift and peft"""
-        # If we are executing this function, we are the process zero, so we don't check for that.
+        if not self.args.should_save and not getattr(self, 'is_distributed_loading_by_transformers', False):
+            return
         output_dir = output_dir if output_dir is not None else self.args.output_dir
         os.makedirs(output_dir, exist_ok=True)
         self._save_model(output_dir, state_dict)
@@ -1197,8 +1207,15 @@ class SwiftMixin:
         logger.info('[adamw-foreach] disabled foreach for DeepSpeed ZeRO on torch<2.9.')
 
     def create_optimizer(self, model=None):
+        from accelerate.utils import is_deepspeed_available
+
         self._optimizer_ori = self.optimizer = self.optimizer_callback.create_optimizer(model=model)
-        if self.optimizer is not None:
+        is_dummy_optim = False
+        if self.optimizer is not None and is_deepspeed_available():
+            from accelerate.utils import DummyOptim
+            is_dummy_optim = isinstance(self.optimizer, DummyOptim)
+        # DeepSpeed creates a real DummyOptim before its optimizer is initialized.
+        if self.optimizer is not None and not is_dummy_optim:
             self.optimizer.param_groups = [pg for pg in self.optimizer.param_groups if len(pg['params']) > 0]
             self._disable_foreach_for_deepspeed()
         return self.optimizer
