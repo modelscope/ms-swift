@@ -144,6 +144,19 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
     support_padding_free = False
     _error_prefix = 'GS1'
 
+    def __getstate__(self):
+        # datasets hashes the bound preprocessor even when it runs map in-process. Exclude the
+        # native compiler and model from that serialization while retaining a stable cache identity.
+        state = self.__dict__.copy()
+        state.pop('_gs1_model', None)
+        state.pop('_gs1_compiler', None)
+        state['_gs1_compile_identity'] = (
+            getattr(getattr(self, 'config', None), '_name_or_path', 'GS1'),
+            getattr(getattr(self, 'tokenizer', None), 'name_or_path', None),
+            getattr(self, 'max_length', None),
+        )
+        return state
+
     @property
     def model(self):
         return self._gs1_model
@@ -213,8 +226,8 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
         return inputs
 
     def _data_collator(self, batch, *, padding_to=None):
-        # GS1 locates each compiled branch relative to the right edge of the batch.
-        self.padding_side = 'left'
+        if self.padding_side != 'left':
+            raise ValueError('GS1 requires padding_side=left to align compiled decision branches.')
         return Template._data_collator(self, batch, padding_to=padding_to)
 
 

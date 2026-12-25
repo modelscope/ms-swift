@@ -1,9 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import dill
+import json
 import pytest
+import random
 import torch
 from types import MethodType, SimpleNamespace
 
-from swift.dataset.preprocessor.decision import GS1Preprocessor
+from swift.dataset.preprocessor.decision import DecisionAugmentConfig, GS1Preprocessor, _subsample_options
 
 
 def _record():
@@ -62,6 +65,59 @@ def test_preprocessor_preserves_native_state_criteria_and_candidate_order():
     assert rows[1]['target_probs'] == [[0.0, 1.0]]
     assert rows[2]['options'] == [['Low', 'High']]
     assert rows[2]['target_probs'] == [[0.25, 0.75]]
+
+
+def test_gs1_state_text_is_json_encoded_once_and_instructions_cannot_be_dropped():
+    preprocessor = GS1Preprocessor(augment_config=DecisionAugmentConfig(state_as_text=1.0))
+    rows = preprocessor.preprocess(_record())
+    assert json.loads(rows[0]['state']) == rows[0]['messages'][0]['content']
+    assert rows[0]['messages'][0]['content'] == 'Balance: 18\nReserve: 10'
+
+    preprocessor = GS1Preprocessor(augment_config=DecisionAugmentConfig(drop_instructions=0.5))
+    with pytest.raises(ValueError, match='does not support drop_instructions'):
+        preprocessor.preprocess(_record())
+
+
+def test_gs1_option_subsampling_keeps_criteria_and_options_aligned():
+    question = {
+        'kind': 'choice',
+        'question': 'Pick one.',
+        'options': ['a: Alpha', 'b: Beta', 'c: Gamma', 'd: Delta'],
+        '_gs1_criteria': {
+            'a': 'Alpha',
+            'b': 'Beta',
+            'c': 'Gamma',
+            'd': 'Delta'
+        },
+    }
+    sampled, gold = _subsample_options(question, 2, random.Random(7), 2)
+    assert len(sampled['options']) == len(sampled['_gs1_criteria']) == 2
+    assert list(sampled['_gs1_criteria']) == [option.split(':', 1)[0] for option in sampled['options']]
+    assert gold == sampled['options'].index('c: Gamma')
+
+
+def test_gs1_fallback_options_follow_key_text_contract():
+    question = GS1Preprocessor()._normalize_question({
+        'type':
+        'choice',
+        'instructions':
+        'Choose a resolution.',
+        'options': [
+            {
+                'key': 'refund',
+                'text': 'Return the payment'
+            },
+            {
+                'key': 'replace',
+                'text': 'Send another item'
+            },
+        ],
+    })
+    assert question['options'] == ['refund: Return the payment', 'replace: Send another item']
+    assert question['_gs1_criteria'] == {
+        'refund': 'Return the payment',
+        'replace': 'Send another item',
+    }
 
 
 def test_gs1_template_encodes_while_model_is_detached(monkeypatch):
@@ -129,6 +185,18 @@ def test_gs1_template_encodes_while_model_is_detached(monkeypatch):
     assert encoded['input_ids'] == [1, 2, 3, 4, 5]
     assert encoded['decision_meta']['kinds'] == [1]
     assert template.processor.chat_template == 'shared-template'
+    state = template.__getstate__()
+    assert '_gs1_model' not in state
+    assert '_gs1_compiler' not in state
+    assert state['_gs1_compile_identity'] == ('bigai/GS1-0.8B', None, 48)
+
+    class UnserializableModel:
+
+        def __reduce__(self):
+            raise AssertionError('The dataset fingerprint must not serialize the model.')
+
+    template._gs1_model = UnserializableModel()
+    dill.dumps(template)
 
 
 @pytest.mark.parametrize('mode', ['train', 'transformers'])
@@ -140,7 +208,7 @@ def test_gs1_collator_aligns_labels_and_native_branches(mode):
     template.task_type = 'decision'
     template.packing = False
     template.remove_unused_columns = True
-    template.padding_side = 'right'
+    template.padding_side = 'left'
     template.processor = SimpleNamespace(pad_token_id=0)
     template.use_megatron = False
     template.padding_free = False
@@ -173,6 +241,15 @@ def test_gs1_collator_aligns_labels_and_native_branches(mode):
     assert result['decision_meta']['kinds'] == [1, 2]
     assert result['decision_meta']['gs1_branches'] == ['long', 'short']
     torch.testing.assert_close(result['labels'], torch.tensor([[0.75, 0.25, 0.0], [0.0, 0.0, 0.0]]))
+
+
+def test_gs1_collator_requires_cli_left_padding():
+    import swift.template.templates.decision as decision_template
+
+    template = object.__new__(decision_template.GS1Template)
+    template.padding_side = 'right'
+    with pytest.raises(ValueError, match='padding_side=left'):
+        template._data_collator([], padding_to=None)
 
 
 def test_gs1_loader_preserves_native_inference_and_freezes_calibrator(monkeypatch):
@@ -217,9 +294,47 @@ def test_gs1_loader_preserves_native_inference_and_freezes_calibrator(monkeypatc
     assert output.logits.shape == (1, 2)
 
 
+def test_gs1_training_hook_keeps_calibrator_frozen_after_full_tuner_setup():
+    from swift.tuner_plugin.gs1 import prepare_gs1_model
+
+    model = SimpleNamespace(calibrator=torch.nn.Linear(2, 2))
+    for parameter in model.calibrator.parameters():
+        parameter.requires_grad_(True)
+
+    assert prepare_gs1_model(SimpleNamespace(model_type='gs1'), model) is model
+    assert not any(parameter.requires_grad for parameter in model.calibrator.parameters())
+
+
 @pytest.mark.parametrize('distribution', [[0.1, 0.1], [-0.1, 1.1], [float('nan'), 0.0]])
 def test_preprocessor_rejects_invalid_target_distribution(distribution):
     row = _record()
     row['targets']['choice']['distribution'] = distribution
     with pytest.raises(ValueError, match='target distribution'):
         GS1Preprocessor().preprocess(row)
+
+
+def test_decision_accuracy_ignores_empty_target_rows():
+    from swift.trainers.decision_trainer import ScoringTrainer
+
+    class Metric:
+
+        def __init__(self):
+            self.values = []
+
+        def update(self, values):
+            self.values.append(values.detach().clone())
+
+    trainer = object.__new__(ScoringTrainer)
+    trainer.model = SimpleNamespace(training=False)
+    trainer.custom_metrics = {mode: {'acc': Metric(), 'record_acc': Metric()} for mode in ('train', 'eval')}
+    outputs = SimpleNamespace(
+        logits=torch.tensor([[1., 0.], [0., 1.], [0., 2.]]),
+        option_mask=torch.tensor([[False, False], [True, True], [True, True]]),
+        counts=torch.tensor([3]),
+    )
+    labels = torch.tensor([[0., 0.], [0., 0.], [0., 1.]])
+
+    trainer._compute_acc(outputs, labels)
+
+    torch.testing.assert_close(trainer.custom_metrics['eval']['acc'].values[0], torch.tensor([1.]))
+    torch.testing.assert_close(trainer.custom_metrics['eval']['record_acc'].values[0], torch.tensor([1.]))

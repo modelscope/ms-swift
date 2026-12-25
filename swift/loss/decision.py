@@ -78,9 +78,11 @@ class ScoringLoss(BaseLoss):
 class GS1DecisionLoss(ScoringLoss):
     """Distribution NLL plus a configurable expected multiclass Brier score."""
 
+    BRIER_WEIGHT = 1.0
+
     def __init__(self, args, trainer):
         super().__init__(args, trainer)
-        self.brier_weight = float(os.environ.get('GS1_BRIER_WEIGHT', '1.0'))
+        self.brier_weight = float(os.environ.get('GS1_BRIER_WEIGHT', self.BRIER_WEIGHT))
         if not math.isfinite(self.brier_weight) or self.brier_weight < 0:
             raise ValueError('GS1_BRIER_WEIGHT must be finite and nonnegative.')
 

@@ -5,7 +5,7 @@ GS1_BRIER_WEIGHT=${GS1_BRIER_WEIGHT:-1.0} \
 USE_HF=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
-    --external_plugins examples/train/decision/dataset.py \
+    --external_plugins examples/v4/train/decision/dataset.py \
     --model bigai/GS1-0.8B \
     --model_type gs1 \
     --task_type decision \
@@ -13,6 +13,7 @@ swift sft \
     --dataset gs1_demo \
     --tuner_type full \
     --freeze_vit true \
+    --padding_side left \
     --torch_dtype bfloat16 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \

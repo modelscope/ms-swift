@@ -82,9 +82,13 @@ class ScoringTrainer(Trainer):
             option_mask = torch.ones_like(logits, dtype=torch.bool)
         preds = masked_argmax(logits, option_mask)  # [total_q]
         target = labels.argmax(dim=-1) if labels.dim() > 1 else labels
+        valid = option_mask.any(dim=-1)
+        if labels.dim() > 1:
+            valid &= labels.sum(dim=-1) > 0
         correct = (preds == target).float()
         mode = 'train' if self.model.training else 'eval'
-        self.custom_metrics[mode]['acc'].update(correct)
+        if valid.any():
+            self.custom_metrics[mode]['acc'].update(correct[valid])
 
         counts = getattr(outputs, 'counts', None)
         if counts is not None:
@@ -92,9 +96,14 @@ class ScoringTrainer(Trainer):
             num_records = len(counts_list)
             if num_records > 0:
                 record_acc = torch.zeros(num_records, device=correct.device, dtype=correct.dtype)
+                valid_records = torch.zeros(num_records, device=correct.device, dtype=torch.bool)
                 offset = 0
                 for i, n in enumerate(counts_list):
                     if n > 0:
-                        record_acc[i] = correct[offset:offset + n].min()
+                        record_valid = valid[offset:offset + n]
+                        if record_valid.any():
+                            record_acc[i] = correct[offset:offset + n][record_valid].min()
+                            valid_records[i] = True
                     offset += n
-                self.custom_metrics[mode]['record_acc'].update(record_acc)
+                if valid_records.any():
+                    self.custom_metrics[mode]['record_acc'].update(record_acc[valid_records])
