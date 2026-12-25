@@ -1,25 +1,29 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""`_check_cp_partition_mode` must read the CP width through `_context_parallel_size`: the spec
-spelling (`parallel_spec='dp1cp2'`) leaves the size field at its default, so a size-field-only
-gate lets a contiguous CP training layout walk past it.
+"""An explicitly requested CP layout must reach the model: the processor splits the batch in it and
+every gather in the model undoes it, so a layout silently dropped on the way to the worker would
+scramble the sequence. The CP width is irrelevant to that (``parallel_spec='dp1cp2'`` leaves the size
+field at its default), and the default layout is not forwarded so the baseline kwargs stay as they
+were.
 """
 from __future__ import annotations
 
-import pytest
-
+from swift.dev.builder.model import _distributed_model_kwargs
 from swift.dev.config import DistributedConfig
-from swift.dev.config.validate import _check_cp_partition_mode
 
 
-def test_contiguous_cp_refused_when_cp_is_spelled_only_in_the_spec():
-    # size field stays 1; the cp axis lives only in the DeviceMesh string.
-    dist = DistributedConfig(backend='megatron', parallel_spec='dp1cp2', cp_partition_mode='contiguous')
-    assert (dist.context_parallel_size or 1) == 1
-    with pytest.raises(NotImplementedError, match='cp_partition_mode="contiguous"'):
-        _check_cp_partition_mode(dist, True)
+def _layout(dist: DistributedConfig) -> tuple:
+    kwargs = _distributed_model_kwargs(dist)
+    strict = kwargs.pop('_strict_distributed_kwargs', ())
+    return kwargs.get('cp_partition_mode'), 'cp_partition_mode' in strict
 
 
-def test_contiguous_partition_stays_legal_without_any_cp():
-    # No CP anywhere (spec has no cp axis): the checkpoint-repartition spelling is fine.
-    dist = DistributedConfig(backend='megatron', parallel_spec='dp2', cp_partition_mode='contiguous')
-    _check_cp_partition_mode(dist, True)
+def test_requested_layout_reaches_the_model_regardless_of_how_cp_is_spelled():
+    for dist in (
+            DistributedConfig(backend='megatron', cp_partition_mode='contiguous'),
+            DistributedConfig(backend='megatron', parallel_spec='dp1cp2', cp_partition_mode='contiguous'),
+    ):
+        assert _layout(dist) == ('contiguous', True)
+
+
+def test_default_layout_is_not_forwarded():
+    assert _layout(DistributedConfig(backend='megatron', context_parallel_size=2)) == (None, False)

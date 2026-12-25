@@ -131,7 +131,7 @@ class InputProcessor(TwinkleInputProcessor):
         uniform_multimodal_graph: bool = False,
         **kwargs,
     ):
-        super().__init__(**kwargs)
+        super().__init__(cp_partition_mode=cp_partition_mode, **kwargs)
         self.template = template
         # Gemma's token types share completion_mask's zero-padding rule. Keep upstream defaults.
         self.padding_map = dict(self.padding_map)
@@ -140,7 +140,6 @@ class InputProcessor(TwinkleInputProcessor):
             # Pad input_ids with the tokenizer's pad token (twinkle's default is 0).
             self.padding_map['input_ids'] = pad_token_id
         self._external_collate_fn = collate_fn
-        self._cp_partition_mode = cp_partition_mode
         # Group-shaped embedding/reranker rows must be flattened before text or media collation.
         self._task_type = task_type if task_type is not None else (template.task_type if template is not None else None)
         self._multimodal_graph_adapter = multimodal_graph_adapter

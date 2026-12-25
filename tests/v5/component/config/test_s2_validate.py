@@ -18,10 +18,10 @@ from swift.dev.config.validate import (  # isort: skip
     _check_dynamic_sampling, _check_eval_generation, _check_eval_iters, _check_galore, _check_group_by_length,
     _check_grpo_cached_dataset, _check_grpo_controls, _check_grpo_truncation_strategy, _check_lazy_tokenize,
     _check_logging, _check_megatron_attn_backend, _check_megatron_fsdp, _check_megatron_recompute, _check_muon,
-    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_data_mode, _check_preference_reference,
-    _check_prm, _check_quantization, _check_reference_sync, _check_remote_rl, _check_rl_advanced,
-    _check_rl_padding_free, _check_rl_padding_side, _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay,
-    _check_sampling_replay, _check_save_total_limit, _check_selective_recompute, _check_sequence_parallel_tp,
+    _check_parallel_axes, _check_param_groups, _check_pipeline_decoder_layers, _check_preference_data_mode,
+    _check_preference_reference, _check_prm, _check_quantization, _check_reference_sync, _check_remote_rl,
+    _check_rl_advanced, _check_rl_padding_free, _check_rl_padding_side, _check_rl_param_dtype, _check_rl_ref_model,
+    _check_router_replay, _check_sampling_replay, _check_save_total_limit, _check_selective_recompute,
     _check_streaming_publication, _check_tp_comm_overlap, _check_unsloth_eval, _check_unsloth_strategy,
     _streams_under_none, _sync_only_feature, validate_convert_config, validate_infer_config, validate_multi_turn_config,
     validate_rollout_config)
@@ -169,11 +169,15 @@ def test_reference_sync_bounds_and_parallel_spec():
             RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp4'), distributed)
     _check_reference_sync(
         RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'), distributed)
-    # an axis one side leaves out counts as 1 there, so 'tp2' does not match the policy's 'tp2dp2'
+    # A sharding axis one side leaves out counts as 1 there, so 'tp2' does not match 'tp2cp2'.
     with pytest.raises(ValueError, match='parallel_spec'):
         _check_reference_sync(
             RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'),
-            DistributedConfig(backend='megatron', parallel_spec='tp2dp2'))
+            DistributedConfig(backend='megatron', parallel_spec='tp2cp2'))
+    # dp is not compared: it is the ranks the same cards leave on both sides (validate.py:1336-1342).
+    _check_reference_sync(
+        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'),
+        DistributedConfig(backend='megatron', parallel_spec='tp2dp2'))
 
 
 def test_chord_router_replay_and_sampling_replay():
@@ -489,10 +493,19 @@ def test_sequence_parallel_tp_needs_tp2():
     """sequence_parallel shards activations along the TP ranks, so TP=1 is refused."""
     distributed = DistributedConfig(backend='megatron', sequence_parallel=True, tensor_model_parallel_size=1)
     with pytest.raises(ValueError, match='tensor_model_parallel_size > 1'):
-        _check_sequence_parallel_tp(distributed, True)
+        _check_parallel_axes(distributed, True)
     distributed.tensor_model_parallel_size = 2
-    _check_sequence_parallel_tp(distributed, True)
-    _check_sequence_parallel_tp(DistributedConfig(backend='hf', sequence_parallel=True), False)
+    _check_parallel_axes(distributed, True)
+    _check_parallel_axes(DistributedConfig(backend='hf', sequence_parallel=True), False)
+
+
+def test_parallel_axis_field_must_agree_with_spec():
+    """A per-axis size beside parallel_spec is a second spelling of the same layout: the spec wins when
+    they agree, and a disagreement is refused rather than silently ignored."""
+    _check_parallel_axes(DistributedConfig(backend='megatron', parallel_spec='tp2', tensor_model_parallel_size=2), True)
+    with pytest.raises(ValueError, match='disagrees with parallel_spec'):
+        _check_parallel_axes(
+            DistributedConfig(backend='megatron', parallel_spec='tp2', tensor_model_parallel_size=4), True)
 
 
 def test_megatron_fsdp_config_gates():
@@ -507,20 +520,6 @@ def test_megatron_fsdp_config_gates():
     # CP is no longer a config-time refusal: an ordinary CP run stays legal (see docstring).
     _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True, context_parallel_size=2), True)
     _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True), True)
-
-
-def test_cp_partition_mode_contiguous_is_rejected_for_training():
-    """only the checkpoint-repartition path honours contiguous CP; a training run would split
-    load-balanced (zigzag) while claiming contiguous, so it fails instead of silently diverging."""
-    from swift.dev.config.validate import _check_cp_partition_mode
-
-    contiguous = DistributedConfig(backend='megatron', context_parallel_size=2, cp_partition_mode='contiguous')
-    with pytest.raises(NotImplementedError, match='load-balanced'):
-        _check_cp_partition_mode(contiguous, True)
-    # cp=1 makes the mode inert, and the transformers backend never sees CP at all.
-    _check_cp_partition_mode(DistributedConfig(backend='megatron', cp_partition_mode='contiguous'), True)
-    _check_cp_partition_mode(contiguous, False)
-    _check_cp_partition_mode(DistributedConfig(backend='megatron', context_parallel_size=2), True)
 
 
 def test_megatron_recompute_and_attn_backend():
@@ -1056,11 +1055,14 @@ def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
 
 
 def test_reference_sync_compares_the_layouts_axis_by_axis():
-    """A written ref_parallel_spec has to describe the policy's layout on every axis: one left out
-    counts as 1, so 'tp2' does not match a 'tp2dp2' policy."""
+    """A written ref_parallel_spec has to describe the policy's sharding axes: one left out counts as
+    1, so 'tp2' does not match a 'tp2cp2' policy. dp is excluded -- both sides run on the same cards,
+    so the data-parallel width is whatever the sharding axes leave (validate.py:1336-1342)."""
     distributed = DistributedConfig(backend='megatron', parallel_spec='tp2dp2')
     synced = dict(rl_type='grpo', sync_ref_model=True, beta=0.04)
     _check_reference_sync(RLConfig(**synced, ref_parallel_spec='dp2tp2'), distributed)
-    for written in ('tp2', 'tp2cp2', 'dp4tp2'):
+    for written in ('tp2', 'dp4tp2'):
+        _check_reference_sync(RLConfig(**synced, ref_parallel_spec=written), distributed)
+    for written in ('tp4', 'tp2cp2', 'dp2pp2tp2'):
         with pytest.raises(ValueError, match='match the policy layout'):
             _check_reference_sync(RLConfig(**synced, ref_parallel_spec=written), distributed)

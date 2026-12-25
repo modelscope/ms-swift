@@ -93,7 +93,6 @@ def validate_configs(
     _check_megatron_fsdp(distributed_config, is_megatron)
     _check_fsdp_config(distributed_config)
     _check_enable_kernel(model_config, distributed_config, is_megatron)
-    _check_cp_partition_mode(distributed_config, is_megatron)
     _check_selective_recompute(distributed_config, is_megatron)
     _check_pipeline_decoder_layers(distributed_config, is_megatron)
     _check_freeze_ratio_pp(train_config, distributed_config, is_megatron, tuner_config)
@@ -2014,7 +2013,8 @@ def _check_megatron_fsdp(distributed_config: 'DistributedConfig', is_megatron: b
     # Megatron-FSDP with context parallelism is NOT refused here: megatron asserts that pairing only
     # for hybrid CP, so an ordinary CP run stays legal; a failure under cp > 1 is a bug to fix.
 
-    model_parallel = max(distributed_config.parallel_axes.get('tp_size', 1), distributed_config.parallel_axes.get('pp_size', 1))
+    model_parallel = max(
+        distributed_config.parallel_axes.get('tp_size', 1), distributed_config.parallel_axes.get('pp_size', 1))
     if model_parallel > 1:
         raise ValueError('DistributedConfig.use_megatron_fsdp requires tensor_model_parallel_size=1 and '
                          'pipeline_model_parallel_size=1: mcore 0.20 FSDP supports neither (its distributed '
@@ -2056,16 +2056,6 @@ def _check_enable_kernel(model_config: 'ModelConfig', distributed_config: 'Distr
         raise ValueError('--enable_kernel is not supported on this build branch (unsloth backend or '
                          'an embedding/sentence-transformer model): the kernelize call is never '
                          'reached there. Use --use_liger_kernel, or drop --enable_kernel.')
-
-
-def _check_cp_partition_mode(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
-    """Reject a CP layout only the checkpoint-repartition path honours (training always splits zigzag)."""
-    if not is_megatron or _context_parallel_size(distributed_config) <= 1:
-        return
-    if distributed_config.cp_partition_mode != 'zigzag':
-        raise NotImplementedError('DistributedConfig.cp_partition_mode="contiguous" is only honoured by the checkpoint '
-                                  'repartition path (recipe/export); the training CP split and router replay are '
-                                  'load-balanced (zigzag) only. Keep the default zigzag for a CP training run.')
 
 
 # (format field, param-gather field) per low-precision format. The amax knobs are absent on purpose:
@@ -2991,9 +2981,10 @@ def _check_parallel_axes(distributed_config: 'DistributedConfig', is_megatron: b
         for field_name, axis in _AXIS_SIZE_FIELDS:
             size = getattr(distributed_config, field_name) or 1
             if size > 1 and int(axes.get(axis, 1)) != size:
-                raise ValueError(f'DistributedConfig.{field_name}={size} disagrees with parallel_spec='
-                                 f'{distributed_config.parallel_spec!r} ({axis}={axes.get(axis, 1)} there). Declare the '
-                                 'layout in parallel_spec alone.')
+                raise ValueError(
+                    f'DistributedConfig.{field_name}={size} disagrees with parallel_spec='
+                    f'{distributed_config.parallel_spec!r} ({axis}={axes.get(axis, 1)} there). Declare the '
+                    'layout in parallel_spec alone.')
     if not is_megatron:
         return
     tp_size = int(distributed_config.parallel_axes.get('tp_size', 1))

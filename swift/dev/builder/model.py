@@ -1794,6 +1794,46 @@ def _megatron_model_kwargs(megatron_config: Optional[MegatronConfig], moe_config
     return kwargs
 
 
+def _distributed_model_kwargs(distributed_config: DistributedConfig) -> dict:
+    """ModelParallelConfig/TransformerConfig fields DistributedConfig owns, plus the CP layout.
+
+    The spelling translation stays next to the DeviceMesh translation so a parsed field reaches
+    the worker. Fields set on purpose ride ``_strict_distributed_kwargs`` so an installed bridge
+    lacking one cannot drop it silently.
+    """
+    kwargs = {
+        name: getattr(distributed_config, name)
+        for name in (
+            'recompute_granularity',
+            'recompute_method',
+            'recompute_num_layers',
+            'recompute_modules',
+            'cp_comm_type',
+            'pipeline_model_parallel_layout',
+            'decoder_first_pipeline_num_layers',
+            'decoder_last_pipeline_num_layers',
+            'account_for_embedding_in_pipeline_split',
+            'account_for_loss_in_pipeline_split',
+            'overlap_p2p_comm',
+            'batch_p2p_comm',
+            'tp_comm_overlap',
+        )
+    }
+    kwargs = {name: value for name, value in kwargs.items() if value is not None}
+    # The CP layout reaches the model as the one the processor cuts the batch in; the bridge mirrors
+    # it to the core's layouts and rejects it when the installed core cannot run it.
+    if _field_was_requested(distributed_config, 'cp_partition_mode'):
+        kwargs['cp_partition_mode'] = distributed_config.cp_partition_mode
+    aliases = {
+        'decoder_first_pipeline_num_layers': 'num_layers_in_first_pipeline_stage',
+        'decoder_last_pipeline_num_layers': 'num_layers_in_last_pipeline_stage',
+    }
+    strict = {aliases.get(name, name) for name in kwargs if _field_was_requested(distributed_config, name)}
+    if strict:
+        kwargs['_strict_distributed_kwargs'] = tuple(sorted(strict))
+    return {aliases.get(name, name): value for name, value in kwargs.items()}
+
+
 def _build_megatron_model(
     model_config: ModelConfig,
     distributed_config: DistributedConfig,
@@ -1838,34 +1878,8 @@ def _build_megatron_model(
             _megatron_model_kwargs(megatron_config, moe_config), distributed_config.bridge_backend),
     }
     strict_model_kwargs = set(extra_kwargs.pop('_strict_model_kwargs', ()))
-    # ModelParallelConfig/TransformerConfig fields owned by DistributedConfig; the spelling
-    # translation stays next to the DeviceMesh translation so a parsed field reaches the worker.
-    model_field_aliases = {
-        'decoder_first_pipeline_num_layers': 'num_layers_in_first_pipeline_stage',
-        'decoder_last_pipeline_num_layers': 'num_layers_in_last_pipeline_stage',
-    }
-    model_fields = (
-        'recompute_granularity',
-        'recompute_method',
-        'recompute_num_layers',
-        'recompute_modules',
-        'cp_comm_type',
-        'pipeline_model_parallel_layout',
-        'decoder_first_pipeline_num_layers',
-        'decoder_last_pipeline_num_layers',
-        'account_for_embedding_in_pipeline_split',
-        'account_for_loss_in_pipeline_split',
-        'overlap_p2p_comm',
-        'batch_p2p_comm',
-        'tp_comm_overlap',
-    )
-    for name in model_fields:
-        value = getattr(distributed_config, name)
-        if value is not None:
-            target = model_field_aliases.get(name, name)
-            extra_kwargs[target] = value
-            if _field_was_requested(distributed_config, name):
-                strict_model_kwargs.add(target)
+    extra_kwargs.update(_distributed_model_kwargs(distributed_config))
+    strict_model_kwargs.update(extra_kwargs.pop('_strict_distributed_kwargs', ()))
 
     if train_config is not None:
         if train_config.calculate_per_token_loss is not None:
