@@ -3,23 +3,23 @@
 nor saved; both candidate HF head names are listed and peft matches by endswith."""
 import pytest
 import torch
+from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES
 
-from swift.dev.builder.adapter import (_HEAD_SAVING_TASK_TYPES, _SEQ_CLS_HEAD_MODULES, _build_adapter_config,
-                                       _lora_common_kwargs, apply_tuner)
-from swift.dev.config import TunerConfig
+from swift.dev.builder.adapter import _HEAD_SAVING_TASK_TYPES, _build_adapter_config, _lora_common_kwargs, apply_tuner
+from swift.dev.config import ModelConfig, TunerConfig
 
 # --- _lora_common_kwargs: the head-append seam --------------------------------------------------------
 
 
 def test_seq_cls_appends_both_head_names():
     kwargs = _lora_common_kwargs(TunerConfig(), task_type='seq_cls')
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(kwargs['modules_to_save']))
+    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(kwargs['modules_to_save']))
 
 
 @pytest.mark.parametrize('task_type', _HEAD_SAVING_TASK_TYPES)
 def test_every_head_saving_task_type_appends(task_type):
     kwargs = _lora_common_kwargs(TunerConfig(), task_type=task_type)
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(kwargs['modules_to_save']))
+    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(kwargs['modules_to_save']))
 
 
 def test_causal_lm_leaves_modules_to_save_unset():
@@ -55,7 +55,7 @@ def test_cfg_modules_to_save_is_not_mutated():
 
 def test_lora_config_carries_head():
     config = _build_adapter_config(TunerConfig(), task_type='seq_cls')
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(config.modules_to_save))
+    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(config.modules_to_save))
 
 
 def test_lora_config_without_task_type_has_no_head():
@@ -67,7 +67,7 @@ def test_adapter_config_carries_head_for_head_tasks():
     """A head task puts the head module into modules_to_save so a fresh head is SAVED with the
     adapter instead of dropping to a random one on reload."""
     config = _build_adapter_config(TunerConfig(tuner='lora'), task_type='reranker')
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(config.modules_to_save))
+    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(config.modules_to_save))
 
 
 def test_removed_adalora_tuner_fails_loudly():
@@ -79,7 +79,7 @@ def test_removed_adalora_tuner_fails_loudly():
 
 
 class _RecordingModel:
-    """Captures the peft config handed to add_adapter_to_model."""
+    """Captures the peft config and the head kwargs handed to add_adapter_to_model."""
 
     def __init__(self):
         self.config = None
@@ -90,10 +90,28 @@ class _RecordingModel:
         self.kwargs = kwargs
 
 
-def test_apply_tuner_forwards_task_type_head():
+@pytest.mark.parametrize('task_type', ['seq_cls', 'reranker'])
+def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type):
+    """The model layer decides whether the head is the model's own or an attached one; swift only
+    passes the task and keeps the head names in modules_to_save for the native case."""
     model = _RecordingModel()
-    apply_tuner(model, TunerConfig(), task_type='seq_cls')
-    assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(model.config.modules_to_save))
+    apply_tuner(
+        model,
+        TunerConfig(),
+        task_type=task_type,
+        model_config=ModelConfig(model='unused', task_type=task_type, num_labels=3))
+    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(model.config.modules_to_save))
+    assert model.kwargs['task'] == task_type
+    assert model.kwargs['num_labels'] == 3
+
+
+def test_apply_tuner_seq_cls_requires_num_labels():
+    with pytest.raises(ValueError, match='num_labels'):
+        apply_tuner(
+            _RecordingModel(),
+            TunerConfig(),
+            task_type='seq_cls',
+            model_config=ModelConfig(model='unused', task_type='seq_cls'))
 
 
 def test_apply_tuner_default_has_no_head():

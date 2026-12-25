@@ -27,7 +27,7 @@ If it's for inference, you can simply delete the empty assistant message.
 Setting the command-line argument `--load_from_cache_file True` can speed up dataset loading (excluding initial loading), especially in scenarios with multimodal datasets or large datasets. When debugging or modifying the preprocessor, set it to false to ensure code changes take effect. For more information, please search for this parameter in the [Command-line Arguments documentation](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html).
 
 ### Q4: Multimodal Model Dataset Related Issues
-- Examples of multimodal model training are available at [https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal]. Training with plain text or image/text data is supported, as well as training with a mixture of both. For parameters related to images, videos, and audio, such as maximum pixels and FPS, please refer to [Specific Model Parameters](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html#specific-model-arguments).
+- Examples of multimodal model training are available at [https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal]. Training with plain text or image/text data is supported, as well as training with a mixture of both. For parameters related to images, videos, and audio, such as maximum pixels and FPS, please refer to [Specific Model Parameters](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html#specific-model-arguments).
 - The common data format in the Grounding task supports multiple bounding boxes for one object. Refer to the documentation on [Custom Datasets](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#grounding). During training, SWIFT will adjust images exceeding `--max_pixels` and save the images before and after preprocessing, while also adjusting the bounding boxes. No adjustments are made during the inference stage; manual image processing is required beforehand.
 
 ### Q5: Issues related to large-scale data sets
@@ -91,7 +91,7 @@ result = sft_main(SftArguments(
 ```
 
 ### Q5: How to use python script to train SWIFT?
-Refer to [notebook example](https://github.com/modelscope/ms-swift/tree/main/examples/notebook).
+Refer to [notebook example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/notebook).
 
 ### Q6: How to use UI interface training for SWIFT?
 - Use the `swift web-ui` command to start the UI interface. Interface training and custom data set usage are consistent with the command line. For parameters on the interface, please see the [Command Line Parameter Documentation](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html).
@@ -100,13 +100,13 @@ Refer to [notebook example](https://github.com/modelscope/ms-swift/tree/main/exa
 ### Q7: Issues related to multi-modal model training
 - If you need to reduce video memory usage during VLM model training, please configure `--freeze_vit true` and limit the maximum pixels `--max_pixels`. If VIT is not trained, it is normal to throw `warning: none of the inputs have requires_grad=True`, but if it is trained, it should not be thrown.
 - `--freeze_vit`, `--freeze_aligner`, `--freeze_llm` parameters are detailed in [Command Line Parameter Document](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html#tuner).
-- Full parameter fine-tuning visual encoder + LoRA fine-tuning LLM, refer to [Example](https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal/lora_llm_full_vit).
+- Full parameter fine-tuning visual encoder + LoRA fine-tuning LLM, refer to [Example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal/lora_llm_full_vit).
 
 ### Q8: Issues related to single-machine multi-card training
-The bottom layer of SWIFT multi-card training relies on torchrun. `deepspeed` and `device_map` are incompatible, you can only choose one of the two. For more details, please see the [Single-machine multi-card example](https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-gpu) in the code base.
+The bottom layer of SWIFT multi-card training relies on torchrun. `deepspeed` and `device_map` are incompatible, you can only choose one of the two. For more details, please see the [Single-machine multi-card example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-gpu) in the code base.
 
 ### Q9: Issues related to multi-machine multi-card training
-- When training on multiple machines and multiple cards, only the master node has logs. For more details, please see the [Multi-machine and multi-card example](https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-node) in the code base.
+- When training on multiple machines and multiple cards, only the master node has logs. For more details, please see the [Multi-machine and multi-card example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-node) in the code base.
 - Multi-machine training is slow. For example, training with DeepSpeed ​​ZeRO3 will cause serious speed drops. Please check [issue](https://github.com/modelscope/ms-swift/issues/1825).
 
 ### Q10: Issues related to breakpoint continuation of training
@@ -147,13 +147,13 @@ The value corresponding to `--loss_type` is the key corresponding to the custom 
 - The mechanism of `--freeze_parameters_ratio` is to freeze parameters from bottom to top starting from embedding.
 
 ### Q16: Sequence Parallel Related Issues
-- pt, sft, dpo, and grpo all support sequence parallel. For command-line examples, please refer to [sequence_parallel](https://github.com/modelscope/ms-swift/tree/main/examples/train/sequence_parallel).
+- pt, sft, dpo, and grpo all support sequence parallel. For command-line examples, please refer to [sequence_parallel](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/sequence_parallel).
 - VLM models currently only support flash-attn; plain text models support both flash-attn and sdpa.
 - Sequence parallel can be used simultaneously with the Liger kernel.
 - When custom loss functions are ineffective under sequence parallel, it may be because sequence parallel uses its own loss function. You can modify [per_token_loss_func_sp](https://github.com/modelscope/ms-swift/blob/main/swift/trainers/utils.py) as needed.
 
 ### Q17: Expanding the Vocabulary
-Expanding the vocabulary using the SWIFT framework requires setting the command-line argument `--new_special_tokens <path/to/tokens.txt>` in conjunction with `--modules_to_save embed_tokens lm_head` to unfreeze the corresponding parameters for training. See [Example](https://github.com/modelscope/ms-swift/tree/main/examples/train/new_special_tokens) for details.
+Expanding the vocabulary using the SWIFT framework requires setting the command-line argument `--new_special_tokens <path/to/tokens.txt>` in conjunction with `--modules_to_save embed_tokens lm_head` to unfreeze the corresponding parameters for training. See [Example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/new_special_tokens) for details.
 
 ### Q18: Tuners Related Issues
 - SWIFT's LlamaPro is adapted for multimodal training.
@@ -161,8 +161,8 @@ Expanding the vocabulary using the SWIFT framework requires setting the command-
 - LoRA training is incompatible with the `--trainable_parameters` parameter; additional parameters besides the LoRA module need to be trained using `--modules_to_save`.
 
 ### Q19: Embedding/Reranker Training Related Issues
-- [Embedding Training Example](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding).
-- [Reranker Training Example](https://github.com/modelscope/ms-swift/tree/main/examples/train/reranker).
+- [Embedding Training Example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/embedding).
+- [Reranker Training Example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/reranker).
 - See [Custom Dataset](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html) for embedding/reranker data format.
 
 ### Q20: Classification Training Related Issues
@@ -174,11 +174,11 @@ Note: The label and message fields are at the same level in the dataset.
 See this [issue](https://github.com/modelscope/ms-swift/issues/4030).
 
 ### Q22: Does SWIFT support distillation?
-Refer to this [example](https://github.com/modelscope/ms-swift/blob/main/examples/sampler/distill/distill.sh).
+Refer to this [example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/sampler/distill/distill.sh).
 
 ### Q23: GKD Training Related Issues
 - GKD training supports different model_types for the student model and teacher model, as long as the vocabulary is the same (using MoE will be slower).
-- SWIFT v4 and later versions support different parallel configurations for the teacher model and student model. See the [example](https://github.com/modelscope/ms-swift/tree/main/examples/ray/gkd) for details.
+- SWIFT v4 and later versions support different parallel configurations for the teacher model and student model. See the [example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/gkd) for details.
 
 ### Q24: GRPO Training Related Issues
 - SWIFT now supports multimodal GRPO training. During GRPO training, a loss close to 0 is normal; see [issue](https://github.com/huggingface/open-r1/issues/239#issuecomment-2646297851).
@@ -194,7 +194,7 @@ Refer to this [example](https://github.com/modelscope/ms-swift/blob/main/example
 
 ### Q25: Reward Function (Model) Related Questions
 - `--reward_model` and `--reward_funcs` can be used together, ultimately resulting in a total reward through weighted summation. Weights can be specified using `--reward_weights`, with the weights in the order of reward_func1, reward_func2, ..., reward_funcn, reward_model.
-- For custom reward functions, refer to [examples/train/grpo/plugin/plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py).
+- For custom reward functions, refer to [examples/v4/train/grpo/plugin/plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py).
 - For math problems, the dataset must contain a solution field; otherwise, accuracy calculations will be affected.
 - If your ORM's custom reward function requires a field from the dataset, place that field at the same level as messages. You can then retrieve that field from reward_kwargs.
 - If you need to specify an LLM-judge model for scoring during GRPO training, please refer to the [Reward Model Documentation](https://swift.readthedocs.io/en/latest/Instruction/GRPO/DeveloperGuide/reward_model.html) to implement it.
@@ -229,7 +229,7 @@ You can also specify specific LoRA replacement parameters using `--target_parame
 - ViT uses a transformers model structure and currently does not use Megatron parallelism. When encountering an OutOfMemoryError (OOM) during training, the number of LLM decoder layers can be reduced using the `--decoder_first_pipeline_num_layers` parameter, freeing up more GPU memory for ViT to alleviate the issue.
 - Megatron-SWIFT supports adding new models, but there are currently no tutorials available. Please refer to the PR for adding new models to understand the configuration method.
 - Megatron-SWIFT's sequence parallelism is not set independently; the degree of parallelism is equal to the degree of tensor parallelism, i.e., set via `--tensor_parallel_size`.
-- Block-wise FP8 is supported. See [examples/megatron/fp8 examples](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/fp8).
+- Block-wise FP8 is supported. See [examples/v4/megatron/fp8 examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/fp8).
 - Resuming training with breaks requires configuring the following parameters.
 ```shell
 --mcore_model <path/to/checkpoint-xxx>  # Load model weights
@@ -246,9 +246,9 @@ For LoRA breakpoint resume training, you need to additionally set `--mcore_adapt
 - Multimodal MTP is not currently supported.
 
 ### Q33: Quantization Model Training Related Issues
-- QLoRA fine-tuning reference [example](https://github.com/modelscope/ms-swift/tree/main/examples/train/qlora).
+- QLoRA fine-tuning reference [example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/qlora).
 - Quantization methods such as GPTQ (int type) prevent parameters from participating in differentiation, thus full parameter fine-tuning is not possible. Only additional structures like LoRA can be attached for updates.
-- Merging models trained with QLoRA reference [QLoRA example](https://github.com/modelscope/ms-swift/tree/main/examples/train/qlora).
+- Merging models trained with QLoRA reference [QLoRA example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/qlora).
 - Megatron-SWIFT does not support QLoRA training.
 
 ### Q34: Training of Some Special Models
@@ -294,7 +294,7 @@ Add the environment variable `PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True'
 It works if multimodal token expansion occurs outside the model; it throws an error if it occurs inside the model's forward pass.
 
 ### Q44: Is there any practical documentation on fine-tuning a qwen base model to a chat model? Are there any special configurations required?
-Use `swift sft`. There are no other special configurations required. Refer to the [example](https://github.com/modelscope/ms-swift/tree/main/examples/train/base_to_chat).
+Use `swift sft`. There are no other special configurations required. Refer to the [example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/base_to_chat).
 
 ### Q45: What if the model receives many duplicate responses after training?
 Please refer to [Pre-training and Fine-tuning](https://swift.readthedocs.io/en/latest/Instruction/Pre-training-and-Fine-tuning.html). If duplicates occur during training, consider training for several epochs, cleaning the data, performing full parameter training, or using RLHF to mitigate the issue.
@@ -407,7 +407,7 @@ Swift supports inference via Python scripts, command line, and UI interfaces. Fo
 - To retain additional fields other than messages in the inference dataset, set `--remove_unused_columns false`.
 
 ### Q3: How to set up batch inference in SWIFT?
-If infer_backend is transformers, set the command-line parameter `--max_batch_size 16`. Note that this parameter sets the batch size per card, not globally. Or refer to the [demo](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo.py).
+If infer_backend is transformers, set the command-line parameter `--max_batch_size 16`. Note that this parameter sets the batch size per card, not globally. Or refer to the [demo](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo.py).
 
 ### Q4: How to set up streaming inference in SWIFT?
 Use `--stream true`. The inference results will be written to a JSONL file line by line. <br>
@@ -434,7 +434,7 @@ Use the `--response_prefix` parameter.
 ```text
 {"messages": [{"role": "system", "content": "<system>"}, {"role": "user", "content": "<query1>"}, {"role": "assistant", "content": "answer1, "}]}
 ```
-This is supported in Swift versions 3.0 and later. Refer to [examples/infer/demo_agent](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_agent.py).
+This is supported in Swift versions 3.0 and later. Refer to [examples/v4/infer/demo_agent](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_agent.py).
 
 ### Q11: During multimodal model inference, how can I limit the maximum number of pixels to reduce GPU memory usage?
 Set the command-line argument `--max_pixels xxx`, the environment variable `MAX_PIXELS=xxx`, or the specific model argument `--model_kwargs '{"max_pixels": xxx}'`. The environment variable only affects the models specified in the documentation. For details, see the documentation on [Specific Model Arguments](https://swift.readthedocs.io/en/latest/Instruction/Command-line-parameters.html#id19).
@@ -453,7 +453,7 @@ No parameter is required. You can refer to the `_get_last_hidden_state` method o
 Swift's templates are aligned with those of Transformers. Check if the inference parameters are consistent. Additionally, there are differences between VllmEngine and TransformersEngine.
 
 ### Q15: Inference for embedding/reranker models
-- For embedding model inference, refer to the [example](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_embedding.py) here. For - reranker model inference, refer to the [example](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_reranker.py) here.
+- For embedding model inference, refer to the [example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_embedding.py) here. For - reranker model inference, refer to the [example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_reranker.py) here.
 
 ### Q16: When using a Python script for inference, how can I use the CPU?
 Set the environment variable: `os.environ['CUDA_VISIBLE_DEVICES'] = '-1'`.
@@ -462,7 +462,7 @@ Set the environment variable: `os.environ['CUDA_VISIBLE_DEVICES'] = '-1'`.
 If the model can fit on a single node, you can orchestrate it using Kubernetes. If the model does not fit on a single node, multi-machine inference is not supported.
 
 ### Q18: Does Swift support batch sampling?
-This [script](https://github.com/modelscope/ms-swift/blob/main/examples/train/rft/rft.py) allows for multi-process sampling of the dataset.
+This [script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rft/rft.py) allows for multi-process sampling of the dataset.
 
 ### Q19: Special Model Dependency Version Issues
 - Qwen2-Audio inference results are corrupted; please use transformers 4.48.
@@ -510,13 +510,13 @@ Currently, only ModelFile is supported for export. See the [Command Line Paramet
 - For unmerged models after LoRA training, `--modelmodel/id/or/path>` specifies the base model path and sets `--adapters <path/to/adapter>` at the same time.
 
 ### Q2: How does SWIFT deploy multiple cards?
-See [Examples](https://github.com/modelscope/ms-swift/tree/main/examples/deploy) for details. If it is a transformers engine, it does not support DDP and cannot be deployed with multiple cards. In addition, heterogeneous deployment is not supported, such as different models of graphics cards, different storage ratios for each graphics card, etc.
+See [Examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy) for details. If it is a transformers engine, it does not support DDP and cannot be deployed with multiple cards. In addition, heterogeneous deployment is not supported, such as different models of graphics cards, different storage ratios for each graphics card, etc.
 
 ### Q3: Can I select one operation by specifying the system prompt through the --system parameter and adding system prompt and template before each data in the data set? Do these methods have the same priority for the model?
 System priority: The default in the data set>command line>template.
 
 ### Q4: Issues related to multi-modal input on the client side
-- The client passes in images, audio, etc., see [Client Example](https://github.com/modelscope/ms-swift/tree/main/examples/deploy/client/mllm).
+- The client passes in images, audio, etc., see [Client Example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy/client/mllm).
 - If the image URL is illegal, you can set the request timeout by setting the environment variable `SWIFT_TIMEOUT` or passing parameters in `InferClient`.
 
 ### Q5: Issues related to generating parameter settings
@@ -524,7 +524,7 @@ System priority: The default in the data set>command line>template.
 - Engine/deployment parameters (number of TPs, memory ratio, maximum length) can only be set when the deployment is started and cannot be changed after running.
 
 ### Q6: How to set up streaming generation for models deployed by SWIFT?
-It is controlled by the client. For details, please see [examples/deploy/client](https://github.com/modelscope/ms-swift/tree/main/examples/deploy/client).
+It is controlled by the client. For details, please see [examples/v4/deploy/client](https://github.com/modelscope/ms-swift/tree/main/examples/v4/deploy/client).
 
 ### Q7: How does SWIFT deployment output the probability of token?
 First, the server needs to set `--logprobs true`, and secondly, the client needs to pass the following parameters:

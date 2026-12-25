@@ -142,6 +142,7 @@ Examples must remain runnable, expose useful metrics, and save checkpoints. Exce
 
 ## 6. Common Code Quality and Review Rules
 
+- Use the `swift-twinkle-dev` skill to write and review code. Install it with `curl -fsSL https://www.modelscope.cn/skills/install.sh | bash -s -- swift/swift-twinkle-dev`.
 - Fix root causes rather than masking symptoms with special cases, fallback paths, skipped regressions, or weakened assertions. A skip is valid only for an explicitly documented unsupported case or an inapplicable oracle, with its reason recorded; it is not PASS. Justify a local fix when it is the correct mechanism-level solution.
 - User-provided options must take effect or produce a clear error/warning explaining the unsupported behavior. Never silently ignore a dead parameter.
 - Keep changes surgical: no unrelated refactoring, formatting, or removal of pre-existing dead code. Remove code made unused by your own changes.
@@ -159,7 +160,7 @@ These testing rules apply only in an authorized testing phase. Pre-submission re
 - Before writing tests, produce `case | input | expected | failure it kills`. Derive cases from the actual failure surface: conversions, parsing, branching, tensor dtype/device/shape/grad, RNG ordering, versions, and optional dependencies.
 - Use an independent oracle: spec, official reference, hand-calculated result, or independent implementation. Do not rely on benign self-consistent serializer/parser round trips.
 - Reverse-verify each new regression test: removing or reversing the fix must fail; restoring it must pass. Use test-local controls without altering the shared product working tree; if no safe control is available, mark reverse verification pending. Tests must execute the real changed path, not mock it away or use degenerate parameters that skip it.
-- Reuse existing test files and parameterize related cases. Keep PR-tier checks small, CPU-only, and free of network/Ray/engine startup; put model-download, GPU, multi-rank, and service checks into scheduled regression/fastcheck coverage.
+- Reuse existing test files and parameterize related cases. Do not add test cases unless they are necessary; every case you add must be reliable and concise. Keep PR-tier checks small, CPU-only, and free of network/Ray/engine startup; put model-download, GPU, multi-rank, and service checks into scheduled regression/fastcheck coverage.
 - Read persisted state back from artifacts; validate relevant numerical tolerances and their basis. Static checks or a green smoke test alone do not prove full runtime correctness.
 - Keep v5 changes documented in v5 and v4 changes in v4; do not port v5 content into v4 documentation. Preserve paired-language consistency within the authorized documentation scope.
 - In the shared regression workflow, qodercli's documentation tasks are limited to v5 link checks and running examples unless the user expands that scope. Report other required documentation updates rather than making unauthorized edits.

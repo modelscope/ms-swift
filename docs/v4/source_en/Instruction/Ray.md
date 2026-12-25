@@ -6,8 +6,8 @@ The Megatron backend supports GRPO and GKD training via Ray:
 
 | Feature | Example | Assignable Roles |
 |---------|---------|------------------|
-| megatron grpo | https://github.com/modelscope/ms-swift/tree/main/examples/ray/grpo | train/rollout |
-| megatron gkd  | https://github.com/modelscope/ms-swift/tree/main/examples/ray/gkd  | train/rollout/teacher |
+| megatron grpo | https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/grpo | train/rollout |
+| megatron gkd  | https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/gkd  | train/rollout/teacher |
 
 ### When to Use
 
@@ -85,7 +85,7 @@ For more details, refer to:
 - **Megatron Parameters**: [Command-line parameters](../Megatron-SWIFT/Command-line-parameters.md)
 - **Megatron Quick Start**: [Quick Start](../Megatron-SWIFT/Quick-start.md)
 
-For detailed configuration and examples, see [examples](https://github.com/modelscope/ms-swift/tree/main/examples/ray).
+For detailed configuration and examples, see [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray).
 
 ## Swift Ray
 
@@ -93,12 +93,12 @@ SWIFT's HF Trainer also supports using Ray for multi-GPU or multi-node training:
 
 | Feature  | Ray Support | Example                                                                        | Assignable Roles |
 |----------|-------------|--------------------------------------------------------------------------------|------------------|
-| pt/sft   | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-node/ray | default          |
+| pt/sft   | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-node/ray | default          |
 | dpo      | ❎           |                                                                                |                  |
 | grpo     | ❎           |                                                                                |                  |
 | ppo      | ❎           |                                                                                |                  |
-| sampling | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/sampler/distill      | sampler/prm/orm  |
-| distill  | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/sampler/sample       | sampler/prm/orm  |
+| sampling | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/v4/sampler/distill      | sampler/prm/orm  |
+| distill  | ✅           | https://github.com/modelscope/ms-swift/tree/main/examples/v4/sampler/sample       | sampler/prm/orm  |
 
 ### Technical Details
 

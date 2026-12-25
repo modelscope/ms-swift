@@ -29,7 +29,9 @@ class GotOCR2HfLoader(ModelLoader):
 @register_model
 class Step3VLLoader(ModelLoader):
     """Step3-VL: remote-code ``StepVLForConditionalGeneration`` (no in-tree class on transformers 5.5),
-    loaded via ``AutoModelForImageTextToText`` + trust_remote_code.
+    loaded via ``AutoModelForCausalLM`` + trust_remote_code -- the checkpoints' own ``auto_map``
+    registers only that Auto class (``modeling_step_vl.Step3VL10BForCausalLM``), so
+    ``AutoModelForImageTextToText`` cannot resolve ``StepRoboticsConfig``.
 
     Two fixups: the top-level ``config.vocab_size`` is unset/stale, so it is copied from
     ``config.text_config``; and the checkpoint's weight names are flat while the class expects them
@@ -37,11 +39,11 @@ class Step3VLLoader(ModelLoader):
     """
 
     model_type = 'step3_vl'
-    model_cls = 'transformers:AutoModelForImageTextToText'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
     architectures = ['StepVLForConditionalGeneration']
     template = 'step3_vl'
-    requires = ['transformers>=4.57.0']
+    requires = ['transformers>=4.57.0,<5']
     tags = ['vision']
     is_multimodal = True
     models = [
@@ -70,3 +72,24 @@ class Step3VLLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         kwargs.setdefault('key_mapping', self.key_mapping)
         return super().build_model(model_dir, config, processor, **kwargs)
+
+    def process_model(self, model):
+        model = super().process_model(model)
+        from types import MethodType
+
+        # Remote Step3VL10BForCausalLM.get_input_embeddings() delegates to a signature that computes embeddings
+        # rather than returning the module, so twinkle's no-arg accessor fails; bind it to the real embed_tokens.
+        def get_input_embeddings(self):
+            return self.model.language_model.embed_tokens
+
+        model.get_input_embeddings = MethodType(get_input_embeddings, model)
+        # transformers 5.x enable_input_require_grads walks every PreTrainedModel submodule and calls its no-arg
+        # get_input_embeddings(); the inner StepRoboticsModel has the same non-standard signature, so bind it too.
+        inner = getattr(model, 'model', None)
+        if inner is not None and hasattr(inner, 'language_model'):
+
+            def inner_get_input_embeddings(self):
+                return self.language_model.embed_tokens
+
+            inner.get_input_embeddings = MethodType(inner_get_input_embeddings, inner)
+        return model

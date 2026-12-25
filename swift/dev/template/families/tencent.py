@@ -80,7 +80,7 @@ class HunYuanVLTemplate(Template):
                     patch_h_list += [h] * (patch_w + 1)
                 position_ids_h[start_pos:start_pos + replace_num] = torch.tensor(patch_h_list, dtype=torch.int64)
                 position_ids_t[start_pos:start_pos + replace_num] = 0
-            position_ids = torch.stack([position_ids, position_ids_w, position_ids_h, position_ids_t]).unsqueeze(0)
+            position_ids = torch.stack([position_ids, position_ids_w, position_ids_h, position_ids_t]).unsqueeze(1)
             encoded['position_ids'] = position_ids
             attention_mask = torch.tensor(input_ids).ne(processor.pad_id)
             encoded['attention_mask'] = attention_mask
@@ -94,29 +94,41 @@ class HunYuanVLTemplate(Template):
         pixel_values = inputs.get('pixel_values')
         image_grid_thw = inputs.get('image_grid_thw')
         base_model = self.get_base_model(model)
-        inputs_embeds = base_model.model.embed_tokens(input_ids)
+        # The native HunYuanVL arch nests the text model under .model.language_model
+        # and the vision tower under .model.vision_tower (not the remote-code .vit/.embed_tokens).
+        inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
 
         if pixel_values is not None:
-            pixel_values = pixel_values.to(base_model.dtype)
-            image_embeds = base_model.vit(pixel_values, image_grid_thw)
-            image_embeds = image_embeds.to(input_ids.device, non_blocking=True)
-            image_mask, _ = base_model.get_placeholder_mask(
+            vision_tower = base_model.model.vision_tower
+            pixel_values = pixel_values.to(next(vision_tower.parameters()).dtype)
+            image_embeds = vision_tower(pixel_values, grid_thw=image_grid_thw).pooler_output
+            image_embeds = image_embeds.to(inputs_embeds.device, dtype=inputs_embeds.dtype, non_blocking=True)
+            image_mask = base_model.model.get_placeholder_mask(
                 input_ids, inputs_embeds=inputs_embeds, image_features=image_embeds)
             inputs_embeds = inputs_embeds.masked_scatter(image_mask, image_embeds)
         return {'inputs_embeds': inputs_embeds}
-
-    def _pad_3d_position_ids(self,
-                             position_ids: List[torch.Tensor],
-                             padding_value: float = 0.0,
-                             batch_dim: int = 1) -> torch.Tensor:
-        batch_dim = 0
-        return super()._pad_3d_position_ids(position_ids, padding_value, batch_dim)
 
 
 register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_cls=HunYuanVLTemplate))
 
 
 class HY4FlashTemplate(Template):
+
+    def _get_system(self, inputs: StdTemplateInputs) -> str:
+        system = super()._get_system(inputs) or ''
+        effort = 'high' if self._get_enable_thinking(inputs) else 'no_think'
+        return f'{system}<｜reasoning_mode:opensource｜>reasoning_effort:{effort}'
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        if self._get_chat_template_arg('reasoning_effort', inputs) is None:
+            inputs.chat_template_kwargs['reasoning_effort'] = 'high' if self._get_enable_thinking(
+                inputs) else 'no_think'
+        return super()._jinja_encode(inputs)
+
+    def _fold_reasoning_content(self, inputs: StdTemplateInputs) -> None:
+        # The checkpoint Jinja template renders structured reasoning itself.
+        if self.template_backend == 'swift' and self._get_enable_thinking(inputs):
+            super()._fold_reasoning_content(inputs)
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
@@ -195,7 +207,6 @@ for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl',
             response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
             chat_sep=['<｜hy_end:opensource｜>'],
             suffix=['<｜hy_end:opensource｜>'],
-            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
             thinking_prefix='<think:opensource>',
             non_thinking_prefix='<think:opensource></think:opensource>',
             train_final_think_block='<think:opensource></think:opensource>',
