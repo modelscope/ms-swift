@@ -85,16 +85,16 @@ def test_load_pretrained_reads_twinkle_task_head_slot(tmp_path):
     assert head.temperatures.tolist() == [1.0, 0.5, 3.0]
 
 
-def test_canonical_scoring_head_wins_over_slot(tmp_path):
-    """When both files exist the canonical ``scoring_head.safetensors`` is authoritative; the
-    slot is only the remote-only fallback (a local checkpoint ships both)."""
+def test_task_head_slot_wins_over_scoring_head_sidecar(tmp_path):
+    """When both files exist the adapter's ``task_head.safetensors`` slot export is authoritative
+    over any sidecar ``scoring_head.safetensors`` (which may come from an untrained inner base head)."""
     from safetensors.torch import save_file
     head = _jev_head()
-    canonical = torch.full((24, ), 7.0)
-    save_file({'bias': canonical}, str(tmp_path / 'scoring_head.safetensors'))
-    save_file({'task_head.bias': torch.zeros(24)}, str(tmp_path / 'task_head.safetensors'))
+    trained = torch.full((24, ), 7.0)
+    save_file({'bias': torch.zeros(24)}, str(tmp_path / 'scoring_head.safetensors'))
+    save_file({'task_head.bias': trained}, str(tmp_path / 'task_head.safetensors'))
     assert head.load_pretrained(str(tmp_path)) is True
-    assert torch.equal(head.bias.detach(), canonical)
+    assert torch.equal(head.bias.detach(), trained)
 
 
 def test_export_fallback_rebuilds_via_loader_when_no_artifacts(tmp_path, monkeypatch):
