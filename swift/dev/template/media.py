@@ -8,6 +8,7 @@ import torch
 from io import BytesIO
 from PIL import Image
 from typing import Any, Callable, List, TypeVar, Union
+from urllib.parse import urlparse
 
 from ..utils.url_safety import SafeMediaPath, SafeUrlFetcher
 from .runtime import get_env_args
@@ -193,6 +194,12 @@ def load_batch(path_list: List[Union[str, None, Any, BytesIO]],
     return res
 
 
+def _is_youtube_url(video: Any) -> bool:
+    if not isinstance(video, str):
+        return False
+    return urlparse(video.strip()).netloc.lower() in {'www.youtube.com', 'youtube.com'}
+
+
 def load_video_hf(videos: List[str]):
     from transformers.video_utils import load_video
 
@@ -205,21 +212,29 @@ def load_video_hf(videos: List[str]):
             video = np.stack(video)
             metadata = None
         else:
-            # Case b: Video is provided as a single file path or URL or decoded frames in a np.ndarray or torch.tensor
+            # Case b: Video is provided as a single file path, URL, data URI, base64, bytes, or decoded frames
             video_load_backend = get_env_args('video_load_backend', str, 'pyav')
-            temp_file = None
-            if isinstance(video, str):
-                # Same guard as images and audio: the URL goes through the SSRF fetcher and a local
-                # path through the allowlist instead of straight to the decoder.
-                video, temp_file = _resolve_video_local_path(video)
+            local_path = video
+            is_temp = False
+            if _is_youtube_url(video):
+                # Keep YouTube URLs on transformers' yt_dlp branch after enforcing URL safety.
+                local_path = video.strip()
+                SafeUrlFetcher.check_url(local_path)
+            elif isinstance(video, (str, bytes)):
+                # Same guard as images and audio: URLs go through the SSRF fetcher, local paths
+                # through the allowlist, and data URIs/base64/bytes through a cleaned-up temp file.
+                local_path, is_temp = _resolve_video_local_path(video)
             try:
                 video, metadata = load_video(
-                    video,
+                    local_path,
                     backend=video_load_backend,
                 )
             finally:
-                if temp_file:
-                    os.remove(temp_file)
+                if is_temp:
+                    try:
+                        os.remove(local_path)
+                    except OSError:
+                        pass
         res.append(video)
         video_metadata.append(metadata)
     return res, video_metadata
@@ -443,17 +458,35 @@ def load_audio(
 
 
 def _resolve_video_local_path(path: Union[str, bytes]) -> tuple:
-    """Return (local_path, is_temp_file). HTTP URLs and raw bytes are written to a temp file."""
-    if isinstance(path, bytes) or (isinstance(path, str) and path.startswith('http')):
+    """Return (local_path, is_temp_file). URLs, data URIs, base64 strings, and bytes use a temp file."""
+    if not isinstance(path, (str, bytes)):
+        return path, False
+    if isinstance(path, str):
+        path = path.strip()
+        is_remote = path.startswith('http')
+        checked = None if is_remote else _check_path(path)
+    else:
+        is_remote = False
+        checked = None
+    if isinstance(path, bytes) or is_remote or checked is None:
         import tempfile
 
-        with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as f:
-            f.write(load_file(path).read())
-            return f.name, True
-    checked = _check_path(path) if isinstance(path, str) else None
-    if checked is not None:
-        SafeMediaPath.check(checked)
-    return checked or path, False
+        video_bytes = load_file(path).read()
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as f:
+                temp_path = f.name
+                f.write(video_bytes)
+            return temp_path, True
+        except Exception:
+            if temp_path is not None:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise
+    SafeMediaPath.check(checked)
+    return checked, False
 
 
 def _video_to_ndarrays_local(local_path: str, num_frames: int = -1) -> np.ndarray:

@@ -186,6 +186,12 @@ def test_deepseek_ocr():
     print(f'response: {response}')
 
 
+def test_lfm3_vl_video():
+    response = _infer_video('LiquidAI/LFM3-VL-2B', max_model_len=8192)
+    print(f'response: {response}')
+    assert response
+
+
 if __name__ == '__main__':
     from swift.infer_engine import InferRequest, RequestConfig, VllmEngine
 
