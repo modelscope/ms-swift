@@ -5,6 +5,7 @@ import copy
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.distributed_config import resolve_role_fsdp
 from swift.dev.config.process import effective_temperature
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.preparation import prepare_training_model
@@ -143,6 +144,8 @@ def initialize_distill_cluster(
         seed=train_config.seed,
     )
     privileged = PrivilegedView(template=template, remote_group=None if remote_run else CONTROL_GROUP)
+    teacher_fsdp, teacher_fsdp_config = resolve_role_fsdp(
+        rl_config.teacher_fsdp, distributed_config, deepspeed=rl_config.teacher_deepspeed)
     teacher = build_teacher_cluster(
         configs,
         template=template,
@@ -151,6 +154,8 @@ def initialize_distill_cluster(
         auxiliary_meshes=auxiliary_meshes,
         privileged=privileged,
         colocate=colocate,
+        fsdp=teacher_fsdp,
+        fsdp_config=teacher_fsdp_config,
     )
     if teacher is None:
         raise ValueError('GKD requires a teacher_model or a dynamic self-teacher.')

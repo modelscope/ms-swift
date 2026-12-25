@@ -5,6 +5,7 @@ import copy
 from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.distributed_config import is_role_fsdp_disabled, resolve_role_fsdp
 from swift.dev.config.process import effective_temperature, normalize_advantage_estimator, normalize_rl_type
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import build_policy_stream
@@ -161,6 +162,11 @@ def build_critic(configs: RecipeConfigs,
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
+        # The critic is a trainable model on build_model, so it takes the same resolved FSDP
+        # selection as any other role; an explicit critic_fsdp overrides the trainer's engine.
+        value_dist.fsdp, value_dist.fsdp_config = resolve_role_fsdp(rl.critic_fsdp, configs.distributed)
+        if rl.critic_fsdp is not None and not is_role_fsdp_disabled(rl.critic_fsdp):
+            value_dist.deepspeed = None
         # The per-axis knobs still describe the policy; other readers (processor padding width,
         # DeepSpeed batch size) consult them, so spell the critic's layout there too.
         from twinkle import DeviceMesh
@@ -351,6 +357,8 @@ def build_policy_objects(
                 parallel_spec=parallel_spec,
             )
     privileged = PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None
+    teacher_fsdp, teacher_fsdp_config = resolve_role_fsdp(
+        rl.teacher_fsdp, configs.distributed, deepspeed=rl.teacher_deepspeed)
     teacher = build_teacher_cluster(
         configs,
         template=template,
@@ -359,6 +367,8 @@ def build_policy_objects(
         auxiliary_meshes=auxiliary_meshes,
         privileged=privileged,
         colocate=colocate,
+        fsdp=teacher_fsdp,
+        fsdp_config=teacher_fsdp_config,
     )
     prm_scorers, prm_names = resolve_reward_scorers('prm', **scorer_kwargs)
     return PolicyResources(

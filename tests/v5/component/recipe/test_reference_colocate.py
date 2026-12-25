@@ -72,6 +72,38 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
     assert built['parallel_spec'] == 'dp2'
 
 
+def test_shared_reference_forwards_resolved_role_fsdp(monkeypatch):
+    from types import SimpleNamespace
+
+    import swift.dev.builder as builders
+    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, TemplateConfig, TrainConfig
+    from swift.dev.recipe.reference import build_reference
+
+    built = {}
+
+    def fake_build_ref_model(**kwargs):
+        built.update(kwargs)
+        return 'frozen'
+
+    monkeypatch.setattr(builders, 'build_ref_model', fake_build_ref_model)
+    policy = DistributedConfig(mode='ray', parallel_spec='dp2', fsdp='fsdp2', fsdp_config={'repeat': 1})
+    rl_config = RLConfig(rl_type='dpo', ref_model='m')
+    configs = SimpleNamespace(
+        model=ModelConfig(model='m'),
+        template=TemplateConfig(),
+        distributed=policy,
+        rl=rl_config,
+        megatron=None,
+        moe=None,
+        train=TrainConfig())
+    assert build_reference(configs, None, model_id='m', device_mesh=None, parallel_spec=None) == 'frozen'
+    assert built['fsdp'] == 'fsdp2' and built['fsdp_config'] == {'repeat': 1}
+
+    rl_config.ref_fsdp = 'none'
+    assert build_reference(configs, None, model_id='m', device_mesh=None, parallel_spec=None) == 'frozen'
+    assert built['fsdp'] is None and built['fsdp_config'] is None
+
+
 class _Reference:
 
     def __init__(self, fail=False):

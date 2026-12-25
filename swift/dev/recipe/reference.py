@@ -65,10 +65,12 @@ def build_reference(configs: 'RecipeConfigs', template: Any, *, model_id: Option
                     parallel_spec: Optional[str]):
     """Build the frozen reference model shared by the policy and preference recipes."""
     from swift.dev.builder import build_ref_model
+    from swift.dev.config.distributed_config import resolve_role_fsdp
     from swift.dev.recipe.utils import REF_GROUP
 
     rl_config = configs.rl
     assert rl_config is not None
+    ref_fsdp, ref_fsdp_config = resolve_role_fsdp(rl_config.ref_fsdp, configs.distributed)
     return build_ref_model(
         name=REF_GROUP,
         model_id=model_id,
@@ -78,6 +80,8 @@ def build_reference(configs: 'RecipeConfigs', template: Any, *, model_id: Option
         distributed_config=configs.distributed,
         device_mesh=device_mesh,
         parallel_spec=parallel_spec,
+        fsdp=ref_fsdp,
+        fsdp_config=ref_fsdp_config,
         adapters=tuple(rl_config.ref_adapters or ()),
         model_type=rl_config.ref_model_type,
         model_revision=rl_config.ref_model_revision,

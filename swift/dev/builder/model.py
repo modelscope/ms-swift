@@ -608,6 +608,9 @@ def apply_full_param_freeze(
     model.freeze_parameters(**kwargs)
 
 
+_INHERIT = object()
+
+
 def build_ref_model(
     *,
     name: str,
@@ -624,6 +627,8 @@ def build_ref_model(
     model_revision: Optional[str] = None,
     instance_id: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Any = _INHERIT,
+    fsdp_config: Any = _INHERIT,
     template_config: Optional['TemplateConfig'] = None,
     megatron_config: Optional[MegatronConfig] = None,
     moe_config: Optional['MoEConfig'] = None,
@@ -635,10 +640,12 @@ def build_ref_model(
     empty ``model_id`` returns ``None``. Otherwise the frozen model is built in its own remote
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
-    ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
-    config. A same-family auxiliary shares the policy's ``megatron_config`` / ``moe_config`` /
-    ``train_config`` on both backends (model-build flags such as ``gradient_checkpointing`` reach the
-    frozen reference); on megatron this also keeps the logps comparable.
+    ``instance_id`` disambiguates same-group actors; the role recipe resolves ``deepspeed`` /
+    ``fsdp`` / ``fsdp_config`` for this auxiliary (omitted FSDP inherits the trainer's). A separate
+    checkpoint resolves its own model type and revision unless explicitly supplied. A same-family
+    auxiliary shares the policy's ``megatron_config`` / ``moe_config`` / ``train_config`` on both
+    backends (model-build flags such as ``gradient_checkpointing`` reach the frozen reference; on
+    megatron this also keeps the logps comparable).
     """
     if disable_adapter:
         if policy_model is None:
@@ -646,6 +653,18 @@ def build_ref_model(
         return policy_model
     if not model_id:
         return None
+    same_checkpoint = model_config._is_same_checkpoint(
+        model_id, model_revision=model_revision, model_type=model_type)
+    config = copy.copy(model_config)
+    config.model = model_id
+    if not same_checkpoint:
+        config._model_id_or_path = model_id
+        config.model_type = None
+        config.model_revision = None
+    if model_type is not None:
+        config.model_type = model_type
+    if model_revision is not None:
+        config.model_revision = model_revision
     if distributed_config.mode == 'remote':
         # mode='remote': the auxiliary is another served-model handle; a frozen adapter preload
         # is the server deployment's own configuration, so refusing it here keeps knobs from
@@ -659,12 +678,6 @@ def build_ref_model(
             raise ValueError(f'{name}: --mode remote does not support frozen adapter lists ({list(adapters)!r}): a '
                              'served auxiliary carries its adapter in the server-side deployment. Bake it into '
                              'the served model, or run mode=ray.')
-        config = copy.copy(model_config)
-        config.model = model_id
-        if model_type is not None:
-            config.model_type = model_type
-        if model_revision is not None:
-            config.model_revision = model_revision
         frozen = build_remote_model(config, distributed_config)
         # set_template/set_processor are TrainingRequests: the served auxiliary needs a training
         # record -- an untrained LoRA (zero B matrices = base-model forward) that nothing steps.
@@ -681,21 +694,16 @@ def build_ref_model(
         raise ValueError(f'{name}: build_ref_model needs template_config: the frozen processor pads like the policy.')
     from swift.dev.processor import InputProcessor, input_processor_kwargs
 
-    config = copy.copy(model_config)
-    config.model = model_id
-    if model_type is not None:
-        config.model_type = model_type
-    if model_revision is not None:
-        config.model_revision = model_revision
     dist = frozen_auxiliary_distributed_config(
         distributed_config,
         device_mesh.world_size if device_mesh else 1,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        fsdp=fsdp,
+        fsdp_config=fsdp_config,
     )
-    # process.py defaults ref_model_type to the policy's model_type, so an explicit model_type equal to the
-    # policy's is still the SAME family (share train_config etc.); only a different ref architecture opts out.
-    same_family = model_type is None or model_type == model_config.model_type
+    # Same checkpoint, or an explicit model_type matching the policy's, means same family for config sharing.
+    same_family = same_checkpoint or (model_type is not None and model_type == model_config.model_type)
     if same_family and train_config is not None and train_config.neftune_noise_alpha:
         # NEFTune perturbs the embeddings of the model being trained; the frozen reference must score
         # the same samples against the unperturbed embeddings, so it drops this one flag only.
@@ -736,13 +744,29 @@ def frozen_auxiliary_distributed_config(
     *,
     parallel_spec: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Any = _INHERIT,
+    fsdp_config: Any = _INHERIT,
 ) -> DistributedConfig:
     """The DistributedConfig a FROZEN auxiliary model (reference / teacher / reward) is built with.
 
-    Inherits only the run's backend identity and forces mode='ray' (RL never runs local); NOT the
-    trainer's parallel layout/deepspeed -- a forward-only auxiliary is sized by world_size alone.
+    Inherits only the run's backend identity and forces mode='ray'. The recipe resolves the
+    auxiliary's role engine (``fsdp``/``fsdp_config``) before calling; omitting FSDP inherits the
+    trainer's selection, while passing ``None`` explicitly disables it for the auxiliary. The same
+    ``build_model`` FSDP path consumes the resulting config for every role.
     """
     from swift.dev.config import DistributedConfig as _DistributedConfig
+    from swift.dev.config.distributed_config import is_role_fsdp_disabled, resolve_role_fsdp
+
+    if fsdp is _INHERIT:
+        fsdp, resolved_config = resolve_role_fsdp(None, distributed_config, deepspeed=deepspeed)
+    elif fsdp is None or is_role_fsdp_disabled(fsdp):
+        fsdp, resolved_config = None, None
+    else:
+        fsdp, resolved_config = resolve_role_fsdp(fsdp, distributed_config, deepspeed=deepspeed)
+    if fsdp_config is _INHERIT:
+        fsdp_config = resolved_config
+    if not fsdp:
+        fsdp_config = None
 
     return _DistributedConfig(
         mode='ray',
@@ -750,6 +774,8 @@ def frozen_auxiliary_distributed_config(
         bridge_backend=distributed_config.bridge_backend,
         parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
+        fsdp=fsdp,
+        fsdp_config=fsdp_config,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
         # main-param buffer is pure waste and can OOM the card on a large teacher.
         use_distributed_optimizer=False,
