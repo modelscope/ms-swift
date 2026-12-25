@@ -101,6 +101,7 @@ class DecisionBatchMixin:
                 seq_lens=packed_lengths,
                 left_padding=False,
                 packed_lengths=packed_lengths,
+                input_ids=input_ids,
             )
         else:
             attention_mask = inputs.get('attention_mask')
@@ -119,6 +120,7 @@ class DecisionBatchMixin:
                 targets,
                 seq_lens=resolved_seq_lens,
                 left_padding=left_padding,
+                input_ids=inputs.get('input_ids'),
             )
 
         inputs['decision_meta'] = flat
@@ -339,14 +341,12 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         meta = inputs.get('decision_meta') if isinstance(inputs, dict) else None
-        if meta is not None and isinstance(inputs, dict) and inputs.get('input_ids') is not None:
-            meta = dict(meta)
-            meta['input_ids'] = inputs['input_ids']
-            inputs = {**inputs, 'decision_meta': meta}
         res = super()._post_encode(model, inputs)
         if meta is not None and isinstance(res, dict):
             res['decision_meta'] = meta
         return res
+
+    decision_meta_needs_input_ids = True
 
     def _clef_fields(self, inputs: StdTemplateInputs) -> Tuple[Any, List[Tuple[str, str, Any, Any]]]:
         extra = inputs.extra_kwargs
@@ -640,7 +640,9 @@ class Thx02Template(DecisionBatchMixin, Qwen3_5Template):
         if state is None:
             state = DecisionTemplate._get_state(inputs)
         elif extra.get('state_is_json'):
-            state = json.loads(state)
+            # The dataset round-trip re-parses a JSON-encoded string column back into an object
+            # (same as criteria below), so the flag alone does not imply the value is still a str.
+            state = json.loads(state) if isinstance(state, str) else state
         criteria = [json.loads(c) if isinstance(c, str) else c for c in criteria]
         return state, [(str(qids[i]), DecisionTemplate._normalize_kind(kinds[i]), instructions[i], criteria[i])
                        for i in range(len(qids))]

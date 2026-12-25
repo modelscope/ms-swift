@@ -248,11 +248,11 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
 
 @register_model
 class ClefLoader(ScoringLoader, Qwen3_5Loader):
-    """Clef: Qwen3.5 backbone + a joint schema head."""
+    """Clef: Qwen3.5 backbone + a joint schema head (clef-flash shares the layout and template)."""
 
     model_type = 'clef'
     head_cls = ClefJointSchemaHead
-    models = ['Cloudflare/clef']
+    models = ['Cloudflare/clef', 'Cloudflare/clef-flash']
     template = 'clef'
     architectures = ()
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']
@@ -271,6 +271,13 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
     architectures = ()
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']
     tags = ['vision', 'decision']
+
+    def process_tokenizer(self, processor):
+        processor = super().process_tokenizer(processor)
+        # The encoding tokenizer must know the option markers as atomic special tokens or they BPE-split and
+        # the open/close spans desync; process_tokenizer gets the built processor, so reach its .tokenizer.
+        processor.tokenizer.add_special_tokens({'additional_special_tokens': [OPT_OPEN, OPT_CLOSE]})
+        return processor
 
     @staticmethod
     def _prepare_option_tokens(model, processor, model_dir: str) -> None:
@@ -1195,8 +1202,15 @@ class LayaLoader(ScoringLoader):
                 for k, v in weights.items() if not k.startswith('encoder.') and not k.startswith('act_head.')
             }
         else:
-            enc_sd = {k: v for k, v in weights.items() if not k.startswith('scoring_head.')}
-            head_sd = {k[len('scoring_head.'):]: v for k, v in weights.items() if k.startswith('scoring_head.')}
+            # The attached head is dual-mounted (twinkle HEAD_MODULE_NAMES) and a full checkpoint
+            # saves it under whichever mount name its export dedups to, so both are head keys.
+            head_prefixes = ('task_head.', 'scoring_head.')
+            enc_sd = {k: v for k, v in weights.items() if not k.startswith(head_prefixes)}
+            head_sd = {
+                k[len(prefix):]: v
+                for k, v in weights.items()
+                for prefix in head_prefixes if k.startswith(prefix)
+            }
         if not enc_sd:
             raise ValueError(f'Laya checkpoint {ckpt!r} carries no backbone weights.')
 

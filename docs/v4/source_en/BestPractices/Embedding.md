@@ -115,13 +115,13 @@ The evaluation of InfoNCE loss includes the following metrics:
 
 Training scripts provided by ms-swift:
 
-- [Qwen3-Embedding/Qwen3-VL-Embedding model](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding/qwen3)
-- [GME model](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding/train_gme.sh)
+- [Qwen3-Embedding/Qwen3-VL-Embedding model](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/embedding/qwen3)
+- [GME model](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/embedding/train_gme.sh)
 
 ## Inference
 
-SWIFT has supported the deployment of GME, GTE, Qwen3-Embedding models, please check [here](https://github.com/modelscope/ms-swift/blob/main/examples/deploy/embedding/client.py).
-- For inference scripts, please refer to [here](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_embedding.py).
+SWIFT has supported the deployment of GME, GTE, Qwen3-Embedding models, please check [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/deploy/embedding/client.py).
+- For inference scripts, please refer to [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_embedding.py).
 
 You can also use the original model's code for inference:
 

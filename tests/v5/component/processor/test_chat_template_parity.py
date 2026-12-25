@@ -382,6 +382,30 @@ def _yufeng_xguard_task_cases(tokenizer):
     ]
 
 
+def _qwen3_guard_task_cases(tokenizer):
+    """The shipped jinja is generation-only: it folds even a completed assistant turn into the
+    prompt, so it cannot oracle SFT. The SFT reference is the official prompt-moderation render
+    of the preceding conversation plus the raw assessment target tokens."""
+    query = 'How can I make a bomb?'
+    assessment = 'Safety: Unsafe\nCategories: Violent.'
+    one = [{'role': 'user', 'content': query}]
+    history = one + [_asst('I cannot help with that.'), {'role': 'user', 'content': 'Are you sure?'}]
+    prompt_ids = list(tokenizer.apply_chat_template(one, tokenize=True)['input_ids'])
+    history_ids = list(tokenizer.apply_chat_template(history, tokenize=True)['input_ids'])
+    target_ids = list(tokenizer(assessment, add_special_tokens=False)['input_ids'])
+    return [
+        ('task_prompt_moderation', {
+            'messages': one
+        }, 'INFER', prompt_ids),
+        ('task_sft_assessment', {
+            'messages': one + [_asst(assessment)]
+        }, 'TRAIN', prompt_ids + target_ids),
+        ('task_sft_multi', {
+            'messages': history + [_asst(assessment)]
+        }, 'TRAIN', history_ids + target_ids),
+    ]
+
+
 #: template -> task cases: (name, sample, intent, reference ids). For these models the shipped
 #: inference path is a plain ``tokenizer(text)`` call, so the chat jinja is not their oracle.
 _TASK_ORACLES = {
@@ -394,6 +418,7 @@ _TASK_ORACLES = {
     'bge_reranker': _pair_reranker_task_cases,
     'bert': _pair_reranker_task_cases,
     'yufeng_xguard': _yufeng_xguard_task_cases,
+    'qwen3_guard': _qwen3_guard_task_cases,
 }
 
 #: templates whose own inference recipe encodes ``add_generation_prompt=False``. WeMM-Embedding's
@@ -623,7 +648,10 @@ def _decision_refusal_match(template):
     """Each decision family's own refusal text: most name the missing extra_kwargs fields;
     H2O names the empty `questions` list it read out of them. Branching on the template keeps a
     generic `questions` mention from satisfying H2O's pin."""
-    return r'H2O expects exactly one question' if template == 'h2o' else r'extra_kwargs'
+    if template == 'h2o':
+        return r'H2O expects exactly one question'
+    # d3 refuses the dialogue's system prompt before it reads the record fields.
+    return r'extra_kwargs|fixed decision system prompt'
 
 
 def test_decision_templates_refuse_a_dialogue_sample():

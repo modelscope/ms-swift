@@ -84,8 +84,8 @@ USE_SWIFT_V5=0 swift rlhf \
 
 Example training scripts:
 
-- [swift](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/internal/sapo.sh)
-- [megatron swift](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo/sapo.sh)
+- [swift](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/sapo.sh)
+- [megatron swift](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/sapo.sh)
 
 > The soft gate mechanism of SAPO only takes effect during off-policy training.
 > The importance sampling granularity in SAPO is at the token level (i.e., importance_sampling_level defaults to token), which conflicts with GSPO.

@@ -33,6 +33,9 @@ class MultimodalGraphAdapter:
         self.paths = tuple(paths)
         self.processor = processor
         self.image_token_id = image_token_id
+        # Families with a non-grid image schema (e.g. gemma4 soft tokens) replace this bound method with
+        # their own dummy builder; the default assumes the qwen2-vl-style image_grid_thw layout.
+        self.make_dummy = self._make_image_dummy
 
     def _make_image_dummy(self) -> Dict:
         from PIL import Image
@@ -51,7 +54,7 @@ class MultimodalGraphAdapter:
             if path.media_type != 'image':
                 raise NotImplementedError(f'No dummy injector is registered for {path.media_type!r}.')
             if not any(batch.get(key) is not None for key in path.input_keys):
-                inject_dummy_media(batch, make_dummy=self._make_image_dummy, image_token_id=self.image_token_id)
+                inject_dummy_media(batch, make_dummy=self.make_dummy, image_token_id=self.image_token_id)
         return batch
 
 
@@ -72,8 +75,9 @@ def inject_dummy_media(batch: Dict,
     Args:
         batch: A collated batch dict (``input_ids`` required; ``attention_mask`` / ``labels``
             extended when present).
-        make_dummy: Builds one dummy image; returns ``{'pixel_values', 'image_grid_thw',
-            'num_tokens'}`` (extra keys are copied through, e.g. ``pixel_values_videos``).
+        make_dummy: Builds one dummy image; returns ``{'pixel_values', 'num_tokens'}`` plus the
+            model's media keys (e.g. ``image_grid_thw`` or ``image_position_ids``); extra keys are
+            copied through (e.g. ``pixel_values_videos``).
         image_token_id: The id of the image placeholder token for this model.
         flag_key: The batch key to set so the model side arms zeroing.
 

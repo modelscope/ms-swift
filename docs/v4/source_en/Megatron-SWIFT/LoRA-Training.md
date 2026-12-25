@@ -80,7 +80,7 @@ USE_SWIFT_V5=0 megatron sft \
     --model_author swift \
     --model_name swift-robot
 ```
-- For LoRA training scripts of MoE models, please refer to [here](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/lora).
+- For LoRA training scripts of MoE models, please refer to [here](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/lora).
 
 ### Converting MCore to HF
 

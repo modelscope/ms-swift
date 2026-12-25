@@ -7,9 +7,10 @@ from typing import List, Tuple
 def visible_device_count() -> int:
     """How many accelerator devices this process sees (cuda > npu > mps > 0)."""
     import torch
-    from transformers.utils import is_torch_mps_available, is_torch_npu_available
+    from transformers.utils import is_torch_mps_available
+    from twinkle.utils import torch_util
 
-    if is_torch_npu_available():
+    if torch_util.is_npu_available():
         return torch.npu.device_count()
     if torch.cuda.is_available():
         return torch.cuda.device_count()

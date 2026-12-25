@@ -369,7 +369,9 @@ class DeepseekOCR(Template):
         images = self.gather_list(batch, 'pixel_values')
         res = super()._data_collator_mm_data(batch)
         if images:
-            res['images'] = images
+            # ``images`` is a raw-media Trajectory field that twinkle's processor strips as metadata, so carry the
+            # OCR payload under a non-reserved key; _post_encode maps it back to the model's ``images`` argument.
+            res['ocr_images'] = images
         images_seq_mask = [x['images_seq_mask'] for x in batch if x.get('images_seq_mask') is not None]
         images_spatial_crop = self.concat_tensor(batch, 'images_spatial_crop', 0)
         padding_side = self.padding_side if self.is_training else 'left'
@@ -382,6 +384,13 @@ class DeepseekOCR(Template):
         if images_spatial_crop is not None:
             res['images_spatial_crop'] = images_spatial_crop
         return res
+
+    def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        ocr_images = inputs.pop('ocr_images', None)
+        if ocr_images is not None:
+            device = model.device
+            inputs['images'] = [[t.to(device) for t in pair] for pair in ocr_images]
+        return inputs
 
 
 register_template(

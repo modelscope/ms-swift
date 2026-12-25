@@ -184,11 +184,38 @@ def test_response_collapses_a_multi_answer_list_to_the_first():
     assert rows[0]['messages'][-1] == {'role': 'assistant', 'content': 'a1'}
 
 
+@pytest.mark.parametrize('role_key', ['speaker', 'role', 'from'])
+def test_preference_detects_dialogues_with_configured_role_key(role_key):
+    from swift.dev.dataset.format_converter import get_converter
+
+    options = {'role_key': role_key} if role_key == 'speaker' else {}
+    converter = get_converter(['chosen', 'rejected'], content_key='text', **options)
+
+    def dialogue(answer):
+        return [{role_key: 'human', 'text': 'q'}, {role_key: 'gpt', 'text': answer}]
+
+    row = converter.convert({'chosen': dialogue('yes'), 'rejected': dialogue('no')})
+    for key, answer in [('messages', 'yes'), ('rejected_messages', 'no')]:
+        assert row[key] == [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': answer}]
+
+
 def test_response_keeps_rejected_response_flat():
     """The template owns expanding ``rejected_response``; the converter must not do it early."""
     rows = convert_rows([{'query': 'q', 'response': 'a', 'rejected_response': 'bad'}])
     assert rows[0]['rejected_response'] == 'bad'
     assert 'rejected_messages' not in rows[0]
+
+
+@pytest.mark.parametrize('key', ['response', 'answer'])
+def test_preference_preserves_response_without_chosen(key):
+    row = convert_rows([{'query': 'q', key: 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
+    assert row['rejected_response'] == 'bad'
+
+
+def test_preference_explicit_chosen_takes_priority():
+    row = convert_rows([{'query': 'q', 'response': 'other', 'chosen': 'good', 'rejected': 'bad'}])[0]
+    assert row['messages'][-1] == {'role': 'assistant', 'content': 'good'}
 
 
 # ---- AlpacaConverter -------------------------------------------------------------------------

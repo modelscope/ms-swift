@@ -14,7 +14,7 @@ from swift.dev.utils.plugin import PluginKind, PluginRegistry
 
 if TYPE_CHECKING:
     from swift.dev.config import (DistributedConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig,
-                                  RolloutConfig, TemplateConfig)
+                                  RolloutConfig, TemplateConfig, TunerConfig)
 
 logger = get_logger()
 
@@ -89,8 +89,8 @@ _POOLING_TASK_MAP = {
     'embedding': 'embed',
     'seq_cls': 'classify',
     'reranker': 'classify',
-    # System-1 scoring: only SGLang serves the decision pooler, and only for the kev / clef
-    # families; other families fall back to the transformers forward in the inferencer.
+    # System-1 scoring: vLLM serves the d3 / clef poolers, SGLang the kev / clef ones; an explicit
+    # sampler that cannot score the record's family is refused in the inferencer's decision router.
     'decision': 'decision',
 }
 
@@ -132,23 +132,21 @@ def build_engine_args(backend: str,
             if backend == 'sglang':
                 key = sglang_rename.get(key, key)
             result[key] = value
-    # Drop only knobs still at their Config default that the installed engine no longer accepts;
-    # a user-changed value is left in and raises at the sampler instead of being silenced.
+    # Drop only knobs still at their Config default that the installed engine no longer accepts; a
+    # user-changed value is left in and raises at the sampler instead of being silenced. A knob the
+    # twinkle engine takes itself is not engine-version detail, so it is exempt from the drop.
     if backend in ('sglang', 'vllm'):
         if backend == 'sglang':
-            from twinkle.sampler.sglang_sampler import sglang_engine_arg_names
-
-            accepted = sglang_engine_arg_names()
+            from twinkle.sampler.sglang_sampler import sglang_engine_arg_names as engine_arg_names
+            own_params = {'tensor_parallel_size', 'data_parallel_size', 'enable_memory_saver'}
         else:
-            from twinkle.sampler.vllm_sampler import vllm_engine_arg_names
-
-            accepted = vllm_engine_arg_names()
+            from twinkle.sampler.vllm_sampler import vllm_engine_arg_names as engine_arg_names
+            own_params = set()
+        accepted = engine_arg_names()
         if accepted is not None:
-            own_params = {'tensor_parallel_size', 'data_parallel_size', 'enable_memory_saver'
-                          } if backend == 'sglang' else set()
             defaults = {
-                name[len(f'{backend}_'):]: field.default
-                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith(f'{backend}_')
+                name[len(prefix):]: field.default
+                for name, field in type(rollout_config).__dataclass_fields__.items() if name.startswith(prefix)
             }
             retired = sorted(k for k in result
                              if k not in accepted and k not in own_params and result[k] == defaults.get(k))
@@ -298,11 +296,6 @@ def build_sampler(
     if task_type not in _GENERATIVE_TASK_TYPES and not is_pooling:
         raise ValueError(f'build_sampler got task_type={task_type!r}; expected one of the generation tasks '
                          f'{list(_GENERATIVE_TASK_TYPES)} or the pooling tasks {sorted(_POOLING_TASK_MAP)}.')
-    if task_type == 'decision' and isinstance(backend, str) and backend != 'sglang':
-        # A custom sampler (a class, not a built-in name) owns its own decision support; the built-in
-        # vLLM pooling runner has no decision head and transformers has no pooling head at all.
-        raise ValueError(f'task_type="decision" is served by the SGLang sampler only, got backend={backend!r}. '
-                         'Use --sampler sglang for a kev / clef checkpoint, or the transformers forward.')
     if backend == 'openai':
         return _build_openai_sampler(model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
     sampler_cls, engine = _resolve_sampler(backend)
@@ -447,11 +440,50 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
         kwargs.setdefault('max_lora_rank', _max_adapter_rank(adapters))
     elif backend == 'sglang':
         kwargs.setdefault('enable_lora', True)
-        kwargs.setdefault('max_loras_per_batch', len(adapters))
+        # The sampler maps this engine-neutral slot cap to the installed sglang's own knob.
+        kwargs.setdefault('max_loras', len(adapters))
         # sglang requires max_lora_rank and lora_target_modules up front; derive the TRAINED
         # suffixes from the weights (not the config regex). Explicit engine_args win via setdefault.
         kwargs.setdefault('max_lora_rank', _max_adapter_rank(adapters))
         kwargs.setdefault('lora_target_modules', _sglang_lora_target_modules(adapters))
+
+
+def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) -> bool:
+    """Whether a rollout engine on ``backend`` can take the policy adapter alone over its LoRA channel.
+
+    An online-RL policy publishes its base once and the adapter alone after that: vLLM loads the
+    adapter from tensors, sglang materializes it to a path and registers it there. Either way plain
+    LoRA only -- no DoRA, no adapter bias, no modules_to_save -- so every other tuner keeps
+    publishing merged weights.
+    """
+    if backend not in ('vllm', 'sglang') or tuner_config is None or tuner_config.tuner != 'lora':
+        return False
+    return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
+
+
+def enable_synced_lora(kwargs: Dict[str, Any], backend: str, tuner_config: 'TunerConfig') -> None:
+    """Turn on the engine's LoRA machinery for an adapter that arrives over the weight-sync channel.
+
+    Unlike :func:`_enable_lora` there is no adapter directory to read ``r`` from -- the policy trains
+    its adapter in process -- so the engine is sized from the tuner config that built it. Callers
+    gate on :func:`supports_synced_lora`; explicit engine_args still win via setdefault.
+    """
+    kwargs.setdefault('enable_lora', True)
+    kwargs.setdefault('max_lora_rank', tuner_config.lora_rank)
+    if backend == 'sglang':
+        kwargs.setdefault('lora_target_modules', _synced_lora_target_modules(tuner_config))
+    # One resident adapter is all a synced policy needs; the sampler maps this engine-neutral cap to the
+    # installed engine's own knob.
+    kwargs.setdefault('max_loras', 1)
+
+
+def _synced_lora_target_modules(tuner_config: 'TunerConfig') -> List[str]:
+    """sglang's ``lora_target_modules`` for an in-process adapter: the tuner's own targets, with the
+    ``all`` / ``all-linear`` sentinels folded into sglang's ``all``."""
+    targets = [module for module in (tuner_config.target_modules or []) if module]
+    if not targets or any(module in ('all', 'all-linear') for module in targets):
+        return ['all']
+    return targets
 
 
 def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:

@@ -271,7 +271,7 @@ def _exec_sync_reclaim(source, colocate):
 
     Resources.colocate = colocate
 
-    def publish_policy(engine, rollout_config, *, colocate, on_lend, companion_models=()):
+    def publish_policy(engine, rollout_config, model, sampler, *, colocate, on_lend, companion_models=()):
         calls.append('publish')
         if colocate:
             on_lend()  # the real publication lends the trainer devices under colocate
