@@ -94,6 +94,11 @@ def process_configs(
                        f'{Platform.get_platform().__name__}; overriding to {_npu_patch} (the model patch '
                        'imports torch_npu unconditionally, so the switch follows the platform).')
     os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] = _npu_patch
+    from swift.dev.utils.storage import configure_storage
+
+    # Every entry (CLI and the Python recipes) passes here before its first remote access, and before Ray
+    # actors copy the environment.
+    configure_storage(checkpoint_config)
 
     from swift.dev.builder import is_megatron_backend
     from swift.dev.utils.plugin import PluginRegistry

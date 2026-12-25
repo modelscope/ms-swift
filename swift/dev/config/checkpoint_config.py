@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 from .base import Config
 
@@ -47,6 +47,19 @@ class CheckpointConfig(Config):
     # Background write after a frozen CPU staging snapshot; completion markers land post-write.
     # Incompatible with save_total_limit.
     async_save: bool = False
+
+    # === Object storage (oss:// / s3:// model, output_dir, resume_from_checkpoint, dataset) ===
+    # S3 bucket region; overrides FSSPEC_S3 / AWS_DEFAULT_REGION. Needed for buckets outside us-east-1
+    # when the environment does not configure one.
+    storage_region: Optional[str] = None
+    # Extra fsspec filesystem options as JSON, e.g. '{"client_kwargs": {"endpoint_url": "http://minio:9000"}}'
+    # (S3-compatible stores). client_kwargs merge with FSSPEC_S3; storage_region wins.
+    storage_options: Optional[Dict[str, Any]] = None
+    # Remote output_dir only: 'sync' uploads inside the save (training waits); 'background' writes the
+    # checkpoint locally, returns to training, and uploads in the background (sealed at the next save);
+    # 'memory' is 'background' staged in RAM (tmpfs, TWINKLE_MEMORY_STAGING_DIR) so nothing touches disk
+    # (a synchronous upload always stages on disk).
+    upload_mode: Literal['sync', 'background', 'memory'] = 'sync'
     # The runtime always emits HF-format safetensors on both backends; False is rejected.
     save_safetensors: bool = True
 
