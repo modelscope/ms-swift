@@ -262,7 +262,8 @@ def build_hub_pusher(
     """A callable that uploads one checkpoint to the hub, or None when pushing is off.
 
     ``push(checkpoint_dir, model=None)``. Local dirs go through twinkle's ``HubOperation``
-    (honors ``hub_private_repo`` / ``hub_revision``); a ``twinkle://`` checkpoint is uploaded by
+    (honors ``hub_private_repo`` / ``hub_revision``); an ``oss://`` / ``s3://`` one is pushed from its
+    cached copy, which is released once the upload read it; a ``twinkle://`` checkpoint is uploaded by
     the server through the model handle, once at the end, always private and on master.
     ``hub_model_id`` may be empty only there.
     """
@@ -289,20 +290,49 @@ def build_hub_pusher(
             # request's own credential.
             model.upload_to_hub(checkpoint_dir=checkpoint_dir, hub_model_id=repo_id or '', hub_token=token)
             return
+        from swift.dev.utils.storage import is_remote_url, release_local, to_local
         push_kwargs = dict(
             repo_id=repo_id,
-            folder_path=checkpoint_dir,
+            folder_path=to_local(checkpoint_dir),
             token=token,
             private=private,
             revision=revision,
             commit_message=f"Upload {os.path.basename(checkpoint_dir.rstrip('/'))} from swift.dev training",
         )
+        if not is_remote_url(checkpoint_dir):
+            if async_upload:
+                HubOperation.async_push_to_hub(**push_kwargs)
+            else:
+                HubOperation.push_to_hub(**push_kwargs)
+            return
+
+        def push_cached_copy() -> None:
+            # to_local keeps the cached copy pinned; without the release every pushed checkpoint stays in the
+            # cache and TWINKLE_REMOTE_CACHE_MAX_GB can never evict it.
+            try:
+                HubOperation.push_to_hub(**push_kwargs)
+            finally:
+                release_local(checkpoint_dir)
+
         if async_upload:
-            HubOperation.async_push_to_hub(**push_kwargs)
+            _remote_hub_pushes().submit(push_cached_copy)
         else:
-            HubOperation.push_to_hub(**push_kwargs)
+            push_cached_copy()
 
     return push
+
+
+def _remote_hub_pushes():
+    """One background thread for hub pushes of object-store checkpoints (HubOperation's own async push gives
+    no completion to release the cached copy at)."""
+    global _REMOTE_HUB_PUSHES
+    if _REMOTE_HUB_PUSHES is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _REMOTE_HUB_PUSHES = ThreadPoolExecutor(max_workers=1, thread_name_prefix='swift-hub-push')
+    return _REMOTE_HUB_PUSHES
+
+
+_REMOTE_HUB_PUSHES = None
 
 
 def write_ckpt_args_json(
@@ -519,8 +549,6 @@ def save_training_step(
         # be re-quantized in place.
         requantize_source=requantize_source if (is_final or not knobs.async_save) else None,
     )
-    from swift.dev.utils.storage import to_local
-
     ckpt_dir = os.path.join(knobs.output_dir, name)
     if is_final:
         # A background upload (--upload_mode background / memory) queues even the final save: seal it before
@@ -536,9 +564,7 @@ def save_training_step(
     # 'end' pushes only the final checkpoint; the push-on-save strategies push every one.
     if knobs.hub_pusher is not None and (knobs.hub_strategy != 'end' or is_final) and is_main_process():
         handler.on_push_begin(checkpoint_dir=ckpt_dir)
-        # The pusher takes a local directory: to_local passes locals through and reads a
-        # remote checkpoint from its local cache.
-        knobs.hub_pusher(to_local(ckpt_dir))
+        knobs.hub_pusher(ckpt_dir)
     return ckpt_dir
 
 
@@ -2776,21 +2802,16 @@ def _register_swanlab_notification(swanlab: Any, config: 'LoggingConfig') -> Non
 
 
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
-    """Flush asynchronous writes around the optional final checkpoint."""
-    # The remote handle has no background writer (each client save blocks to the terminal state), so the
-    # wait is a no-op there.
+    """Seal the saves still in flight, then write the optional final checkpoint (which seals itself).
+
+    The join runs even without a final checkpoint: an async_save or a background upload (--upload_mode
+    background / memory) is only sealed -- manifest, rotation -- at a join, so the last checkpoint would
+    otherwise never be marked complete. The remote handle has no background writer: a no-op there.
+    """
     wait_async = getattr(model, 'wait_async_saves', None)
-    wait_async = wait_async if callable(wait_async) else (lambda: None)
-    path = None
-    if enabled:
-        # The final save is synchronous and its args.json must land after every background write.
+    if callable(wait_async):
         wait_async()
-        path = save('checkpoint-final', is_final=True)
-    # Join (and seal) what is still in flight even when no final checkpoint is written: an async_save or a
-    # background upload (--upload_mode background / memory) is only sealed -- completion markers, rotation
-    # -- at a join, and without this one the last checkpoint would never be marked complete.
-    wait_async()
-    return path
+    return save('checkpoint-final', is_final=True) if enabled else None
 
 
 class Checkpointer:

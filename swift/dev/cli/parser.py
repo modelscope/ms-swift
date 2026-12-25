@@ -428,8 +428,6 @@ def _config_mapping(configs: Sequence[Any]) -> Dict[str, Any]:
 def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
     """Resolve the first model/adapter checkpoint that contains ``args.json``."""
     checkpoint = configs['checkpoint_config']
-    from swift.dev.utils.storage import configure_storage
-    configure_storage(checkpoint)  # the args.json probe below may already read the object store
     model = configs.get('model_config')
     tuner = configs.get('tuner_config')
     convert = configs.get('convert_config')
@@ -500,6 +498,8 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
         checkpoint_config.load_args = default_load_args
     if not checkpoint_config.load_args:
         return
+    from swift.dev.utils.storage import configure_storage
+    configure_storage(checkpoint_config)  # the args.json probe runs before process_configs and may read s3://
     args_path = _resolve_checkpoint_args_source(mapped)
     if args_path is None:
         if 'load_args' in explicit:

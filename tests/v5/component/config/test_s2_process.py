@@ -313,8 +313,8 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
             DatasetConfig(),
             TrainConfig(),
             DistributedConfig(),
-            TunerConfig(tuner='lora'),
-            RLConfig(rl_type='grpo'),
+            tuner_config=TunerConfig(tuner='lora'),
+            rl_config=RLConfig(rl_type='grpo'),
             rollout_config=rollout,
         )
         return rollout

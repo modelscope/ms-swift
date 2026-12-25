@@ -48,16 +48,17 @@ class CheckpointConfig(Config):
     # Incompatible with save_total_limit.
     async_save: bool = False
 
-    # === Object storage (oss:// / s3:// output_dir, resume, model, dataset) ===
+    # === Object storage (oss:// / s3:// model, output_dir, resume_from_checkpoint, dataset) ===
     # S3 bucket region; overrides FSSPEC_S3 / AWS_DEFAULT_REGION. Needed for buckets outside us-east-1
     # when the environment does not configure one.
     storage_region: Optional[str] = None
-    # Extra fsspec filesystem options as JSON, e.g. '{"endpoint_url": "...", "max_concurrency": 16}'
-    # (S3-compatible stores, transfer tuning). client_kwargs merge with FSSPEC_S3; storage_region wins.
+    # Extra fsspec filesystem options as JSON, e.g. '{"client_kwargs": {"endpoint_url": "http://minio:9000"}}'
+    # (S3-compatible stores). client_kwargs merge with FSSPEC_S3; storage_region wins.
     storage_options: Optional[Dict[str, Any]] = None
     # Remote output_dir only: 'sync' uploads inside the save (training waits); 'background' writes the
     # checkpoint locally, returns to training, and uploads in the background (sealed at the next save);
-    # 'memory' is 'background' staged in RAM (tmpfs, TWINKLE_MEMORY_STAGING_DIR) so nothing touches disk.
+    # 'memory' is 'background' staged in RAM (tmpfs, TWINKLE_MEMORY_STAGING_DIR) so nothing touches disk
+    # (a synchronous upload always stages on disk).
     upload_mode: Literal['sync', 'background', 'memory'] = 'sync'
     # The runtime always emits HF-format safetensors on both backends; False is rejected.
     save_safetensors: bool = True
