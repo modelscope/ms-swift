@@ -8,6 +8,7 @@ loss resolves to a type, optimizer and scheduler to a twinkle-resolvable name st
 
 from __future__ import annotations
 
+import ast
 from typing import Any, Callable, Dict, Mapping, Optional, Type
 
 _FLASH_PIN_FLAGS = {2: 'is_installed', 3: 'v3_is_installed', 4: 'v4_is_installed'}
@@ -214,15 +215,18 @@ def parse_optim_args(optim_args: Optional[str]) -> dict:
             raise ValueError(f'Invalid optim_args entry {mapping!r}: expected "key=value" pairs separated by ",".')
         key, value = mapping.split('=', 1)
         if key in ('betas', 'adamw_betas') and value.startswith(('(', '[')):
-            # The comma inside the pair split it across two entries.
-            second = next(entries, '')
-            closing = ')' if value.startswith('(') else ']'
-            if not second.endswith(closing):
-                raise ValueError(f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).')
+            # Restore the comma inside the pair before parsing the literal.
+            literal = value + ',' + next(entries, '')
+            error = f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).'
+            if not literal.endswith((')', ']')):
+                raise ValueError(error)
             try:
-                parsed[key] = (float(value[1:]), float(second[:-1]))
-            except ValueError as exc:
-                raise ValueError(f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).') from exc
+                pair = ast.literal_eval(literal)
+            except (SyntaxError, ValueError) as exc:
+                raise ValueError(error) from exc
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or any(type(x) not in (int, float) for x in pair):
+                raise ValueError(error)
+            parsed[key] = tuple(map(float, pair))
         else:
             parsed[key] = _coerce(value)
     return parsed
