@@ -84,6 +84,7 @@ class FormatConverter:
 
     # `tool` is a synonym of `tool_response` -- legacy's message check accepted both.
     STANDARD_ROLES = ('system', 'user', 'assistant', 'tool_call', 'tool_response', 'tool')
+    TOOL_FIELDS = ('name', 'tool_call_id', 'toolset_name', 'namespace', 'caller', 'async', 'status', 'is_error')
 
     # Media columns are a property of the row, not the dialogue shape, so every format answers to
     # the singular spelling too; kept apart from `aliases` so a subclass cannot drop them.

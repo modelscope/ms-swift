@@ -3,7 +3,6 @@
 import json
 from typing import Any, Dict, List
 
-TOOL_FIELDS = ('name', 'tool_call_id', 'toolset_name', 'namespace', 'caller', 'async', 'status', 'is_error')
 _RESPONSE_CALLS = {'function_call', 'custom_tool_call'}
 RESPONSE_ITEMS = _RESPONSE_CALLS | {'function_call_output', 'custom_tool_call_output'}
 _RESPONSE_PARTS = {'input_text', 'output_text', 'input_image', 'input_file'}

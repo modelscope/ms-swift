@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from typing import Any, Collection, Dict, List, Optional, Tuple
 
-from swift.dev.utils.tool_messages import RESPONSE_ITEMS, TOOL_FIELDS, expand_openai_tools
 from .base import FormatConverter, Messages, register_format
 
 __all__ = ['OpenAIConverter']
@@ -129,6 +128,14 @@ class OpenAIConverter(FormatConverter):
 
     def normalize_content(self, messages: Messages, media: Dict[str, List]) -> Messages:
         """Expand provider tool calls and lift images after aligning each parallel batch."""
+        # Keep plain text datasets from loading template dependencies.
+        if all(
+                m.get('role') in {'user', 'assistant', 'system'} and isinstance(m.get('content'), str)
+                and 'tool_calls' not in m and 'function_call' not in m and 'images' not in m for m in messages):
+            return messages
+
+        from swift.dev.template.tool_messages import expand_openai_tools
+
         normalized: Messages = []
         pending_tool_uses: List[Dict[str, Any]] = []
         for message in expand_openai_tools(messages, parse_arguments=True):
@@ -179,6 +186,8 @@ class OpenAIConverter(FormatConverter):
             role = self.first_present(turn, self.role_keys)
             content = self.first_present(turn, self.content_keys)
             if role is None:
+                from swift.dev.template.tool_messages import RESPONSE_ITEMS
+
                 if turn.get('type') in RESPONSE_ITEMS:
                     messages.append(turn)
                 continue
@@ -186,7 +195,7 @@ class OpenAIConverter(FormatConverter):
             message = {'role': role, 'content': content}
             keys = ('loss', 'loss_scale', 'reasoning_content')
             if role in {'tool_call', 'tool_response', 'tool'}:
-                keys += TOOL_FIELDS
+                keys += self.TOOL_FIELDS
             elif role == 'assistant':
                 keys += ('tool_calls', ) if turn.get('tool_calls') else ()
                 keys += ('function_call', ) if turn.get('function_call') else ()

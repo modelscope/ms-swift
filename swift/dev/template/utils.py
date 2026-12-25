@@ -5,8 +5,8 @@ import torch
 from transformers import PreTrainedTokenizerBase, StoppingCriteria
 from typing import Any, Dict, List, Optional, Set, Tuple, Type, Union
 
-from swift.dev.utils.tool_messages import expand_openai_tools
 from .runtime import get_logger
+from .tool_messages import expand_openai_tools
 
 logger = get_logger()
 
