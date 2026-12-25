@@ -407,14 +407,14 @@ def _configure_runtime(bundle):
 
 
 def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
-                   gdn_prefill_backend=None):
+                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False):
     from twinkle.sampler.vllm_sampler.vllm_sampler import vLLMSampler
 
     engine_args = {
-        'tensor_parallel_size': 1,
+        'tensor_parallel_size': vllm_tp,
         'gpu_memory_utilization': gpu_memory_utilization,
         'max_model_len': max_model_len,
-        'enforce_eager': True,
+        'enforce_eager': not cuda_graph,
         'attention_backend': 'FLASH_ATTN',
     }
     if gdn_prefill_backend:
@@ -496,6 +496,8 @@ def run(args):
         'mode': args.mode,
         'attn_impl': args.attn_impl,
         'gdn_prefill_backend': args.gdn_prefill_backend,
+        'vllm_tp': args.vllm_tp,
+        'vllm_cuda_graph': args.vllm_cuda_graph,
         'gpu_memory_utilization': args.gpu_mem_util,
         'max_model_len': args.max_model_len,
         'stages': {},
@@ -508,7 +510,7 @@ def run(args):
         lora_only = args.mode == 'lora_only'
         sampler = _build_sampler(
             args.model_path, template, args.max_model_len, args.gpu_mem_util, enable_lora=lora_only,
-            gdn_prefill_backend=args.gdn_prefill_backend)
+            gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
         result['cases_requested'] = len(specs)
@@ -558,7 +560,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model-path', required=True)
-    parser.add_argument('--model-type', required=True)
+    parser.add_argument('--model-type', default=None, help='optional; inferred from --model-path when omitted')
     parser.add_argument('--template', required=True)
     parser.add_argument('--family', required=True, choices=sorted(PROMPTS))
     parser.add_argument('--mode', choices=['same_weight', 'refit', 'lora_only'], default='same_weight')
@@ -571,6 +573,8 @@ def main():
     parser.add_argument('--attn-impl', default=None)
     parser.add_argument('--gdn-prefill-backend', default=None,
                         help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
+    parser.add_argument('--vllm-tp', type=int, default=1)
+    parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--lora-rank', type=int, default=8)
     parser.add_argument('--lora-alpha', type=int, default=32)
     parser.add_argument('--lora-fill-scale', type=float, default=0.02)
