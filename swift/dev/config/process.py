@@ -784,7 +784,10 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if distributed_config.world_size is None:
         return
-    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+    # A sampler engine only has tp/pp/dp axes; copying a trainer spec containing cp/ep/sp would
+    # be rejected as an unsupported sampler axis. One replica per trainer card stays valid for
+    # every trainer layout.
+    rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
 
 
 def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
