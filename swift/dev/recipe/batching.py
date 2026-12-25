@@ -149,3 +149,10 @@ def grouped_training_batches(dataloader: Any, ga: int):
     if group:
         # trailing partial group
         yield group, count
+
+
+def eval_batches(dataloader, eval_iters: int):
+    """Limit evaluation and calibration to the same number of complete dataloader batches."""
+    from itertools import islice
+
+    yield from islice(dataloader, eval_iters if eval_iters > 0 else None)

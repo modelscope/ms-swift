@@ -224,6 +224,16 @@ class EncodedPackingDataset(PackingDataset, EncodedDataset):
     """
 
 
+def unlabeled_decision_pack(pack):
+    """Keep a valid forward on an idle rank without adding supervised questions."""
+    return [
+        dict(
+            row,
+            decision_meta=dict(row['decision_meta'], num_labeled_questions=0),
+            target_probs=[None] * len(row['decision_meta']['n_options'])) for row in pack
+    ]
+
+
 class IterablePackingDataset(IterableDataset):
     """A streaming dataset that packs as rows arrive.
 
@@ -255,6 +265,8 @@ class IterablePackingDataset(IterableDataset):
         self.strict = strict
         self.packing_length = packing_length or self.template.max_length
         self.packing_interval = packing_interval
+        self.decision_dp_size = 1
+        self.decision_eval_batch_size = None
         self.cyclic = cyclic
         self.packing_strategy = packing_strategy
         # Kept for the twinkle DataLoader streaming protocol, which calls set_data_seed on a state
@@ -367,6 +379,7 @@ class IterablePackingDataset(IterableDataset):
         try:
             iterator = self.cyclic_iter(self.dataset) if self.cyclic else iter(self.dataset)
             data: List[Weighted] = []
+            count = 0
             while True:
                 num_samples = self._put_data_in_queue(iterator)
                 # A short window means the stream ended, which is also the signal to flush the leftover.
@@ -374,8 +387,16 @@ class IterablePackingDataset(IterableDataset):
                 data = self._fetch_data_out_queue(data, num_samples)
                 sequences, data = PackingDataset.calculate_matched_group(
                     data, self.packing_length, is_finished=finished, strategy=self.packing_strategy)
-                yield from ([r[0] for r in row] for row in sequences)
+                for row in sequences:
+                    pack = [r[0] for r in row]
+                    count += 1
+                    yield pack
                 if finished:
+                    padding = -count % self.decision_dp_size
+                    if self.decision_eval_batch_size and count % self.decision_eval_batch_size >= self.decision_dp_size:
+                        padding = 0
+                    for _ in range(padding):
+                        yield unlabeled_decision_pack(pack)
                     break
         finally:
             # Exhaustion, an early break (generator close) or a stream failure must all reap the

@@ -129,7 +129,27 @@ packing / padding-free 改变 batch 的组织方式，不改变原始消息协�
 
 ## Decision packing
 
-对于 `task_type=decision`，继承 `DecisionBatchMixin` 的模板默认声明 `support_padding_free = False` 与 `support_multimodal_padding_free = False`（fail-closed）。当前支持的纯文本因果家族为 `generic_decision`、`jev`、`startlux`、`clef` 及 `KEV_BRANCH=0` 下的 `kev`；双向注意力家族（`startlux_instant`、`thx02`、`h2o`、`d3`）、`omnijev`、`laya`、`KEV_BRANCH=1` 与多模态决策输入会被显式拒绝。外部自定义决策插件可在 `DecisionBatchMixin` 模板上声明 `support_padding_free = True`，在 `ScoringLoader` 上声明 `packing_attn_impls` / `validate_packing_config(...)`，并通过 `RecordLayout`（`last_positions`、`relative_positions`、`iter_record_slices`）统一屏蔽 packed 与 padded 坐标差异。
+决策模板可按家族规则裁剪 state。编码后仍超过 `max_length` 时，`left`、`right` 和 `split` 均触发 `MaxLengthError`，以保留完整的题目、选项和读出位置。非严格模式下，数据预处理会丢弃整条超长记录。这一规则也适用于未组包的记录。
+
+部分标注记录中，`acc` 和 `ece` 只统计有标注的题目。`record_acc` 要求记录内所有有标注的题目都答对，跳过整条无标注的记录。
+
+决策任务的 packing 使用 twinkle Transformers 后端，仅支持纯文本记录和 `sequence_parallel_size=1`。用 `--packing true` 将记录按长度组包，或用 `--padding_free true` 展平每个批次。
+
+启用 `--packing true` 后，训练时每个数据并行 rank 每次前向处理一个完整的 pack，并在一次更新内按本 rank 各包的有效标注题数加权。评估和温度校准时，每个 rank 一次前向处理本地整批 pack。增大 `per_device_eval_batch_size` 会增加单次前向的显存需求。`eval_iters` 按原始数据批次计数。StartLux 因果版和 Instant 仅对每条记录的末位有效 token 做全词表投影。
+
+| 模型家族 | 记录内可见性 | 要求 |
+| --- | --- | --- |
+| `generic_decision`、`jev`、`startlux`、`clef`、`kev` | 因果 | 支持变长序列的 FlashAttention，Kev 需设置 `KEV_BRANCH=0` |
+| `startlux_instant`、`thx02`、`d3` | full attention 双向，GatedDeltaNet 保持因果 | 支持变长序列的 FlashAttention |
+| `h2o` | `H2O_TWO_WAY=1` 启用双向 full attention，`0` 使用因果模式，默认值由 checkpoint 指定 | 支持变长序列的 FlashAttention |
+
+在 CUDA 上打包含 GatedDeltaNet 的 Qwen3.5 模型时，还需安装 `flash-linear-attention`，供 twinkle 按记录分隔卷积和递推状态。
+
+上述四个混合注意力家族沿用 v5 的后端选择规则。当前可指定 `flash_attention_2`、`flash_attention_3` 或 `flash_attention_4`，由框架检查设备和对应版本的内核。昇腾 NPU 还需可用的变长注意力和 GatedDeltaNet 分段算子。`flash_attn` 是 `flash_attention_2` 的别名。四个家族均已在 RTX 4090 上用 BF16 和 FA2 验证数值与记录隔离。FA3、FA4 和昇腾 NPU 尚未实机验证。
+
+例如，在 Instant 纯文本训练命令中加入 `--attn_impl flash_attention_2 --packing true --packing_length 2048`。THX-02 保留同一记录内的所有问题，D3 读取每条记录的末位 token。关闭 packing 和 padding_free 时，D3 默认使用 SDPA，并要求 `--padding_side left`。
+
+当前不支持 `omnijev`、`laya`、`KEV_BRANCH=1`、多模态记录及 Megatron。自定义决策模板继承的 `DecisionBatchMixin` 默认关闭 packing。纯文本模板可声明 `support_padding_free = True`，通过 `ScoringLoader.packing_attn_impls` 或 `validate_packing_config(...)` 限制后端，并使用 `RecordLayout` 定位读出位置。
 
 - `generic_decision` 要求 backbone 在记录边界隔离所有状态。对于混合架构，请确认执行后端能分段处理卷积并重置递推状态。仅开启 FlashAttention 仍可能导致记录间信息泄漏。未确认支持时，请关闭 packing 和 padding_free。
 - v5 训练使用 twinkle Transformers 后端。直接调用 `Template.data_collator` 只负责组批并提供记录边界元数据。原生 Hugging Face 执行器需自行传递变长注意力参数，并为 Qwen3.5 等模型提供分段卷积和递推状态隔离。

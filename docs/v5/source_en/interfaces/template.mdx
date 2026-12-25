@@ -129,7 +129,27 @@ packing / padding-free changes how the batch is organized, not the original mess
 
 ## Decision packing
 
-For `task_type=decision`, templates inheriting `DecisionBatchMixin` default to `support_padding_free = False` and `support_multimodal_padding_free = False` (fail-closed). Currently supported text-only causal families are `generic_decision`, `jev`, `startlux`, `clef`, and `kev` (with `KEV_BRANCH=0`). Bidirectional families (`startlux_instant`, `thx02`, `h2o`, `d3`), `omnijev`, `laya`, `KEV_BRANCH=1`, and multimodal decision inputs are rejected explicitly. Custom decision plugins can opt in by declaring `support_padding_free = True` on their `DecisionBatchMixin` template, optional `packing_attn_impls` / `validate_packing_config(...)` on their `ScoringLoader`, and reading packed or padded sequence coordinates uniformly through `RecordLayout` (`last_positions`, `relative_positions`, `iter_record_slices`).
+Decision templates may trim the state during encoding. If the encoded record still exceeds `max_length`, `left`, `right`, and `split` raise `MaxLengthError` to preserve questions, options, and readout positions. In non-strict mode, preprocessing drops the entire overlong record. This also applies without packing.
+
+For partially labeled records, `acc` and `ece` count only labeled questions. A record counts as correct for `record_acc` when all its labeled questions are correct. Records with no labeled questions are excluded.
+
+Decision packing uses the twinkle Transformers backend with text-only records and `sequence_parallel_size=1`. Set `--packing true` to group records or `--padding_free true` to flatten each batch.
+
+With `--packing true`, each data-parallel rank processes one complete pack per training forward and weights each pack by its share of labeled questions on that rank within the update. During evaluation and temperature calibration, each rank processes its entire local batch of packs in one forward pass. Increasing `per_device_eval_batch_size` increases peak memory use. `eval_iters` counts the original dataloader batches. Both causal StartLux and StartLux Instant project only the last valid token of each record over the full vocabulary.
+
+| Model family | Visibility within a record | Requirements |
+| --- | --- | --- |
+| `generic_decision`, `jev`, `startlux`, `clef`, `kev` | Causal | FlashAttention with variable-length sequences, `KEV_BRANCH=0` for Kev |
+| `startlux_instant`, `thx02`, `d3` | Bidirectional full attention, causal GatedDeltaNet | FlashAttention with variable-length support |
+| `h2o` | `H2O_TWO_WAY=1` enables bidirectional full attention, `0` keeps it causal. The checkpoint supplies the default. | FlashAttention with variable-length support |
+
+Packing Qwen3.5 models with GatedDeltaNet on CUDA also requires `flash-linear-attention`. Twinkle uses it to isolate convolution and recurrent state across records.
+
+These four hybrid attention families follow the v5 backend selection rules. You can select `flash_attention_2`, `flash_attention_3`, or `flash_attention_4` when the framework detects a compatible backend. Ascend NPU requires variable-length attention and segmented GatedDeltaNet kernels. The alias `flash_attn` selects `flash_attention_2`. All four families passed numerical and record isolation checks with BF16 and FA2 on an RTX 4090. Hardware validation for FA3, FA4, and Ascend NPU is pending.
+
+For example, add `--attn_impl flash_attention_2 --packing true --packing_length 2048` to a text-only Instant training command. THX-02 keeps all questions of a record together. D3 reads the last token of each record. Without packing or padding-free execution, D3 defaults to SDPA and requires `--padding_side left`.
+
+`omnijev`, `laya`, `KEV_BRANCH=1`, multimodal records and Megatron are unsupported. Custom decision templates inherit disabled packing from `DecisionBatchMixin`. Set `support_padding_free = True` for text, restrict backends via `ScoringLoader.packing_attn_impls` or `validate_packing_config(...)`, and use `RecordLayout` for readout positions.
 
 - `generic_decision` requires a backbone that isolates all state at record boundaries. For hybrid architectures, verify that the backend segments convolutions and resets recurrent state. FlashAttention alone can leave records exposed to earlier inputs. Disable packing and padding_free if support is unverified.
 - v5 training uses the twinkle Transformers backend. Calling `Template.data_collator` directly prepares the batch and record metadata only. A native Hugging Face executor must pass variable-length attention arguments and isolate convolution and recurrent state for models such as Qwen3.5.

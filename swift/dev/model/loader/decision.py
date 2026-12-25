@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from functools import wraps
 from threading import RLock
 from transformers import PretrainedConfig, PreTrainedModel
+from twinkle.utils.transformers_utils import is_flash_attention_implementation
 from types import MethodType
 from typing import Any, Dict, Optional, Tuple, Type
 
@@ -535,7 +536,7 @@ def noncausal_full_attention_mask(
 ):
     """2D padding mask -> the per-layer `full_attention` mask.
 
-    On NPU the query axis is materialised into `[B, 1, S, S]` (Ascend FlashAttention rejects the
+    For NPU SDPA the query axis is materialised into `[B, 1, S, S]` (Ascend FlashAttention rejects the
     broadcastable `[B, 1, 1, S]` view). With HF FlashAttention the plain `[B, S]` padding mask must
     pass through: `_upad_input` requires `[B, S]` and cannot derive cu_seqlens from a 4-D mask.
     """
@@ -548,15 +549,24 @@ def noncausal_full_attention_mask(
     return full_mask
 
 
+def _require_packed_attention(kwargs, attn_impl):
+    # A direct collator call bypasses twinkle's GDN preparation. Never run a pack as one sequence.
+    required = ('cu_seq_lens_q', 'cu_seq_lens_k', 'max_length_q', 'max_length_k')
+    if any(kwargs.get(key) is None for key in required):
+        raise ValueError('Packed decision forward requires cu_seq_lens_q/k and max_length_q/k from twinkle.')
+    if not is_flash_attention_implementation(attn_impl):
+        raise ValueError('Packed decision forward requires FlashAttention with variable-length support.')
+
+
 def enable_noncausal_full_attention(language_model) -> None:
     """Bidirectional full attention, causal gated-deltanet: full-attention layers attend over the
     non-padding tokens in both directions while linear-attention layers stay causal. Installed as a
     forward pre-hook converting the 2D padding mask into the per-layer-type mask mapping Qwen3.5 accepts."""
     from transformers.masking_utils import create_recurrent_attention_mask
 
-    # FlashAttention learns "noncausal" from the layer's is_causal flag plus the 2-D padding mask
-    # (see noncausal_full_attention_mask); the NPU kernels keep the 4-D mask.
-    flash_attention = 'flash' in str(getattr(language_model.config, '_attn_implementation', '')).lower()
+    # FlashAttention reads the direction from is_causal for both padded and variable-length inputs.
+    attn_impl = language_model.config._attn_implementation
+    flash_attention = is_flash_attention_implementation(attn_impl)
     if flash_attention:
         for layer in language_model.layers:
             attention = getattr(layer, 'self_attn', None)
@@ -569,6 +579,12 @@ def enable_noncausal_full_attention(language_model) -> None:
         attention_mask = kwargs.get('attention_mask')
         if isinstance(attention_mask, dict):
             return args, kwargs
+        if kwargs.get('cu_seq_lens_q') is not None:
+            # A 2D mask would trigger unpadding and collapse the pack into a single sequence.
+            # FlashAttention and twinkle's causal GatedDeltaNet consume the same explicit boundaries.
+            _require_packed_attention(kwargs, attn_impl)
+            kwargs['attention_mask'] = {'full_attention': None, 'linear_attention': None}
+            return args, kwargs
         embeddings = kwargs.get('inputs_embeds')
         if embeddings is None:
             embeddings = module.embed_tokens(kwargs['input_ids'])
@@ -580,7 +596,7 @@ def enable_noncausal_full_attention(language_model) -> None:
                 attention_mask,
                 embeddings.shape[1],
                 embeddings.device.type,
-                flash_attention=flash_attention and embeddings.device.type != 'npu',
+                flash_attention=flash_attention,
             ),
             'linear_attention':
             create_recurrent_attention_mask(
@@ -599,7 +615,6 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
     weights (`model.safetensors`) are stored without the `model.` prefix and without an lm_head."""
 
     model_type = 'thx02'
-    packing_attn_impls = ()
     head_cls = Thx02ReadoutHead
     models = [('HAL-X/THX-02', 'HAL-X-AI/THX-02')]
     template = 'thx02'
@@ -642,11 +657,10 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
         return model
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
-        # THX-02's dispatcher calls the backbone (self.model) directly -- past the top-level
-        # lm_head the base model never applies -- so it is a task_forward, not a task_head.
+        # Both families read the normalized backbone states directly, bypassing lm_head.
         head = self._match_head_dtype_device(model, head)
         model.scoring_head = head
-        self._attach_task_forward(model, self._thx02_forward, {'head': head})
+        self._attach_task_forward(model, self._readout_forward, {'head': head})
 
     @classmethod
     def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
@@ -659,15 +673,15 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
         self.build_task_head('', None, None)
 
     @staticmethod
-    def _thx02_forward(self, *args, head: ScoringHead, **kwargs):
+    def _readout_forward(self, *args, head: ScoringHead, **kwargs):
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
-            raise ValueError('THX-02 forward requires decision_meta from Thx02Template._encode.')
+            raise ValueError(f'{head.head_type} forward requires decision_meta.')
+        if meta.get('packed_lengths') is not None:
+            _require_packed_attention(kwargs, self.config._attn_implementation)
         for key in ('labels', 'logits_to_keep', 'output_hidden_states', 'return_dict', 'text_position_ids'):
             kwargs.pop(key, None)
         kwargs['use_cache'] = False
-        # The readout reads the normalized last hidden state at each marker; the base model's lm_head is
-        # never applied (THX-02 ships none), so call the Qwen3.5 backbone directly.
         output = self.model(*args, **kwargs)
         return head(output.last_hidden_state, None, meta)
 
@@ -725,24 +739,6 @@ class H2OLoader(Thx02Loader):
         head = self.build_head(model, model_dir, config, processor)
         self._attach_and_load(model, head, model_dir)
         return model
-
-    def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
-        self._attach_task_forward(model, self._h2o_forward, {'head': head})
-
-    @staticmethod
-    def _h2o_forward(self, *args, head: ScoringHead, **kwargs):
-        meta = kwargs.pop('decision_meta', None)
-        if meta is None:
-            raise ValueError('H2O forward requires decision_meta from H2OTemplate._encode.')
-        for key in ('labels', 'logits_to_keep', 'output_hidden_states', 'return_dict', 'text_position_ids'):
-            kwargs.pop(key, None)
-        kwargs['use_cache'] = False
-        # The readout reads the last hidden state of the final prompt token; the base model's
-        # lm_head is never applied, so call the Qwen3.5 backbone directly.
-        output = self.model(*args, **kwargs)
-        return head(output.last_hidden_state, None, meta)
 
 
 _D3_TRANSFORMERS_REQUIREMENT = 'transformers>=5.13.1'
@@ -872,7 +868,6 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
     """
 
     model_type = 'd3'
-    packing_attn_impls = ()
     head_cls = D3ReadoutHead
     models = [('vllm-sr/d3-flash', 'vllm-sr/d3-flash')]
     template = 'd3'
@@ -881,8 +876,7 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
     # `--model_type` only; architecture reverse lookup must keep landing on the base family (qwen3_5).
     is_multimodal = False
     requires = [_D3_TRANSFORMERS_REQUIREMENT]
-    # The sdpa+bfloat16 pair the Qwen3.5 chain refuses is D3's ONLY allowed attention mode: its
-    # forward installs the noncausal mask mapping instead of the causal SDPA path.
+    # D3 supplies a noncausal mask for padded SDPA and explicit boundaries for packed FlashAttention.
     unsupported_attn_dtypes = ()
     tags = ['decision']
 
@@ -919,10 +913,10 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
 
     @classmethod
     def postprocess_load_config(cls, config, *, torch_dtype=None, attn_impl=None, trust_remote_code=False) -> None:
-        if attn_impl not in (None, 'sdpa'):
-            raise ValueError('D3 currently requires attn_impl=sdpa.')
+        if attn_impl not in (None, 'sdpa') and not is_flash_attention_implementation(attn_impl):
+            raise ValueError('D3 requires SDPA or FlashAttention.')
         super().postprocess_load_config(
-            config, torch_dtype=torch_dtype, attn_impl='sdpa', trust_remote_code=trust_remote_code)
+            config, torch_dtype=torch_dtype, attn_impl=attn_impl or 'sdpa', trust_remote_code=trust_remote_code)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
         # Text-only family: ModelLoader.build_processor resolves AutoTokenizer for a checkpoint
@@ -1005,12 +999,15 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         for key in ('labels', 'logits_to_keep', 'num_items_in_batch', 'output_hidden_states', 'text_position_ids',
                     'mm_token_type_ids'):
             kwargs.pop(key, None)
-        # The release counts left padding in positions; the shared training collator does not.
-        inputs = kwargs.get('input_ids')
-        if inputs is None:
-            inputs = kwargs['inputs_embeds']
-        batch, width = inputs.shape[:2]
-        kwargs['position_ids'] = torch.arange(width, device=inputs.device).expand(batch, -1)
+        if meta.get('packed_lengths') is not None:
+            _require_packed_attention(kwargs, self.config._attn_implementation)
+        else:
+            # The release counts left padding in positions; the shared training collator does not.
+            inputs = kwargs.get('input_ids')
+            if inputs is None:
+                inputs = kwargs['inputs_embeds']
+            batch, width = inputs.shape[:2]
+            kwargs['position_ids'] = torch.arange(width, device=inputs.device).expand(batch, -1)
         language_model = getattr(self.model, 'language_model', None) or self.model
         output = language_model(**kwargs, use_cache=False, return_dict=True)
         return head(output.last_hidden_state, None, meta)
@@ -1039,6 +1036,38 @@ class StartLuxLoader(ScoringLoader, Qwen3_5Loader):
     def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
         return cls.head_cls.from_pretrained(model_dir, config=config, tokenizer=_tokenizer_of(processor))
 
+    def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
+        super().attach_scoring_head(model, head)
+        self._attach_task_forward(model, self._startlux_forward, {'origin_forward': get_original_forward(model)})
+
+    @staticmethod
+    def _startlux_forward(self, *args, origin_forward, decision_head=None, **kwargs):
+        meta = kwargs.pop('decision_meta', None)
+        if meta is None:
+            return origin_forward(*args, **kwargs)
+
+        for key in ('labels', 'logits_to_keep', 'num_items_in_batch', 'text_position_ids'):
+            kwargs.pop(key, None)
+        kwargs.update(use_cache=False, output_hidden_states=False, return_dict=True)
+        packed = meta.get('packed_lengths') is not None
+        if packed:
+            _require_packed_attention(kwargs, self.config._attn_implementation)
+        inputs = args[0] if args else kwargs.get('input_ids')
+        if inputs is None:
+            inputs = kwargs['inputs_embeds']
+        batch, width = inputs.shape[:2]
+        head = self.scoring_head if decision_head is None else decision_head
+        rows, cols = head._readout_positions(meta['record_index'], meta, width, inputs.device, batch_size=batch)
+        if packed:
+            logits = origin_forward(*args, **kwargs, logits_to_keep=cols).logits[0]
+        elif meta.get('left_padding'):
+            logits = origin_forward(*args, **kwargs, logits_to_keep=1).logits[rows, 0]
+        else:
+            # Transformers 5.13 shares logits_to_keep across rows. Right padding needs a different column per row.
+            hidden = self.model(*args, **kwargs).last_hidden_state
+            logits = self.lm_head(hidden[rows, cols])
+        return head.forward_readout(logits, meta)
+
 
 @register_model
 class StartLuxInstantLoader(StartLuxLoader):
@@ -1047,11 +1076,6 @@ class StartLuxInstantLoader(StartLuxLoader):
     models = [(f'StartLuxAI/StartLux-Decision-v1.1-{size}-Instant',
                f'startlux-models/StartLux-Decision-v1.1-{size}-Instant') for size in ('0.8B', '2B', '4B', '9B', '27B')]
     requires = ['transformers>=5.13.0', 'qwen_vl_utils>=0.0.14', 'decord']
-
-    @classmethod
-    def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
-        raise ValueError(
-            'StartLux Instant uses bidirectional full attention and does not support packing / padding_free yet.')
 
     def process_config(self, config: PretrainedConfig) -> PretrainedConfig:
         from transformers.utils.versions import require_version

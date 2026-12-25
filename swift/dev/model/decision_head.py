@@ -667,6 +667,14 @@ class JevVerbalizerHead(ScoringHead):
             persistent=False,
         )
 
+        self._slot_ranges = tuple(tuple(ranges[k]) for k in KIND_NAMES)
+
+    def _load_task_head_slot(self, state, source):
+        own = super()._load_task_head_slot(state, source)
+        # Keep option validation on the host, including when a saved slot overrides the factory ranges.
+        self._slot_ranges = self.ranges.tolist()
+        return own
+
     def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
                                                                                                  Any]) -> ScoringOutput:
         if lm_logits is None:
@@ -681,8 +689,7 @@ class JevVerbalizerHead(ScoringHead):
         """Score pre-read full-vocab logits: ``[total_q, vocab]`` rows, one per question, each
         already sliced at its readout position by the caller.
 
-        The transformers backend goes through ``forward``; the megatron backend hands pre-read
-        rows directly (its forward_step owns the position machinery and vocab-parallel gather).
+        StartLux and Megatron pass preselected rows directly. Other verbalizers select them in forward.
         """
         kinds = [int(k) for k in meta['kinds']]
         n_options = [int(n) for n in meta['n_options']]
@@ -700,33 +707,28 @@ class JevVerbalizerHead(ScoringHead):
                 counts=counts_t,
             )
 
-        log_probs = torch.log_softmax(readout_logits.float(), dim=-1)  # log P(token), matching vLLM's logprob
-
-        verbalizer_ids = self.verbalizer_ids.to(device)
-        bias = self.bias.to(device=device, dtype=torch.float32)
-        ranges = self.ranges.to(device)
-        temperatures = self.temperatures.to(device=device, dtype=torch.float32)
-        head_t = self.head_temperature.to(device=device, dtype=torch.float32)
-        per_question: List[torch.Tensor] = []
-        for i in range(total_q):
-            k = kinds[i]
-            n = n_options[i]
-            lo = int(ranges[k][0])
-            hi = int(ranges[k][1])
-            if lo + n > verbalizer_ids.shape[0] or n > hi - lo:
+        for k, n in zip(kinds, n_options):
+            lo, hi = self._slot_ranges[k]
+            if not 1 <= n <= hi - lo or lo + n > self.verbalizer_ids.numel():
                 raise ValueError(
-                    f'JEV kind {KIND_NAMES[k]} supports at most {hi - lo} options (verbalizer slots), got {n}.')
-            ids = verbalizer_ids[lo:lo + n]  # [n]
-            lp = log_probs[i].gather(0, ids)  # [n]
-            z = (lp + bias[lo:lo + n]) / (head_t * temperatures[k])
-            per_question.append(z)
+                    f'JEV kind {KIND_NAMES[k]} requires 1 to {hi - lo} options (verbalizer slots), got {n}.')
 
         max_opt = int(meta.get('max_opt') or max(n_options))
-        logits, option_mask = pad_option_logits(per_question, width=max_opt)
+        kinds_t = torch.as_tensor(kinds, dtype=torch.long, device=device)
+        columns = torch.arange(max_opt, device=device)
+        option_mask = columns < torch.as_tensor(n_options, device=device)[:, None]
+        slots = self.ranges.to(device)[kinds_t, :1] + columns
+        slots = slots.masked_fill(~option_mask, 0)
+        ids = self.verbalizer_ids.to(device)[slots]
+        log_probs = torch.log_softmax(readout_logits.float(), dim=-1)
+        bias = self.bias.to(device=device, dtype=torch.float32)[slots]
+        temperature = self.temperatures.to(device=device, dtype=torch.float32)[kinds_t, None]
+        temperature = temperature * self.head_temperature.to(device=device, dtype=torch.float32)
+        logits = (log_probs.gather(1, ids) + bias) / temperature
         return ScoringOutput(
-            logits=logits,
+            logits=logits.masked_fill(~option_mask, float('-inf')),
             option_mask=option_mask,
-            kinds=torch.as_tensor(kinds, dtype=torch.long, device=device),
+            kinds=kinds_t,
             counts=counts_t,
         )
 
@@ -928,13 +930,6 @@ class StartLuxLetterHead(JevVerbalizerHead):
 
 class StartLuxInstantHead(StartLuxLetterHead):
     head_type = 'startlux_instant'
-
-    def forward(self, hidden_states: Optional[torch.Tensor], lm_logits: Optional[torch.Tensor],
-                meta: Dict[str, Any]) -> ScoringOutput:
-        if meta.get('packed_lengths') is not None:
-            raise ValueError(
-                'StartLux Instant uses bidirectional full attention and does not support packing / padding_free yet.')
-        return super().forward(hidden_states, lm_logits, meta)
 
     @staticmethod
     def _check_prompt_attention(model_dir: str, config_file: str, head: Dict[str, Any]) -> None:
@@ -1600,16 +1595,8 @@ class Thx02ReadoutHead(ScoringHead):
                 kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
-        padded_len = int(hidden_states.shape[1])
-        seq_lens = meta.get('seq_lens') or [padded_len] * int(hidden_states.shape[0])
-        left_padding = bool(meta.get('left_padding', False))
-        rows, cols = [], []
-        for record, position in zip(meta['record_index'], meta['readout_positions']):
-            offset = padded_len - int(seq_lens[int(record)]) if left_padding else 0
-            rows.append(int(record))
-            cols.append(offset + int(position))
-        rows_t = torch.as_tensor(rows, dtype=torch.long, device=device)
-        cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
+        layout = RecordLayout.from_meta(meta, *hidden_states.shape[:2], device=device)
+        rows_t, cols_t = layout.relative_positions(meta['record_index'], meta['readout_positions'])
         kinds_t = torch.as_tensor([int(k) for k in meta['kinds']], dtype=torch.long, device=device)
         calibration = (
             self.head_temperature.to(device=device, dtype=torch.float32)
@@ -1798,16 +1785,8 @@ class H2OReadoutHead(ScoringHead):
                 kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
-        padded_len = int(hidden_states.shape[1])
-        seq_lens = meta.get('seq_lens') or [padded_len] * int(hidden_states.shape[0])
-        left_padding = bool(meta.get('left_padding', False))
-        rows, cols = [], []
-        for record, position in zip(meta['record_index'], meta['readout_positions']):
-            offset = padded_len - int(seq_lens[int(record)]) if left_padding else 0
-            rows.append(int(record))
-            cols.append(offset + int(position))
-        rows_t = torch.as_tensor(rows, dtype=torch.long, device=device)
-        cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
+        layout = RecordLayout.from_meta(meta, *hidden_states.shape[:2], device=device)
+        rows_t, cols_t = layout.relative_positions(meta['record_index'], meta['readout_positions'])
         kinds_t = torch.as_tensor([int(k) for k in meta['kinds']], dtype=torch.long, device=device)
         calibration = (
             self.head_temperature.to(device=device, dtype=torch.float32)
@@ -2593,31 +2572,32 @@ class D3ReadoutHead(ScoringHead):
 
     def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
                                                                                                  Any]) -> ScoringOutput:
-        if not meta.get('left_padding', False):
+        layout = RecordLayout.from_meta(meta, *hidden_states.shape[:2], device=hidden_states.device)
+        if not layout.is_packed and not layout.left_padding:
             raise ValueError('D3 readout requires left padding metadata.')
         n_options = meta['n_options']
-        batch, width = hidden_states.shape[:2]
-        if (len(n_options) != batch or meta['record_index'] != list(range(batch)) or meta['counts'] != [1] * batch):
-            raise ValueError('D3 requires exactly one question per sequence.')
-        lengths = meta['seq_lens']
-        if (len(lengths) != batch or any(not 0 < n <= width for n in lengths)
-                or any(not 1 <= n <= D3_NUM_CODES for n in n_options)):
-            raise ValueError('D3 invalid sequence length or option count.')
+        records = layout.num_records
+        if (len(n_options) != records or meta['record_index'] != list(range(records))
+                or meta['counts'] != [1] * records):
+            raise ValueError('D3 requires exactly one question per record.')
+        if any(not 1 <= n <= D3_NUM_CODES for n in n_options):
+            raise ValueError('D3 invalid option count.')
+        rows, cols = layout.last_positions(meta['record_index'])
         if self.readout.weight.dtype != torch.float32:
             raise ValueError('D3 readout weights must remain FP32; do not cast the entire model.')
         kinds = torch.as_tensor(meta['kinds'], dtype=torch.long, device=hidden_states.device)
         # keep_fp32 only protects storage; autocast must also be disabled for the projection.
         with torch.autocast(device_type=hidden_states.device.type, enabled=False):
-            code_logits = self.readout(hidden_states[:, -1].float())
+            code_logits = self.readout(hidden_states[rows, cols].float())
             global_temperature = self.head_temperature.to(hidden_states.device)
             calibration = global_temperature * self.temperatures.to(hidden_states.device)[kinds]
             code_logits = code_logits / self.temperature / calibration[:, None]
-        logits, mask = pad_option_logits([row[:n] for row, n in zip(code_logits, n_options)])
+        logits, mask = pad_option_logits([row[:n] for row, n in zip(code_logits, n_options)], width=meta.get('max_opt'))
         return ScoringOutput(
             logits=logits,
             option_mask=mask,
             kinds=kinds,
-            counts=torch.ones(batch, dtype=torch.long, device=hidden_states.device))
+            counts=torch.ones(records, dtype=torch.long, device=hidden_states.device))
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
