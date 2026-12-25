@@ -134,24 +134,37 @@ class Checkpoints:
                 raise ValueError('Selection requires finite per-capability metrics and sample counts')
         if selection.get('accepted') is not True or selection.get('parent_model') != parent:
             raise ValueError('Selection must accept this training run')
+        parent_ref = selection.get('parent_receipt')
+        try:
+            parent_sha = file_sha(parent_ref)
+        except (TypeError, OSError):
+            parent_sha = None
+        if not parent_ref or selection.get('parent_receipt_sha256') != parent_sha:
+            raise ValueError('Selection must carry the parent eval receipt it paired against')
         if selection.get('selected') != model:
             # Case-consistent handoff: the delivered checkpoint may be a different candidate of
-            # the same training run than the one the selection scored, provided it carries its
-            # own independent-dev receipt over the same held-out questions and does not score
-            # below the selection's pick. Re-reading and re-digesting the pick's own receipt
-            # keeps the selection receipt bound to a report it actually scored.
+            # the same training run than the one the selection scored, provided the pick itself
+            # is a candidate of this run and the delivery carries its own independent-dev
+            # receipt over the same held-out questions with no per-capability regression.
             picked_path = selection.get('dev_receipt')
             picked = read_json(picked_path) if picked_path else None
             if (not picked or picked.get('model') != selection['selected']
                     or picked.get('evaluation_role') != 'independent_dev'
                     or selection.get('dev_sha256') != digest(picked)):
                 raise ValueError('Selection receipt does not bind the dev report it scored')
+            if picked.get('model') not in claimed:
+                raise ValueError('The selection pick must be a candidate of this training run')
             if (not dev.get('per_question') or not picked.get('per_question')
                     or set(dev['per_question']) != set(picked['per_question'])):
                 raise ValueError('The delivered candidate must be scored on the same held-out '
                                  'questions as the selection pick')
-            if macro_accuracy(dev['scores']) < macro_accuracy(picked['scores']):
-                raise ValueError('The delivered candidate must not score below the selection pick')
+            if set(dev['scores']) != set(picked['scores']):
+                raise ValueError('The delivered candidate and the selection pick scored different '
+                                 'capability sets')
+            for cap, item in picked['scores'].items():
+                if dev['scores'][cap]['value'] < item['value']:
+                    raise ValueError(f'The delivered candidate must not score below the '
+                                     f'selection pick on capability {cap!r}')
         elif selection.get('dev_sha256') != digest(dev):
             raise ValueError('Selection must bind this candidate and its independent-dev report')
         entry = {
@@ -161,6 +174,12 @@ class Checkpoints:
             'evidence': evidence,
             'at': time.time()
         }
+        if selection.get('selected') != model:
+            entry['handoff'] = {
+                'selection_pick': selection['selected'],
+                'pick_scores': picked['scores'],
+                'delivered_scores': dev['scores'],
+            }
         selected = {
             'schema_version': 1,
             'generation': active['generation'] + 1,

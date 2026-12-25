@@ -83,6 +83,9 @@ class ResearchLoop:
         self.config = read_json(self.root / 'config.json')
         self.work = self.root / 'workspace'
         self.work.mkdir(exist_ok=True)
+        # Sealed paths (the test set files and the final-test per-question artifacts) stay with
+        # the evaluation process; the researcher reads the panel's score receipts only.
+        self.sealed = [self.root / 'sealed', *(Path(p).resolve() for p in self.config.get('sealed_paths', []))]
         self.policy, self.backend = policy, backend
         self.checkpoints = Checkpoints(self.root)
         self.checkpoints.load()
@@ -110,7 +113,10 @@ class ResearchLoop:
     def path(self, value, write=False):
         path = Path(value).resolve()
         # Read extends past the workspace to the run directory (contracts, receipts, panel) and
-        # the user's dataset roots; write stays inside the workspace only.
+        # the user's dataset roots; write stays inside the workspace only. Sealed paths stay
+        # with the evaluation process even when they sit inside an allowed root.
+        if not write and any(path.is_relative_to(sealed) for sealed in self.sealed):
+            raise ValueError('Path is sealed from the researcher; it feeds the evaluation process only')
         roots = [self.work] if write else [self.work, self.root, *map(Path, self.config.get('read_roots', []))]
         if not Path(value).is_absolute() or not any(path.is_relative_to(p.resolve()) for p in roots):
             raise ValueError('Path is outside the configured artifact roots')
@@ -124,7 +130,49 @@ class ResearchLoop:
 
     def status(self):
         harness = self.harness()
-        return harness.load() if harness else {'status': 'no_experiment'}
+        state = harness.load() if harness else {'status': 'no_experiment'}
+        # A step's traceback lives in its job folder's output.log, not the experiment state:
+        # surface the path (and the tail on failure) so repairs read evidence, not guesses.
+        if harness:
+            for step in state.get('steps', {}).values():
+                job_id = step.get('job_id')
+                if not job_id:
+                    continue
+                output = harness.backend.jobs / job_id / 'output.log'
+                if output.exists():
+                    step['output_path'] = str(output)
+                    if step.get('status') == 'failed':
+                        step['output_tail'] = output.read_text(errors='replace').strip()[-800:]
+        return state
+
+    def _next_hint(self):
+        """The turn-local pointer for the phase transition the researcher is sitting on.
+
+        The executing phase splits by the harness's own terminal state: a needs_repair plan
+        never restarts by itself, so the hint names the repair loop instead of polling, and
+        a completed audit plan points straight at complete_review.
+        """
+        phase = self.state.get('phase', 'review')
+        if phase == 'executing':
+            status = self.status().get('status')
+            if status == 'needs_repair':
+                return ('the experiment ended in needs_repair and will not restart by itself: read the '
+                        "failing steps' output_tail in experiment_status, fix the script or spec in the "
+                        'workspace, write a NEW plan file (new id AND fresh result_paths), and submit it')
+            if status == 'completed':
+                return ('all steps succeeded: complete_review binding exactly the audit artifacts the '
+                        'plan produced (the output_path values reported by experiment_status)')
+            return ('the experiment is mid-flight; poll experiment_status and read the receipts when '
+                    'it reaches a terminal state')
+        if phase == 'review':
+            return ('audit the pool first: write the audit scripts and submit ONE plan whose analysis '
+                    'steps run the paired-case audit, the supervision audit, and the split audit, each '
+                    'with its own fresh result_path, wait for the receipts, then complete_review binding '
+                    'exactly those three produced artifacts')
+        if phase == 'design':
+            return ('design the training plan: write the sft/eval/select spec files into the workspace, '
+                    'then submit the plan (sft steps must run the rsi shim train entry)')
+        return ''
 
     def completed_artifacts(self):
         artifacts = {}
@@ -133,7 +181,10 @@ class ResearchLoop:
                 if step['status'] == 'succeeded' and self.backend.status(step['job_id']).get('exit_code') == 0:
                     for name, sha in step['artifacts'].items():
                         if file_sha(name) != sha:
-                            raise ValueError('Completed audit changed')
+                            raise ValueError(f'Completed audit changed: {name} no longer matches the sha '
+                                             'its experiment recorded -- bind the harness-written content '
+                                             'as-is, or fix the script, submit a NEW plan with fresh output '
+                                             'paths, and bind the new artifact')
                         artifacts[name] = sha
         return artifacts
 
@@ -141,25 +192,54 @@ class ResearchLoop:
         previous = self.harness()
         if previous and previous.load().get('status') not in TERMINAL:
             raise ValueError('Finish the current experiment before submitting a repair')
-        plan = read_json(self.path(path))
+        try:
+            plan = read_json(self.path(path))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'The plan file is not valid JSON ({exc}); fix the file and submit again') from exc
         active = self.checkpoints.load()['checkpoint']
         if plan.get('researcher_checkpoint') != active or plan['run_root'] != str(self.root):
             raise ValueError('Plan must identify its current researcher and run')
-        if plan['capacity']['gpus'] != self.config['gpus']:
-            raise ValueError('Plan capacity differs from this allocation')
+        capacity = plan.get('capacity')
+        if not isinstance(capacity, dict) or capacity.get('gpus') != self.config['gpus']:
+            raise ValueError(f'Plan "capacity" must be {{"gpus": {self.config["gpus"]}, "cpu_slots": >=1}} '
+                             '-- copy the gpus value from config.json verbatim: it is the run\'s allocation, '
+                             'not the sum of the steps\' gpus')
+        if not isinstance(plan['steps'], list):
+            raise ValueError('"steps" must be a list of step objects, not a mapping')
         training = [s for s in plan['steps'] if s['kind'] == 'sft']
         if training:
             if plan.get('training_parent') != active or not self.state.get('review'):
                 raise ValueError('Review the selected checkpoint before SFT')
             ref = self.state['review']
             checked(ref)
-            validate_review(ref['path'], active, self.completed_artifacts())
+            lineage = self.checkpoints.load()
+            validate_review(
+                ref['path'],
+                active,
+                self.completed_artifacts(),
+                generation=lineage['generation'],
+                data_roots=self.config.get('read_roots'))
         for step in plan['steps']:
+            missing = [
+                field for field in ('id', 'kind', 'cwd', 'gpus', 'result_path', 'argv', 'inputs', 'artifacts')
+                if field not in step
+            ]
+            if missing:
+                raise ValueError('every step needs ' + ', '.join(f'"{field}"' for field in missing)
+                                 + ' -- an analysis step looks like {"id": ..., "kind": "analysis", "gpus": 0, '
+                                 '"cwd": <workspace>, "argv": [<absolute script path>, ...], "result_path": '
+                                 '<workspace file>, "inputs": [...], "artifacts": [{"path": <result_path>}], '
+                                 '"depends_on": []}')
+            if not isinstance(step['artifacts'], list):
+                raise ValueError('"artifacts" is a list of {"path": ...} rows, not one object')
             self.path(step['cwd'], write=True)
             self.path(step['result_path'], write=True)
             if step.get('reuse_job_id'):
                 continue
-            argv = step['argv']
+            argv = step.get('argv')
+            if argv is None:
+                raise ValueError('every step needs "argv" with an absolute argv[0]; a bare "path" is '
+                                 'not executable -- run the script through the plan, not by naming it')
             if step['kind'] in ('sft', 'eval'):
                 action = 'train' if step['kind'] == 'sft' else 'eval'
                 if len(argv) < 4 or argv[1] != SHIM or argv[2] != action:
@@ -202,12 +282,34 @@ class ResearchLoop:
                     raise ValueError("the cockpit task's output_path must be the step's result_path")
                 if str(task_path) not in [x if isinstance(x, str) else x['path'] for x in step['inputs']]:
                     raise ValueError('Bind the cockpit task in frozen inputs')
-            step['inputs'] = [{
-                'path': str(self.path(x)),
-                'sha256': file_sha(self.path(x))
-            } if isinstance(x, str) else x for x in step['inputs']]
+            frozen_inputs = []
+            for item in step['inputs']:
+                if isinstance(item, str):
+                    resolved = self.path(item)
+                    try:
+                        frozen_inputs.append({'path': str(resolved), 'sha256': file_sha(resolved)})
+                    except OSError as exc:
+                        raise ValueError(f'input file not found: {resolved} -- bind files that exist '
+                                         '(the datasets sit in the run root and read_roots, not the '
+                                         'workspace)') from exc
+                else:
+                    frozen_inputs.append(item)
+            step['inputs'] = frozen_inputs
+        # Refuse the plan the moment a step aims at an existing file: the backend would block
+        # the dispatch anyway, and only asynchronously -- telling the researcher now turns the
+        # repair into a rename instead of another poll-and-guess cycle.
+        for step in plan['steps']:
+            result = step.get('result_path')
+            if result and self.path(result, write=True).exists():
+                raise ValueError('the result_path ' + str(result) + ' already exists -- the harness '
+                                 'refuses to launch a step onto an existing file: give every artifact '
+                                 'of this plan a fresh path (a new version suffix works) instead of '
+                                 'reusing or pre-writing the artifact yourself')
         validate_plan(plan)
         folder = self.root / 'experiments' / digest(plan)
+        if (folder / 'state.json').exists():
+            raise ValueError('This exact plan already ran (digest ' + digest(plan)[:8] + '); it cannot be '
+                             're-submitted -- repairs need a NEW plan id AND new output paths in the plan file')
         harness = Harness(folder, plan, self.backend)
         harness.initialize()
         self.state.update(experiment=str(folder), phase='executing')
@@ -275,6 +377,8 @@ class ResearchLoop:
         generation = active['generation']
         folder = self.root / 'panel' / f'gen{generation:08d}'
         folder.mkdir(parents=True, exist_ok=False)
+        sealed_folder = self.root / 'sealed' / f'gen{generation:08d}'
+        sealed_folder.mkdir(parents=True, exist_ok=True)
         receipt = str(folder / 'receipt.json')
         template = self.config['eval_template']
         spec = {
@@ -284,8 +388,8 @@ class ResearchLoop:
             },
             'model': active['checkpoint'],
             'dev_paths': list(test_paths),
-            'eval_rows_path': str(folder / 'eval.jsonl'),
-            'eval_result_path': str(folder / 'eval_result.jsonl'),
+            'eval_rows_path': str(sealed_folder / 'eval.jsonl'),
+            'eval_result_path': str(sealed_folder / 'eval_result.jsonl'),
             'evaluation_role': 'final_test',
             'receipt_path': receipt,
         }
@@ -381,25 +485,72 @@ class ResearchLoop:
             self.panel = None
 
     def execute(self, name, args):
+        # Repeating an identical call with identical arguments returns the identical result:
+        # past a few diagnostic repeats the call is pure turn burn, so hard-stop it and point
+        # back at the phase hint. experiment_status polls stay legal while the experiment is
+        # mid-flight (the model has no sleep), so only a frozen terminal status counts there.
+        if name == 'experiment_status':
+            reply = self.status()
+            if reply.get('status') in TERMINAL:
+                self._status_polls = getattr(self, '_status_polls', 0) + 1
+                if self._status_polls > 4:
+                    return {
+                        'error':
+                        'the experiment is terminal (' + reply['status'] + ') and ' + str(self._status_polls)
+                        + ' polls reported the same frozen status -- it '
+                        'will not change by itself. ' + self._next_hint()
+                    }
+            return reply
+        signature = name + ':' + json.dumps(args, sort_keys=True, ensure_ascii=False)
+        self._repeats = getattr(self, '_repeats', {})
+        self._repeats[signature] = self._repeats.get(signature, 0) + 1
+        if self._repeats[signature] > 3:
+            return {
+                'error':
+                'This exact call has repeated ' + str(self._repeats[signature])
+                + ' times with identical arguments and returns the same result every time -- '
+                'change the arguments or take a different action. ' + self._next_hint()
+            }
         if name == 'read_file':
-            lines = self.path(args['path']).read_text().splitlines()
+            path = self.path(args['path'])
+            lines = path.read_text().splitlines()
             offset = args.get('offset', 0)
-            return {'content': '\n'.join(lines[offset:offset + 200])[:24000], 'total_lines': len(lines)}
+            # The digest covers the whole file regardless of offset/limit: one read is enough
+            # to cite the file in review/plan inputs (the review binds that sha for real).
+            return {
+                'content': '\n'.join(lines[offset:offset + 200])[:24000],
+                'total_lines': len(lines),
+                'sha256': file_sha(path)
+            }
         if name == 'write_file':
             path = self.path(args['path'], write=True)
             path.parent.mkdir(parents=True, exist_ok=True)
             if self.harness() and self.harness().load().get('status') not in TERMINAL:
                 raise ValueError('Preserve active experiment inputs; wait for its receipt')
-            path.write_text(args['content'])
+            content = args['content']
+            if not isinstance(content, str):
+                # A JSON file's content IS JSON: the researcher hands over the object and the
+                # loop encodes it -- demanding a doubly-escaped string only burns turns on
+                # escaping the researcher keeps getting wrong.
+                if isinstance(content, (dict, list)) and path.suffix == '.json':
+                    content = json.dumps(content, ensure_ascii=False, indent=2)
+                else:
+                    raise ValueError('content must be a string; json.dumps objects before writing them')
+            path.write_text(content)
             return {'path': str(path), 'sha256': file_sha(path)}
         if name == 'submit_experiment_plan':
+            self._status_polls = 0
+            self._repeats = {}
             return self.submit(**args)
-        if name == 'experiment_status':
-            return self.status()
         if name == 'complete_review':
             path = self.path(args['path'])
-            self.state['review'] = validate_review(path,
-                                                   self.checkpoints.load()['checkpoint'], self.completed_artifacts())
+            lineage = self.checkpoints.load()
+            self.state['review'] = validate_review(
+                path,
+                lineage['checkpoint'],
+                self.completed_artifacts(),
+                generation=lineage['generation'],
+                data_roots=self.config.get('read_roots'))
             self.state['phase'] = 'design'
             self.save()
             return self.state['review']
@@ -465,42 +616,51 @@ class ResearchLoop:
         if pending:
             self.save()
         request = Path(self.config['request_file']).read_text() if self.config.get('request_file') else ''
-        messages = [{
-            'role':
-            'system',
-            'content':
-            'You are the selected researcher. Review actual paired errors and encoded supervision, design '
-            'small post-training experiments on the audited pool, and inspect real receipts. Independent dev '
-            'selects among the candidate checkpoints a training step saved; final test reports acceptance. '
-            'Keep test examples out of training. Read the local contracts before writing review/plan JSON. '
-            'After adoption all decisions use the selected trained checkpoint. Use tools to execute, inspect '
-            'failures and repair.'
-        }, {
-            'role': 'user',
-            'content': request
-        }, *self.history, {
-            'role':
-            'user',
-            'content':
-            json.dumps({
-                'checkpoint':
-                active['checkpoint'],
-                'generation':
-                active['generation'],
-                'workspace':
-                str(self.work),
-                'state':
-                self.state,
-                'experiment':
-                self.status(),
-                'test_panel': ({
-                    'status': self.panel.load()['status'],
-                    'plan': str(self.panel.directory)
-                } if self.panel else None),
-                'contracts':
-                self.config['contracts']
-            })
-        }]
+        messages = [
+            {
+                'role':
+                'system',
+                'content':
+                'You are the selected researcher. Review actual paired errors and encoded supervision, design '
+                'small post-training experiments on the audited pool, and inspect real receipts. Independent dev '
+                'selects among the candidate checkpoints a training step saved; final test reports acceptance. '
+                'Keep test examples out of training. Read the local contracts before writing review/plan JSON. '
+                'After adoption all decisions use the selected trained checkpoint. Use tools to execute, inspect '
+                'failures and repair.'
+            },
+            {
+                'role': 'user',
+                'content': request
+            },
+            *self.history,
+            {
+                'role':
+                'user',
+                'content':
+                json.dumps({
+                    'checkpoint':
+                    active['checkpoint'],
+                    'generation':
+                    active['generation'],
+                    'workspace':
+                    str(self.work),
+                    'state':
+                    self.state,
+                    'experiment':
+                    self.status(),
+                    # Phase-driven next action: the contracts hold the full protocol, but a turn-local
+                    # pointer keeps a fresh researcher from drifting between the phase transitions.
+                    'next':
+                    self._next_hint(),
+                    'test_panel': ({
+                        'status': self.panel.load()['status'],
+                        'plan': str(self.panel.directory)
+                    } if self.panel else None),
+                    'contracts':
+                    self.config['contracts']
+                })
+            }
+        ]
         response = self.policy.complete(active['checkpoint'], messages, TOOLS)
         if response['checkpoint'] != active['checkpoint']:
             raise ValueError('Research inference used a different checkpoint')
@@ -518,7 +678,7 @@ class ResearchLoop:
                 if self.checkpoints.load()['generation'] != generation:
                     result = {'deferred': 'Checkpoint adopted; the updated researcher must decide the next action'}
                 else:
-                    result = self.execute(call['function']['name'], json.loads(call['function']['arguments']))
+                    result = self.execute(call['function']['name'], call['function']['arguments'])
             except Exception as exc:
                 result = {'error': f'{type(exc).__name__}: {exc}'}
             self.history.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(result)})
@@ -539,6 +699,17 @@ class ResearchLoop:
                     turns += status == 'researching'
                     if status == 'waiting_for_receipt':
                         time.sleep(2)
+                    # A degenerate researcher can repeat one refused call forever past the guard:
+                    # every repeat is a full-history LLM turn, so stop the budget here instead of
+                    # replaying the same frozen exchange for the remaining turns.
+                    stuck = max(self._repeats.values()) if getattr(self, '_repeats', None) else 0
+                    if stuck > 12 or getattr(self, '_status_polls', 0) > 12:
+                        self.event(
+                            'run_stopped',
+                            reason='the same refused call keeps repeating; '
+                            'the remaining turn budget would only '
+                            'replay the same exchange')
+                        break
                 # Any stop (generations ceiling, STOP file, turn budget) must not abandon a
                 # panel that is already mid-flight: the worker finishes, the controller files it.
                 while self.panel and self.panel.load().get('status') not in TERMINAL:

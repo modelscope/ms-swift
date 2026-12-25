@@ -5,19 +5,20 @@ The review is the gate between the researcher's audits and any training: a plan 
 train on data the review bound, and every audit number it cites is recomputed here, so a
 review whose counts do not reproduce the receipts cannot unlock SFT.
 """
+import json
 import math
+from pathlib import Path
 from twinkle.harness.engine import file_sha, read_json
 
 
 def checked(ref):
-    from pathlib import Path
     path = Path(ref['path'])
     if not path.is_absolute() or file_sha(path) != ref['sha256']:
         raise ValueError('Review artifact is missing or changed')
     return path
 
 
-def validate_review(path, checkpoint, completed_artifacts):
+def validate_review(path, checkpoint, completed_artifacts, generation=None, data_roots=None):
     review = read_json(path)
     if review.get('researcher_checkpoint') != checkpoint:
         raise ValueError('Review must be authored by the currently selected model')
@@ -32,11 +33,14 @@ def validate_review(path, checkpoint, completed_artifacts):
         ref = review[key]
         artifact = checked(ref)
         if completed_artifacts.get(str(artifact)) != ref['sha256']:
-            raise ValueError('Review audit needs a successful CPU job and verified artifact: ' + key)
+            raise ValueError(f'Review audit needs a successful CPU job and verified artifact: {key} '
+                             f'(bound {artifact}) -- fix the script, submit a new plan, and bind the '
+                             'fresh output; rewriting the artifact by hand breaks the binding')
         audits[key] = read_json(artifact)
     cases = audits['case_audit']
     if cases.get('model') != checkpoint or not cases.get('datasets'):
-        raise ValueError('Case audit must identify the selected model and matched datasets')
+        raise ValueError(f'The case audit artifact the review binds ({artifact}) must carry "model" '
+                         'equal to the selected checkpoint and a "datasets" mapping')
     keys = ('n_regressions', 'n_improvements', 'n_persistent_errors', 'n_persistent_correct')
     for name, row in cases['datasets'].items():
         if any(type(row.get(k)) is not int or row[k] < 0 for k in keys):
@@ -44,6 +48,50 @@ def validate_review(path, checkpoint, completed_artifacts):
         n = sum(row[k] for k in keys)
         if n <= 0 or n != row['n_matched']:
             raise ValueError('Case partitions differ from the matched sample count: ' + name)
+        # The parent side of the pairing must come from the frozen judgment run mounted in
+        # read_roots: the row declares it in scanned_inputs and every per-question parent
+        # outcome is re-checked row by row, so an invented PARENT number cannot unlock SFT.
+        verdicts, verdict_src = {}, None
+        for ref in row.get('scanned_inputs') or []:
+            scanned = checked(ref)  # a local name: the function's path is the review file itself
+            lines = [json.loads(line) for line in scanned.read_text().splitlines() if line.strip()]
+            if lines and all({'question', 'ok'} <= set(item) for item in lines):
+                verdicts = {item['question']: item for item in lines}
+                verdict_src = scanned
+        if not verdicts:
+            raise ValueError('the case_audit row ' + name + ' must declare the parent verdicts '
+                             'file in its scanned_inputs (the judgment run mounted in read_roots) '
+                             '-- without it the paired parent outcomes cannot be re-checked')
+        if row['n_matched'] != len(verdicts):
+            raise ValueError('the paired sample must cover every question of the frozen judgment '
+                             '(' + str(len(verdicts)) + ' rows) for: ' + name)
+        if data_roots and not any(verdict_src.is_relative_to(Path(root).resolve()) for root in data_roots):
+            raise ValueError('the parent verdicts must come from the frozen judgment data mounted in '
+                             'read_roots (' + ', '.join(str(r) for r in data_roots) + '); a verdicts '
+                             'file written inside the workspace is the researcher judging its own work')
+        per = row.get('per_question')
+        if not isinstance(per, list) or len(per) != row['n_matched']:
+            raise ValueError('each dataset row needs a per_question list of {question, parent_ok, '
+                             'sft_ok} rows matching n_matched: ' + name)
+        for item in per:
+            question = item.get('question')
+            verdict = verdicts.get(question)
+            if verdict is None:
+                raise ValueError('per_question names a question the frozen parent judgment never '
+                                 'scored: ' + str(question)[:80])
+            if item.get('parent_ok') is not bool(verdict['ok']):
+                raise ValueError('parent outcome does not reproduce the frozen judgment for: ' + str(question)[:80])
+            if generation == 0 and item.get('sft_ok') is not bool(verdict['ok']):
+                raise ValueError('generation 0 pairs the checkpoint against itself, so every '
+                                 'per_question sft_ok must equal the frozen parent outcome for: ' + str(question)[:80])
+        recounted = {
+            'n_regressions': sum(1 for i in per if i['parent_ok'] and not i['sft_ok']),
+            'n_improvements': sum(1 for i in per if not i['parent_ok'] and i['sft_ok']),
+            'n_persistent_errors': sum(1 for i in per if not i['parent_ok'] and not i['sft_ok']),
+            'n_persistent_correct': sum(1 for i in per if i['parent_ok'] and i['sft_ok']),
+        }
+        if any(row[k] != v for k, v in recounted.items()):
+            raise ValueError('Case counts do not reproduce the per_question rows: ' + name)
         parent = (row['n_regressions'] + row['n_persistent_correct']) / n
         candidate = (row['n_improvements'] + row['n_persistent_correct']) / n
         if not math.isclose(

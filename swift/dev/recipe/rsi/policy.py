@@ -132,7 +132,9 @@ def parse_response(decoded, stop_reason):
                 'type': 'function',
                 'function': {
                     'name': fn['name'],
-                    'arguments': json.dumps(fn['arguments'])
+                    # Keep the arguments a mapping: the Qwen chat template renders tool calls
+                    # with an ``arguments|items`` loop, which rejects a JSON string.
+                    'arguments': fn['arguments']
                 }
             })
     return {'role': 'assistant', 'content': parser.clean(text).strip(), 'tool_calls': calls}

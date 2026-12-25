@@ -9,7 +9,10 @@ Paths
 -----
 - `workspace` (given in each turn's state): the only directory you can WRITE. Read extends
   to the run directory (config.json, receipts, experiments/, panel/, events.jsonl) and the
-  read_roots listed in config.json -- the datasets this run trains and scores on.
+  read_roots listed in config.json -- the train and dev datasets this run trains and pairs
+  on. Sealed paths (config.json's sealed_paths and the sealed/ directory: the test set and
+  the final-test per-question artifacts) feed the evaluation process only; the panel's
+  score receipt stays readable.
 - Every path you pass to a tool must be absolute. Relative paths are refused.
 
 One research round
@@ -45,14 +48,29 @@ Top-level keys, all required:
 - findings / proposed_changes: nonempty strings -- what the audits showed, what you will do.
 - inputs: list of {"path", "sha256"} -- the pool and any dataset your audits read, frozen so
   training can only bind data this review saw.
+- the three audit refs below bind artifacts the harness produced: their sha256 is checked
+  against the plan's completed records, so never rewrite an artifact by hand -- fix the
+  script, submit a new plan, and bind the fresh output.
 - case_audit: {"path", "sha256"} of an artifact holding
   {"model": <your checkpoint>, "datasets": {<name>: row}} where each row has
   n_matched and the four counters n_regressions / n_improvements / n_persistent_errors /
-  n_persistent_correct plus PARENT and SFT accuracies. The loop checks
-  sum(counters) == n_matched, PARENT == (n_regressions + n_persistent_correct)/n_matched and
-  SFT == (n_improvements + n_persistent_correct)/n_matched within 1e-6. `swift.dev.recipe.rsi.audit_tools.paired_counts`
-  computes exactly these counters from two per-question verdict dicts; importing it or
-  reimplementing it is your choice, the numbers must reproduce either way.
+  n_persistent_correct plus PARENT and SFT accuracies, a per_question list of
+  {question, parent_ok, sft_ok} rows (one per matched question, len == n_matched), and
+  scanned_inputs listing the parent verdicts file. The parent side is NOT invented: the
+  frozen judgment run sits in read_roots (parent_dev_verdicts.jsonl, one
+  {question, capability, answer, parent_answer, ok} row per dev question) and the loop
+  re-checks every per_question parent_ok against it row by row. The loop checks
+  sum(counters) == n_matched, the four counters against the per_question rows,
+  PARENT == (n_regressions + n_persistent_correct)/n_matched and
+  SFT == (n_improvements + n_persistent_correct)/n_matched within 1e-6.
+  `swift.dev.recipe.rsi.audit_tools.paired_counts` computes exactly these counters from
+  two per-question verdict dicts; importing it or reimplementing it is your choice, the
+  numbers must reproduce either way. The verdicts file in scanned_inputs must BE the frozen
+  one under read_roots -- a verdicts file written into the workspace is the researcher
+  judging its own work, and the review refuses it. On generation 0 the selected checkpoint
+  IS the parent, so the honest audit pairs it against the frozen verdicts: every
+  per_question sft_ok equals its parent_ok, improvements/regressions are 0, and
+  PARENT == SFT == the calibrated dev accuracy.
 - supervision_audit: {"path", "sha256"} of an artifact with method (`encoded_labels_mask`
   or `same_template_reencode`), encoding_manifest: {"path","sha256"} of the prepared
   training manifest, and sources: [{source, encoded_rows, supervised_tokens}] whose sums
@@ -64,21 +82,37 @@ On success the review is bound into the run state; the audit artifacts' shas are
 
 Plan JSON (submit_experiment_plan)
 ----------------------------------
+Write the plan file into the workspace first -- the write whitelist covers only the
+workspace -- then submit its path.
 {"schema_version": 1, "id": <fresh unique name>, "researcher_checkpoint": <active>,
  "run_root": <run dir from state>, "capacity": {"gpus": <config.json gpus>, "cpu_slots": >=1},
  "steps": [...]}
-- steps run as subprocesses with argv[0] absolute; every step binds "inputs"
-  ({"path","sha256"} for its spec and source files), "artifacts" (files that must exist and
-  satisfy the json predicates when the step ends; result_path must be among them), and
-  "depends_on". Each step's result_path is unique across the plan -- repairs need a new plan
-  id AND new output paths.
+- capacity copies config.json's gpus verbatim -- the run's allocation, NOT the sum of the
+  steps' gpus -- and "steps" is a list of step objects (never a mapping).
+- steps run as subprocesses with argv[0] absolute; every step binds "inputs" --
+  {"path","sha256"} refs or bare path strings (the loop hashes bare strings itself, and
+  read_file already reports each file's sha256, so nothing needs to hash a file by hand),
+  "artifacts" (files that must exist and satisfy the json predicates when the step ends;
+  result_path must be among them), and "depends_on". Each step's result_path must be a path
+  that does not exist yet: never name a file you already wrote by hand or a file an earlier
+  plan produced -- submit refuses it outright, so give repaired outputs a new version suffix.
+  Repairs need a new plan id AND new output paths.
 - kinds: analysis / prepare (CPU, gpus 0), sft (gpus > 0), eval, select.
+- a complete analysis step, all eight fields required: {"id": "audit", "kind": "analysis",
+  "gpus": 0, "cwd": <workspace>, "argv": ["/usr/bin/python3", "<workspace>/audit.py"],
+  "result_path": "<workspace>/audit.json", "inputs": ["<workspace>/audit.py", "<dataset paths>"],
+  "artifacts": [{"path": "<workspace>/audit.json"}], "depends_on": []}.
 - eval steps carry evaluation_role: `independent_dev` feeds selection, `final_test` requires
   a select ancestor and never feeds adoption.
 - select steps carry decision: {"path": <selection receipt>, "field": "/decided", "op": "eq",
   "value": true} -- the frozen predicate the harness gates on.
 - plans are immutable once submitted; a failed step means you read its receipt, fix the
-  script or spec in the workspace, and submit a NEW plan.
+  script or spec in the workspace, and submit a NEW plan. experiment_status reports each
+  step's output_path (run_root/harness_jobs/<job_id>/output.log); a failed step carries
+  output_tail with the actual traceback -- read it before rewriting anything. One failed
+  step stops the whole plan (needs_repair): the remaining steps are not launched, even
+  independent ones, and re-submitting the same plan file is refused -- a repair needs a
+  new plan id AND new output paths.
 
 Cockpit task (kind prepare, `python <swift>/cockpit.py <implementation> <task>`)
 --------------------------------------------------------------------------------
@@ -152,12 +186,14 @@ Args: checkpoint (the candidate you adopt), training_step, dev_step (an independ
 eval of that candidate), selection_step. Refused unless: the candidate differs from the
 active checkpoint; its training receipt is a successful sft with updates > 0 and the right
 parent; its dev receipt is a successful independent_dev with finite per-capability
-accuracies (metric not a loss); and the select receipt accepted the run -- either by
-selecting this exact candidate (its dev_sha256 must match digest(dev)), or by selecting a
-different candidate of the same training run while the delivered candidate is scored over
-the same held-out questions (identical per_question keys) and does not score below the
-selection's pick. After adoption the run continues on the new weights; a rejected candidate
-is a business outcome, not a failure -- read the receipts and design the next attempt.
+accuracies (metric not a loss); and the select receipt accepted the run and carries the
+parent eval receipt it paired against -- either by selecting this exact candidate (its
+dev_sha256 must match digest(dev)), or by selecting a different candidate of the same
+training run: the pick itself must be one of this run's candidates, the delivered candidate
+must be scored over the same held-out questions (identical per_question keys) and score the
+same capability set with no per-capability regression against the pick. After adoption the
+run continues on the new weights; a rejected candidate is a business outcome, not a failure
+-- read the receipts and design the next attempt.
 
 Repairs and interruptions
 -------------------------
@@ -170,7 +206,8 @@ replies were lost are marked `interrupted` and never replayed -- inspect the act
 The test panel
 --------------
 After each adoption the controller scores the adopted checkpoint on config.json's
-test_paths and files the receipt under panel/. Those numbers are reported, not selectable:
+test_paths and files the score receipt under panel/ (the per-question rows land under
+sealed/, outside your read reach). Those numbers are reported, not selectable:
 training must never see test rows, and no review may bind them.
 
 Stopping

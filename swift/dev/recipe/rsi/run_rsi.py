@@ -118,25 +118,26 @@ def _dataset_sha256(rows: List[Dict[str, Any]]) -> str:
 
 
 def _run_config(snapshots: Dict[str, Dict[str, Any]], rsi_config: 'RsiConfig', dev_sha256: str,
-                test_sha256: Optional[str]) -> Dict[str, Any]:
+                test_sha256: Optional[str], contracts: Path) -> Dict[str, Any]:
     """The knobs the loop, the engine, and the panel read, in one file the researcher may read.
 
-    The dataset files join ``read_roots`` automatically: the researcher audits the pool it
-    trains on and the held-out rows it is scored against, but nothing outside the run
-    directory, the workspace, and these roots.
+    The train and dev datasets join ``read_roots`` automatically: the researcher audits the
+    pool it trains on and the dev rows it is paired against, but nothing outside the run
+    directory, the workspace, and these roots. The test set never joins ``read_roots`` -- it
+    travels only through ``test_paths`` to the evaluation process, and ``sealed_paths`` names
+    everything the researcher must not read (the test files and, at loop time, the final-test
+    per-question artifacts). ``contracts`` names the copy frozen into the run directory -- the
+    read whitelist only covers the run root, and a per-run copy keeps the contract the model
+    reads identical to the one the receipts were written against.
     """
-    here = Path(__file__).resolve().parent
-    dataset_paths = [
-        str(Path(path).resolve())
-        for path in [*rsi_config.rsi_train_pool, *rsi_config.rsi_dev_dataset, *rsi_config.rsi_test_dataset]
-    ]
+    dataset_paths = [str(Path(path).resolve()) for path in [*rsi_config.rsi_train_pool, *rsi_config.rsi_dev_dataset]]
     read_roots = sorted({*dataset_paths, *(str(Path(path).resolve()) for path in rsi_config.rsi_read_roots)})
     return {
         'max_generations': rsi_config.rsi_max_generations,
         'gpus': rsi_config.rsi_gpu_slots,
         'cpu_slots': 2,
         'read_roots': read_roots,
-        'contracts': str(here / 'contracts.txt'),
+        'contracts': str(contracts),
         'request_file': None,
         'dev_sha256': dev_sha256,
         'test_sha256': test_sha256,
@@ -144,6 +145,7 @@ def _run_config(snapshots: Dict[str, Dict[str, Any]], rsi_config: 'RsiConfig', d
         'min_train_rows': rsi_config.rsi_min_train_rows,
         'eval_max_new_tokens': rsi_config.rsi_eval_max_new_tokens,
         'test_paths': [str(Path(path).resolve()) for path in rsi_config.rsi_test_dataset],
+        'sealed_paths': [str(Path(path).resolve()) for path in rsi_config.rsi_test_dataset],
         'test_every_generation': rsi_config.rsi_test_every_generation,
         # Operational cockpit knobs (a resume may legitimately change them): the prepare-stage
         # inner harness and the OpenAI-compatible endpoint its agent authors rows through.
@@ -227,6 +229,13 @@ def run_rsi(
 
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    # Freeze the contract into the run directory before anything reads config.json: the
+    # read whitelist covers the run root (not this repository), so the loop can only reach
+    # the contract through this copy, and a resume keeps the version its receipts were
+    # written against instead of silently migrating to the recipe's latest text.
+    contracts = root / 'contracts.txt'
+    if not contracts.exists():
+        contracts.write_text((Path(__file__).resolve().parent / 'contracts.txt').read_text())
     checkpoints = Checkpoints(root)
 
     if (root / 'initialized.json').exists():
@@ -249,7 +258,7 @@ def run_rsi(
         json.dumps(
             _run_config(
                 _snapshots(model_config, template_config, train_config, distributed_config, checkpoint_config,
-                           logging_config, quantize_config), rsi_config, dev_sha256, test_sha256),
+                           logging_config, quantize_config), rsi_config, dev_sha256, test_sha256, contracts),
             ensure_ascii=False,
             indent=2) + '\n')
 

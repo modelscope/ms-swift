@@ -28,7 +28,7 @@ if _extra:
     if _splice not in twinkle.__path__:
         twinkle.__path__.append(_splice)
 
-from twinkle.harness.engine import digest  # noqa: E402
+from twinkle.harness.engine import digest, file_sha  # noqa: E402
 
 ACTION_OPS = ('resample', 'filter_regex', 'duplicate')
 
@@ -255,6 +255,8 @@ def _prepare(spec: Dict[str, Any]) -> None:
             test_dropped += 1
         else:
             kept.append(row)
+    # Coverage is counted before any weighting: duplicate does not widen it.
+    trained_unique = len({norm_question(pool_question(row)) for row in kept})
     audit = {
         'round': spec['round'],
         'pool_path': spec['pool_path'],
@@ -266,6 +268,7 @@ def _prepare(spec: Dict[str, Any]) -> None:
         'dev_overlap_dropped': dev_dropped,
         'test_overlap_dropped': test_dropped,
         'trained_on': len(kept),
+        'trained_unique': trained_unique,
         'proposal_reason': spec['reason'],
     }
     # The source field stays out of the training rows: it is loop bookkeeping, not a dataset
@@ -275,9 +278,10 @@ def _prepare(spec: Dict[str, Any]) -> None:
 
     write_jsonl(Path(spec['out_pool']), [{'messages': row['messages']} for row in kept])
     write_splits(spec['out_splits'], audit)
-    if len(kept) < spec['min_rows']:
-        raise ValueError(f'the prepared pool has {len(kept)} row(s), below rsi_min_train_rows={spec["min_rows"]}; '
-                         'the round would fit noise instead of signal.')
+    if len(kept) < spec['min_rows'] or trained_unique < spec['min_rows']:
+        raise ValueError(f'the prepared pool has {len(kept)} row(s) over {trained_unique} unique question(s), '
+                         f'below rsi_min_train_rows={spec["min_rows"]}; the round would fit noise instead '
+                         'of signal (repeats do not widen coverage).')
 
 
 def write_splits(path: str, payload: Any) -> None:
@@ -307,8 +311,19 @@ def _select(spec: Dict[str, Any]) -> None:
     a REJECTED round is a business outcome, not a failed plan step. ``dev_receipt`` names
     the winning candidate's receipt path, so an adoption handoff can re-read what was scored."""
     parent = read_json(spec['parent_receipt'])
+    if parent.get('status') != 'succeeded':
+        raise ValueError('the parent receipt is not a succeeded eval pass; refusing to pair against it.')
+    if parent.get('evaluation_role') != 'independent_dev':
+        raise ValueError('the parent receipt is not an independent-dev pass; refusing to pair against it.')
+    if parent.get('model') != spec['parent_model']:
+        raise ValueError(f"the parent receipt scored {parent.get('model')!r}, not the declared "
+                         f"{spec['parent_model']!r}; refusing to pair scores across models.")
     paths = spec['candidate_receipts']
     candidates = [read_json(path) for path in paths]
+    for path, receipt in zip(paths, candidates):
+        if receipt.get('status') != 'succeeded' or receipt.get('evaluation_role') != 'independent_dev':
+            raise ValueError(f'candidate receipt {path} is not a succeeded independent-dev pass; '
+                             'refusing to select from it.')
     best_index = max(range(len(candidates)), key=lambda index: macro_accuracy(candidates[index]['scores']))
     best = candidates[best_index]
     counters = paired_counters(parent['per_question'], best['per_question'])
@@ -341,6 +356,8 @@ def _select(spec: Dict[str, Any]) -> None:
                 for cap in capabilities
             },
             'dev_sha256': digest(best),
+            'parent_receipt': spec['parent_receipt'],
+            'parent_receipt_sha256': file_sha(spec['parent_receipt']),
             'dev_receipt': paths[best_index],
             'metric': 'macro_accuracy',
         })
