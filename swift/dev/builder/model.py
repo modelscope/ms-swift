@@ -1931,7 +1931,7 @@ def _build_megatron_model(
                              f'model_type={model_config.model_type!r} resolved {model_loader!r}.')
         # VPP is fine: is_last_pp is judged per chunk and carries_task_head checks this chunk's
         # attribute, so non-last virtual chunks fall through to the hidden-states pass-through.
-        extra_kwargs['task_head_loader'] = model_loader.task_head_loader()
+        extra_kwargs['task_head_loader'] = model_loader.megatron_task_head_loader()
 
     for name in ('vit_attn_impl', 'language_model_only'):
         value = getattr(model_config, name)

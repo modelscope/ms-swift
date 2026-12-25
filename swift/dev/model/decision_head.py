@@ -483,14 +483,17 @@ class ScoringHead(nn.Module):
 
     def load_pretrained(self, load_directory: str) -> bool:
         """Three scenarios:
-        - Adapter checkpoint (LoRA): ``HEAD_WEIGHTS_NAME`` exists -> load weights from it.
-        - Remote-trained adapter: only the slot export ``TASK_HEAD_WEIGHTS_NAME`` exists -> load the
-          trained state from it (keys carry the ``task_head.`` prefix and non-persistent buffers).
+        - Adapter checkpoint (LoRA): ``TASK_HEAD_WEIGHTS_NAME`` exists -> load the trained adapter
+          head and buffers from it (authoritative over any sidecar ``HEAD_WEIGHTS_NAME`` /
+          ``HEAD_META_NAME`` calibration values).
+        - Canonical / exported sidecar: only ``HEAD_WEIGHTS_NAME`` exists -> load weights from it.
         - Full-finetune checkpoint: neither file present -> extract the head's parameters from the
           model weight files (the backbone loader has not restored them).
 
-        ``HEAD_META_NAME`` calibration state is applied in all cases. Both files are looked up in
-        ``load_directory`` first, then under its ``HEAD_EXPORT_SUBDIR`` subdirectory.
+        ``HEAD_META_NAME`` calibration state is applied in all cases (for slot checkpoints, before
+        restoring the slot's trained buffers so non-buffer metadata survives without shadowing
+        trained calibration buffers). Both files are looked up in ``load_directory`` first, then
+        under its ``HEAD_EXPORT_SUBDIR`` subdirectory.
         """
         from safetensors.torch import load_file
 
@@ -504,7 +507,13 @@ class ScoringHead(nn.Module):
         if has_weights:
             state = load_file(weights_file)
             if slot_file is not None:
-                state = self._load_task_head_slot(state, weights_file)
+                own, slot_buffers = self._split_task_head_slot(state, weights_file)
+                self._validate_head_state(own, weights_file)
+                if meta is not None:
+                    self._apply_calibration_meta(meta)
+                self._validate_and_load(own, weights_file)
+                self._copy_task_head_buffers(slot_buffers)
+                return True
             self._validate_and_load(state, weights_file)
         elif has_meta:
             state = self._extract_head_state_from_model_dir(load_directory)
@@ -529,29 +538,25 @@ class ScoringHead(nn.Module):
     def _resolve_head_weights(self, load_directory: str) -> Tuple[Optional[str], Optional[str]]:
         """``(weights_file, slot_file)`` for the trained head weights.
 
-        The canonical ``scoring_head.safetensors`` export wins when present; the serving host's
-        ``task_head.safetensors`` slot is the remote-only fallback (``slot_file`` is then the same
-        path, signalling the prefix/buffer normalization in ``_load_task_head_slot``).
+        The attached-head slot export (``task_head.safetensors``) wins when present so a stale
+        sidecar ``scoring_head.safetensors`` from the inner base head cannot shadow a trained
+        adapter head; ``scoring_head.safetensors`` is the fallback for canonical / merged exports.
         """
-        weights_file = self._first_existing(load_directory, self.HEAD_WEIGHTS_NAME)
-        if weights_file is not None:
-            return weights_file, None
         slot_file = self._first_existing(load_directory, self.TASK_HEAD_WEIGHTS_NAME)
-        return slot_file, slot_file
+        if slot_file is not None:
+            return slot_file, slot_file
+        weights_file = self._first_existing(load_directory, self.HEAD_WEIGHTS_NAME)
+        return weights_file, None
 
-    def _load_task_head_slot(self, state: Dict[str, torch.Tensor], source: str) -> Dict[str, torch.Tensor]:
-        """Normalize the serving host's attached-head slot export (``task_head.safetensors``).
-
-        The slot prefixes every key with ``task_head.`` and also carries the head's NON-persistent
-        buffers (verbalizer ids / ranges / calibration temperatures), which the head's own
-        ``state_dict`` omits. Strip the prefix, restore those buffers onto the head (they are the
-        trained architecture/calibration, authoritative over any factory default), and return the
-        remaining persistent state for the regular strict validation.
-        """
+    def _split_task_head_slot(self, state: Dict[str, torch.Tensor],
+                              source: str) -> Tuple[Dict[str, torch.Tensor], List[Tuple[str, torch.Tensor]]]:
+        """Validate and split a ``task_head.safetensors`` slot export into persistent state and
+        non-persistent buffers (``(name, tensor)`` pairs)."""
         prefix = 'task_head.'
         buffers = dict(self.named_buffers())
         persistent = set(self.state_dict())
         own: Dict[str, torch.Tensor] = {}
+        slot_buffers: List[Tuple[str, torch.Tensor]] = []
         for key, value in state.items():
             if not key.startswith(prefix):
                 raise ValueError(f'{source}: slot key {key!r} lacks the {prefix!r} prefix.')
@@ -566,10 +571,23 @@ class ScoringHead(nn.Module):
             if tuple(buf.shape) != tuple(value.shape):
                 raise ValueError(f'{source}: slot {name!r} has shape {tuple(value.shape)}, the head buffer has '
                                  f'{tuple(buf.shape)}; the adapter was trained against a different head layout.')
+            slot_buffers.append((name, value))
+        return own, slot_buffers
+
+    def _copy_task_head_buffers(self, slot_buffers: List[Tuple[str, torch.Tensor]]) -> None:
+        """Copy validated non-persistent slot buffers onto the live buffers of ``self``."""
+        buffers = dict(self.named_buffers())
+        for name, value in slot_buffers:
+            buf = buffers[name]
             buf.copy_(value.to(buf.dtype))
+
+    def _load_task_head_slot(self, state: Dict[str, torch.Tensor], source: str) -> Dict[str, torch.Tensor]:
+        """Normalize the serving host's attached-head slot export (``task_head.safetensors``)."""
+        own, slot_buffers = self._split_task_head_slot(state, source)
+        self._copy_task_head_buffers(slot_buffers)
         return own
 
-    def _validate_and_load(self, state: Dict[str, torch.Tensor], source: str) -> None:
+    def _validate_head_state(self, state: Dict[str, torch.Tensor], source: str) -> None:
         if any(key.startswith('_output_embeddings.') for key in state):
             raise ValueError(f'{source} contains a legacy scoring_head._output_embeddings alias. '
                              'Migrate it to the backbone output-embedding key before loading; ignoring it '
@@ -581,6 +599,9 @@ class ScoringHead(nn.Module):
         if unexpected or missing_params:
             raise ValueError(f'{source} does not match head {type(self).__name__}: '
                              f'unexpected={sorted(unexpected)} missing_params={sorted(missing_params)}')
+
+    def _validate_and_load(self, state: Dict[str, torch.Tensor], source: str) -> None:
+        self._validate_head_state(state, source)
         self.load_state_dict(state, strict=False)
         self._needs_checkpoint_weights = False
 

@@ -104,6 +104,9 @@ class ScoringLoader(ModelLoader):
     head_cls = None  # subclasses declare
     #: Allowed packing backends. None adds no restriction, an empty tuple disables packing.
     packing_attn_impls: Optional[Tuple[str, ...]] = None
+    #: Set on Transformers-only decision families to reject Megatron builds while keeping
+    #: Transformers LoRA ``task_head_loader()`` / ``build_task_head()`` usable.
+    megatron_unsupported_reason: Optional[str] = None
 
     @classmethod
     def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
@@ -152,6 +155,9 @@ class ScoringLoader(ModelLoader):
 
         @wraps(origin_forward.__func__ if hasattr(origin_forward, '__func__') else origin_forward)
         def new_forward(self, *args, **kwargs):
+            active_head = kwargs.pop('decision_head', None)
+            if active_head is not None and 'head' in dispatch:
+                return dispatcher(self, *args, **{**dispatch, 'head': active_head}, **kwargs)
             return dispatcher(self, *args, **dispatch, **kwargs)
 
         patch_module_forward(model, new_forward)
@@ -165,6 +171,12 @@ class ScoringLoader(ModelLoader):
         attaches it.
         """
         return type(self).__module__, type(self).__name__
+
+    def megatron_task_head_loader(self) -> Tuple[str, str]:
+        """Megatron-side counterpart of :meth:`task_head_loader`; rejects Transformers-only families."""
+        if self.megatron_unsupported_reason:
+            raise NotImplementedError(self.megatron_unsupported_reason)
+        return self.task_head_loader()
 
     @classmethod
     def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
@@ -265,6 +277,9 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
 
     model_type = 'omnijev'
     packing_attn_impls = ()
+    megatron_unsupported_reason = (
+        'OmniJevLoader runs a load-time custom forward (option branch isolation over a shared '
+        'HF KV cache) with no megatron equivalent; use the transformers backend for this family.')
     head_cls = OmniJevHead
     models = ['AI-ModelScope/OmniJev']
     template = 'omnijev'
@@ -325,8 +340,8 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
         # regardless of any later freeze sweep.
         for p in head.parameters():
             p.requires_grad_(True)
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
+        ScoringLoader.attach_scoring_head(self, model, head)
+        head = model.scoring_head
         open_ids = getattr(self, '_omnijev_open_ids', None)
         close_ids = getattr(self, '_omnijev_close_ids', None)
         tokenizer = getattr(self, '_omnijev_tokenizer', None)
@@ -346,19 +361,12 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
             },
         )
 
-    @classmethod
-    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
-        raise NotImplementedError(
-            f'{cls.__name__} runs a load-time custom forward (option branch isolation over a shared '
-            'HF KV cache) with no megatron equivalent; use the transformers backend for this family.')
-
-    def task_head_loader(self) -> Tuple[str, str]:
-        # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
-        self.build_task_head('', None, None)
-
     @staticmethod
     def _omnijev_branch_forward(  # noqa: C901
             self, *args, head, origin_forward, backbone_model, tokenizer, open_ids, close_ids, **kwargs):
+        active_head = kwargs.pop('decision_head', None)
+        if active_head is not None:
+            head = active_head
         meta = kwargs.pop('decision_meta', None)
         kwargs.pop('labels', None)
         if meta is None:
@@ -448,6 +456,9 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
     """Kev: hybrid Qwen3.5-Base text backbone + a pointer head."""
 
     model_type = 'kev'
+    megatron_unsupported_reason = (
+        'KevLoader runs a load-time custom forward (option branch isolation over a shared '
+        'HF KV cache) with no megatron equivalent; use the transformers backend for this family.')
     head_cls = KevPointerHead
     models = ['jaredpalmer/kev-0.8b', 'jaredpalmer/kev-4b', 'jaredpalmer/kev-9b']
     template = 'kev'
@@ -477,27 +488,16 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
         return model
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
+        ScoringLoader.attach_scoring_head(self, model, head)
         self._attach_task_forward(
             model,
             self._kev_forward,
             {
-                'head': head,
+                'head': model.scoring_head,
                 'origin_forward': get_original_forward(model),
                 'backbone_model': model
             },
         )
-
-    @classmethod
-    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
-        raise NotImplementedError(
-            f'{cls.__name__} runs a load-time custom forward (option branch isolation over a shared '
-            'HF KV cache) with no megatron equivalent; use the transformers backend for this family.')
-
-    def task_head_loader(self) -> Tuple[str, str]:
-        # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
-        self.build_task_head('', None, None)
 
     @classmethod
     def validate_packing_config(cls, model_config, template_config, dataset_config) -> None:
@@ -507,6 +507,9 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
 
     @staticmethod
     def _kev_forward(self, *args, head: ScoringHead, origin_forward, backbone_model, **kwargs):
+        active_head = kwargs.pop('decision_head', None)
+        if active_head is not None:
+            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('Decision forward requires decision_meta from KevTemplate._encode '
@@ -600,6 +603,10 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
 
     model_type = 'thx02'
     packing_attn_impls = ()
+    megatron_unsupported_reason = (
+        'Thx02Loader runs a load-time custom forward (direct backbone readout past the '
+        'top-level lm_head, plus noncausal attention pre-hooks) with no megatron equivalent; '
+        'use the transformers backend for this family.')
     head_cls = Thx02ReadoutHead
     models = [('HAL-X/THX-02', 'HAL-X-AI/THX-02')]
     template = 'thx02'
@@ -644,22 +651,14 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
         # THX-02's dispatcher calls the backbone (self.model) directly -- past the top-level
         # lm_head the base model never applies -- so it is a task_forward, not a task_head.
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
-        self._attach_task_forward(model, self._thx02_forward, {'head': head})
-
-    @classmethod
-    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
-        raise NotImplementedError(f'{cls.__name__} runs a load-time custom forward (direct backbone readout past the '
-                                  'top-level lm_head, plus noncausal attention pre-hooks) with no megatron equivalent; '
-                                  'use the transformers backend for this family.')
-
-    def task_head_loader(self) -> Tuple[str, str]:
-        # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
-        self.build_task_head('', None, None)
+        ScoringLoader.attach_scoring_head(self, model, head)
+        self._attach_task_forward(model, self._thx02_forward, {'head': model.scoring_head})
 
     @staticmethod
     def _thx02_forward(self, *args, head: ScoringHead, **kwargs):
+        active_head = kwargs.pop('decision_head', None)
+        if active_head is not None:
+            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('THX-02 forward requires decision_meta from Thx02Template._encode.')
@@ -727,12 +726,14 @@ class H2OLoader(Thx02Loader):
         return model
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
-        head = self._match_head_dtype_device(model, head)
-        model.scoring_head = head
-        self._attach_task_forward(model, self._h2o_forward, {'head': head})
+        ScoringLoader.attach_scoring_head(self, model, head)
+        self._attach_task_forward(model, self._h2o_forward, {'head': model.scoring_head})
 
     @staticmethod
     def _h2o_forward(self, *args, head: ScoringHead, **kwargs):
+        active_head = kwargs.pop('decision_head', None)
+        if active_head is not None:
+            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('H2O forward requires decision_meta from H2OTemplate._encode.')
@@ -971,24 +972,21 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
         self._attach_and_load(model, head, model_dir)
         return model
 
+    megatron_unsupported_reason = ('D3Loader runs a load-time custom forward (direct text-backbone readout past '
+                                   'the lm_head, plus noncausal attention pre-hooks) with no megatron equivalent; '
+                                   'use the transformers backend for this family.')
+
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
         # D3's dispatcher calls the text backbone directly (no lm_head), so the readout is a
         # task_forward, not a task_head; the mount follows the decision spec's dual-name convention.
-        super().attach_scoring_head(model, head)
-        self._attach_task_forward(model, self._d3_forward, {'head': head})
-
-    @classmethod
-    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
-        raise NotImplementedError(f'{cls.__name__} runs a load-time custom forward (direct text-backbone readout past '
-                                  'the lm_head, plus noncausal attention pre-hooks) with no megatron equivalent; '
-                                  'use the transformers backend for this family.')
-
-    def task_head_loader(self) -> Tuple[str, str]:
-        # Driver-side twin of build_task_head's raise: fail at build time, before Ray starts.
-        self.build_task_head('', None, None)
+        ScoringLoader.attach_scoring_head(self, model, head)
+        self._attach_task_forward(model, self._d3_forward, {'head': model.scoring_head})
 
     @staticmethod
     def _d3_forward(self, *args, head: ScoringHead, **kwargs):
+        active_head = kwargs.pop('decision_head', None)
+        if active_head is not None:
+            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('D3 forward requires decision_meta from D3Template.')
@@ -1043,6 +1041,8 @@ class StartLuxLoader(ScoringLoader, Qwen3_5Loader):
 @register_model
 class StartLuxInstantLoader(StartLuxLoader):
     model_type = 'startlux_instant'
+    megatron_unsupported_reason = ('StartLux Instant requires bidirectional full attention, which is unsupported '
+                                   'on Megatron. Use --mode local --backend hf.')
     head_cls = StartLuxInstantHead
     models = [(f'StartLuxAI/StartLux-Decision-v1.1-{size}-Instant',
                f'startlux-models/StartLux-Decision-v1.1-{size}-Instant') for size in ('0.8B', '2B', '4B', '9B', '27B')]
@@ -1058,14 +1058,6 @@ class StartLuxInstantLoader(StartLuxLoader):
 
         require_version(self.requires[0], 'StartLux Instant requires Qwen3.5 per-layer attention masks.')
         return super().process_config(config)
-
-    @classmethod
-    def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
-        raise NotImplementedError('StartLux Instant requires bidirectional full attention, which is unsupported '
-                                  'on Megatron. Use --mode local --backend hf.')
-
-    def task_head_loader(self) -> Tuple[str, str]:
-        self.build_task_head('', None, None)
 
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
         super().attach_scoring_head(model, head)
