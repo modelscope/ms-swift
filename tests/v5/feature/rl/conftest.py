@@ -267,6 +267,43 @@ def tiny_qwen3_moe_teacher(tmp_path_factory):
 
 
 @pytest.fixture(scope='session')
+def tiny_qwen3_5(tmp_path_factory):
+    """A tiny random-weight Qwen3.5 checkpoint (linear-attention/GDN layers) with its VL processor
+    files for the GDN prefill-backend consistency dimension."""
+    import os
+    import shutil
+
+    from tests.v5.tiny import TinyModel
+    from tests.v5.tiny_loader import build_tiny_multimodal
+
+    dest = tmp_path_factory.mktemp('tiny_qwen3_5') / 'model'
+    model = build_tiny_multimodal(
+        str(dest),
+        model_type='qwen3_5',
+        model_id='Qwen/Qwen3.5-2B',
+        dims={
+            'hidden_size': 128,
+            'intermediate_size': 256,
+            'num_attention_heads': 4,
+            'num_key_value_heads': 2,
+            'head_dim': 32,
+            'linear_num_key_heads': 4,
+            'linear_num_value_heads': 4,
+            'linear_key_head_dim': 64,
+            'linear_value_head_dim': 64,
+        })
+    # processor.save_pretrained writes processor_config.json only; the image/video processor files
+    # are required by the serving processor and live beside the original tokenizer/config.
+    snapshot = TinyModel.tokenizer_dir('Qwen/Qwen3.5-2B')
+    for name in ('preprocessor_config.json', 'video_preprocessor_config.json'):
+        src = os.path.join(snapshot, name)
+        dst = os.path.join(model, name)
+        if os.path.exists(src) and not os.path.exists(dst):
+            shutil.copy(src, dst)
+    return model
+
+
+@pytest.fixture(scope='session')
 def tiny_vl(tmp_path_factory):
     """A tiny random-weight Qwen2.5-VL checkpoint (model + image processor) for the multimodal dimension."""
     from tests.v5.tiny_loader import build_tiny_multimodal

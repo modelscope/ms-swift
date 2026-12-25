@@ -7,6 +7,7 @@ own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
 
   case | input | expected | failure it kills
   dense | tiny_qwen2_5, 4 specs | P1 mean<=3e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
+  Qwen3.5 | tiny_qwen3_5 (GDN triton), 4 specs | P1 mean<=2e-2; no |d|>0.1; ids; P2 med | linear-attention/triton drift
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
@@ -29,6 +30,8 @@ P2_MEDIAN_BUDGET = 5e-2
 # ~2x the 10-cycle observed dense baseline/post max (0.65e-3..1.43e-3 / 1.42e-3).
 DENSE_P1_BUDGET = 3e-3
 LORA_ONLY_P1_BUDGET = 3e-3
+# ~2x the observed tiny Qwen3.5 GDN triton baseline (0.67e-3..1.21e-2).
+QWEN3_5_P1_BUDGET = 2e-2
 
 #: (fixture, model_type, template, family, p1 budget, has media)
 FAMILIES = [
@@ -36,6 +39,7 @@ FAMILIES = [
     ('tiny_qwen3_moe', 'qwen3_moe', 'qwen3', 'text_moe', P1_BUDGET, False),
     ('tiny_vl', 'qwen2_5_vl', 'qwen2_5_vl', 'vl', P1_BUDGET, True),
     ('tiny_omni', 'qwen2_5_omni', 'qwen2_5_omni', 'omni', P1_BUDGET, True),
+    ('tiny_qwen3_5', 'qwen3_5', 'qwen3_5', 'text_dense', QWEN3_5_P1_BUDGET, False),
 ]
 
 
@@ -87,7 +91,8 @@ def _assert_same_weight(stage, family, p1_budget, has_media):
 )
 def test_same_weight_logprobs_within_tiny_family_budget(request, tmp_path, fixture_name, model_type, template,
                                                          family, p1_budget, has_media):
-    result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'same_weight')
+    extra = ('--gdn-prefill-backend', 'triton') if model_type == 'qwen3_5' else ()
+    result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'same_weight', extra=extra)
     stage = result['stages']['baseline']
     _assert_same_weight(stage, family, p1_budget, has_media)
     assert stage['drift'] == 0
