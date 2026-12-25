@@ -12,6 +12,7 @@ from swift.dev.config.process import normalize_rl_type, policy_replay_count
 from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from, optimizer_batch_slices
 from swift.dev.recipe.chord import build_chord_loader, chord_forward_backward
 from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offload import sleep_for_rollout
 from swift.dev.recipe.online import fit_rollout
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
 from swift.dev.recipe.resources import PolicyResources
@@ -660,6 +661,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         )
     chord_loader = build_chord_loader(configs.dataset, rl, template) if rl.chord_sft_dataset else None
     if checkpoint.resume_from_checkpoint:
+        if resources.colocate:
+            # The restore materializes checkpoint state on the shared device; the hand-off that frees
+            # it runs only inside fit_rollout, so the engine still holds its weights at this point.
+            sleep_for_rollout(resources.sampler, rollout.sleep_level)
         progress = resume_training(
             resources.model,
             checkpoint_config=checkpoint,

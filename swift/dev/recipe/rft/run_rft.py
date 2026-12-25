@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, List, Optional
 from swift.dev.builder.sampler import supports_synced_lora
 from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offload import sleep_for_rollout
 from swift.dev.recipe.rft.assembly import build_rft_driver, initialize_rft_cluster, rft_group_requests
 from swift.dev.recipe.utils import (StepState, build_save_knobs, close_driver_preserving_error, finalize_rl_resources,
                                     initialize_rl_devices, load_prompt_rows, resolve_generation_batch_size,
@@ -470,6 +471,10 @@ def run_rft(
             is_final=is_final,
         )
 
+    if checkpoint_config.resume_from_checkpoint and cluster.colocate:
+        # The restore materializes checkpoint state on the shared device; the round loop reclaims that
+        # device only after sampling, so the engine still holds its weights here.
+        sleep_for_rollout(cluster.sampler, rollout_config.sleep_level)
     progress = resume_training(
         cluster.model,
         checkpoint_config=checkpoint_config,
