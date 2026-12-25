@@ -11,6 +11,8 @@ import json
 import math
 import re
 import string
+from copy import copy
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..base import MaxLengthError, Template
@@ -133,6 +135,103 @@ class JevTemplate(DecisionTemplate, Qwen3_5Template):
 
 
 register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplate, default_system=None))
+
+
+class GS1Template(DecisionTemplate, Qwen3_5Template):
+    """Compile a native GS1 request into one isolated decision branch."""
+
+    use_model = True
+    support_padding_free = False
+    _error_prefix = 'GS1'
+
+    def __getstate__(self):
+        # datasets hashes the bound preprocessor even when it runs map in-process. Exclude the
+        # native compiler and model from that serialization while retaining a stable cache identity.
+        state = self.__dict__.copy()
+        state.pop('_gs1_model', None)
+        state.pop('_gs1_compiler', None)
+        state['_gs1_compile_identity'] = (
+            getattr(getattr(self, 'config', None), '_name_or_path', 'GS1'),
+            getattr(getattr(self, 'tokenizer', None), 'name_or_path', None),
+            getattr(self, 'max_length', None),
+        )
+        return state
+
+    @property
+    def model(self):
+        return self._gs1_model
+
+    @model.setter
+    def model(self, value):
+        self._gs1_model = value
+        if value is not None and not hasattr(self, '_gs1_compiler'):
+            model = self.get_base_model(value)
+            self._gs1_compiler = model.decision_compiler(copy(self.tokenizer), max_context=self.max_length or 65536)
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        if inputs.images or inputs.videos or inputs.audios:
+            raise NotImplementedError('GS1 training currently supports text-only states.')
+        fields = self._decision_fields(inputs)
+        criteria = inputs.extra_kwargs.get('criteria')
+        state = inputs.extra_kwargs.get('state')
+        if isinstance(criteria, (list, tuple)):
+            criteria = criteria[0] if criteria else None
+        if isinstance(state, (list, tuple)):
+            state = state[0] if state else None
+        if state is not None:
+            fields['state'] = json.loads(state)
+        if criteria is not None:
+            fields['criteria'] = json.loads(criteria)
+        compiler = self._gs1_compiler
+        question = {
+            'type': fields['kind'],
+            'instructions': fields['question'],
+        }
+        if fields['kind'] == 'choice':
+            question['criteria'] = fields.get('criteria') or {option: None for option in fields['options']}
+        elif fields['kind'] == 'noul':
+            question['criteria'] = fields.get('criteria') or {}
+        else:
+            question['criteria'] = fields.get('criteria') or list(fields['options'])
+        request_module = import_module(f'{type(compiler).__module__.rsplit(".", 1)[0]}.schema')
+        request_type = request_module.DecisionRequest
+        request = request_type.model_validate({
+            'model': getattr(self.config, '_name_or_path', 'GS1'),
+            'state': fields['state'],
+            'questions': {
+                'q0': question
+            },
+        })
+        compiled = compiler.compile(request)
+        branch = compiled.branches[0]
+        from swift.model.decision_head import QUESTION_TYPES
+        meta = {
+            'n_options': [len(fields['options'])],
+            'kinds': [QUESTION_TYPES[fields['kind']]],
+            'gs1_branches': [{
+                'branch': branch,
+                'state_length': len(compiled.state)
+            }],
+        }
+        return {
+            'input_ids': list(compiled.state + branch.suffix),
+            'decision_meta': meta,
+        }
+
+    def _extract_extra_decision_meta(self, meta, rec_i, flat):
+        if meta is not None:
+            flat.setdefault('gs1_branches', []).extend(meta.get('gs1_branches') or [])
+
+    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        return inputs
+
+    def _data_collator(self, batch, *, padding_to=None):
+        if self.padding_side != 'left':
+            raise ValueError('GS1 requires padding_side=left to align compiled decision branches.')
+        return Template._data_collator(self, batch, padding_to=padding_to)
+
+
+register_template(QwenTemplateMeta(MLLMTemplateType.gs1, template_cls=GS1Template, default_system=None))
 
 
 class GenericDecisionTemplate(DecisionTemplate, Template):

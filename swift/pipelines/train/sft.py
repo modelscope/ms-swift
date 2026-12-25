@@ -310,33 +310,37 @@ class SwiftSft(SwiftPipeline, TunerMixin):
             return datasets
 
         origin_template_model = template.model
-        template.model = None  # Avoid serializing the model.
-        if args.truncation_strategy == 'split':
-            if args.task_type != 'causal_lm' or template.mode != 'train' or args.use_chat_template:
-                raise ValueError('`--truncation_strategy split` is currently only supported for pre-training.')
-            assert not args.lazy_tokenize, '`--truncation_strategy split` does not support lazy_tokenize'
+        model_dependent_template = getattr(template, 'use_model', False)
+        template.model = None  # Avoid serializing the model while datasets computes map fingerprints.
+        try:
+            if args.truncation_strategy == 'split':
+                if args.task_type != 'causal_lm' or template.mode != 'train' or args.use_chat_template:
+                    raise ValueError('`--truncation_strategy split` is currently only supported for pre-training.')
+                assert not args.lazy_tokenize, '`--truncation_strategy split` does not support lazy_tokenize'
 
-        for i, dataset in enumerate(datasets):
-            if dataset is None:
-                continue
-            if i == 1 and predict_with_generate:
-                # val_dataset
-                continue
-            if not args.lazy_tokenize and not args.streaming:
-                # Compatible with cached_dataset, only additionally write length here.
-                preprocessor_cls = EncodePreprocessor if args.truncation_strategy == 'split' else AddLengthPreprocessor
-                preprocessor = preprocessor_cls(template=template)
-                batch_size = 100 if args.model_meta.is_multimodal else 1000
-                dataset = preprocessor(
-                    dataset,
-                    num_proc=args.dataset_num_proc,
-                    load_from_cache_file=args.load_from_cache_file,
-                    strict=args.strict,
-                    batch_size=batch_size)
-                if len(dataset) == 0:
-                    dataset = None
-            datasets[i] = dataset
-        template.model = origin_template_model
+            for i, dataset in enumerate(datasets):
+                if dataset is None:
+                    continue
+                if i == 1 and predict_with_generate:
+                    # val_dataset
+                    continue
+                if not args.lazy_tokenize and not args.streaming:
+                    # Compatible with cached_dataset, only additionally write length here.
+                    preprocessor_cls = (
+                        EncodePreprocessor if args.truncation_strategy == 'split' else AddLengthPreprocessor)
+                    preprocessor = preprocessor_cls(template=template)
+                    batch_size = 100 if args.model_meta.is_multimodal else 1000
+                    dataset = preprocessor(
+                        dataset,
+                        num_proc=None if model_dependent_template else args.dataset_num_proc,
+                        load_from_cache_file=args.load_from_cache_file,
+                        strict=args.strict,
+                        batch_size=batch_size)
+                    if len(dataset) == 0:
+                        dataset = None
+                datasets[i] = dataset
+        finally:
+            template.model = origin_template_model
 
         return datasets
 

@@ -46,11 +46,25 @@ For video support (multimodal decision models), `ffmpeg` and `ffprobe` must also
 | StartLux | `startlux` | Merged Qwen3.5 hybrid (vision tower, causal) | `decision_config.json` (26 letter token ids + per-kind read-out temperatures) | `distill_rps` |
 | H2O-4B | `h2o` | Qwen3.5-4B hybrid with the released LoRA already merged | `label_rows.safetensors` (fixed 255×hidden readout) + `serve_config.json` (255 labels + per-kind temperatures) | `scoring` |
 | D3-Flash | `d3` | Qwen3.5 hybrid | `readout.safetensors` (trainable 255-row FP32 readout) + `decision_config.json` | `scoring` |
+| GS1 | `gs1` | Native GS1 Qwen3.5 hybrid checkpoint | Native GS1 decision head (saved with the backbone) | `gs1` |
 
 Developers can convert any CausalLM into a decision model by specifying:
 
 ```shell
 USE_SWIFT_V5=0 swift sft --task_type decision
+```
+
+10. GS1: native Qwen3.5 hybrid decision models. The training integration currently supports text states
+   - [0.8B](https://huggingface.co/bigai/GS1-0.8B) / [2B](https://huggingface.co/bigai/GS1-2B) / [4B](https://huggingface.co/bigai/GS1-4B) / [9B](https://huggingface.co/bigai/GS1-9B)
+
+GS1 uses the checkpoint native prompt compiler, hybrid backbone, and cross-attention decision head. It trains with `distribution_NLL + GS1_BRIER_WEIGHT * expected_Brier`, with a default coefficient of 1.0. The integration currently supports text states only.
+
+```shell
+GS1_BRIER_WEIGHT=1.0 swift sft \
+  --model bigai/GS1-0.8B --model_type gs1 --task_type decision \
+  --external_plugins examples/v4/train/decision/dataset.py \
+  --dataset gs1_demo --loss_type gs1 \
+  --tuner_type full --freeze_vit true --padding_side left
 ```
 
 ## Loss Functions
@@ -77,6 +91,16 @@ When $t_q$ is a soft target, this equals $\mathrm{KL}(t_q \| p_q)$ (dropping the
 The shared cross-entropy is computed with FP32 masked `log_softmax`, without clipping probabilities. This preserves corrective gradients for confidently wrong predictions, including with BF16 logits. Padding and rows with no valid options contribute zero loss and gradient.
 
 ### Loss Details
+
+**gs1**:
+
+$$
+\mathcal{L}_{\mathrm{GS1}} = \frac{1}{|Q|} \sum_{q \in Q} \left[-\sum_k t_q^{(k)} \log p_q^{(k)} + w_b \left(\sum_k (p_q^{(k)} - t_q^{(k)})^2 + 1 - \sum_k (t_q^{(k)})^2\right)\right]
+$$
+
+- NLL uses the target distribution over each question's valid options.
+- The expected multiclass Brier term is weighted by `GS1_BRIER_WEIGHT` (default `1.0`), set through the environment variable.
+- GS1 training uses text states and left padding. `--freeze_vit true` freezes the unused vision tower, and the GS1 training hook keeps the inference-only calibrator frozen after tuner preparation.
 
 **distill_rps**:
 
