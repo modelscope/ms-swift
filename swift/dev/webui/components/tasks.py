@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 from typing import Any, Dict
 
+from swift.dev.utils.logger import get_logger
 from ..component import ComponentError, TaskComponent
 
-logger = logging.getLogger(__name__)
+logger = get_logger()
 
 
 class MergeTask(TaskComponent):

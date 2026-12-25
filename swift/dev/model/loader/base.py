@@ -10,7 +10,7 @@ import re
 import torch
 from dataclasses import dataclass, field
 from transformers import AutoConfig, AutoProcessor, AutoTokenizer, PretrainedConfig, PreTrainedModel
-from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, Union
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple, Type, Union
 
 from swift.dev.utils import get_logger
 from swift.dev.utils.tags import validate_tags
@@ -636,6 +636,10 @@ class ModelLoader:
     # ``module:attr`` worker-startup hooks: the process-local Auto* registrations build_config performs on the
     # driver, run once in every worker before the pickled config is deserialised (published before Ray starts).
     worker_setup_hooks: Sequence[str] = ()
+    # Checkpoint architecture -> (vLLM architecture, model_type) for an isomorphic implementation,
+    # consulted by build_sampler only when the installed vLLM does not register the checkpoint's own
+    # architecture. Family knowledge lives here; the builder carries no model-specific routing.
+    vllm_arch_aliases: Mapping[str, Tuple[str, str]] = {}
 
     # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
     # Each may be an ordered spec sequence: the first that resolves wins (see `_import_candidates`).

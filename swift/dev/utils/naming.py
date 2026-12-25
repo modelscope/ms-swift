@@ -10,6 +10,10 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Mapping, Optional, Type
 
+from swift.dev.utils.logger import get_logger
+
+logger = get_logger()
+
 _FLASH_PIN_FLAGS = {2: 'is_installed', 3: 'v3_is_installed', 4: 'v4_is_installed'}
 FLASH_PIN_SUPPORTED_VERSIONS = frozenset(_FLASH_PIN_FLAGS)
 _FLASH_PIN_PREFIXES = ('flash_attention_', 'flash_')
@@ -326,13 +330,23 @@ def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Opt
         # Under fp32 TE's dtype filter kills flash and mcore's flash branch disables fused/unfused
         # too; an unrequested default must not crash, so fall back to auto. Explicit flash fails fast.
         if mixed_precision == 'no':
-            import logging
-
-            logging.getLogger(__name__).warning(
-                'attn_impl unset with fp32 weights: the legacy-parity default (flash) is killed by '
-                "transformer_engine's fp32 dtype filter, and mcore's flash branch disables the fused and "
-                'unfused backends too -- falling back to attention_backend=auto (TE picks the native '
-                'unfused kernel). Set --attn_impl explicitly to pin a backend.')
+            logger.warning('attn_impl unset with fp32 weights: the legacy-parity default (flash) is killed by '
+                           "transformer_engine's fp32 dtype filter, and mcore's flash branch disables the fused and "
+                           'unfused backends too -- falling back to attention_backend=auto (TE picks the native '
+                           'unfused kernel). Set --attn_impl explicitly to pin a backend.')
+            return AttnBackend.auto
+        # Same trap without any flash-attn installed: mcore's flash branch zeros NVTE_FUSED_ATTN and
+        # NVTE_UNFUSED_ATTN, so TE finds no backend at the first forward and raises. An unrequested
+        # default falls back to auto (TE picks cuDNN fused); an explicit flash request still fails fast.
+        # TE's flash backend serves FA2/FA3/FA4 alike, so any installed version keeps the default;
+        # transformers exposes a per-version probe (older releases only the FA2 one).
+        from transformers.utils import import_utils as _import_utils
+        _fa_probes = ('is_flash_attn_2_available', 'is_flash_attn_3_available', 'is_flash_attn_4_available')
+        if not any(getattr(_import_utils, name, lambda: False)() for name in _fa_probes):
+            logger.warning('attn_impl unset and no flash-attn (v2/v3/v4) is installed: the legacy-parity default '
+                           "(flash) would disable every TE backend (mcore's flash branch zeros NVTE_FUSED_ATTN and "
+                           'NVTE_UNFUSED_ATTN) -- falling back to attention_backend=auto. Install flash-attn or '
+                           'set --attn_impl explicitly to pin a backend.')
             return AttnBackend.auto
         return AttnBackend.flash
     key = str(attn_impl).lower()

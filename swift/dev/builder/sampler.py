@@ -268,6 +268,42 @@ def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwarg
     kwargs.setdefault('convert', 'classify')
 
 
+def _route_vllm_arch_alias(model_config: 'ModelConfig', loader: Any, kwargs: Dict[str, Any]) -> None:
+    """Route a checkpoint onto the family-declared isomorphic vLLM implementation.
+
+    A family may publish ``vllm_arch_aliases`` (checkpoint architecture -> (vLLM architecture,
+    model_type)) when its checkpoint is the same network another release name already implements
+    in vLLM. The override fires only when the installed vLLM lacks the checkpoint's own
+    architecture and registers the declared target; ``model_type`` travels with it because vLLM
+    selects its config class by ``model_type`` and type-checks it in ``get_hf_config``. An explicit
+    caller ``hf_overrides`` wins, and a vLLM that registers the checkpoint natively needs no route.
+    """
+    aliases = getattr(loader, 'vllm_arch_aliases', None) or {}
+    if not aliases or 'hf_overrides' in kwargs:
+        return
+    from swift.dev.builder.model import _build_hf_config
+    try:
+        config = _build_hf_config(model_config)
+    except Exception as exc:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+        logger.warning(f'vLLM arch alias routing: config probe failed ({exc!r}); leaving architecture unchanged.')
+        return
+    archs = getattr(config, 'architectures', None) or []
+    if not archs or archs[0] not in aliases:
+        return
+    from vllm.model_executor.models.registry import ModelRegistry
+    supported = ModelRegistry.get_supported_archs()
+    if archs[0] in supported:
+        return
+    target, model_type = aliases[archs[0]]
+    if target not in supported:
+        logger.warning(f'vLLM arch alias routing: vLLM has no {target} implementation; '
+                       'leaving architecture unchanged.')
+        return
+    kwargs.setdefault('hf_overrides', {'architectures': [target], 'model_type': model_type})
+    logger.info(f'vLLM arch alias routing: vLLM lacks {archs[0]}; serving it as {target} '
+                '(family-declared isomorphic implementation).')
+
+
 def build_sampler(
     model_config: ModelConfig,
     *,
@@ -363,6 +399,8 @@ def build_sampler(
                 # A class name survives Ray/JSON and replays the full family construction lifecycle.
                 cls = type(loader)
                 kwargs.setdefault('model_loader', f'{cls.__module__}:{cls.__name__}')
+            elif engine == 'vllm':
+                _route_vllm_arch_alias(model_config, loader, kwargs)
 
     validate_capabilities = getattr(template, 'require_capabilities', None)
     if validate_capabilities is not None:

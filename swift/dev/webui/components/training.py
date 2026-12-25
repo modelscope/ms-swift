@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import threading
 from typing import Any, Dict, List, Optional
 
+from swift.dev.utils.logger import get_logger
 from ..component import ComponentError, StageComponent, slot_values
 from ..numeric import LaneRef, deref, is_lazy, lane_rows
 from ..registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
 
-logger = logging.getLogger(__name__)
+logger = get_logger()
 
 #: One serialisation gate per model actor: the checkpoint engine's ACTIVE channel is actor-wide
 #: mutable state, so concurrent manager flows on one actor must not interleave activations.
