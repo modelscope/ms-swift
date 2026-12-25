@@ -113,20 +113,17 @@ register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_c
 
 
 class HY4FlashTemplate(Template):
+    image_token_id = 120120
+    video_token_id = 120124
+    use_model = True
+    requires_mm_token_type_ids = True
+    support_padding_free = False
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
 
     def _remove_thinking_content(self, content, thinking_suffix='</think:opensource>'):
         return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)
-
-
-class HY4FlashVLTemplate(HY4FlashTemplate):
-    image_token_id = 120120
-    video_token_id = 120124
-    use_model = True
-    requires_mm_token_type_ids = True
-    support_padding_free = False
 
     def replace_tag(self, media_type, index, inputs):
         if media_type == 'image':
@@ -181,19 +178,18 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
         return {'position_ids': self._concat_text_position_ids(positions)}
 
 
-for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl', HY4FlashVLTemplate)):
-    register_template(
-        TemplateMeta(
-            name,
-            prefix=[],
-            system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
-            prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
-            response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
-            chat_sep=['<｜hy_end:opensource｜>'],
-            suffix=['<｜hy_end:opensource｜>'],
-            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
-            thinking_prefix='<think:opensource>',
-            non_thinking_prefix='<think:opensource></think:opensource>',
-            train_final_think_block='<think:opensource></think:opensource>',
-            template_cls=template_cls,
-        ))
+register_template(
+    TemplateMeta(
+        'hy_v4_flash',
+        prefix=[],
+        system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
+        prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
+        response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
+        chat_sep=['<｜hy_end:opensource｜>'],
+        suffix=['<｜hy_end:opensource｜>'],
+        default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
+        thinking_prefix='<think:opensource>',
+        non_thinking_prefix='<think:opensource></think:opensource>',
+        train_final_think_block='<think:opensource></think:opensource>',
+        template_cls=HY4FlashTemplate,
+    ))
