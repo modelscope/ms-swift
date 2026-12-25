@@ -875,6 +875,24 @@ def test_colocate_sampler_spec_leaves_an_engine_it_cannot_split_to_validation():
     assert rollout.sampler_parallel_spec == 'dp1'
 
 
+def test_colocate_sampler_spec_uses_sampler_axes_for_training_only_layouts():
+    """A trainer layout with cp/sp/ep must not be copied into sampler_parallel_spec; under colocate
+    every trainer card holds one sampler replica, written with the sampler's supported dp axis."""
+    for spec in ('tp2', 'dp1cp2', 'dp1tp2sp', 'dp2ep2'):
+        rollout = RolloutConfig(sampler_mode='colocate')
+        process_configs(
+            ModelConfig(model='m'),
+            TemplateConfig(),
+            DatasetConfig(),
+            TrainConfig(),
+            DistributedConfig(parallel_spec=spec),
+            rollout_config=rollout,
+        )
+        assert rollout.sampler_parallel_spec == 'dp2', spec
+        assert (rollout.vllm_tensor_parallel_size, rollout.vllm_pipeline_parallel_size,
+                rollout.vllm_data_parallel_size) == (1, 1, 2), spec
+
+
 def test_colocate_sampler_spec_waits_for_a_declared_card_count():
     """Nothing declares the trainer's cards (a local run): no layout is written, not 'dpNone'."""
     rollout = RolloutConfig(sampler_mode='colocate')
