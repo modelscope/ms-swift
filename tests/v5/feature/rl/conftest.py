@@ -274,6 +274,14 @@ def tiny_vl(tmp_path_factory):
     return build_tiny_multimodal(str(dest), model_type='qwen2_5_vl', model_id='Qwen/Qwen2.5-VL-3B-Instruct')
 
 
+@pytest.fixture(scope='session')
+def tiny_omni(tmp_path_factory):
+    """A tiny random-weight Qwen2.5-Omni checkpoint (thinker + talker) for the audio RL dimension."""
+    from tests.v5.tiny_loader import build_tiny_multimodal
+    dest = tmp_path_factory.mktemp('tiny_omni') / 'model'
+    return build_tiny_multimodal(str(dest), model_type='qwen2_5_omni', model_id='Qwen/Qwen2.5-Omni-3B')
+
+
 @pytest.fixture
 def write_jsonl():
     """Return a writer that dumps a list of row dicts to a ``.jsonl`` path."""
@@ -412,6 +420,15 @@ def write_image(path, size: int = 56) -> str:
     return str(path)
 
 
+def write_audio(path, seconds: float = 1.0, sampling_rate: int = 16000) -> str:
+    """A tiny deterministic mono wav on disk, long enough for the audio tower to emit patches."""
+    import numpy as np
+    import soundfile as sf
+    t = np.arange(int(round(seconds * sampling_rate))) / sampling_rate
+    sf.write(str(path), (0.1 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), sampling_rate)
+    return str(path)
+
+
 def multimodal_prompt_rows(image_paths: List[str]) -> List[dict]:
     """VL GRPO/RFT prompts: an ``<image>`` placeholder plus a parallel ``images`` column, the form
     ``to_trajectory`` threads onto the rollout Trajectory. The template validates the placeholder /
@@ -424,6 +441,19 @@ def multimodal_prompt_rows(image_paths: List[str]) -> List[dict]:
         }],
         'images': [image_paths[i % len(image_paths)]],
     } for i in range(len(image_paths))]
+
+
+def audio_prompt_rows(audio_paths: List[str]) -> List[dict]:
+    """Omni audio GRPO prompts: an ``<audio>`` placeholder plus a parallel ``audios`` column, the
+    form ``to_trajectory`` threads onto the rollout Trajectory. ``audios`` stays in ``prompt_extras``
+    so a reward can assert it survived to scoring."""
+    return [{
+        'messages': [{
+            'role': 'user',
+            'content': '<audio>Describe this audio in one short sentence.'
+        }],
+        'audios': [audio_paths[i % len(audio_paths)]],
+    } for i in range(len(audio_paths))]
 
 
 @pytest.fixture
@@ -453,5 +483,9 @@ def rl_data(tmp_path, write_jsonl):
         def multimodal(self, n_images: int = 2):
             images = [write_image(tmp_path / f'img_{i}.png') for i in range(n_images)]
             return write_jsonl(tmp_path / 'vl_prompts.jsonl', multimodal_prompt_rows(images))
+
+        def audio(self, n_audios: int = 2):
+            audios = [write_audio(tmp_path / f'aud_{i}.wav') for i in range(n_audios)]
+            return write_jsonl(tmp_path / 'audio_prompts.jsonl', audio_prompt_rows(audios))
 
     return _RLData()
