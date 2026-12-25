@@ -42,3 +42,31 @@ class HY4FlashVLLoader(HY4FlashLoader):
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model=['model.language_model', 'lm_head'], vision_tower='model.vision_tower')
+
+    def prepare_model_for_training(self, model, strategy) -> None:
+        from twinkle.model.transformers.strategy import NativeFSDPStrategy
+
+        from swift.dev.utils import get_env_args
+
+        if isinstance(strategy, NativeFSDPStrategy) and get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, False):
+            self._offload_engram_embedding(model)
+
+    def _offload_engram_embedding(self, model) -> None:
+        from transformers.models.hy_v4_flash import modeling_hy_v4_flash as hy4
+        from twinkle.model.host_embedding import HostEmbedding
+        from twinkle.utils.safetensors import SafetensorLazyLoader
+
+        with SafetensorLazyLoader(self.model_info.model_dir) as loader:
+            state = loader.get_state_dict()
+            for layer in model.modules():
+                if not isinstance(layer, hy4.HYV4FlashEngramLayer):
+                    continue
+                group = layer.multi_head_embedding
+                table = group.embedding
+                if isinstance(table, HostEmbedding):
+                    continue
+                # Non-source ranks still have meta weights before FSDP captures the model state.
+                if table.weight.is_meta:
+                    key = f'model.layers.{layer.layer_id - 1}.engram_layer.multi_head_embedding.embedding.weight'
+                    table.load_state_dict({'weight': state[key].load().to(table.weight.dtype)}, assign=True)
+                group.embedding = HostEmbedding(table)
