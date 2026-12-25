@@ -818,6 +818,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 raise ValueError('decision training rows need `target_probs` (the per-question gold '
                                  'distributions); this row carries none. Label the row, or run it as inference.')
             encoded['target_probs'] = target_probs
+            # Cached rows may be packed later. Twinkle plans micro-batch weights before collation.
+            encoded['decision_meta']['num_labeled_questions'] = sum(1 for q in target_probs
+                                                                    if q is not None and sum(q) > 0)
         return encoded
 
     def encode(
@@ -2619,6 +2622,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
         labels = encoded.get('labels')
         length = self._get_length(input_ids, labels)
         if self.max_length is not None and length > self.max_length:
+            # Decision families may trim state during encoding. Further slicing invalidates readout positions.
+            if self.task_type == 'decision' and self.truncation_strategy in {'left', 'right', 'split'}:
+                message = (f'Decision records exceeding max_length={self.max_length} are rejected because '
+                           f'truncation_strategy={self.truncation_strategy!r} can invalidate readout positions. '
+                           'Shorten the state or increase max_length.')
+                logger.warning_once(message)
+                raise MaxLengthError(f'{message} Record length: {length}.')
             if self.truncation_strategy in {'right', 'left'}:
                 input_ids, labels = self._truncate(
                     input_ids, labels, encoded, truncation_strategy=self.truncation_strategy)
@@ -3087,7 +3097,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
             flat['question_spans'].extend(meta.get('question_spans') or [])
             flat['option_spans'].extend(meta.get('option_spans') or [])
             if nq:
-                max_opt = max(max_opt, max(n_options))
+                max_opt = max(max_opt, max(n_options), meta.get('max_opt', 0))
         flat['max_opt'] = max_opt
 
         if packed_lengths is not None:

@@ -1,7 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import math
 import platform
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -80,6 +82,7 @@ def build_dataloaders(dataset_config: DatasetConfig,
                 train_config,
                 distributed_config,
                 is_val=is_val,
+                packed_decision=dataset_config.packing and template.task_type == 'decision',
                 device_mesh=device_mesh,
                 collate_fn=collate_fn))
     return tuple(loaders)
@@ -231,12 +234,32 @@ def _prepare_split_dataset(raw: Any,
     return enc
 
 
+def _collate_decision_packs(packs, *, width, tail_size, dataset, is_val):
+    """Complete the last DP round without changing sampler order or checkpoint offsets."""
+    from swift.dev.dataset.packing import unlabeled_decision_pack
+
+    # The driver sees all packs. Local workers see only their slice, possibly empty.
+    target = tail_size
+    if width > 1:
+        target = width if is_val else math.ceil(len(packs) / width) * width
+    if len(packs) < target:
+        source = packs[0] if packs else dataset[0]
+        packs = list(packs) + [unlabeled_decision_pack(source) for _ in range(target - len(packs))]
+    if is_val and width > 1:
+        # Align option masks before Ray splits the batch. Heads pad missing options with False.
+        max_opt = max((n for pack in packs for row in pack for n in row['decision_meta']['n_options']), default=0)
+        return [[dict(row, decision_meta=dict(row['decision_meta'], max_opt=max_opt)) for row in pack]
+                for pack in packs]
+    return packs
+
+
 def _build_split_dataloader(dataset: Any,
                             dataset_config: DatasetConfig,
                             train_config: TrainConfig,
                             distributed_config: DistributedConfig,
                             *,
                             is_val: bool,
+                            packed_decision: bool = False,
                             device_mesh: Optional['DeviceMesh'] = None,
                             collate_fn: Optional[Callable] = None) -> Any:
     """Apply batch layout, sampler, worker, and collate options to one prepared Dataset."""
@@ -276,6 +299,27 @@ def _build_split_dataloader(dataset: Any,
         worker_kwargs['persistent_workers'] = dataset_config.dataloader_persistent_workers
         if dataset_config.dataloader_prefetch_factor is not None:
             worker_kwargs['prefetch_factor'] = dataset_config.dataloader_prefetch_factor
+    drop_last = dataset_config.dataloader_drop_last or _drop_last(distributed_config)
+    dp = global_batch_size // batch_size
+    if packed_decision and dp > 1:
+        local = distributed_config.mode == 'local'
+        if local and dataset_config.streaming:
+            # StreamShardDataset slices before collation. Drop a short batch globally or give every rank work.
+            if drop_last:
+                worker_kwargs['min_batch_size'] = global_batch_size
+            else:
+                enc.decision_dp_size = dp
+                if is_val:
+                    enc.decision_eval_batch_size = global_batch_size
+        elif not drop_last or (is_val and not local):
+            tail = len(enc) % global_batch_size if local else 0
+            worker_kwargs['min_batch_size'] = 1
+            collate_fn = partial(
+                _collate_decision_packs,
+                width=1 if local else dp,
+                is_val=is_val,
+                tail_size=1 if is_val else math.ceil(tail / dp),
+                dataset=enc if 0 < tail < dp else None)
     return DataLoader(
         enc,
         batch_size=global_batch_size,
@@ -290,7 +334,7 @@ def _build_split_dataloader(dataset: Any,
         max_retries=0 if dataset_config.strict else 20,
         collate_fn=collate_fn or _identity_collate,
         shuffle=dl_shuffle and not dataset_config.streaming,
-        drop_last=dataset_config.dataloader_drop_last or _drop_last(distributed_config),
+        drop_last=drop_last,
         num_workers=num_workers,
         pin_memory=dataset_config.dataloader_pin_memory,
         **worker_kwargs,
