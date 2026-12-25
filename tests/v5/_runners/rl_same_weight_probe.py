@@ -191,6 +191,7 @@ def _evaluate_p1(ids, trainer_arr, engine_logprobs, placeholder_ids):
             if engine_logprobs[pos] is not None:
                 pairs.append((pos, float(trainer_arr[pos - 1]), float(engine_logprobs[pos])))
         out[name] = _metrics(pairs)
+        out[name]['expected_count'] = len(positions)
     bad = []
     for pos in groups['all']:
         if engine_logprobs[pos] is None:
@@ -242,7 +243,7 @@ def _p2_stage(template, model, sampler, prompt_feat, prompt_ids, max_new_tokens)
 
 
 def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, prompt_ids, full_ids, trainer_arr,
-                     eng_lp, response_tokens):
+                     eng_lp, response_tokens, placeholder_ids):
     from twinkle.data_format.sampling import SamplingParams
 
     if not (spec['has_media'] and media_alt is not None):
@@ -260,7 +261,10 @@ def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, pro
         rec['errors'].append('alt media engine ids mismatch')
         return
     alt_arr = _trainer_logps(model, [copy.deepcopy(alt_trainer)])
-    positions = [p for p in range(1, len(full_ids))
+    last_media = max((i for i, tok in enumerate(full_ids) if tok in placeholder_ids), default=-1)
+    # Positions before/at the media placeholders are prompt-only; the media effect shows on text
+    # tokens after the last media item and in the response.
+    positions = [p for p in range(last_media + 1, len(full_ids))
                  if eng_lp[p] is not None and resp_alt.prompt_logprobs[p] is not None]
     t_delta = np.asarray([float(trainer_arr[p - 1] - alt_arr[p - 1]) for p in positions])
     e_delta = np.asarray([float(eng_lp[p] - resp_alt.prompt_logprobs[p]) for p in positions])
@@ -317,7 +321,7 @@ def _run_case(family, template, model, sampler, placeholder_ids, spec, response_
     if rec['p1']['all'].get('mismatch_gt_0.1', 0.0) > 0.0:
         rec['drift'] = True
     _run_media_stage(family, template, model, sampler, rec, spec, media_alt, prompt_ids, full_ids, trainer_arr, eng_lp,
-                     response_tokens)
+                     response_tokens, placeholder_ids)
 
     p2 = _p2_stage(template, model, sampler, prompt_feat, prompt_ids, spec['max_new_tokens'])
     rec['p2'] = p2
@@ -354,6 +358,7 @@ def _summarize(recs):
     p2 = [r['p2']['metrics'] for r in recs if r.get('p2', {}).get('metrics')]
     media = [r['media_sensitivity'] for r in recs if r.get('media_sensitivity')]
     p1_tokens = sum(m.get('count', 0) for m in p1)
+    p1_tokens_expected = sum(m.get('expected_count', 0) for m in p1)
     p1_mism = sum(round(m.get('mismatch_gt_0.1', 0.0) * m.get('count', 0)) for m in p1)
     p2_tokens = sum(m.get('count', 0) for m in p2)
     p2_means = [m['mean_abs'] for m in p2]
@@ -367,6 +372,7 @@ def _summarize(recs):
         'p1_p95_abs_max': float(np.max([m['p95_abs'] for m in p1])) if p1 else None,
         'p1_token_max_abs': float(np.max([m['max_abs'] for m in p1])) if p1 else None,
         'p1_tokens': int(p1_tokens),
+        'p1_tokens_expected': int(p1_tokens_expected),
         'p1_mismatch_gt_0.1_tokens': int(p1_mism),
         'p2_mean_abs_avg': float(np.mean(p2_means)) if p2 else None,
         'p2_mean_abs_median': float(np.median(p2_means)) if p2 else None,

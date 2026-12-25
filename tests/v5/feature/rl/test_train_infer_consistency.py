@@ -6,12 +6,12 @@ Each case spawns ``tests/v5/_runners/rl_same_weight_probe.py`` on the tiny check
 own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
 
   case | input | expected | failure it kills
-  dense | tiny_qwen2_5, 4 specs | P1 mean<=2e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
+  dense | tiny_qwen2_5, 4 specs | P1 mean<=3e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
   refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2; ver 2 | sync misses / merge loss
-  refit lora_only | enable_lora, adapter sync | presync drift; post<=2e-3; ver 1->2 | skip_base_sync/enable_lora broken
+  refit lora_only | enable_lora, adapter sync | presync drift; post<=3e-3; ver 1->2 | skip_base_sync/enable_lora broken
 """
 import json
 import os
@@ -26,8 +26,9 @@ os.environ.setdefault('SWIFT_AUDIO_LOAD_BACKEND', 'soundfile_pyav')
 RUNNER = Path(__file__).resolve().parents[2] / '_runners' / 'rl_same_weight_probe.py'
 P1_BUDGET = 1.5e-2
 P2_MEDIAN_BUDGET = 5e-2
-DENSE_P1_BUDGET = 2e-3
-LORA_ONLY_P1_BUDGET = 2e-3
+# ~2x the 10-cycle observed dense baseline/post max (0.65e-3..1.43e-3 / 1.42e-3).
+DENSE_P1_BUDGET = 3e-3
+LORA_ONLY_P1_BUDGET = 3e-3
 
 #: (fixture, model_type, template, family, p1 budget, has media)
 FAMILIES = [
@@ -65,10 +66,13 @@ def _run_probe(request, tmp_path, fixture_name, model_type, template, family, mo
 def _assert_same_weight(stage, family, p1_budget, has_media):
     assert stage['ids_all_match'], f'{family}: prompt/decode token ids diverged'
     assert stage['ok'] == stage['cases'] and stage['cases'] > 0, f'{family}: not all cases ran: {stage}'
+    assert stage['p1_tokens_expected'] > 0 and stage['p1_tokens'] >= stage['p1_tokens_expected'], (
+        f'{family}: P1 token coverage {stage["p1_tokens"]}/{stage["p1_tokens_expected"]}: {stage}')
     assert stage['p1_mismatch_gt_0.1_tokens'] == 0, f'{family}: token logprob gap > 0.1: {stage}'
     assert stage['p1_mean_abs_avg'] <= p1_budget, f'{family}: P1 mean {stage["p1_mean_abs_avg"]} > {p1_budget}'
-    if stage['p2_mean_abs_median'] is not None:  # greedy may emit EOS at step 0 on random weights
-        assert stage['p2_mean_abs_median'] <= P2_MEDIAN_BUDGET, f'{family}: P2 median {stage["p2_mean_abs_median"]}'
+    assert stage['p2_tokens'] > 0 and stage['p2_mean_abs_median'] is not None, (
+        f'{family}: P2 produced no comparable tokens (all-EOS?): {stage}')
+    assert stage['p2_mean_abs_median'] <= P2_MEDIAN_BUDGET, f'{family}: P2 median {stage["p2_mean_abs_median"]}'
     if has_media:
         assert stage['media_checked'] > 0 and stage['media_changed'] == stage['media_checked'], (
             f'{family}: media did not change logprobs on both sides: {stage}')
@@ -111,7 +115,7 @@ def test_refit_merged_round_trip_restores_consistency(request, tmp_path, fixture
             f'{family}: {tag} did not show the adapter drift: {stage["p1_mean_abs_avg"]} vs baseline {baseline}')
         assert stage['p1_mismatch_gt_0.1_tokens'] > 0
     for tag in ('post_sync_1', 'post_sync_2'):
-        _assert_same_weight(stages[tag], family, P1_BUDGET, has_media=False)
+        _assert_same_weight(stages[tag], family, p1_budget, has_media=False)
         assert stages[tag]['drift'] == 0
     assert [s['version'] for s in result['syncs']] == [1, 2]
     assert all(s['seconds'] > 0 for s in result['syncs'])

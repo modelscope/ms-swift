@@ -451,3 +451,41 @@ def test_builder_applies_rope_and_dtype_on_the_prepared_loader_config(tmp_path):
     assert config.torch_dtype == torch.bfloat16
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['type'] == 'linear'
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['factor'] == 2.0  # ceil(128 / 64)
+
+def test_omni_process_model_initializes_missing_inference_ignore_keys(monkeypatch):
+    """Some transformers 5.x Omni configs omit ``keys_to_ignore_at_inference``; the loader hook must
+    initialize it on the outer and thinker configs without duplicating entries."""
+    from types import SimpleNamespace
+
+    from transformers import Qwen2_5OmniConfig
+
+    from swift.dev.model.loader.base import ModelLoader
+    from swift.dev.model.loader.qwen import _QwenOmniLoader
+
+    config = Qwen2_5OmniConfig()
+    if hasattr(config, 'keys_to_ignore_at_inference'):
+        pytest.skip('this transformers version declares keys_to_ignore_at_inference')
+
+    class _Thinker:
+
+        def generate(self, *args, **kwargs):
+            pass
+
+        def get_input_embeddings(self, *args, **kwargs):
+            pass
+
+        def gradient_checkpointing_enable(self, *args, **kwargs):
+            pass
+
+        def forward(self, *args, **kwargs):
+            pass
+
+    monkeypatch.setattr(ModelLoader, 'process_model', lambda self, model: model)
+    model = SimpleNamespace(config=config, thinker=_Thinker())
+    loader = _QwenOmniLoader.from_model_dir('/unused')
+    loader.process_model(model)
+    loader.process_model(model)
+    for cfg in (config, config.thinker_config):
+        assert cfg.keys_to_ignore_at_inference.count('hidden_states') == 1
+        assert cfg.keys_to_ignore_at_inference.count('attention_mask') == 1
+    assert model.config.talker_config.pad_token_id is None
