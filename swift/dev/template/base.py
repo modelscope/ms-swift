@@ -1231,7 +1231,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
         token = ids.get('audio')
         if token is not None and media.audios:
             expected = len(media.audios)
-            if (mm_processor_kwargs or {}).get('use_audio_in_video'):
+            use_audio_in_video = (mm_processor_kwargs or {}).get('use_audio_in_video')
+            if use_audio_in_video is None:
+                # Non-vLLM engine modes drop mm_processor_kwargs from the encoded feature; the
+                # template's own flag still owns whether a video carries its soundtrack.
+                use_audio_in_video = getattr(self, 'use_audio_in_video', False)
+            if use_audio_in_video:
                 # The video placeholder owns its soundtrack; no separate audio placeholder is emitted.
                 expected -= len(media.videos)
             found = engine_ids.count(token)
