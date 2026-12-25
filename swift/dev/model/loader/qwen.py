@@ -1169,7 +1169,15 @@ class _QwenOmniLoader(Qwen2VLLoader):
         model = super().process_model(model)
         self.delegate_to_submodel(model, 'thinker')
         # These intermediates are not returnable tensors; keep them out of the inference outputs.
-        model.config.keys_to_ignore_at_inference += ['hidden_states', 'attention_mask']
+        # transformers>=5.23 no longer declares `keys_to_ignore_at_inference` on Omni configs.
+        configs = [model.config]
+        thinker_config = getattr(model.config, 'thinker_config', None)
+        if thinker_config is not None:
+            configs.append(thinker_config)
+        for config in configs:
+            if not hasattr(config, 'keys_to_ignore_at_inference'):
+                config.keys_to_ignore_at_inference = []
+            config.keys_to_ignore_at_inference += ['hidden_states', 'attention_mask']
         model.config.talker_config.pad_token_id = None
         return model
 
