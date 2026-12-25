@@ -54,7 +54,8 @@ CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
 通用约定：
 
 - `role` 取值为 `system`，`user`，`assistant`，`tool_call`，`tool_response`，`tool`；`tool_response` 与 `tool` 等价。`content` 不能为 `null`。
-- 每条消息允许的键只有 `role`，`content`，`loss`，`loss_scale`，`reasoning_content`，其他键在预处理时被删除。
+- 预处理保留 `role`、`content`、`loss`、`loss_scale` 和 `reasoning_content`。工具消息还会保留已有的 `name`、`tool_call_id`、`toolset_name`、`status`、`is_error`、`namespace`、`caller` 和 `async`。
+- 模板优先使用工具结果的显式 `name`，缺失时按 `tool_call_id` 从调用中恢复。仅当并行调用和结果的 ID 完整、唯一且一一对应时，才会按调用顺序重排结果。
 - system 消息可选。数据中的 system 优先于命令行 `--system`，最后使用模板默认值。
 - 多模态媒体写在消息的 `content` 内，使用 OpenAI 的 content parts 形式，这是标准写法，见 [多模态](#多模态)。顶层 `images`/`videos`/`audios` 列配合 `<image>` 占位符是兼容写法，见下文 [兼容常见格式](#兼容常见格式)；同一行只能使用其中一种，两者同时出现会报错。
 - 未识别的列不会被删除，会随样本透传给奖励函数，metric 等下游组件。
@@ -377,13 +378,15 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 {"conversations": [{"from": "system", "value": "你是一个有用的助手"}, {"from": "human", "value": "你好"}, {"from": "gpt", "value": "你好！"}]}
 ```
 
-角色值的别名会自动映射：`user`，`human` → user；`assistant`，`gpt`，`bot`，`chatgpt` → assistant；`tool_call`，`function_call` → tool_call；`tool_response`，`tool`，`function_response`，`observation`，`observations` → tool_response；`system` → system。每条消息上的 `loss`，`loss_scale`，`reasoning_content` 会保留。
+角色值的别名会自动映射：`user`，`human` → user；`assistant`，`gpt`，`bot`，`chatgpt` → assistant；`tool_call`，`function_call` → tool_call；`tool_response`，`tool`，`function`，`function_response`，`observation`，`observations` → tool_response；`system` → system。每条消息上的 `loss`，`loss_scale`，`reasoning_content` 会保留。
 
 **OpenAI 工具调用格式**。assistant 消息的 `tool_calls` 展开为多条 `tool_call` 消息，`content` 为 `{"name": ..., "arguments": ...}` 对象，`arguments` 为 JSON 字符串时会被解析；assistant 自身的 `content` 非空时保留为紧邻在前的一条 assistant 消息：
 
 ```jsonl
-{"messages": [{"role": "user", "content": "天气如何？"}, {"role": "assistant", "content": null, "tool_calls": [{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "content": "晴"}]}
+{"messages": [{"role": "user", "content": "天气如何？"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "晴"}]}
 ```
+
+Chat Completions 也支持旧版 `function_call` 和 `function` 角色的结果。使用 Responses API 时，把 `function_call`、`custom_tool_call` 及对应的 `*_output` 项按顺序放入数据集的 `messages` 数组。配对使用 `call_id`，每一项的 `id` 只标识该项。两种格式的自定义工具均以单个字符串参数 `{"input": "..."}` 保留原文，不执行自定义语法校验。
 
 **OpenAI 多模态 content parts**。`content` 为 `{"type": "text"|"image_url"|"video_url"|"audio_url", ...}` 列表时，`*_url` 块按原顺序改写为 `<image>`，`<video>`，`<audio>` 占位符，媒体地址提升到顶层 `images`，`videos`，`audios` 列，由模板编码：
 
@@ -396,6 +399,8 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 ```jsonl
 {"messages": [{"role": "user", "content": [{"type": "text", "text": "图片中有什么？"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "<base64>"}}]}, {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "inspect_image", "input": {}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "阳光明媚的海滩。"}]}]}
 ```
+
+转换器将 Anthropic 的 `id` 和 `tool_use_id` 映射到 `tool_call_id`，并将 `status` 或 `is_error` 保留为元数据。工具声明中的 `input_schema` 用作函数参数定义。搜索结果、文本文档、工具引用和服务端文件 ID 以 JSON 文本保留。转换器不下载文件，也不复现服务端渲染。二进制文档和浏览器状态请先转换为文本。
 
 **query-response 格式**：
 

@@ -11,6 +11,7 @@ from twinkle.dataloader.random_state import derive_seed
 from typing import Any, Dict, List, Optional, Union
 
 from swift.dev.utils import get_logger
+from swift.dev.utils.tool_messages import TOOL_FIELDS
 from .._diagnostics import note_row_error
 
 __all__ = ['MessagesRepairPreprocessor', 'Preprocessor']
@@ -367,9 +368,11 @@ class Preprocessor:
         # reasoning_content is a first-class per-message field folded into the think block at encode
         # time; it must survive the stray-key clean alongside loss/loss_scale.
         allowed_message_keys = {'role', 'content', 'loss', 'loss_scale', 'reasoning_content'}
+        tool_message_keys = allowed_message_keys.union(TOOL_FIELDS)
         allowed_roles = {'system', 'user', 'assistant', 'tool_call', 'tool_response', 'tool'}
         for message in messages:
-            for key in set(message.keys()) - allowed_message_keys:
+            is_tool = message['role'] in {'tool_call', 'tool_response', 'tool'}
+            for key in set(message) - (tool_message_keys if is_tool else allowed_message_keys):
                 message.pop(key)
             assert message['role'] in allowed_roles, f'message: {message}'
             assert message['content'] is not None, f'message: {message}'

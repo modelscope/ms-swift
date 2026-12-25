@@ -66,6 +66,7 @@ OPENAI_NORMALIZED = [
     },
     {
         'role': 'tool_call',
+        'tool_call_id': 'c1',
         'content': {
             'name': 'get_weather',
             'arguments': '{"city": "SF"}'
@@ -96,9 +97,155 @@ def test_swift_dialect_passes_through_unchanged():
     assert normalize_messages(normalize_messages(OPENAI_EPISODE)) == OPENAI_NORMALIZED
 
 
+def test_swift_call_id_resolves_the_response_name():
+    call = {**SWIFT_EPISODE[1], 'tool_call_id': 'c1'}
+    response = SWIFT_EPISODE[2]
+    normalized = normalize_messages([call, response])
+    assert normalized == [call, {**response, 'name': 'get_weather'}]
+    assert normalize_messages(normalized) == normalized
+
+
+@pytest.mark.parametrize('provider', ['chat', 'responses'])
+@pytest.mark.parametrize('code', ['print(1 + 1)', '{"literal":true}'])
+def test_openai_custom_tool_input_is_opaque(provider, code):
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    custom = dict(name='run', input=code)
+    if provider == 'chat':
+        call = dict(type='custom', id='c1', custom=custom)
+        raw = [
+            dict(role='assistant', tool_calls=[call], loss=False),
+            dict(role='tool', tool_call_id='c1', content=[dict(type='text', text='ok')]),
+        ]
+    else:
+        raw = [
+            dict(type='custom_tool_call', id='ct1', call_id='c1', loss=False, **custom),
+            dict(type='custom_tool_call_output', id='out1', call_id='c1', output='ok'),
+        ]
+    converted = OpenAIConverter().convert({'messages': raw})['messages']
+    for messages, arguments in ((normalize_messages(raw), '{"x": 1}'), (normalize_messages(converted), {'x': 1})):
+        call, result = messages
+        assert call['content'] == {'name': 'run', 'arguments': {'input': code}}
+        assert call['tool_call_id'] == result['tool_call_id'] == 'c1'
+        assert call['loss'] is False
+        assert (result['name'], result['content']) == ('run', 'ok')
+        assert normalize_messages(messages) == messages
+
+
+def test_responses_parallel_results_use_call_id_and_respect_explicit_name():
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    raw = [
+        dict(type='function_call', id='fc1', call_id='c1', name='lookup', arguments='{"x": 1}', loss_scale=0.5),
+        dict(type='function_call', id='fc2', call_id='c2', name='run', arguments='{}'),
+        dict(type='function_call_output', id='out2', call_id='c2', name='runner', output='2'),
+        dict(type='function_call_output', id='out1', call_id='c1', output=[dict(type='input_text', text='found')]),
+    ]
+    converted = OpenAIConverter().convert({'messages': raw})['messages']
+    for messages, arguments in ((normalize_messages(raw), '{"x": 1}'), (normalize_messages(converted), {'x': 1})):
+        first, second, a, b = messages
+        assert (first['tool_call_id'], second['tool_call_id']) == ('c1', 'c2')
+        assert first['content'] == {'name': 'lookup', 'arguments': arguments}
+        assert first['loss_scale'] == 0.5
+        assert [(m['tool_call_id'], m['name'], m['content']) for m in (a, b)] == [
+            ('c1', 'lookup', 'found'),
+            ('c2', 'runner', '2'),
+        ]
+
+
+def test_anthropic_tool_schema_uses_function_parameters_in_common_wrapper():
+    from swift.dev.template.agent.base import BaseAgentTemplate
+
+    tool = {
+        'name': 'lookup',
+        'description': 'Search records',
+        'input_schema': {
+            'type': 'object',
+            'properties': {
+                'query': {
+                    'type': 'string'
+                }
+            }
+        },
+    }
+    wrapped = BaseAgentTemplate.wrap_tool(tool)
+    assert wrapped == {
+        'type': 'function',
+        'function': {
+            'name': 'lookup',
+            'description': 'Search records',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'query': {
+                        'type': 'string'
+                    }
+                }
+            },
+        },
+    }
+
+
+def test_template_inputs_keep_reasoning_before_tool_calls():
+    raw = [
+        {
+            'role': 'assistant',
+            'reasoning_content': 'consider the request',
+            'tool_calls': [WEATHER_CALL]
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'c1',
+            'content': 'sunny'
+        },
+    ]
+    inputs = StdTemplateInputs.from_dict({'messages': raw})
+    assert inputs.messages[0]['content'] == ''
+    assert inputs.messages[0]['reasoning_content'] == 'consider the request'
+    assert inputs.messages[1]['content'] == '{"name": "get_weather", "arguments": "{\\\"city\\\": \\\"SF\\\"}"}'
+
+
+def test_legacy_openai_function_call_and_response_keep_the_name():
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    raw = [
+        dict(role='assistant', function_call=WEATHER_CALL['function'], loss=False),
+        dict(role='function', name='get_weather', content='sunny'),
+    ]
+    converted = OpenAIConverter().convert({'messages': raw})['messages']
+    for messages, args in [(converted, {'city': 'SF'}), (normalize_messages(raw), '{"city": "SF"}')]:
+        call, result = messages
+        assert call == dict(role='tool_call', content=dict(name='get_weather', arguments=args), loss=False)
+        assert result == dict(role='tool_response', name='get_weather', content='sunny')
+
+
+@pytest.mark.parametrize('status', ['running', 'in_progress'])
+def test_tml_keeps_unnamed_progress_and_completion_associated(status):
+    from swift.dev.template.families.tml import Inkling2LoopTemplate
+
+    call = dict(role='tool_call', tool_call_id='c1', content=WEATHER_CALL['function'])
+    update = dict(role='tool_response', tool_call_id='c1', content='checking', status=status)
+    done = dict(role='tool_response', tool_call_id='c1', content='sunny', status='completed')
+    _, progress, result = object.__new__(Inkling2LoopTemplate)._normalize([call, update, done])
+    assert [(m['name'], m['status']) for m in (progress, result)] == [
+        ('get_weather', status),
+        ('get_weather', 'completed'),
+    ]
+
+
+def test_tml_unknown_id_does_not_consume_the_only_pending_call():
+    from swift.dev.template.families.tml import Inkling2LoopTemplate
+
+    call = dict(role='tool_call', tool_call_id='c1', content=WEATHER_CALL['function'])
+    unknown = dict(role='tool_response', tool_call_id='other', content='unrelated')
+    _, unmatched, matched = object.__new__(Inkling2LoopTemplate)._normalize([call, unknown, SWIFT_EPISODE[2]])
+    assert unmatched.get('name') is None
+    assert matched['name'] == 'get_weather'
+
+
 def test_turn_content_and_loss_fields_survive_the_split():
     turn = {'role': 'assistant', 'content': 'Checking.', 'loss': False, 'tool_calls': [WEATHER_CALL, WEATHER_CALL]}
-    call = {'role': 'tool_call', 'content': {'name': 'get_weather', 'arguments': '{"city": "SF"}'}, 'loss': False}
+    call = {**OPENAI_NORMALIZED[1], 'loss': False}
     assert normalize_messages([turn]) == [{'role': 'assistant', 'content': 'Checking.', 'loss': False}, call, call]
 
 
@@ -115,7 +262,7 @@ def test_reasoning_content_survives_normalization():
 def test_reasoning_before_a_tool_call_stays_with_the_turn():
     turn = {'role': 'assistant', 'reasoning_content': 'need data', 'content': None, 'tool_calls': [WEATHER_CALL]}
     reasoned, call = normalize_messages([turn])
-    assert reasoned == {'role': 'assistant', 'reasoning_content': 'need data', 'content': None}
+    assert reasoned == {'role': 'assistant', 'reasoning_content': 'need data', 'content': ''}
     assert call['role'] == 'tool_call'
 
 
@@ -168,6 +315,7 @@ def test_parallel_tool_responses_align_by_tool_call_id():
     ]
     snapshot = [dict(m) for m in raw]
     out = normalize_messages(raw)
+    assert [m['tool_call_id'] for m in out if m['role'] == 'tool_call'] == ['call_nyc', 'call_tyo']
     tool_resps = [m for m in out if m['role'] == 'tool']
     assert [(m['tool_call_id'], m['name'], m['content']) for m in tool_resps] == [
         ('call_nyc', 'weather_nyc', 'NYC: 10C'),

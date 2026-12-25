@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any, Collection, Dict, List, Optional, Tuple
 
+from swift.dev.utils.tool_messages import RESPONSE_ITEMS, TOOL_FIELDS, expand_openai_tools
 from .base import FormatConverter, Messages, register_format
 
 __all__ = ['OpenAIConverter']
@@ -13,7 +14,7 @@ __all__ = ['OpenAIConverter']
 class OpenAIConverter(FormatConverter):
     """The messages/dialogue row format (a ``messages`` / ``conversations`` column).
 
-    The column holds plain role/content messages, OpenAI ``tool_calls``, OpenAI/v5 inline
+    The column holds plain role/content messages, OpenAI Chat/Responses tool items, OpenAI/v5 inline
     multimodal ``content`` parts, or Anthropic content blocks -- one row shape, so a single
     messages format; ``normalize_content`` rewrites each message per its own content.
     """
@@ -37,6 +38,7 @@ class OpenAIConverter(FormatConverter):
         'chatgpt': 'assistant',
         'function_call': 'tool_call',
         'tool_call': 'tool_call',
+        'function': 'tool_response',
         'function_response': 'tool_response',
         'observation': 'tool_response',
         'observations': 'tool_response',
@@ -89,11 +91,11 @@ class OpenAIConverter(FormatConverter):
             return None
         messages, media = built
         row['messages'] = messages
-        # Anthropic image blocks are lifted out of the dialogue into the top-level media columns,
+        # Provider image blocks are lifted out of the dialogue into the top-level media columns,
         # like every other multimodal dataset; mixing both representations is rejected.
         for key, values in media.items():
             if values:
-                assert not row.get(key), f'Cannot mix Anthropic content blocks with the top-level `{key}` field.'
+                assert not row.get(key), f'Cannot mix inline media with the top-level `{key}` field.'
                 row[key] = values
 
         if row.get('rejected_messages') is not None:
@@ -106,8 +108,7 @@ class OpenAIConverter(FormatConverter):
     def build_messages(self, raw: Any, system: Optional[str] = None) -> Optional[Tuple[Messages, Dict[str, List]]]:
         """Normalise one dialogue value into ``(messages, media)``, or ``None`` if unusable.
 
-        ``media`` collects anything ``normalize_content`` lifts out of the dialogue (Anthropic
-        images); it stays empty for plain and OpenAI content.
+        ``media`` collects anything ``normalize_content`` lifts out of Anthropic blocks or Responses tool outputs.
         """
         if self.inner_key is not None and isinstance(raw, dict):
             raw = raw.get(self.inner_key)
@@ -118,36 +119,21 @@ class OpenAIConverter(FormatConverter):
             return None
 
         media: Dict[str, List] = {'images': []}
-        raw = self.normalize_content(list(raw), media)
-        if not raw:
-            return None
-
         if self.is_turn_pairs(raw):
             messages = self.expand_turn_pairs(raw)
         else:
-            messages = self.normalise_messages(raw)
+            messages = self.normalize_content(self.normalise_messages(raw), media)
         if not messages:
             return None
         return self.prepend_system(messages, system), media
 
-    def _canonical_role(self, message: Dict[str, Any]) -> Optional[str]:
-        role = self.first_present(message, self.role_keys)
-        if role is None:
-            return None
-        return self.role_map.get(str(role).replace('-', '_'), role)
-
     def normalize_content(self, messages: Messages, media: Dict[str, List]) -> Messages:
-        """Rewrite each message's provider-specific content into plain role/content messages.
-
-        Per message, not per dataset -- turns are not uniformly shaped, so classifying from a
-        sample row would miss the multimodal turns. Anthropic content blocks expand with images
-        lifted into ``media``; an assistant ``tool_calls`` list expands into standalone
-        ``tool_call`` messages; everything else passes through (the template handles inline parts).
-        """
-        messages = list(messages)
+        """Expand provider tool calls and lift images after aligning each parallel batch."""
         normalized: Messages = []
         pending_tool_uses: List[Dict[str, Any]] = []
-        for index, message in enumerate(messages):
+        for message in expand_openai_tools(messages, parse_arguments=True):
+            if 'images' in message:
+                media['images'].extend(message.pop('images'))
             content = message.get('content')
             if isinstance(content, list) and self._has_anthropic_blocks(content):
                 if pending_tool_uses:
@@ -158,49 +144,7 @@ class OpenAIConverter(FormatConverter):
                 self._expand_anthropic_message(message, normalized, media, content=content)
                 continue
             pending_tool_uses = []
-            # Resolve the role through ``role_map`` (not the literal ``role`` key): a sharegpt turn
-            # keeps its role under ``from`` with an alias value, and its tool_calls must expand too.
-            is_assistant = self._canonical_role(message) == 'assistant'
-            tool_calls = message.get('tool_calls') if is_assistant else None
-            if not tool_calls:
-                normalized.append(message)
-                continue
-            # Canonical tool responses are positional, so align a complete parallel result batch
-            # before the tool_call IDs are discarded. Keep incomplete or ID-less batches as-is.
-            call_order = {call.get('id'): i for i, call in enumerate(tool_calls)}
-            end = index + 1
-            while end < len(messages) and self._canonical_role(messages[end]) == 'tool_response':
-                end += 1
-            responses = messages[index + 1:end]
-            if (None not in call_order and len(call_order) == len(tool_calls) == len(responses)
-                    and set(call_order) == {response.get('tool_call_id')
-                                            for response in responses}):
-                messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
-            if content:
-                normalized.append({
-                    key: value
-                    for key, value in message.items()
-                    if key in {'role', 'content', 'loss', 'loss_scale', 'reasoning_content'}
-                })
-            for tool_call in tool_calls:
-                function = tool_call.get('function', tool_call)
-                arguments = function.get('arguments', {})
-                if isinstance(arguments, str):
-                    try:
-                        arguments = json.loads(arguments)
-                    except json.JSONDecodeError:
-                        pass
-                tool_message: Dict[str, Any] = {
-                    'role': 'tool_call',
-                    'content': {
-                        'name': function['name'],
-                        'arguments': arguments,
-                    },
-                }
-                for key in ('loss', 'loss_scale'):
-                    if key in message:
-                        tool_message[key] = message[key]
-                normalized.append(tool_message)
+            normalized.append(message)
         return normalized
 
     def is_turn_pairs(self, raw: List[Dict[str, Any]]) -> bool:
@@ -235,11 +179,19 @@ class OpenAIConverter(FormatConverter):
             role = self.first_present(turn, self.role_keys)
             content = self.first_present(turn, self.content_keys)
             if role is None:
+                if turn.get('type') in RESPONSE_ITEMS:
+                    messages.append(turn)
                 continue
             role = self.role_map.get(str(role).replace('-', '_'), role)
             message = {'role': role, 'content': content}
-            for key in ('loss', 'loss_scale', 'reasoning_content'):
-                if key in turn:
+            keys = ('loss', 'loss_scale', 'reasoning_content')
+            if role in {'tool_call', 'tool_response', 'tool'}:
+                keys += TOOL_FIELDS
+            elif role == 'assistant':
+                keys += ('tool_calls', ) if turn.get('tool_calls') else ()
+                keys += ('function_call', ) if turn.get('function_call') else ()
+            for key in keys:
+                if turn.get(key) is not None:
                     message[key] = turn[key]
             messages.append(message)
         return messages
@@ -264,12 +216,13 @@ class OpenAIConverter(FormatConverter):
         """Whether a content list carries Anthropic-only blocks.
 
         The v5 canonical inline parts (``text`` / ``image_url`` / a ``source``-less ``image``) are
-        NOT Anthropic and must fall through to the template, so only ``tool_use`` / ``tool_result``
+        NOT Anthropic and must fall through to the template, so only ``tool_use`` / ``tool_result`` / ``thinking``
         / an ``image`` carrying a ``source`` count.
         """
         return any(
-            isinstance(block, dict) and (block.get('type') in {'tool_use', 'tool_result'} or
-                                         (block.get('type') == 'image' and 'source' in block)) for block in content)
+            isinstance(block, dict) and (block.get('type') in {'tool_use', 'tool_result', 'thinking'} or
+                                         (block.get('type') == 'image' and block.get('source') is not None))
+            for block in content)
 
     @staticmethod
     def _align_anthropic_tool_results(tool_uses: List[Dict[str, Any]],
@@ -313,25 +266,40 @@ class OpenAIConverter(FormatConverter):
             if block_type == 'text':
                 pending.append(block.get('text', ''))
             elif block_type == 'image':
-                pending.append('<image>')
-                media['images'].append(OpenAIConverter._image_source(block))
+                pending.append(OpenAIConverter._image_content(block, media))
+            elif block_type == 'thinking' and role == 'assistant':
+                metadata['reasoning_content'] = metadata.get('reasoning_content', '') + block['thinking']
+                pending.append('')
             elif block_type == 'tool_use':
                 OpenAIConverter._flush_text(new_messages, pending, role, metadata)
-                new_messages.append({
+                tool_message = {
                     'role': 'tool_call',
                     'content': {
                         'name': block['name'],
                         'arguments': block.get('input', {}),
                     },
                     **metadata,
-                })
+                }
+                if block.get('id') is not None:
+                    tool_message['tool_call_id'] = block['id']
+                if block.get('toolset_name') is not None:
+                    tool_message['toolset_name'] = block['toolset_name']
+                if block.get('caller') is not None:
+                    tool_message['caller'] = block['caller']
+                new_messages.append(tool_message)
             elif block_type == 'tool_result':
                 OpenAIConverter._flush_text(new_messages, pending, role, metadata)
-                new_messages.append({
+                tool_message = {
                     'role': 'tool_response',
                     'content': OpenAIConverter._block_content(block.get('content', ''), media),
                     **metadata,
-                })
+                }
+                if block.get('tool_use_id') is not None:
+                    tool_message['tool_call_id'] = block['tool_use_id']
+                for key in ('is_error', 'status', 'toolset_name', 'caller'):
+                    if block.get(key) is not None:
+                        tool_message[key] = block[key]
+                new_messages.append(tool_message)
             else:
                 raise ValueError(f'Unsupported Anthropic content block type: {block_type}')
         OpenAIConverter._flush_text(new_messages, pending, role, metadata)
@@ -341,15 +309,12 @@ class OpenAIConverter(FormatConverter):
         """Emit the accumulated text as one message and clear the buffer; a no-op when empty."""
         if pending:
             new_messages.append({'role': role, 'content': ''.join(pending), **metadata})
+            metadata.pop('reasoning_content', None)
             pending.clear()
 
     @staticmethod
-    def _image_source(block: Dict[str, Any]) -> str:
-        """Pull a usable image reference out of an Anthropic image block.
-
-        Base64 blocks become a ``data:`` URI (one string carries both media type and bytes); URL
-        blocks yield the plain URL. Anything else is malformed and raises.
-        """
+    def _image_content(block: Dict[str, Any], media: Dict[str, List]) -> str:
+        """Lift local image data and URLs. Keep provider file IDs as references."""
         source = block.get('source', {})
         source_type = source.get('type')
         if source_type == 'base64':
@@ -357,13 +322,17 @@ class OpenAIConverter(FormatConverter):
             data = source.get('data')
             if not media_type or not data:
                 raise ValueError(f'Invalid Anthropic base64 image block: {block}')
-            return f'data:{media_type};base64,{data}'
-        if source_type == 'url':
+            media['images'].append(f'data:{media_type};base64,{data}')
+        elif source_type == 'url':
             url = source.get('url')
             if not url:
                 raise ValueError(f'Invalid Anthropic URL image block: {block}')
-            return url
-        raise ValueError(f'Unsupported Anthropic image source type: {source_type}')
+            media['images'].append(url)
+        elif source_type == 'file' and source.get('file_id'):
+            return json.dumps(block, ensure_ascii=False, separators=(',', ':'))
+        else:
+            raise ValueError(f'Unsupported Anthropic image source type: {source_type}')
+        return '<image>'
 
     @staticmethod
     def _block_content(content: Any, media: Dict[str, List]) -> Any:
@@ -374,15 +343,21 @@ class OpenAIConverter(FormatConverter):
         source).
         """
         if not isinstance(content, list):
-            return content
+            return '' if content is None else content
         parts: List[str] = []
+        structured = False
         for block in content:
             block_type = block.get('type')
             if block_type == 'text':
                 parts.append(block.get('text', ''))
             elif block_type == 'image':
-                parts.append('<image>')
-                media['images'].append(OpenAIConverter._image_source(block))
+                parts.append(OpenAIConverter._image_content(block, media))
+                structured |= parts[-1] != '<image>'
+            elif block_type in {'search_result', 'document', 'tool_reference'}:
+                if block_type == 'document' and block.get('source', {}).get('type') == 'base64':
+                    raise ValueError('Provide the document text or a file reference instead of a base64 document.')
+                parts.append(json.dumps(block, ensure_ascii=False, separators=(',', ':')))
+                structured = True
             else:
-                raise ValueError(f'Unsupported Anthropic content block type: {block_type}')
-        return ''.join(parts)
+                raise ValueError(f'Unsupported Anthropic tool_result block type: {block_type}')
+        return ('\n' if structured else '').join(parts)
