@@ -535,3 +535,18 @@ def test_upstream_optional_defaults_and_padding_map_are_reused():
     prepared = processor.prepare_inputs(rows)
     # Latest upstream derives absent completion_mask from token labels, rather than zeroing loss.
     assert prepared[1]['completion_mask'].flatten().tolist() == [1, 0]
+
+
+def test_hy4_flash_media_boundaries():
+    from PIL import Image
+
+    from swift.dev.model.loader import match_model_types_by_architectures, resolve_template
+    from swift.dev.template.register import get_template_meta
+
+    family, = match_model_types_by_architectures(['HYV4FlashForConditionalGeneration'])
+    template = _template(get_template_meta(None, None, resolve_template(family)).template_cls)
+    template.processor = SimpleNamespace(
+        image_start_token_id=120118, image_end_token_id=120119, video_start_token_id=120122, video_end_token_id=120123)
+    inputs = SimpleNamespace(images=[Image.new('RGB', (32, 32))])
+    assert template.replace_tag('image', 0, inputs) == [[120118, 120120, 120119]]
+    assert template.replace_tag('video', 0, inputs) == [[120122, 120124, 120123]]

@@ -128,9 +128,9 @@ class HY4FlashTemplate(Template):
     def replace_tag(self, media_type, index, inputs):
         if media_type == 'image':
             inputs.images[index] = self._load_image(inputs.images[index], True)
-            return [[self.image_token_id]]
+            return [[self.tokenizer.image_start_token_id, self.image_token_id, self.tokenizer.image_end_token_id]]
         if media_type == 'video':
-            return [[self.video_token_id]]
+            return [[self.tokenizer.video_start_token_id, self.video_token_id, self.tokenizer.video_end_token_id]]
         raise ValueError(f'HY4 Flash supports images and videos, not {media_type}.')
 
     def _encode(self, inputs):
