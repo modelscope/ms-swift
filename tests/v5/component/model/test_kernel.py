@@ -1,45 +1,48 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from swift.dev.config import ModelConfig
+import json
+import pytest
+from types import SimpleNamespace
+
+from swift.dev.cli.sft import parse_sft_configs
+from swift.dev.config import DistributedConfig
 
 
-def test_enable_kernel_calls_kernelize(monkeypatch):
-    from swift.dev.builder import model as model_builder
+@pytest.mark.parametrize('args', [['rms_norm', 'swiglu'], ['["rms_norm","swiglu"]']])
+def test_kernel_cli_names(args):
+    configs = parse_sft_configs(['--model', 'm', '--dataset', 'd', '--load_args', 'false', '--kernels', *args])
+    assert configs['model_config'].kernels == ['rms_norm', 'swiglu']
 
-    called = {'value': False}
 
-    def fake_kernelize(model):
-        called['value'] = True
+def test_kernel_cli_rejects_duplicate_keys():
+    with pytest.raises(TypeError, match='Duplicate.*pkg.Norm'):
+        parse_sft_configs(['--model', 'm', '--dataset', 'd', '--kernels', '{"pkg.Norm":"a:b","pkg.Norm":"c:d"}'])
 
-    class DummyInnerModel:
-        pass
 
-    class DummyTransformersModel:
+def test_kernel_worker_kwargs(monkeypatch, tmp_path):
+    from swift.dev.builder import model as builder
 
-        def __init__(self, **kwargs):
-            self.model = DummyInnerModel()
+    monkeypatch.setattr(builder, '_resolve_model_loader', lambda config: None)
+    monkeypatch.setattr(builder, '_build_hf_config', lambda *args: SimpleNamespace(model_type='dummy'))
 
-    monkeypatch.setattr(
-        'twinkle.kernel.kernelize',
-        fake_kernelize,
-    )
+    def capture(**kwargs):
+        return kwargs
 
-    monkeypatch.setattr(
-        'swift.dev.model.TransformersModel',
-        DummyTransformersModel,
-    )
-
-    config = ModelConfig(
-        model='dummy',
-        enable_kernel=True,
-    )
-
-    # only check config flow, real model loading is covered by integration tests
-    model = DummyTransformersModel()
-
-    if config.enable_kernel:
-        from twinkle.kernel import kernelize
-        kernelize(model.model)
-
-    assert called['value'] is True
+    capture.supports_kernels_dict = True
+    monkeypatch.setattr('swift.dev.model.TransformersModel', capture)
+    path = tmp_path / 'kernels.yaml'
+    path.write_text('pkg.Layer.forward: worker_only:replacement')
+    configs = parse_sft_configs([
+        '--model', 'dummy', '--dataset', 'd', '--load_args', 'false', '--kernels', str(path),
+        '--use_liger_kernel', 'true', '--liger_kernel_config', '{"rotary":false}'
+    ])
+    path.unlink()  # Only the driver can read the file.
+    model, train = configs['model_config'], configs['train_config']
+    kwargs = builder._build_transformers_model(model, DistributedConfig(mode='ray'), train, device_mesh=object())
+    assert kwargs['remote_group'] == 'model'
+    assert json.loads(json.dumps(kwargs['kernels'])) == {'pkg.Layer.forward': 'worker_only:replacement'}
+    assert kwargs['use_liger_kernel'] and kwargs['liger_kernel_config'] == {'rotary': False}
+    frozen = builder.frozen_kernel_config(model, train)
+    assert frozen.kernels == kwargs['kernels']
+    assert frozen.model_kwargs['liger_kernel_config'] == kwargs['liger_kernel_config']

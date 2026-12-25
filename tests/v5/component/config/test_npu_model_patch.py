@@ -34,7 +34,7 @@ def configure(mode='local', backend=None, training=True, liger=False, **kwargs):
     ({}, 'True'),
     (dict(backend='hf', model_kwargs=dict(kernels=[])), 'True'),
     ({
-        'enable_kernel': True
+        'kernels': {'pkg.Norm': 'mod:norm'}
     }, 'False'),
     ({
         'liger': True

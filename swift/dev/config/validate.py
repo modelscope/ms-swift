@@ -91,7 +91,7 @@ def validate_configs(
         model_config, distributed_config, tuner_config, quantize_config, is_megatron, training=training)
     _check_megatron_fsdp(distributed_config, is_megatron)
     _check_fsdp_config(distributed_config)
-    _check_enable_kernel(model_config, distributed_config, is_megatron)
+    _check_kernels(model_config, distributed_config, is_megatron)
     _check_cp_partition_mode(distributed_config, is_megatron)
     _check_selective_recompute(distributed_config, is_megatron)
     _check_pipeline_decoder_layers(distributed_config, is_megatron)
@@ -2033,28 +2033,27 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig') -> None:
                          'config file path), or drop --fsdp_config.')
 
 
-def _check_enable_kernel(model_config: 'ModelConfig', distributed_config: 'DistributedConfig',
-                         is_megatron: bool) -> None:
-    """--enable_kernel kernelizes one local HF model; refuse every shape it silently no-ops on.
-
-    The surgery patches module objects in place, so it needs the real model on THIS process:
-    mode=ray holds only a proxy stub, and the Megatron/unsloth/sentence-transformer branches never
-    reach the kernelize call. (The worker-side Liger path is the separate ``--use_liger_kernel``.)
-    """
-    if not model_config.enable_kernel:
+def _check_kernels(model_config: 'ModelConfig', distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
+    """Validate named ops on the driver. Target implementations are resolved on the worker."""
+    nested = (model_config.model_kwargs or {}).get('kernels')
+    kernels = model_config.kernels
+    if kernels is None:
+        kernels = nested
+    elif nested is not None and kernels != nested:
+        raise ValueError('--kernels conflicts with model_kwargs.kernels.')
+    if kernels is None:
+        return
+    if not isinstance(kernels, (list, dict)) or not all(isinstance(key, str) for key in kernels):
+        raise ValueError('--kernels expects a list of op names or a mapping of dotted targets.')
+    if not kernels:
         return
     if is_megatron:
-        raise ValueError('--enable_kernel is not supported on the Megatron backend: the kernel '
-                         'surgery patches HF module objects the megatron build never constructs. '
-                         'Use the transformers backend, or --use_liger_kernel.')
-    if distributed_config.mode == 'ray':
-        raise ValueError("--enable_kernel cannot run under mode='ray': the kernel surgery must touch "
-                         'the real model, but the driver only holds a Ray proxy stub. Run '
-                         "mode='local', or use --use_liger_kernel (applied worker-side).")
+        raise ValueError('--kernels is not supported on the Megatron backend.')
     if distributed_config.backend == 'unsloth' or model_config.task_type == 'embedding':
-        raise ValueError('--enable_kernel is not supported on this build branch (unsloth backend or '
-                         'an embedding/sentence-transformer model): the kernelize call is never '
-                         'reached there. Use --use_liger_kernel, or drop --enable_kernel.')
+        raise ValueError('--kernels is not supported on this build branch (unsloth or embedding).')
+    if isinstance(kernels, list):
+        from twinkle.kernel import select_kernel_ops
+        select_kernel_ops(kernels)
 
 
 def _check_cp_partition_mode(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:

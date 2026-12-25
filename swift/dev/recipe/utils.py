@@ -1976,6 +1976,7 @@ def resolve_reward_scorers(
     rollout_config: 'RolloutConfig',
     backend: str,
     sampler: Any,
+    train_config: Optional['TrainConfig'] = None,
     worker_group: Optional[str] = None,
     quantize_config: Optional['QuantizeConfig'] = None,
 ) -> Tuple[List[Any], List[str]]:
@@ -2018,10 +2019,14 @@ def resolve_reward_scorers(
         if channel == 'prm' and spec.kind != 'scalar':
             raise ValueError(f'--prm model {spec.model_id!r} resolves to a {spec.kind!r} reward, but online RL '
                              'places only a SCALAR (seq_cls/reranker) frozen PRM today.')
+        scorer_config = model_config
+        if spec.kind == 'scalar' and distributed_config.mode != 'remote' and not distributed_config.is_megatron:
+            from swift.dev.builder.model import frozen_kernel_config
+            scorer_config = frozen_kernel_config(model_config, train_config)
         scorers.append(
             build_reward_model(
                 spec,
-                model_config=model_config,
+                model_config=scorer_config,
                 template_config=template_config,
                 distributed_config=distributed_config,
                 rollout_config=rollout_config,
