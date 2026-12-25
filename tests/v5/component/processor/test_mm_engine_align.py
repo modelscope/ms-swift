@@ -40,9 +40,10 @@ def templates():
 
             try:
                 _, processor = get_model_processor(model_id, load_model=False)
-                cache[key] = build_template(TemplateConfig(template=template_type, max_length=2048), processor)
             except Exception as e:  # noqa: BLE001 -- a missing cached model processor is an artifact skip
                 pytest.skip(f'processor unavailable for {model_id}: {type(e).__name__}: {e}')
+            # A template-construction error is a product regression, not a missing artifact: let it fail.
+            cache[key] = build_template(TemplateConfig(template=template_type, max_length=2048), processor)
         return cache[key]
 
     return get
@@ -164,6 +165,29 @@ def _write_wav(path, seconds, sr=16000):
     t = np.arange(int(round(seconds * sr))) / sr
     wav = (0.1 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
     sf.write(str(path), wav, sr)
+    return str(path)
+
+
+def _write_video(path, frames=12, sr=16000):
+    av = pytest.importorskip('av')
+    with av.open(str(path), 'w') as container:
+        vstream = container.add_stream('mpeg4', rate=4)
+        vstream.width, vstream.height, vstream.pix_fmt = 64, 64, 'yuv420p'
+        astream = container.add_stream('aac', rate=sr)
+        astream.layout = 'mono'
+        for i in range(frames):
+            frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 20, dtype=np.uint8), format='rgb24')
+            for packet in vstream.encode(frame):
+                container.mux(packet)
+            chunk = (0.1 * np.sin(2 * np.pi * 440 * np.arange(sr // 4) / sr)).astype(np.float32)[None, :]
+            aframe = av.AudioFrame.from_ndarray(chunk, format='fltp', layout='mono')
+            aframe.sample_rate = sr
+            for packet in astream.encode(aframe):
+                container.mux(packet)
+        for packet in vstream.encode():
+            container.mux(packet)
+        for packet in astream.encode():
+            container.mux(packet)
     return str(path)
 
 
@@ -299,3 +323,40 @@ def test_engine_prompt_audio_placeholders_are_checked(templates, tmp_path):
             [token],
             MediaBundle(videos=('v', ), audios=('a', 'v-a', 'extra')),
             mm_processor_kwargs={'use_audio_in_video': True})
+
+@pytest.mark.parametrize(
+    'template_type,model_id',
+    [
+        ('qwen2_5_omni', OMNI2_MODEL),
+        ('qwen3_omni', OMNI3_MODEL),
+    ])
+def test_engine_prompt_video_audio_respects_use_audio_in_video(monkeypatch, tmp_path, template_type, model_id):
+    """A video with USE_AUDIO_IN_VIDEO emits a video placeholder only, not a separate audio placeholder;
+    all serving backends must accept that sample (mm_processor_kwargs is dropped outside vLLM mode)."""
+    from swift.dev.builder import build_template
+    from swift.dev.config import TemplateConfig
+    from swift.dev.template import MediaBundle
+    from swift.model import get_model_processor
+
+    monkeypatch.setenv('USE_AUDIO_IN_VIDEO', '1')
+    try:
+        _, processor = get_model_processor(model_id, load_model=False)
+    except Exception as e:  # noqa: BLE001 -- missing cached processor is an artifact skip
+        pytest.skip(f'processor unavailable for {model_id}: {type(e).__name__}: {e}')
+    dev = build_template(TemplateConfig(template=template_type, max_length=2048), processor)
+    assert dev.use_audio_in_video is True
+    video = _write_video(tmp_path / 'video.mp4')
+    sample = {
+        'messages': [{
+            'role': 'user',
+            'content': '<video>Describe the video.'
+        }],
+        'videos': [video],
+    }
+    token = dev._media_token_ids()['audio']
+    for backend in ('vllm', 'sglang', 'lmdeploy'):
+        prompt = dev.encode_prompt(copy.deepcopy(sample), backend=backend)
+        media = MediaBundle.from_sources(prompt)
+        assert media.videos and media.audios
+        assert list(prompt['engine_input_ids']).count(token) == 0, (
+            f'{template_type}/{backend}: use_audio_in_video still emitted a separate audio placeholder')
