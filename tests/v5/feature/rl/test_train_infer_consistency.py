@@ -13,7 +13,7 @@ own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
-  refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2; ver 2 | sync misses / merge loss
+  refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2 (3e-3 dense/Qwen3.5); ver 2 | sync misses / merge loss
   refit lora_only | enable_lora, adapter sync | presync drift; post<=3e-3; ver 1->2 | skip_base_sync/enable_lora broken
 """
 import json
@@ -144,12 +144,14 @@ def test_same_weight_with_engine_tp2_matches_transformers(request, tmp_path):
     [
         ('tiny_qwen2_5', 'qwen2', 'qwen2_5', 'text_dense', DENSE_P1_BUDGET),
         ('tiny_qwen3_moe', 'qwen3_moe', 'qwen3', 'text_moe', P1_BUDGET),
+        ('tiny_qwen3_5', 'qwen3_5', 'qwen3_5', 'text_dense', QWEN3_5_P1_BUDGET),
     ],
-    ids=['dense', 'moe'],
+    ids=['dense', 'moe', 'qwen3_5'],
 )
 def test_refit_merged_round_trip_restores_consistency(request, tmp_path, fixture_name, model_type, template, family,
                                                       p1_budget):
-    result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'refit')
+    extra = ('--gdn-prefill-backend', 'triton') if model_type == 'qwen3_5' else ()
+    result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'refit', extra=extra)
     stages = result['stages']
     baseline = stages['baseline']['p1_mean_abs_avg']
     _assert_same_weight(stages['baseline'], family, p1_budget, has_media=False)
