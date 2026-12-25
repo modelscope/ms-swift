@@ -81,7 +81,9 @@ def _patch_type_hints():
             mapping, _ = _mapping_hint(v)
             list_args = [arg for arg in union_args if get_origin(arg) is list]
             scalar_args = [arg for arg in union_args if arg is not type(None) and get_origin(arg) is not list]
-            if mapping is not None:
+            if k == 'kernels' and mapping is not None and list_args:
+                hints[k] = List[str]
+            elif mapping is not None:
                 hints[k] = Optional[str] if type(None) in union_args else str
             elif v == str_list_none:
                 hints[k] = Optional[str]
@@ -156,6 +158,46 @@ def _restore_scalar_or_list(config, name, annotation) -> None:
         setattr(config, name, value[0])
 
 
+def _parse_kernels(value):
+    """Parse CLI names, inline YAML/JSON, or a driver-local file into Twinkle's kernels argument."""
+    import yaml
+
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, str):
+        # A bare op name must not change meaning with the working directory.
+        if value.isidentifier():
+            return [value]
+        if os.path.isfile(value):
+            with open(value, encoding='utf-8') as file:
+                value = file.read()
+
+        class KernelLoader(yaml.SafeLoader):
+
+            def construct_mapping(self, node, deep=False):
+                # Check explicit keys before PyYAML expands merge aliases.
+                seen = set()
+                for key, _ in node.value:
+                    if key.tag == 'tag:yaml.org,2002:merge':
+                        continue
+                    name = self.construct_object(key)
+                    if name in seen:
+                        line = key.start_mark.line + 1
+                        raise ValueError(f'Duplicate kernel configuration key {name!r} on line {line}')
+                    seen.add(name)
+                return super().construct_mapping(node, deep=deep)
+
+        try:
+            value = yaml.load(value, Loader=KernelLoader)
+        except yaml.YAMLError as error:
+            raise ValueError(str(error)) from error
+    if not isinstance(value, (list, dict)) or not all(isinstance(key, str) for key in value):
+        raise TypeError('expected a list of op names or a mapping of dotted targets')
+    # Reject dates, non-finite values and recursive aliases before sending the config to workers.
+    json.dumps(value, allow_nan=False)
+    return value
+
+
 def _restore_config_types(config) -> None:
     """Restore CLI strings to the runtime types declared by one Config dataclass."""
     from swift.dev.utils import json_parse_to_dict
@@ -187,6 +229,9 @@ def _restore_config_types(config) -> None:
             continue
         original = value
         try:
+            if config_field.name == 'kernels':
+                config.kernels = _parse_kernels(value)
+                continue
             if isinstance(value, str):
                 value = json_parse_to_dict(value, strict=not allow_string)
             if not isinstance(value, dict):

@@ -13,7 +13,7 @@ from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig
                               TunerConfig)
 
 from swift.dev.config.validate import (  # isort: skip
-    _check_attn_dtype_support, _check_attn_impl_availability, _check_enable_kernel, _check_grpo_loss_knobs,
+    _check_attn_dtype_support, _check_attn_impl_availability, _check_kernels, _check_grpo_loss_knobs,
     _check_grpo_loss_type, _check_hf_sequence_parallel, _check_load_quantization, _check_megatron_microbatch_schedule,
     _check_megatron_optimizer, _check_megatron_runtime_configs, _check_micro_batch_order, _check_mtp_rollout,
     _check_multi_turn, _check_offload_knobs, _check_online_rl_val_dataset, _check_optimizer_specific_fields,
@@ -566,23 +566,26 @@ def test_weight_sync_deepspeed_refuses_the_cpu_offload_tier(deepspeed, rl, needl
 @pytest.mark.parametrize(
     'model,distributed,megatron,needle',
     [
-        (dict(enable_kernel=True), dict(), True, 'not supported on the Megatron backend'),
-        (dict(enable_kernel=True), dict(mode='ray'), False, "cannot run under mode='ray'"),
-        (dict(enable_kernel=True,
-              task_type='embedding'), dict(mode='local'), False, 'not supported on this build branch'),
-        (dict(enable_kernel=True), dict(mode='local', backend='unsloth'), False, 'not supported on this build branch'),
-        (dict(enable_kernel=True), dict(mode='local'), False, None),
+        (dict(kernels={'a.b': 'x:y'}), dict(mode='ray'), False, None),
+        (dict(kernels=['rms_norm']), dict(), False, None),
+        (dict(kernels=['unknown']), dict(), False, 'Unknown kernel ops'),
+        (dict(kernels=['rms_norm'], model_kwargs={'kernels': ['rotary']}), dict(), False, 'conflicts'),
+        (dict(model_kwargs={'kernels': ['unknown']}), dict(), False, 'Unknown kernel ops'),
+        (dict(kernels={'a.b': 'x:y'}), dict(), True, 'not supported on the Megatron backend'),
+        (dict(kernels={'a.b': 'x:y'}, task_type='embedding'), dict(), False, 'not supported'),
+        (dict(kernels={'a.b': 'x:y'}), dict(backend='unsloth'), False, 'not supported'),
+        (dict(kernels={'a.b': 'x:y'}), dict(mode='local'), False, None),
         (dict(), dict(mode='ray'), False, None),
     ],
 )
-def test_enable_kernel_refuses_shapes_where_the_surgery_never_runs(model, distributed, megatron, needle):
+def test_kernel_mapping_validation(model, distributed, megatron, needle):
     """Refuses shapes where the kernelize call is never reached (the knob would silently do
     nothing)."""
     if needle is None:
-        _check_enable_kernel(ModelConfig(**model), DistributedConfig(**distributed), megatron)
+        _check_kernels(ModelConfig(**model), DistributedConfig(**distributed), megatron)
         return
     with pytest.raises(ValueError, match=needle):
-        _check_enable_kernel(ModelConfig(**model), DistributedConfig(**distributed), megatron)
+        _check_kernels(ModelConfig(**model), DistributedConfig(**distributed), megatron)
 
 
 @pytest.mark.parametrize(

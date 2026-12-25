@@ -139,7 +139,23 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - Note: the available implementations depend on the model and the hardware.
 - vit_attn_impl: attention implementation of the vision tower of a multimodal model. It can differ from the language tower. Default: None.
 - 🔥experts_impl: expert implementation type of an MoE model. Options are `grouped_mm`, `batched_mm`, `eager`. Default: None.
-- enable_kernel: whether to enable twinkle kernel optimizations. At model build time, twinkle's `kernelize()` is called to replace the operator implementations it supports. Default: False.
+- kernels: Accepts either a list of op names or a target mapping. Pass `--kernels rms_norm swiglu`, inline YAML/JSON or a file such as `--kernels kernels.yaml`. Supported for local and Ray Transformers training, excluding Megatron, Unsloth and embedding. The driver reads files and the worker installs kernels before optimizer construction. Separate reference, teacher and scalar reward models use the same configuration.
+  - A list selects ops from the default table with their existing backend priorities. With `--use_liger_kernel`, the worker installs defaults filtered by `liger_kernel_config` first, then the named ops.
+  - A mapping replaces only the specified dotted targets. With `--use_liger_kernel`, explicit targets override or extend the filtered defaults. Example mapping file below.
+
+  ```yaml
+  transformers.models.qwen3.modeling_qwen3.Qwen3RMSNorm:
+    op: rms_norm
+    backends: [liger, npu]
+  transformers.models.qwen3.modeling_qwen3.Qwen3MLP.forward: my_kernels:mlp_forward
+  ```
+
+  This tries Liger first, then NPU, keeping the original implementation if neither is available. Match the original method signature and install your module on each worker. For a Hub layer use `{hub: "org/repo:Layer", revision: "v1"}` with exactly one of `revision` or integer `version` and an optional `backend`. Install `kernels` on workers. Only use trusted implementations.
+
+  - A bare op name takes priority over a file with the same name. Use `./rms_norm` to select that file explicitly. Duplicate YAML/JSON keys are rejected.
+  - For a layer or `forward` in the default table, use the matching `op`. Select `rotary` and `multimodal_rotary` by name in a list. With a custom output layer or output `forward`, fused losses use full logits to preserve the custom computation. This may increase memory usage.
+
+  Custom targets must be `nn.Module` classes or their instance methods. Explicit entries override defaults. Do not specify both a class and its methods. To protect other models and packed sequence boundaries, mappings reject module-level functions and Twinkle-managed GatedDeltaNet classes and forwards. Expert parallelism and router replay both reserve the MoE block class and its `forward` method. Expert parallelism also reserves tensor experts. Select logical ops by name, e.g. `--kernels sdpa_attention fla`. Built-in ops can still affect process-wide state. Install a Twinkle build with dictionary support for `kernels` on the driver and all workers.
 - new_special_tokens: special tokens to add. Default: `[]`.
 - num_labels: number of labels of a classification task (`--task_type seq_cls`). Default: None.
 - problem_type: problem type of a classification task (`--task_type seq_cls`). Options are `regression`, `single_label_classification`, `multi_label_classification`. Default: None, which means `regression` for a reward model or when num_labels is 1, and `single_label_classification` otherwise.
@@ -371,7 +387,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - seed: global random seed. Default: 42.
   - Note: does not affect `data_seed`, which controls the dataset shuffle, and vice versa.
 - full_determinism: make training results reproducible. Lowers performance. Default: False.
-- use_liger_kernel: whether to enable [Liger](https://github.com/linkedin/Liger-Kernel) kernels to speed up training and reduce GPU memory. Default: False.
+- use_liger_kernel: Enable the default kernels with `liger_kernel_config` and fused loss settings. Defaults may prefer NPU. Set `backends: [liger]` for a target in `--kernels` to try only Liger.
   - Note: liger_kernel does not support device_map and only supports `task_type='causal_lm'`.
 - neftune_noise_alpha: noise coefficient of neftune. Default: 0. It can usually be set to 5, 10, or 15.
 - dp_balance: [v5] whether to reorder the batch after rollout and the forwards of ref/teacher/old-logps, so that the load is balanced across DP ranks (online RL, distillation, RFT). Default: True.

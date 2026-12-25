@@ -139,7 +139,23 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - 注意：可用实现取决于模型和硬件。
 - vit_attn_impl: 多模态模型视觉塔的 attention 实现，可与语言塔不同。默认为 None。
 - 🔥experts_impl: MoE 模型的专家实现类型，可选为 `grouped_mm`，`batched_mm`，`eager`。默认为 None。
-- enable_kernel: 是否启用 twinkle kernel 优化：模型构建时调用 twinkle 的 `kernelize()`，替换其支持的算子实现。默认为 False。
+- kernels: 支持算子名列表或目标映射，二选一。可直接传 `--kernels rms_norm swiglu`，也可传内联 YAML/JSON 或文件（如 `--kernels kernels.yaml`）。适用于本地或 Ray 的 Transformers 训练，不支持 Megatron、Unsloth 和 embedding。driver 读取文件，worker 在创建优化器前安装。参考模型、教师模型和标量奖励模型沿用相同配置。
+  - 列表按名称筛选默认表，沿用各目标的后端优先级。若同时开启 `--use_liger_kernel`，先应用经过 `liger_kernel_config` 过滤的默认表，再安装列表中的算子。
+  - 字典以目标点路径为键，单独使用时只替换列出的目标。若同时开启 `--use_liger_kernel`，显式目标覆盖或补充过滤后的默认表。以下为映射文件示例。
+
+  ```yaml
+  transformers.models.qwen3.modeling_qwen3.Qwen3RMSNorm:
+    op: rms_norm
+    backends: [liger, npu]
+  transformers.models.qwen3.modeling_qwen3.Qwen3MLP.forward: my_kernels:mlp_forward
+  ```
+
+  上例优先尝试 Liger，再尝试 NPU，都不可用时保留原实现。自定义函数须与原方法签名兼容，每个 worker 都要能导入该模块。Hub 引用可写作 `{hub: "org/repo:Layer", revision: "v1"}`，`revision` 和整数 `version` 二选一，可选 `backend`。worker 需安装 `kernels`。只使用可信实现。
+
+  - 单个算子名优先于同名文件。用 `./rms_norm` 显式指定同名文件。YAML/JSON 不允许重复键。
+  - 默认表中已有的层和 `forward` 必须使用匹配的 `op`。请用列表选择 `rotary` 和 `multimodal_rotary`。自定义输出层或其 `forward` 时，融合损失会保留完整 logits，以确保自定义实现生效，显存占用可能增加。
+
+  自定义目标只支持 `nn.Module` 类或其实例方法。显式配置优先。同一个类不能同时配置类替换和方法替换。为保护同进程的其他模型和打包序列边界，不允许通过映射替换模块级函数或 Twinkle 管理的 GatedDeltaNet 类及其 `forward`。启用专家并行或路由回放时，不能覆盖 MoE 块的类或 `forward`。专家并行还会保护张量形式的专家模块。逻辑算子请用列表，例如 `--kernels sdpa_attention fla`。内置算子仍可能修改进程共享状态。 请在 driver 和所有 worker 上安装支持 `kernels` 字典的 Twinkle。
 - new_special_tokens: 需要新增的特殊 token。默认为 `[]`。
 - num_labels: 分类任务（`--task_type seq_cls`）的标签数量。默认为 None。
 - problem_type: 分类任务（`--task_type seq_cls`）的问题类型，可选为 `regression`，`single_label_classification`，`multi_label_classification`。默认为 None：reward model 或 num_labels 为 1 时为 `regression`，其他情况为 `single_label_classification`。
@@ -371,7 +387,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - seed: 全局随机种子。默认为 42。
   - 注意：与控制数据集随机的 `data_seed` 互不影响。
 - full_determinism: 确保训练结果可复现，会降低性能。默认为 False。
-- use_liger_kernel: 是否启用 [Liger](https://github.com/linkedin/Liger-Kernel) kernel 加速训练并减少显存。默认为 False。
+- use_liger_kernel: 启用默认算子表，保留 `liger_kernel_config` 和融合损失设置。默认表可能优先选 NPU。若只尝试 Liger，在 `--kernels` 对应目标下设置 `backends: [liger]`。
   - 注意：liger_kernel 不支持 device_map，只支持 `task_type='causal_lm'`。
 - neftune_noise_alpha: neftune 的噪声系数。默认为 0，通常可设置为 5，10，15。
 - dp_balance: [v5] 是否重排 rollout 后的 batch 以及 ref/teacher/old-logps 的前向，使各 DP rank 负载均衡（在线 RL，蒸馏，RFT）。默认为 True。

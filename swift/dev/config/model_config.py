@@ -20,7 +20,8 @@ class ModelConfig(Config):
     torch_dtype: Literal['bfloat16', 'float16', 'float32', None] = None
     attn_impl: Optional[str] = None
     experts_impl: Optional[str] = None
-    enable_kernel: bool = False
+    # Default op names or dotted targets mapped to serializable worker kernel specifications.
+    kernels: Optional[Union[List[str], Dict[str, Any]]] = None
     new_special_tokens: List[str] = field(default_factory=list)
     num_labels: Optional[int] = None
     problem_type: Literal['regression', 'single_label_classification', 'multi_label_classification', None] = None
