@@ -54,7 +54,7 @@ _ADAPTER_ONLY_FIELDS = frozenset(('adapters', 'target_modules', 'target_regex', 
 
 def rsi_main(argv: Optional[List[str]] = None) -> List[dict]:
     from swift.dev.config import DatasetConfig, process_and_validate_configs
-    from swift.dev.recipe.rsi import run_rsi
+    from swift.dev.recipe.rsi.run_rsi import run_rsi
 
     configs = parse_rsi_configs(argv)
     if configs['distributed_config'].backend == 'megatron':

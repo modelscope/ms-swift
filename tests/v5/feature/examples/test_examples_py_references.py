@@ -196,6 +196,9 @@ def _bind_call(node, target):
 def test_recipe_call_signatures_bind(rel):
     """Every statically resolved swift.dev.recipe.* call binds against the live signature, without
     executing the example."""
+    if '/rsi/' in rel and not os.environ.get('RSI_HARNESS_TWINKLE_ROOT'):
+        pytest.skip('the rsi recipe imports the harness branch at import time; binding its calls '
+                    'requires the research run environment (RSI_HARNESS_TWINKLE_ROOT)')
     tree = ast.parse((EXAMPLES / rel).read_text())
     calls = _resolve_recipe_calls(tree)
     failures = []
