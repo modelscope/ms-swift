@@ -1012,7 +1012,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
         # Only serving engines re-expand media placeholders, so only they need the
         # one-placeholder-per-image prompt; transformers consumes the expanded feature ids.
         if backend != 'transformers' and feature_has_media(feature):
-            self._check_engine_placeholders(engine_input_ids(feature), media)
+            self._check_engine_placeholders(
+                engine_input_ids(feature), media, mm_processor_kwargs=feature.get('mm_processor_kwargs'))
         if backend == 'vllm' and media.videos and feature.get('mm_processor_kwargs'):
             # The rollout hands vLLM the original videos to process itself: drop the processor
             # flags describing the template's own pre-processing of them.
@@ -1211,15 +1212,32 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     break
         return ids
 
-    def _check_engine_placeholders(self, engine_ids: List[int], media: MediaBundle) -> None:
-        """Verify the ENGINE encoding left one image placeholder per image; videos may legitimately split."""
-        token = self._media_token_ids().get('image')
-        if token is None or media.videos:
-            return
-        found = engine_ids.count(token)
-        if found != len(media.images):
-            raise ValueError(f'{type(self).__name__}: engine prompt holds {found} image placeholder(s) for '
-                             f'{len(media.images)} image(s); the expanded media cannot be collapsed faithfully.')
+    def _check_engine_placeholders(self,
+                                   engine_ids: List[int],
+                                   media: MediaBundle,
+                                   *,
+                                   mm_processor_kwargs: Optional[Dict[str, Any]] = None) -> None:
+        """Verify the ENGINE encoding left one placeholder per media item the engine expands; videos may
+        legitimately split."""
+        ids = self._media_token_ids()
+        if not media.videos:
+            token = ids.get('image')
+            if token is not None:
+                found = engine_ids.count(token)
+                if found != len(media.images):
+                    raise ValueError(
+                        f'{type(self).__name__}: engine prompt holds {found} image placeholder(s) for '
+                        f'{len(media.images)} image(s); the expanded media cannot be collapsed faithfully.')
+        token = ids.get('audio')
+        if token is not None and media.audios:
+            expected = len(media.audios)
+            if (mm_processor_kwargs or {}).get('use_audio_in_video'):
+                # The video placeholder owns its soundtrack; no separate audio placeholder is emitted.
+                expected -= len(media.videos)
+            found = engine_ids.count(token)
+            if found != expected:
+                raise ValueError(f'{type(self).__name__}: engine prompt holds {found} audio placeholder(s) for '
+                                 f'{expected} audio(s); the expanded media cannot be collapsed faithfully.')
 
     def preprocess_image(self, image):
         image = self._load_image(image, True)
