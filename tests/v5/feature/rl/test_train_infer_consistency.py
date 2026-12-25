@@ -8,6 +8,8 @@ own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
   case | input | expected | failure it kills
   dense | tiny_qwen2_5, 4 specs | P1 mean<=3e-3; no |d|>0.1; ids; P2 med<=5e-2 | logprob drift (EOS/lm_head/graph)
   Qwen3.5 | tiny_qwen3_5 (GDN triton), 4 specs | P1 mean<=2e-2; no |d|>0.1; ids; P2 med | linear-attention/triton drift
+  cuda graph | tiny_qwen2_5, graph capture | P1 mean<=3e-3; ids; P2 med | CUDA-graph capture drift
+  engine TP=2 | tiny_qwen2_5, 2 GPUs | P1 mean<=3e-3; ids; P2 med | vLLM TP shard logprob drift
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
@@ -43,7 +45,7 @@ FAMILIES = [
 ]
 
 
-def _run_probe(request, tmp_path, fixture_name, model_type, template, family, mode, extra=()):
+def _run_probe(request, tmp_path, fixture_name, model_type, template, family, mode, extra=(), limit_specs=4):
     model = request.getfixturevalue(fixture_name)
     out = tmp_path / f'{fixture_name}_{mode}.json'
     cmd = [
@@ -54,7 +56,7 @@ def _run_probe(request, tmp_path, fixture_name, model_type, template, family, mo
         '--family', family,
         '--mode', mode,
         '--out', str(out),
-        '--limit-specs', '4',
+        '--limit-specs', str(limit_specs),
         '--max-new-tokens', '16',
         *extra,
     ]
@@ -95,6 +97,43 @@ def test_same_weight_logprobs_within_tiny_family_budget(request, tmp_path, fixtu
     result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'same_weight', extra=extra)
     stage = result['stages']['baseline']
     _assert_same_weight(stage, family, p1_budget, has_media)
+    assert stage['drift'] == 0
+
+
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_same_weight_with_cuda_graph_matches_transformers(request, tmp_path):
+    result = _run_probe(
+        request,
+        tmp_path,
+        'tiny_qwen2_5',
+        'qwen2',
+        'qwen2_5',
+        'text_dense',
+        'same_weight',
+        extra=('--vllm-cuda-graph', ))
+    assert result['vllm_cuda_graph'] is True
+    stage = result['stages']['baseline']
+    _assert_same_weight(stage, 'text_dense', DENSE_P1_BUDGET, has_media=False)
+    assert stage['drift'] == 0
+
+
+@pytest.mark.slow
+@pytest.mark.accel(2)
+def test_same_weight_with_engine_tp2_matches_transformers(request, tmp_path):
+    result = _run_probe(
+        request,
+        tmp_path,
+        'tiny_qwen2_5',
+        'qwen2',
+        'qwen2_5',
+        'text_dense',
+        'same_weight',
+        extra=('--vllm-tp', '2', '--gpu-mem-util', '0.08'),
+        limit_specs=2)
+    assert result['vllm_tp'] == 2
+    stage = result['stages']['baseline']
+    _assert_same_weight(stage, 'text_dense', DENSE_P1_BUDGET, has_media=False)
     assert stage['drift'] == 0
 
 
