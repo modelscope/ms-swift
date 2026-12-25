@@ -44,12 +44,40 @@ class HY4FlashVLLoader(HY4FlashLoader):
         return ModelArch(language_model=['model.language_model', 'lm_head'], vision_tower='model.vision_tower')
 
     def prepare_model_for_training(self, model, strategy) -> None:
+        import torch
+        from transformers.utils import is_torch_npu_available
         from twinkle.model.transformers.strategy import NativeFSDPStrategy
 
         from swift.dev.utils import get_env_args
 
+        if is_torch_npu_available() and torch.npu.get_device_name().startswith('Ascend910_93'):
+            self._patch_fp8_round_trip()
+
         if isinstance(strategy, NativeFSDPStrategy) and get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, False):
             self._offload_engram_embedding(model)
+
+    @staticmethod
+    def _patch_fp8_round_trip() -> None:
+        import torch
+        from transformers.models.hy_v4_flash import modeling_hy_v4_flash as hy4
+
+        if getattr(hy4._fp8_round_trip, '_swift_npu', False):
+            return
+        original = hy4._fp8_round_trip
+
+        def fp8_round_trip(x):
+            if x.device.type != 'npu':
+                return original(x)
+            scale = x.detach().abs().amax(dim=-1, keepdim=True).clamp_min(1e-12) / 448
+            values = (x.detach() / scale).clamp(-448, 448).float()
+            # E4M3FN has three fraction bits and a fixed step below the smallest normal.
+            exponent = values.abs().clamp_min(2**-6).view(torch.int32) & 0x7f800000
+            step = exponent.view(torch.float32) / 8
+            rounded = (torch.round(values / step) * step).to(x.dtype) * scale
+            return x + (rounded - x).detach()
+
+        fp8_round_trip._swift_npu = True
+        hy4._fp8_round_trip = fp8_round_trip
 
     def _offload_engram_embedding(self, model) -> None:
         from transformers.models.hy_v4_flash import modeling_hy_v4_flash as hy4
