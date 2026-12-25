@@ -72,6 +72,10 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
     device_map = overrides.pop('device_map', None)
     quantization_config = overrides.pop('quantization_config', None)
     auto_model_cls = overrides.pop('auto_model_cls', None)
+    # Merge/export of a TRAINED seq_cls/reranker adapter must rebuild the readout head (the plain
+    # load refuses an uncovered model_type to avoid handing out a headless model). A merged dir
+    # re-emits the trained rows as task_head.safetensors; the head restores them on load.
+    build_seq_cls_head = bool(overrides.pop('build_seq_cls_head', False))
 
     # _resolve_model overwrites ModelConfig.model with the local snapshot dir; family matching is
     # by the portable id's basename, so prefer _model_id_or_path when the process kept one.
@@ -149,6 +153,11 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         # instead of a one-hot [B, num_labels]).
         if info.task_type in ('seq_cls', 'reranker'):
             _prepare_seq_cls_config(config, model_config, info, pad_token_id)
+            # The readout head is rebuilt only for the generation-class fallback: a family with its own
+            # head keeps it in the weights. A merged fallback dir re-emits the trained rows as
+            # task_head.safetensors; without the rebuilt head the plain load would refuse it.
+            build_seq_cls_head = _seq_cls_needs_task_head(config, loader) and (build_seq_cls_head or os.path.isfile(
+                os.path.join(model_dir, 'task_head.safetensors')))
         if load_model:
             load_kwargs = dict(model_config.model_kwargs or {})
             # device_map has no default: it reaches from_pretrained only when a caller passes it
@@ -169,10 +178,15 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             if auto_model_cls is not None:
                 model_cls = auto_model_cls
             elif info.task_type in ('seq_cls', 'reranker'):
-                model_cls_name, _ = _seq_cls_model_cls(config, loader)
-                import transformers
+                if build_seq_cls_head and loader is not None:
+                    # Trained-adapter merge or merged-dir load: build the family generation class and
+                    # attach the readout head below, instead of refusing.
+                    model_cls = loader.resolve_model_cls(config)
+                else:
+                    model_cls_name = _seq_cls_plain_load_cls(config, loader, info.task_type)
+                    import transformers
 
-                model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
+                    model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
             elif loader is not None:
                 # config rides along so two-layout families (JEV's text-only Qwen3.5) resolve
                 # the layout-correct class for this weightless dummy build.
@@ -216,6 +230,31 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                     model = model_cls.from_pretrained(model_dir, config=config, **trust, **load_kwargs)
             if loader is not None:
                 model = loader.process_model(model)
+            if build_seq_cls_head and info.task_type in ('seq_cls', 'reranker'):
+                # Attach the same twinkle readout head the training build uses, so a trained adapter's
+                # task_head.safetensors rows have a num_labels-wide module to land in during merge.
+                from twinkle.model.tasks import get_task_spec_obj
+
+                task_spec = get_task_spec_obj(info.task_type)
+                head = task_spec.build_head(config, config.num_labels)
+                task_spec.attach_transformers(model, head)
+                # A merged/exported dir re-emits the trained head as task_head.safetensors; restore
+                # its rows so the loaded model scores with the trained head, not a fresh random one.
+                head_path = os.path.join(model_dir, 'task_head.safetensors')
+                if os.path.isfile(head_path):
+                    from safetensors.torch import load_file
+
+                    tensors = dict(head.named_parameters())
+                    tensors.update(dict(head.named_buffers()))
+                    for key, value in load_file(head_path).items():
+                        name = key[len('task_head.'):] if key.startswith('task_head.') else key
+                        if name not in tensors:
+                            raise ValueError(f'task_head.safetensors key {key!r} has no matching parameter in the '
+                                             f'{info.task_type} head (expected {sorted(tensors)}).')
+                        if value.shape != tensors[name].shape:
+                            raise ValueError(f'task_head.safetensors {key} shape {tuple(value.shape)} != head '
+                                             f'{name} shape {tuple(tensors[name].shape)}; --num_labels mismatch.')
+                        tensors[name].data.copy_(value.to(tensors[name].dtype))
             if model_config.init_strategy is not None:
                 _apply_raw_init_strategy(model, model_config.init_strategy)
             # Shared post-build seam: model_info/model_meta/model_dir, generation_config, pad id
@@ -597,8 +636,9 @@ def build_ref_model(
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
     ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
-    config. On megatron, an auxiliary of the policy's own family shares the policy's
-    ``megatron_config`` / ``moe_config`` / ``train_config`` so the logps stay comparable.
+    config. A same-family auxiliary shares the policy's ``megatron_config`` / ``moe_config`` /
+    ``train_config`` on both backends (model-build flags such as ``gradient_checkpointing`` reach the
+    frozen reference); on megatron this also keeps the logps comparable.
     """
     if disable_adapter:
         if policy_model is None:
@@ -653,11 +693,19 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
-    same_family = model_type is None
+    # process.py defaults ref_model_type to the policy's model_type, so an explicit model_type equal to the
+    # policy's is still the SAME family (share train_config etc.); only a different ref architecture opts out.
+    same_family = model_type is None or model_type == model_config.model_type
+    if same_family and train_config is not None and train_config.neftune_noise_alpha:
+        # NEFTune perturbs the embeddings of the model being trained; the frozen reference must score
+        # the same samples against the unperturbed embeddings, so it drops this one flag only.
+        train_config = dataclasses.replace(train_config, neftune_noise_alpha=None)
     frozen = build_model(
         config,
         dist,
-        train_config if dist.is_megatron and same_family else None,
+        # A same-family frozen auxiliary shares the policy's train_config on BOTH backends so build flags reach
+        # it (--gradient_checkpointing false must disable gc on the reference too, and megatron needs logp parity).
+        train_config if same_family else None,
         device_mesh=device_mesh,
         megatron_config=megatron_config if same_family else None,
         moe_config=moe_config if same_family else None,
@@ -708,6 +756,13 @@ def frozen_auxiliary_distributed_config(
     )
 
 
+def _seq_cls_mapping_covers(config) -> bool:
+    """Whether transformers' seq_cls auto-mapping can build a head for this config's model_type."""
+    from transformers.models.auto.modeling_auto import MODEL_FOR_SEQUENCE_CLASSIFICATION_MAPPING_NAMES
+
+    return getattr(config, 'model_type', None) in MODEL_FOR_SEQUENCE_CLASSIFICATION_MAPPING_NAMES
+
+
 def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
     """The class a seq_cls / reranker checkpoint builds with, by name, and whether it is the
     checkpoint's own (remote-code) class.
@@ -715,6 +770,10 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
     A remote-code reward checkpoint may map only AutoModel in its auto_map and bring its own
     head; honor the family loader's declared class when it resolves the auto_map, and the caller
     then loads with trust_remote_code.
+
+    A config transformers' seq_cls mapping does not cover (e.g. Qwen3VL) cannot build
+    AutoModelForSequenceClassification; fall back to the family generation class (the v4 seam) and
+    let the caller attach a twinkle SeqClsHead before wrap instead of an in-model HF head.
     """
     model_cls_name = 'AutoModelForSequenceClassification'
     auto_map = getattr(config, 'auto_map', None)
@@ -722,7 +781,36 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
         loader_cls = model_loader.resolve_model_cls(config)
         if getattr(loader_cls, '__name__', '') in auto_map:
             return loader_cls.__name__, True
+    if (model_loader is not None and not _seq_cls_mapping_covers(config)
+            and getattr(config, 'model_type', None) is not None and not (auto_map and model_cls_name in auto_map)):
+        # Only a real, uncovered model_type (e.g. Qwen3VL) needs the generation-class fallback; a
+        # native config with no model_type, or remote code that maps seq_cls itself, keeps seq_cls.
+        return model_loader.resolve_model_cls(config).__name__, False
     return model_cls_name, False
+
+
+def _seq_cls_needs_task_head(config, model_loader=None) -> bool:
+    """Whether a seq_cls / reranker load rides a twinkle readout head: only the generation-class
+    fallback does, since the in-mapping class and the checkpoint's remote code build their own head."""
+    model_cls_name, remote_code = _seq_cls_model_cls(config, model_loader)
+    return not remote_code and model_cls_name != 'AutoModelForSequenceClassification'
+
+
+def _seq_cls_plain_load_cls(config, model_loader, task_type) -> str:
+    """The class a plain seq_cls load may build: an in-mapping seq_cls class or remote code.
+
+    The generation-class fallback of :func:`_seq_cls_model_cls` carries no classification head;
+    only the training build attaches a twinkle ``SeqClsHead`` before wrap, so a plain load (export,
+    quantize, merge) of that fallback would hand out a headless model.
+    """
+    model_cls_name, remote_code = _seq_cls_model_cls(config, model_loader)
+    if model_cls_name != 'AutoModelForSequenceClassification' and not remote_code:
+        raise ValueError(f'task_type={task_type!r} for model_type={config.model_type!r} has no '
+                         '*ForSequenceClassification class and cannot be loaded as a plain model: the '
+                         'classification head is attached by the training build (build_model), not by this '
+                         'load path. Build the trained model through the training builder to export, quantize '
+                         'or merge it.')
+    return model_cls_name
 
 
 def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_loader=None) -> None:
@@ -765,6 +853,11 @@ def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_l
         kwargs['trust_remote_code'] = True
     kwargs['model_cls'] = model_cls_name
     kwargs['config'] = config
+    if not remote_code and model_cls_name != 'AutoModelForSequenceClassification':
+        # The generation-class fallback carries no classification head; twinkle attaches a SeqClsHead before
+        # wrap so the readout yields the num_labels score. The in-mapping *ForSequenceClassification builds its own.
+        kwargs['task'] = model_config.task_type
+        kwargs['num_labels'] = num_labels
 
 
 def _apply_unsloth_kwargs(
@@ -1067,9 +1160,10 @@ def _build_transformers_model(
 
     kwargs: dict = dict(model_config.model_kwargs or {})
     kwargs['model_id'] = model_config.model
-    # torch_dtype is a Literal, so getattr always resolves; forward to from_pretrained.
+    # torch_dtype is a Literal, so getattr always resolves; forward to from_pretrained under the
+    # kwarg name the installed transformers accepts ('dtype' since 4.56, 'torch_dtype' before).
     if model_config.torch_dtype:
-        _set_load_kwarg(kwargs, 'dtype', getattr(torch, model_config.torch_dtype))
+        _set_load_kwarg(kwargs, _dtype_kwarg_name(), getattr(torch, model_config.torch_dtype))
     from swift.dev.model.loader.base import ModelLoader
 
     _set_load_kwarg(kwargs, 'attn_implementation', ModelLoader.resolve_hf_attn_impl(model_config.attn_impl))
@@ -1152,6 +1246,12 @@ def _build_transformers_model(
             frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
             if frozen_towers:
                 kwargs['fsdp_config']['ignored_modules'] = frozen_towers
+    if strategy == 'accelerate':
+        # DDP (no FSDP) still freezes the vision tower; pass its paths so the accelerate strategy can
+        # settle the tower's compute dtype (a fp32 frozen tower otherwise mismatches a bf16 conv).
+        frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
+        if frozen_towers:
+            kwargs.setdefault('fsdp_config', {})['ignored_modules'] = frozen_towers
     kwargs['strategy'] = resolve_strategy(strategy)
     # The transformers strategies read the process-group timeout from this env var (not a ctor arg),
     # so --ddp_timeout reaches them through it; None leaves twinkle's own default.
@@ -1170,6 +1270,12 @@ def _build_transformers_model(
         else:
             gc_on = train_config.gradient_checkpointing if train_config is not None else False
             find_unused = not gc_on
+        # The seq_cls/reranker fallback and decision readouts discard the vocab logits (and skip the vision
+        # tower on text batches), so DDP must detect unused parameters even with checkpointing to avoid a hang.
+        # The embedding task swaps lm_head.forward for identity, which leaves the trainable lm_head weight
+        # gradient-free in exactly the same way.
+        if kwargs.get('task') in ('seq_cls', 'reranker') or model_config.task_type in ('decision', 'embedding'):
+            find_unused = True
     kwargs['ddp_config'] = {'find_unused_parameters': bool(find_unused)}
     if distributed_config.ddp_broadcast_buffers is not None:
         kwargs['ddp_config']['broadcast_buffers'] = distributed_config.ddp_broadcast_buffers
@@ -1833,6 +1939,11 @@ def _build_megatron_model(
             extra_kwargs[name] = value
         if _field_was_requested(model_config, name):
             strict_model_kwargs.add(name)
+
+    # The loader's declared bridge key is authoritative: a variant whose hf model_type maps to the base family
+    # (qwen3_emb -> 'qwen3') otherwise lands on the wrong bridge and KeyErrors on the checkpoint's prefixes.
+    if model_loader is not None and getattr(model_loader, 'mcore_model_type', None):
+        extra_kwargs['mcore_model_type'] = model_loader.mcore_model_type
 
     _apply_mtp_kwargs(extra_kwargs, model_config, strict_model_kwargs)
     _apply_fp4_kwargs(extra_kwargs, model_config, strict_model_kwargs)

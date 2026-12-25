@@ -290,10 +290,14 @@ class InputProcessor(TwinkleInputProcessor):
         if self.template is None:
             return outputs
         device = Platform.get_local_device() if to_device else None
+        # Media may be a list of per-item tensors (e.g. nemotron_h_omni pixel_values);
+        # nested tensors must move too, or the tower gets CPU inputs against CUDA weights.
+        from twinkle.utils.torch_utils import to_device as _move_to_device
+
         for output, indices in zip(outputs, groups):
             batched = self.template.collate_media([media[i] for i in indices])
             for key, value in batched.items():
-                output[key] = value.to(device) if to_device and isinstance(value, torch.Tensor) else value
+                output[key] = _move_to_device(value, device) if to_device else value
             finalize_batch = getattr(self.template, 'finalize_batch', None)
             if finalize_batch is not None:
                 finalized = finalize_batch(output)

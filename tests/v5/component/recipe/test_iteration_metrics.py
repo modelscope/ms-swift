@@ -41,6 +41,15 @@ def perf_clock(monkeypatch):
     monkeypatch.setattr(default_recorder, '_enabled', False)
 
 
+def silent_display():
+    # StepState.__init__ builds the console display; states built through __new__ mount a no-op one.
+    return NS(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
+
+
 def observed_state(path, groups=None):
     # A real RolloutStepState skips StepState.__init__ (callbacks/tracker wiring is not
     # under test); only the statistics fields + the pieces the methods read are mounted.
@@ -48,6 +57,7 @@ def observed_state(path, groups=None):
 
     state = RolloutStepState.__new__(RolloutStepState)
     state.global_step = 0
+    state.display = silent_display()
     state.model = NS(memory_stats=lambda **kw: [])
     state.tracker = RunTracker(None, str(path))
     state.setup_rollout_metrics(groups or [('model', [0])])
@@ -226,6 +236,7 @@ def test_a_remote_shaped_state_still_states_a_terminal_run_record(tmp_path):
     state._run_metric = None
     state.stream_stats = {'batches_handed': 3, 'idle_ratio': 0.25, 'labels': [1, 2]}
     state.tracker = RunTracker(None, str(tmp_path))
+    state.display = silent_display()
 
     def run_rows():
         state.tracker._metric_reporter.flush()

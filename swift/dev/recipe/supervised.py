@@ -163,6 +163,8 @@ class _Evaluation:
         greater_is_better,
         eval_group_size: int = 1,
         packed_eval: bool = False,
+        save: Optional[Callable[[str], Any]] = None,
+        save_on_best: bool = False,
     ):
         self.state, self.model = state, model
         self.eval_dataloader = eval_dataloader
@@ -183,6 +185,7 @@ class _Evaluation:
         else:
             self.micro_batch_size = train_config.per_device_eval_batch_size
         self.eval_group_size = eval_group_size
+        self.save, self.save_on_best = save, save_on_best
         self.history = []
         self.best_step, self.best_ckpt, self.warned_eval_dp = 0, None, False
 
@@ -234,7 +237,13 @@ class _Evaluation:
             output_dir=self.output_dir,
         )
         self.state.publish_state(metrics=result)
+        # save_strategy='best': track_best returns the CURRENT step only when this pass improved
+        # the metric; step 0 is the untrained baseline, not an improvement worth checkpointing.
+        if (self.save_on_best and self.save is not None and self.state.global_step > 0
+                and self.best_step == self.state.global_step):
+            self.save(f'checkpoint-{self.state.global_step}')
         self.state.handler.on_evaluate(metrics=result)
+        self.state.display.evaluate(result, self.state.global_step)
         scalars = {key: value for key, value in result.items() if key != 'step' and isinstance(value, (int, float))}
         logger.info(f'step {self.state.global_step}  eval: {scalars}')
         return result
@@ -252,6 +261,7 @@ def fit_supervised(
     *,
     start_epoch: int,
     update_step: Callable[[list], None],
+    save: Optional[Callable[[str], Any]] = None,
 ) -> None:
     """Run the shared epoch/update cadence; the model owns every micro-batch schedule."""
     epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
@@ -266,12 +276,16 @@ def fit_supervised(
         state.publish_state()
         state.handler.on_epoch_begin()
         updates = 0
+        exhausted = True
         for group, batch_count in grouped_training_batches(dataloader, state.ga):
+            # Check the budget BEFORE consuming the batch: a budget landing on the epoch's last batch exhausts
+            # the iterator naturally (a completed boundary), while a mid-epoch cut finds a further batch.
+            if state.reached_max() or state.should_stop():
+                exhausted = False
+                break
             state.micro_step += batch_count
             update_step(group)
             updates += 1
-            if state.reached_max() or state.should_stop():
-                break
         resumed_tail = epoch == start_epoch and state.global_step > 0
         if not updates and not resumed_tail and not state.reached_max() and not state.should_stop():
             raise ValueError(f'Epoch {epoch} yielded no training batches; no optimizer update is possible.')
@@ -281,6 +295,10 @@ def fit_supervised(
             # history[-1] is the record the last state.record() already persisted, so this call is a
             # re-emission for the epoch-boundary fan-out only.
             state.tracker.log(state.history[-1], state.global_step, epoch_end=True, persist=False)
+        if state.save_on_epoch_end and save is not None and updates and exhausted:
+            # save_strategy='epoch': one checkpoint per completed epoch, including one that lands on the step
+            # budget (load_best_model_at_end makes the final save hold the BEST weights, not the last epoch's).
+            save(f'checkpoint-{state.global_step}')
         if state.should_stop():
             break
 
@@ -348,6 +366,7 @@ def run_supervised(
         logging_config=logging_config,
         output_dir=output_dir,
         save_steps=(ckpt.save_steps if ckpt else None),
+        save_on_epoch_end=bool(ckpt and ckpt.save_strategy == 'epoch'),
         eval_steps=train_config.eval_steps,
         eval_delay=int(train_config.eval_delay or 0),
         manual_gc=manual_gc,
@@ -358,24 +377,6 @@ def run_supervised(
     handler = state.handler
     if wire_callbacks is not None:
         wire_callbacks(handler)
-
-    evaluation = _Evaluation(
-        model,
-        cluster.eval_dataloader,
-        cluster.forward_task,
-        state,
-        train_config,
-        generative,
-        micro_step_fn,
-        output_dir,
-        manual_gc=manual_gc,
-        manual_gc_eval=manual_gc_eval,
-        greater_is_better=greater_is_better,
-        eval_group_size=(max(1, train_config.gradient_accumulation_steps)
-                         if _is_vpp_megatron(distributed_config) else 1),
-        packed_eval=bool(dataset_config.packing),
-    )
-    evaluate = evaluation.evaluate
 
     def save(name: str, is_final: bool = False) -> str:
         """One training checkpoint, with the callback state published first (its consumers read it)."""
@@ -393,6 +394,26 @@ def run_supervised(
             component_states={'dataloader': dataloader_state},
             is_final=is_final,
         )
+
+    evaluation = _Evaluation(
+        model,
+        cluster.eval_dataloader,
+        cluster.forward_task,
+        state,
+        train_config,
+        generative,
+        micro_step_fn,
+        output_dir,
+        manual_gc=manual_gc,
+        manual_gc_eval=manual_gc_eval,
+        greater_is_better=greater_is_better,
+        eval_group_size=(max(1, train_config.gradient_accumulation_steps)
+                         if _is_vpp_megatron(distributed_config) else 1),
+        packed_eval=bool(dataset_config.packing),
+        save=save,
+        save_on_best=bool(ckpt and ckpt.save_strategy == 'best'),
+    )
+    evaluate = evaluation.evaluate
 
     def update_step(samples: list) -> None:
         """Submit one update; every backend schedules its micro-batches internally."""
@@ -456,6 +477,7 @@ def run_supervised(
             train_config,
             start_epoch=start_epoch,
             update_step=update_step,
+            save=save,
         )
         evaluation.final_eval()
         if load_best_model_at_end:
