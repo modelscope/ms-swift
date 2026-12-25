@@ -113,6 +113,27 @@ register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_c
 
 
 class HY4FlashTemplate(Template):
+    image_token_id = 120120
+    video_token_id = 120124
+    use_model = True
+    requires_mm_token_type_ids = True
+    support_padding_free = False
+
+    def _get_system(self, inputs: StdTemplateInputs) -> str:
+        system = super()._get_system(inputs) or ''
+        effort = 'high' if self._get_enable_thinking(inputs) else 'no_think'
+        return f'{system}<｜reasoning_mode:opensource｜>reasoning_effort:{effort}'
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        if self._get_chat_template_arg('reasoning_effort', inputs) is None:
+            inputs.chat_template_kwargs['reasoning_effort'] = 'high' if self._get_enable_thinking(
+                inputs) else 'no_think'
+        return super()._jinja_encode(inputs)
+
+    def _fold_reasoning_content(self, inputs: StdTemplateInputs) -> None:
+        # The checkpoint Jinja template renders structured reasoning itself.
+        if self.template_backend == 'swift' and self._get_enable_thinking(inputs):
+            super()._fold_reasoning_content(inputs)
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
@@ -120,20 +141,12 @@ class HY4FlashTemplate(Template):
     def _remove_thinking_content(self, content, thinking_suffix='</think:opensource>'):
         return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)
 
-
-class HY4FlashVLTemplate(HY4FlashTemplate):
-    image_token_id = 120120
-    video_token_id = 120124
-    use_model = True
-    requires_mm_token_type_ids = True
-    support_padding_free = False
-
     def replace_tag(self, media_type, index, inputs):
         if media_type == 'image':
             inputs.images[index] = self._load_image(inputs.images[index], True)
-            return [[self.image_token_id]]
+            return [[self.tokenizer.image_start_token_id, self.image_token_id, self.tokenizer.image_end_token_id]]
         if media_type == 'video':
-            return [[self.video_token_id]]
+            return [[self.tokenizer.video_start_token_id, self.video_token_id, self.tokenizer.video_end_token_id]]
         raise ValueError(f'HY4 Flash supports images and videos, not {media_type}.')
 
     def _encode(self, inputs):
@@ -181,19 +194,17 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
         return {'position_ids': self._concat_text_position_ids(positions)}
 
 
-for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl', HY4FlashVLTemplate)):
-    register_template(
-        TemplateMeta(
-            name,
-            prefix=[],
-            system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
-            prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
-            response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
-            chat_sep=['<｜hy_end:opensource｜>'],
-            suffix=['<｜hy_end:opensource｜>'],
-            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
-            thinking_prefix='<think:opensource>',
-            non_thinking_prefix='<think:opensource></think:opensource>',
-            train_final_think_block='<think:opensource></think:opensource>',
-            template_cls=template_cls,
-        ))
+register_template(
+    TemplateMeta(
+        'hy_v4_flash',
+        prefix=[],
+        system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
+        prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
+        response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
+        chat_sep=['<｜hy_end:opensource｜>'],
+        suffix=['<｜hy_end:opensource｜>'],
+        thinking_prefix='<think:opensource>',
+        non_thinking_prefix='<think:opensource></think:opensource>',
+        train_final_think_block='<think:opensource></think:opensource>',
+        template_cls=HY4FlashTemplate,
+    ))
