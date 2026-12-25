@@ -2,9 +2,9 @@
 import os
 
 from swift.dataset import DatasetMeta, register_dataset
-from swift.dataset.preprocessor.decision import (ClefPreprocessor, D3Preprocessor, GS1Preprocessor, JevPreprocessor, KevPreprocessor,
-                                                 LayaPreprocessor, OmniJevPreprocessor, StartLuxPreprocessor,
-                                                 Thx02Preprocessor)
+from swift.dataset.preprocessor.decision import (ClefPreprocessor, D3Preprocessor, GS1Preprocessor, JevPreprocessor,
+                                                 KevPreprocessor, LayaPreprocessor, OmniJevPreprocessor,
+                                                 StartLuxPreprocessor, Thx02Preprocessor)
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 
