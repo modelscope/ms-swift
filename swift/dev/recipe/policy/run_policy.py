@@ -6,6 +6,7 @@ import sys
 from twinkle.perf import span as perf_span
 from typing import TYPE_CHECKING, Callable, Optional
 
+from swift.dev.builder.sampler import supports_synced_lora
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
 from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from, optimizer_batch_slices
@@ -178,16 +179,21 @@ def train_mini_batches(
             chord_forward_backward(
                 model, rl_config, kwargs, chord_fn, step=state.global_step, num_micro_batches=micro_batches)
         else:
-            model.forward_backward(**kwargs)
+            model.forward_backward(**kwargs, return_outputs=False)
         state.handler.on_pre_optimizer_step()
-        model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+        model_metrics = model.clip_grad_and_step(
+            max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
         if critic is not None:
             critic.forward_backward(
-                inputs=original, gradient_accumulation_steps=1, task='value', micro_batch_size=train_batch_size // dp)
+                inputs=original,
+                gradient_accumulation_steps=1,
+                task='value',
+                micro_batch_size=train_batch_size // dp,
+                return_outputs=False)
             critic.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
         state.handler.on_optimizer_step()
         state.micro_step += micro_batches
-        state.record(extra_metrics=metrics)
+        state.record(metrics=model_metrics, extra_metrics=metrics)
         if critic is None:
             state.record_rollout_training(indices)
             state.rollout_memory_metrics()
@@ -268,7 +274,10 @@ def prepare_policy_batch(
     teacher = resources.teacher.score_logps(lane) if resources.teacher is not None else None
     old = None
     if rl.rollout_importance_sampling_mode or rl.log_rollout_offpolicy_metrics:
-        old = resources.model.forward_only(inputs=lane, **scoring, **batching)
+        old_scoring = scoring
+        if rl.router_replay_mode == 'R3':
+            old_scoring = {**scoring, 'router_replay_mode': 'R3'}
+        old = resources.model.forward_only(inputs=lane, **old_scoring, **batching)
     targets, summary = resources.advantage(
         lane,
         ref_out=ref,
@@ -357,6 +366,8 @@ _POLICY_HEAD_FIELDS = (
     ('advantage/zero_rows', 'zero_adv', '.0%'),
     ('value_loss', 'value_loss', '.4f'),
     ('train/total_reward', 'reward', '.4f'),
+    ('response/truncated_ratio', 'trunc', '.1%'),
+    ('train/completion_length', 'comp_len', '.0f'),
     ('train/explained_variance', 'explained_variance', '.4f'),
     ('rollout/spec_accept_rate', 'spec_accept', '.1%'),
     ('rollout/spec_accept_length', 'spec_len', '.2f'),
@@ -559,6 +570,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         logging_config=configs.logging,
         output_dir=output_dir,
         save_steps=checkpoint.save_steps,
+        save_on_epoch_end=checkpoint.save_strategy == 'epoch',
         manual_gc=bool(configs.megatron and configs.megatron.manual_gc),
         manual_gc_steps=configs.megatron.manual_gc_steps if configs.megatron else 0,
         empty_cache_steps=train.torch_empty_cache_steps,
@@ -764,6 +776,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 colocate=resources.colocate,
                 companion_models=(),
                 train_batch=train_batch,
+                save=save,
+                # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
+                merge_and_sync=not supports_synced_lora(rollout.rollout_sampler, configs.tuner),
             )
         state.handler.on_train_end()
         if _save_final:

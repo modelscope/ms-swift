@@ -34,6 +34,7 @@ def _mount_evaluation(tmp_path, monkeypatch, result, global_step):
     ev.eval_group_size = 1
     ev.history = []
     ev.best_step, ev.best_ckpt, ev.warned_eval_dp = 0, None, False
+    ev.save, ev.save_on_best = None, False
     ev.metric_for_best_model = None
     ev.greater_is_better = False
     ev.output_dir = str(tmp_path)
@@ -43,6 +44,7 @@ def _mount_evaluation(tmp_path, monkeypatch, result, global_step):
         best_metric=None,
         publish_state=lambda metrics: None,
         handler=NS(on_evaluate=lambda metrics: None),
+        display=NS(evaluate=lambda metrics, step: None),
     )
     monkeypatch.setattr(supervised, 'evaluate_loss', lambda *a, **k: result)
     return ev

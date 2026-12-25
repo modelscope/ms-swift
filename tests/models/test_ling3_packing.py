@@ -74,7 +74,8 @@ def tearDownModule():
 base = SWIFT / 'swift/template/base.py'
 methods = {
     name: method(base, 'Template', name, {
-        **NS, 'pad_sequence': pad_sequence
+        **NS, 'pad_sequence': pad_sequence,
+        'get_packed_seq_params': helper
     })
     for name in ('packing_row', '_data_collator', '_pad_sequence')
 }

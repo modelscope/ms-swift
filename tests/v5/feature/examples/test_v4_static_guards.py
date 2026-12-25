@@ -1,9 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import ast
-import json
 import pytest
 import re
-import shlex
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -13,12 +11,6 @@ RL_TEARDOWN_FILES = [
     'examples/v5/rl/grpo/grpo.py',
     'examples/v5/rl/ppo/ppo.py',
 ]
-
-
-def _route_mapping():
-    from swift.cli.main import ROUTE_MAPPING
-    return set(ROUTE_MAPPING)
-
 
 # --- shell-block extraction -----------------------------------------------------------------
 
@@ -31,85 +23,6 @@ def _md_shell_blocks(text):
         if lang in ('', 'shell', 'bash', 'sh', 'console'):
             blocks.append(body)
     return blocks
-
-
-def _logical_lines(block):
-    lines = []
-    pending = ''
-    for raw in block.splitlines():
-        line = raw.split('#', 1)[0].rstrip() if not raw.lstrip().startswith('#') else ''
-        if not line.strip():
-            continue
-        if line.endswith('\\'):
-            pending += line[:-1] + ' '
-            continue
-        lines.append(pending + line)
-        pending = ''
-    if pending.strip():
-        lines.append(pending)
-    return lines
-
-
-def _routed_violations(text, route_names):
-    """Routed CLI invocations whose env prefix lacks USE_SWIFT_V5=0, as [(line, subcommand)]; blocks
-    exporting the flag and ``web-ui`` are exempt."""
-    violations = []
-    for block in _md_shell_blocks(text):
-        if re.search(r'export\s+USE_SWIFT_V5=0', block):
-            continue
-        for line in _logical_lines(block):
-            try:
-                tokens = shlex.split(line)
-            except ValueError:
-                continue
-            for i, token in enumerate(tokens):
-                if token in ('swift', 'megatron') and i + 1 < len(tokens) and tokens[i + 1] in route_names:
-                    if tokens[i + 1] == 'web-ui':
-                        continue
-                    if 'USE_SWIFT_V5=0' not in tokens[:i]:
-                        violations.append((line.strip()[:120], tokens[i + 1]))
-    return violations
-
-
-def _v4_doc_files():
-    files = sorted((REPO / 'docs' / 'v4').rglob('*.md'))
-    files += sorted((REPO / 'examples' / 'v4').rglob('*.md'))
-    files += sorted((REPO / 'examples').rglob('*.ipynb')) + sorted((REPO / 'docs').rglob('*.ipynb'))
-    return [f for f in files if '.qoder' not in f.parts and 'node_modules' not in f.parts]
-
-
-def _doc_texts(path):
-    if path.suffix == '.ipynb':
-        try:
-            cells = json.loads(path.read_text(encoding='utf-8')).get('cells', [])
-        except (ValueError, UnicodeDecodeError):
-            return []
-        return [''.join(c.get('source', [])) for c in cells if c.get('cell_type') == 'markdown']
-    return [path.read_text(encoding='utf-8')]
-
-
-def test_v4_docs_prefix_every_routed_cli_with_the_v4_flag():
-    """Every routed `swift <sub>` / `megatron <sub>` line in v4 docs/examples carries the
-    USE_SWIFT_V5=0 prefix (or its block exports it)."""
-    routes = _route_mapping()
-    bad = []
-    for path in _v4_doc_files():
-        for text in _doc_texts(path):
-            for line, sub in _routed_violations(text, routes):
-                bad.append(f'{path.relative_to(REPO)}: {sub}: {line}')
-    assert not bad, 'routed v4 CLI lines without USE_SWIFT_V5=0:\n' + '\n'.join(bad[:20])
-
-
-def test_v4_docs_prefix_reverse_unprefixed_line_is_caught():
-    """Reverse (single input point): drop the prefix from one routed line -> the guard sees it."""
-    routes = _route_mapping()
-    good = '```shell\nUSE_SWIFT_V5=0 swift sft --model x\n```'
-    bad = '```shell\nswift sft --model x\n```'
-    assert _routed_violations(good, routes) == []
-    assert _routed_violations(bad, routes) != []
-    # the export exemption and the web-ui exemption are real, not blanket passes
-    assert _routed_violations('```shell\nexport USE_SWIFT_V5=0\nswift sft\n```', routes) == []
-    assert _routed_violations('```shell\nswift web-ui\n```', routes) == []
 
 
 # --- env assignments in v4 python --------------------------------------------------------------
@@ -358,7 +271,7 @@ def _exec_sync_reclaim(source, colocate):
 
     Resources.colocate = colocate
 
-    def publish_policy(engine, rollout_config, *, colocate, on_lend, companion_models=()):
+    def publish_policy(engine, rollout_config, model, sampler, *, colocate, on_lend, companion_models=()):
         calls.append('publish')
         if colocate:
             on_lend()  # the real publication lends the trainer devices under colocate

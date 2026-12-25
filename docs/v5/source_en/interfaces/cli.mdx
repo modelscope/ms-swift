@@ -209,8 +209,9 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - Tip: to access ModelScope from outside China, set the environment variable `MODELSCOPE_DOMAIN='www.modelscope.ai'`.
 - hub_token: hub token. Default: None.
 - trust_remote_code: [v5] whether to execute .py scripts inside the repository (dataset script) when loading a dataset. A warning is printed once per dataset. Default: True.
-- 🔥packing: pack samples of different lengths into **approximately** equal-length samples with `padding_free` (without splitting complete sequences), so that the load is balanced across nodes and processes. Requires `--attn_impl flash_attention_2` to keep the sequences inside a pack invisible to each other. Default: False. Supported for CPT/SFT/DPO/KTO/GKD and embedding/reranker/seq_cls.
-  - Note: **packing reduces the number of samples. Adjust the gradient accumulation steps and the learning rate accordingly**.
+- 🔥packing: pack samples of different lengths into **approximately** equal-length samples with `padding_free` (without splitting complete sequences), so that the load is balanced across nodes and processes. Requires `--attn_impl flash_attention_2` to keep the sequences inside a pack invisible to each other. Default: False. Supported for CPT/SFT/DPO/KTO/GKD, embedding/reranker/seq_cls, and text-only causal decision families (`generic_decision`, `jev`, `startlux`, `clef`, and `kev` with `KEV_BRANCH=0`).
+  - Note: **packing reduces the number of samples. Adjust the gradient accumulation steps and the learning rate accordingly**. For `task_type=decision`, packing excludes bidirectional families, `omnijev`, `laya`, `KEV_BRANCH=1`, Megatron, and `sequence_parallel_size > 1`. Templates reject multimodal records. With the default `strict=False`, preprocessing may skip or replace failed rows. Use `--strict true` to surface encoding errors.
+  - Decision evaluation on Transformers weights batch loss by the number of labeled questions. The default `binpack` strategy can reorder records and change out-of-fold (OOF) temperature calibration splits. For comparisons, keep the validation data and sampling order fixed and use `--packing_strategy sequential --packing_num_proc 1`. See [backbone requirements](./template.mdx#decision-packing).
 - packing_length: length of packing. Default: None, that is, `max_length`.
 - packing_num_proc: number of packing processes. Default: 1. Different process counts give different packed datasets. Usually no need to change it.
 - packing_strategy: packing algorithm. Options are `binpack` (best-fit-decreasing, reordered by length) and `sequential` (order-preserving greedy, next-fit). Default: `binpack`. `sequential` is recommended together with `packing_num_proc=1` to keep the global order.
@@ -411,7 +412,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - extra_eval_args: extra evaluation arguments, json string. Default: None.
 - eval_sampler_backend: [v5] engine used by `predict_with_generate`. Options are `transformers` (in-process), `vllm`, `sglang` (deploy an engine on the same GPUs and sync weights, ray mode only). Default: `transformers`.
 - early_stop_interval: early stopping interval. Training stops when `metric_for_best_model` does not improve over this many periods (based on `save_steps`). Default: None.
-- callbacks: names of custom trainer callbacks. Default: `[]`.
+- callbacks: names of custom trainer callbacks. Default: `[]`. For GPU/NPU traces in v5 and v4, see [Training Profiling](./profiling.mdx).
 
 ## Distributed arguments
 
@@ -427,7 +428,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - 🔥deepspeed: DeepSpeed configuration. Set to `zero0`, `zero1`, `zero2`, `zero3`, `zero2_offload`, or `zero3_offload` to use a built-in configuration, or pass the path of a custom configuration file. Default: None.
 - zero_hpz_partition_size: intra-node model shard size of ZeRO++. Default: None. Try `--torch_dtype float16` when grad_norm NaN appears.
 - deepspeed_autotp_size: tensor parallel size of DeepSpeed AutoTP. Requires `--deepspeed` of zero0/1/2 and full-parameter training. Default: None.
-- 🔥fsdp: FSDP2 configuration. Set to `fsdp2` to use the built-in configuration, or pass the path of a custom configuration file. Use either this or DeepSpeed. Default: None.
+- 🔥fsdp: FSDP2 configuration. Set to `fsdp2` to use the built-in configuration, or pass the path of a custom configuration file. Use either this or DeepSpeed. Default: None. A file passed to `--fsdp` must contain a top-level `fsdp_config` object, for example `{"fsdp_config": {"reshard_after_forward": false}}`. Explicit `--fsdp_config` settings override the corresponding file values.
 - fsdp_config: FSDP's own configuration (wrap policy, sharding, offload), json object or file. Default: None.
 - ddp_timeout: collective communication timeout (transformers backend), in seconds. Default: None.
 - ddp_find_unused_parameters: Default: None.

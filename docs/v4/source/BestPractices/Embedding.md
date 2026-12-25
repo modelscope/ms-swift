@@ -114,13 +114,13 @@ infonce loss的评测会有下面几个指标：
 
 SWIFT提供的脚手架训练脚本：
 
-- [Qwen3-Embedding/Qwen3-VL-Embedding模型](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding/qwen3)
-- [GME模型](https://github.com/modelscope/ms-swift/blob/main/examples/train/embedding/train_gme.sh)
+- [Qwen3-Embedding/Qwen3-VL-Embedding模型](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/embedding/qwen3)
+- [GME模型](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/embedding/train_gme.sh)
 
 ## 推理
 
-SWIFT已经支持GME、GTE、Qwen3-Embedding模型的部署，请查看[这里](https://github.com/modelscope/ms-swift/blob/main/examples/deploy/embedding/client.py)。
-- 推理脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/infer/demo_embedding.py)。
+SWIFT已经支持GME、GTE、Qwen3-Embedding模型的部署，请查看[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/deploy/embedding/client.py)。
+- 推理脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/infer/demo_embedding.py)。
 
 也可以使用原模型的代码进行推理：
 

@@ -549,4 +549,6 @@ USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
 
 `DatasetLoader` 的可声明属性：`dataset_type`（注册名，必填），`datasets`（Hub ID，两个 Hub 相同时写字符串，否则写 `(ms_id, hf_id)` 元组，缺失的一侧为 `None`），`dataset_paths`，`subsets`，`split`，`preprocessor`，`columns`，`ms_revision`，`hf_revision`，`tags`，`help`，`huge_dataset`，含义与 `dataset_info.json` 的同名字段一致。一个注册名可以同时绑定 Hub ID 和本地路径。
 
+`load_split(subset, split, **kwargs)` 是可覆写的原始 split 加载 hook；只有内置加载路由无法表达数据来源时才需要覆写，常规字段转换仍放在 `Preprocessor.preprocess`。
+
 `--strict true` 让错误行直接报错；默认丢弃无法转换的行并记录诊断。首次接入应确认加载后的有效样本数，防止字段错误导致大量数据被过滤。多进程 map，流式读取和缓存分别由 `--dataset_num_proc`，`--streaming`，`--load_from_cache_file` 控制。完整示例见 [examples/v5/train/custom/dataset](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/custom/dataset)。

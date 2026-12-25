@@ -19,7 +19,7 @@ TEXT = {
     'zh': {
         'stability': '122B LoRA GRPO · 训练稳定性',
         'performance': '122B LoRA GRPO · 迭代耗时与生成长度',
-        'subtitle': '32 × PPU 96 GiB · 16 卡训练 + 16 卡 rollout · 50 次更新',
+        'subtitle': '32 卡 · 16 卡训练 + 16 卡 rollout · 50 次更新',
         'gradient': '梯度范数',
         'loss': 'GRPO 代理损失（×10⁻⁵）',
         'gradient_note': '均值 0.013；第 26 步零优势，梯度为 0',
@@ -34,7 +34,7 @@ TEXT = {
     'en': {
         'stability': '122B LoRA GRPO · Training stability',
         'performance': '122B LoRA GRPO · Step time and response length',
-        'subtitle': '32 × PPU 96 GiB · 16 trainer + 16 rollout devices · 50 updates',
+        'subtitle': '32 devices · 16 training + 16 rollout devices · 50 updates',
         'gradient': 'Gradient norm',
         'loss': 'GRPO surrogate loss (×10⁻⁵)',
         'gradient_note': 'Mean 0.013; zero advantage gives zero gradient at step 26',

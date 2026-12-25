@@ -127,6 +127,7 @@ def initialize_distill_cluster(
         router_replay_mode=rl_config.router_replay_mode,
         distributed_config=distributed_config,
         template_config=template_config,
+        tuner_config=configs.tuner,
     )
     from swift.dev.recipe.online import build_policy_stream
 

@@ -127,6 +127,63 @@ def test_input_messages_are_not_mutated():
     assert turn == {'role': 'assistant', 'reasoning_content': 'r', 'content': 'c'}
 
 
+def test_parallel_tool_responses_align_by_tool_call_id():
+    raw = [
+        {
+            'role': 'user',
+            'content': 'weather in NYC and Tokyo?'
+        },
+        {
+            'role':
+            'assistant',
+            'content':
+            None,
+            'tool_calls': [
+                {
+                    'id': 'call_nyc',
+                    'type': 'function',
+                    'function': {
+                        'name': 'weather_nyc',
+                        'arguments': '{"city": "NYC"}'
+                    }
+                },
+                {
+                    'id': 'call_tyo',
+                    'type': 'function',
+                    'function': {
+                        'name': 'weather_tyo',
+                        'arguments': '{"city": "Tokyo"}'
+                    }
+                },
+            ],
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'call_tyo',
+            'content': 'Tokyo: 20C'
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'call_nyc',
+            'content': 'NYC: 10C'
+        },
+    ]
+    snapshot = [dict(m) for m in raw]
+    out = normalize_messages(raw)
+    tool_resps = [m for m in out if m['role'] == 'tool']
+    assert [(m['tool_call_id'], m['name'], m['content']) for m in tool_resps] == [
+        ('call_nyc', 'weather_nyc', 'NYC: 10C'),
+        ('call_tyo', 'weather_tyo', 'Tokyo: 20C'),
+    ]
+    # Caller's input list and dicts must not be mutated in place.
+    assert raw == snapshot
+
+    # Incomplete batch stays in arrival order.
+    incomplete = raw[:-1]
+    out_incomplete = normalize_messages(incomplete)
+    assert [m['content'] for m in out_incomplete if m['role'] == 'tool'] == ['Tokyo: 20C']
+
+
 # ---- the two entry points share it -------------------------------------------------------------
 
 

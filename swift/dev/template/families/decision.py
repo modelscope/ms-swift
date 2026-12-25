@@ -4,6 +4,7 @@ import json
 import re
 import string
 import torch
+from twinkle.template.contract import feature_has_media
 from typing import Any, Dict, List, Optional, Tuple
 
 from swift.dev.model.decision_head import D3_NUM_CODES, QUESTION_TYPES
@@ -28,11 +29,42 @@ class DecisionBatchMixin:
     patched decision forward consumes.
     """
 
+    # Fail-closed ahead of Qwen3_5Template in MRO; each decision family must explicitly opt in.
+    support_padding_free = False
+    support_multimodal_padding_free = False
+
+    def _validate_declared_capabilities(self) -> None:
+        super()._validate_declared_capabilities()
+        self._check_decision_packing(multimodal=False)
+
+    def _check_decision_packing(self, multimodal: bool) -> None:
+        if not (self.padding_free or self.packing):
+            return
+        if not self.support_padding_free:
+            raise NotImplementedError(
+                f'{type(self).__name__} does not support packing / padding_free (support_padding_free=False).')
+        if multimodal and not self.support_multimodal_padding_free:
+            raise ValueError(f'{type(self).__name__} does not support multimodal inputs with packing / padding_free '
+                             '(support_multimodal_padding_free=False).')
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        self._check_decision_packing(inputs.is_multimodal)
+        super()._preprocess_inputs(inputs)
+        # Template._replace_image_tags can extract embedded image references.
+        self._check_decision_packing(inputs.is_multimodal)
+
+    def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+        # Both collators reach this hook for cached rows that bypass _preprocess_inputs.
+        if self.padding_free or self.packing:
+            self._check_decision_packing(any(map(feature_has_media, batch)))
+        return super()._data_collator_mm_data(batch)
+
     @staticmethod
     def _prepare_media_row(row: Dict[str, Any], media: Dict[str, Any]) -> None:
         # The real (pre-padding) row length: with left padding every span/marker shifts by it.
         if media.get('decision_meta') is not None and row.get('input_ids') is not None:
-            media['decision_seq_len'] = len(row['input_ids'])
+            ids = row['input_ids']
+            media['decision_seq_len'] = int(ids.shape[-1]) if torch.is_tensor(ids) else len(ids)
 
     def collate_media(self, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         metas = [row.pop('decision_meta', None) for row in rows]
@@ -45,69 +77,55 @@ class DecisionBatchMixin:
             res['decision_seq_lens'] = seq_lens
         return res
 
-    def _post_collate(self, inputs: Dict[str, Any]) -> Dict[str, Any]:  # noqa: C901
+    def _post_collate(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         metas = inputs.pop('decision_metas', None)
         if metas is None:
             return super()._post_collate(inputs)
         targets = inputs.pop('decision_targets', None)
         seq_lens = inputs.pop('decision_seq_lens', None)
-        attention_mask = inputs.get('attention_mask')
-        # Only a 2D [B, S] padding mask encodes per-row lengths; for Megatron's 4D causal
-        # mask keep the pre-padding lengths recorded by _prepare_media_row.
-        if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
-            seq_lens = attention_mask.sum(dim=-1).tolist()
-        seq_lens = [int(s) for s in (seq_lens or [])] or None
 
-        flat: Dict[str, Any] = {
-            'record_index': [],
-            'n_options': [],
-            'kinds': [],
-            'question_spans': [],
-            'option_spans': [],
-            'counts': [],
-        }
-        max_opt = 0
-        for rec_i, meta in enumerate(metas):
-            self._extract_extra_decision_meta(meta, rec_i, flat)
-            if meta is None:
-                continue
-            n_options = [int(n) for n in (meta.get('n_options') or [])]
-            nq = len(n_options)
-            flat['counts'].append(nq)
-            flat['record_index'].extend([rec_i] * nq)
-            flat['n_options'].extend(n_options)
-            flat['kinds'].extend(meta.get('kinds') or [])
-            flat['question_spans'].extend(meta.get('question_spans') or [])
-            flat['option_spans'].extend(meta.get('option_spans') or [])
-            if nq:
-                max_opt = max(max_opt, max(n_options))
-        flat['max_opt'] = max_opt
-        # Derive the padding side from the batch itself: the dev InputProcessor pads by the
-        # configured padding_side at training and inference alike (legacy pads left at inference).
-        if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
-            # The head reads the last token; under left padding the tail column is padding, so the
-            # tail column decides the padding side.
-            flat['left_padding'] = bool(attention_mask[:, -1].all())
+        if self.padding_free:
+            self._check_decision_packing(multimodal=False)
+            if not seq_lens or any(s is None for s in seq_lens):
+                raise ValueError(
+                    'Decision packing / padding_free requires per-record sequence lengths (decision_seq_lens) '
+                    f'for every record, got {seq_lens!r}.')
+            packed_lengths = [int(s) for s in seq_lens]
+            input_ids = inputs.get('input_ids')
+            if isinstance(input_ids, torch.Tensor) and sum(packed_lengths) > int(input_ids.shape[-1]):
+                raise ValueError(f'Decision sum(packed_lengths)={sum(packed_lengths)} exceeds collated input_ids '
+                                 f'length {int(input_ids.shape[-1])}.')
+            flat, labels = self._assemble_decision_batch(
+                metas,
+                targets,
+                seq_lens=packed_lengths,
+                left_padding=False,
+                packed_lengths=packed_lengths,
+                input_ids=input_ids,
+            )
         else:
-            flat['left_padding'] = self.padding_side == 'left'
-        flat['seq_lens'] = seq_lens
-        inputs['decision_meta'] = flat
+            attention_mask = inputs.get('attention_mask')
+            # Only a 2D [B, S] padding mask encodes per-row lengths; for Megatron's 4D causal
+            # mask keep the pre-padding lengths recorded by _prepare_media_row.
+            if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
+                resolved_seq_lens = attention_mask.sum(dim=-1).tolist()
+                # The head reads the last token; under left padding the tail column is padding, so the
+                # tail column decides the padding side.
+                left_padding = bool(attention_mask[:, -1].all())
+            else:
+                resolved_seq_lens = [int(s) for s in (seq_lens or []) if s is not None] or None
+                left_padding = self.padding_side == 'left'
+            flat, labels = self._assemble_decision_batch(
+                metas,
+                targets,
+                seq_lens=resolved_seq_lens,
+                left_padding=left_padding,
+                input_ids=inputs.get('input_ids'),
+            )
 
-        if not all(t is None for t in (targets or [])) and max_opt > 0:
-            rows: List[List[float]] = []
-            for meta, target in zip(metas, targets):
-                if meta is None:
-                    continue
-                # Unlabeled records keep their questions in decision_meta: emit all-zero rows
-                # to hold the [total_q, max_opt] labels aligned.
-                for q in target if target is not None else [None] * len(meta.get('n_options') or []):
-                    row = [0.0] * max_opt
-                    if q is not None:
-                        n = min(len(q), max_opt)
-                        row[:n] = [float(x) for x in q[:n]]
-                    rows.append(row)
-            if rows:
-                inputs['labels'] = torch.tensor(rows, dtype=torch.float32)
+        inputs['decision_meta'] = flat
+        if labels is not None:
+            inputs['labels'] = labels
         return super()._post_collate(inputs)
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -210,6 +228,7 @@ class DecisionTemplate(DecisionBatchMixin):
 
 class JevTemplate(DecisionTemplate, Qwen3_5Template):
     _error_prefix = 'JEV'
+    support_padding_free = True
 
 
 register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplate, default_system=None))
@@ -217,6 +236,7 @@ register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplat
 
 class GenericDecisionTemplate(DecisionTemplate, Template):
     _error_prefix = 'Decision'
+    support_padding_free = True
 
 
 register_template(
@@ -248,6 +268,7 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
     """
 
     supported_task_types = frozenset({'decision'})
+    support_padding_free = True
 
     @staticmethod
     def _clef_render(value: Any) -> str:
@@ -320,14 +341,12 @@ class ClefTemplate(DecisionBatchMixin, Qwen3_5Template):
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         meta = inputs.get('decision_meta') if isinstance(inputs, dict) else None
-        if meta is not None and isinstance(inputs, dict) and inputs.get('input_ids') is not None:
-            meta = dict(meta)
-            meta['input_ids'] = inputs['input_ids']
-            inputs = {**inputs, 'decision_meta': meta}
         res = super()._post_encode(model, inputs)
         if meta is not None and isinstance(res, dict):
             res['decision_meta'] = meta
         return res
+
+    decision_meta_needs_input_ids = True
 
     def _clef_fields(self, inputs: StdTemplateInputs) -> Tuple[Any, List[Tuple[str, str, Any, Any]]]:
         extra = inputs.extra_kwargs
@@ -411,6 +430,7 @@ class OmniJevTemplate(DecisionBatchMixin, Qwen3_5Template):
         return super().replace_tag(media_type, index, inputs)
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        self._check_decision_packing(inputs.is_multimodal)
         self._omnijev_compose(inputs)
         super()._preprocess_inputs(inputs)
 
@@ -505,6 +525,7 @@ _KEV_SPECIAL_RE = re.compile(r'<\|([A-Za-z0-9_]+)\|>')
 
 class KevTemplate(DecisionTemplate, Qwen3_5Template):
     _error_prefix = 'Kev'
+    support_padding_free = True
 
     @staticmethod
     def _kev_escape(text: Any) -> str:
@@ -619,7 +640,9 @@ class Thx02Template(DecisionBatchMixin, Qwen3_5Template):
         if state is None:
             state = DecisionTemplate._get_state(inputs)
         elif extra.get('state_is_json'):
-            state = json.loads(state)
+            # The dataset round-trip re-parses a JSON-encoded string column back into an object
+            # (same as criteria below), so the flag alone does not imply the value is still a str.
+            state = json.loads(state) if isinstance(state, str) else state
         criteria = [json.loads(c) if isinstance(c, str) else c for c in criteria]
         return state, [(str(qids[i]), DecisionTemplate._normalize_kind(kinds[i]), instructions[i], criteria[i])
                        for i in range(len(qids))]
@@ -798,7 +821,7 @@ _STARTLUX_THINK_OFF_SUFFIX = '<think>\n\n</think>\n\n'
 
 class StartLuxTemplate(DecisionBatchMixin, Qwen3_5Template):
     supported_task_types = frozenset({'decision'})
-    support_padding_free = False
+    support_padding_free = True
 
     def _startlux_fields(self, inputs: StdTemplateInputs) -> Tuple[str, str, List[str], List[Optional[str]], bool, str]:
         extra = inputs.extra_kwargs

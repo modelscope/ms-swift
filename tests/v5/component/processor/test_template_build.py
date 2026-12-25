@@ -188,12 +188,16 @@ DEV_ONLY_TEMPLATES = {
     'qwen3_vl_thinking': 'the Thinking checkpoints ship a different jinja, so dev splits the family by name',
     'hy_v4_flash': 'HY-4B-Flash text template ported dev-only; legacy has no hy_v4_flash family',
     'hy_v4_flash_vl': 'HY-4B-Flash VL template ported dev-only; legacy has no hy_v4_flash_vl family',
+    'deepseek_v41_1017': 'DeepSeek-V4.1 base/1017 token-boundary variant; legacy has only deepseek_v41',
 }
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
-#: first: a name that lands in neither set still fails, which is what keeps the coverage honest.
-#: Every legacy family is now onboarded, so the set is empty.
-LEGACY_ONLY_TEMPLATES: set = set()
+#: first: a legacy-only name absent from this whitelist still fails, which keeps the coverage honest.
+#: The relation is a subset, not equality -- a registered family may be missing from legacy entirely
+#: on some builds (released wheels lag the repo), and that is not a coverage gap.
+LEGACY_ONLY_TEMPLATES = {
+    'd3': 'D3-Flash decision readout is v4-only for now; the v4 docs route it with USE_SWIFT_V5=0',
+}
 
 
 def test_dev_registry_covers_every_legacy_template():
@@ -205,7 +209,7 @@ def test_dev_registry_covers_every_legacy_template():
     dev_only = set(DEV_MAPPING) - set(LEGACY_MAPPING)
     legacy_only = set(LEGACY_MAPPING) - set(DEV_MAPPING)
     assert dev_only == set(DEV_ONLY_TEMPLATES), (dev_only, set(DEV_ONLY_TEMPLATES) ^ dev_only)
-    assert legacy_only == set(LEGACY_ONLY_TEMPLATES), (legacy_only, set(LEGACY_ONLY_TEMPLATES) ^ legacy_only)
+    assert legacy_only <= set(LEGACY_ONLY_TEMPLATES), legacy_only - set(LEGACY_ONLY_TEMPLATES)
     assert all(meta.template_cls.__module__.startswith('swift.dev.template.') for meta in DEV_MAPPING.values())
 
 
@@ -414,13 +418,15 @@ def test_unwired_family_capabilities_are_explicit():
         ERNIE_VLTemplate: {TemplateCapability.HF_GENERATE},
         Qwen2_5OmniTemplate: {TemplateCapability.HF_GENERATE},
         MolmoTemplate: {TemplateCapability.HF_GENERATE},
-        Qwen3TTSTemplate: {TemplateCapability.CUSTOM_COLLATOR, TemplateCapability.CUSTOM_SFT_LOSS},
         DiffusionGemmaTemplate: {TemplateCapability.CUSTOM_SFT_LOSS},
         QwenPRMTemplate: {TemplateCapability.PRM_DECODE},
         Emu3GenTemplate: {TemplateCapability.GENERATE_KWARGS},
         Qwen3RerankerTemplate: {TemplateCapability.ENGINE_KWARGS},
     }
-    assert sum(map(len, expected.values())) == 12
+    assert sum(map(len, expected.values())) == 10
+    # qwen3_tts wires its own collator and training loss; a template that supports a capability must not
+    # keep declaring it unsupported.
+    assert Qwen3TTSTemplate.unsupported_capabilities == frozenset()
     for template_cls, capabilities in expected.items():
         assert template_cls.unsupported_capabilities == frozenset(capabilities)
         template = object.__new__(template_cls)

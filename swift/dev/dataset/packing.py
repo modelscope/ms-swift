@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import get_logger, is_dist, is_master, split_list
 from .base import SwiftDataset
-from .encoded_dataset import EncodedDataset
+from .encoded_dataset import EncodedDataset, is_pre_encoded_columns
 
 __all__ = ['EncodedPackingDataset', 'IterablePackingDataset', 'PackingDataset']
 
@@ -209,19 +209,10 @@ class PackingDataset(SwiftDataset):
         return len(self.packed_idx)
 
 
-def is_pre_encoded(columns) -> bool:
-    """Whether rows carry what an earlier pass already encoded: ``input_ids`` plus the recorded ``lengths``.
-
-    ``columns`` is a dataset's ``column_names`` or one streaming row's keys -- the one spelling of
-    the check the map-style and the streaming packer both make.
-    """
-    return {'input_ids', 'lengths'} <= set(columns)
-
-
 def packing_dataset_class(dataset) -> type:
     """The map-style packer for ``dataset``: over rows an earlier pass already encoded (a cached dataset,
     ``truncation_strategy='split'``) the EncodedPackingDataset, else the encoding PackingDataset."""
-    return EncodedPackingDataset if is_pre_encoded(getattr(dataset, 'column_names', ())) else PackingDataset
+    return EncodedPackingDataset if is_pre_encoded_columns(getattr(dataset, 'column_names', ())) else PackingDataset
 
 
 class EncodedPackingDataset(PackingDataset, EncodedDataset):
@@ -322,7 +313,7 @@ class IterablePackingDataset(IterableDataset):
             i, data = self._in_queue.get()
             if i is None:  # sentinel from _stop_workers: finish, don't block on the queue forever
                 return
-            if is_pre_encoded(data):
+            if is_pre_encoded_columns(data):
                 # Rows an earlier pass already encoded (a cached dataset): served as is, like the
                 # EncodedPackingDataset serves them -- there are no messages left to encode.
                 self._out_queue.put((i, data))

@@ -88,11 +88,20 @@ class Xing4_0Loader(ModelLoader):
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
         self._patch_remote_code(model_dir, kwargs.get('experts_impl'))
+        self._default_eager_experts(kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_model_from_config(self, config, processor, **kwargs):
         self._patch_remote_code(self.model_info.model_dir, kwargs.get('experts_impl'))
+        self._default_eager_experts(kwargs)
         return super().build_model_from_config(config, processor, **kwargs)
+
+    @staticmethod
+    def _default_eager_experts(kwargs):
+        # The remote class lacks @use_experts_implementation, so transformers' grouped_mm probe is
+        # rejected; pin eager unless a grouped backend was explicitly requested.
+        if kwargs.get('experts_impl') in (None, 'eager') and 'experts_implementation' not in kwargs:
+            kwargs['experts_implementation'] = 'eager'
 
     @staticmethod
     def _patch_remote_code(model_dir: str, experts_impl: Optional[str] = None) -> None:

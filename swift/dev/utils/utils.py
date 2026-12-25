@@ -296,9 +296,9 @@ def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Opt
                          'existing JSON config file, so it selects no FSDP configuration at all. Pass --fsdp fsdp2, a '
                          'path to a custom FSDP config file, or drop --fsdp.')
     config = json_parse_to_dict(path)
-    if not isinstance(config, dict) or not isinstance(config.get('fsdp_config', {}), dict):
+    if not isinstance(config, dict) or not isinstance(config.get('fsdp_config'), dict):
         raise ValueError(f'The FSDP config file {path!r} must be a JSON object with a fsdp_config section.')
-    resolved = dict(config.get('fsdp_config', {}))
+    resolved = dict(config['fsdp_config'])
     resolved.update(fsdp_config or {})
     return resolved
 

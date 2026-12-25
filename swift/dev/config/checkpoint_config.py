@@ -11,8 +11,11 @@ class CheckpointConfig(Config):
 
     # === Save Strategy ===
     output_dir: str = 'output'
+    # 'steps' saves every save_steps; 'epoch' at each epoch boundary (online RL: the next delivery boundary);
+    # 'no' only the final checkpoint; 'best' on an eval improvement (offline family only, online RL runs no eval).
     save_strategy: Literal['steps', 'epoch', 'no', 'best'] = 'steps'
     # Integer interval, or a ratio in (0, 1) resolved against total optimizer steps in plan_steps.
+    # Only read by 'steps'; under 'best' it is inherited as the eval cadence instead.
     save_steps: float = 500.0
     save_total_limit: Optional[int] = None
     safe_serialization: bool = True

@@ -72,7 +72,7 @@ By dividing the process into two stages, only one model is loaded at a time, avo
 
 ## Practical Example
 
-Please refer to the [Reinforcement Fine-Tuning Script](https://github.com/modelscope/ms-swift/tree/main/examples/train/rft/rft.py). This script provides a practical example of using sampling for reinforcement fine-tuning.
+Please refer to the [Reinforcement Fine-Tuning Script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rft/rft.py). This script provides a practical example of using sampling for reinforcement fine-tuning.
 
 > **Note:** The actual effectiveness of this script is strongly related to the quality of the model, data, and RM. Therefore, it is presented only as an example. Users should modify this script and train their own RM and generator models accordingly.
 

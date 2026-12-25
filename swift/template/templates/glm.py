@@ -319,6 +319,26 @@ register_template(GLM4TemplateMeta(MLLMTemplateType.glm4v, template_cls=GLM4VTem
 
 class GLM4_5Template(GLM4Template):
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        if (self.template_meta.template_type != LLMTemplateType.glm4_5 or not self.is_training
+                or self.task_type != 'causal_lm' or not self.use_chat_template):
+            return super()._get_response_suffix(response_message)
+        # Only append to supervised text. Token-backed responses can carry their own per-token masks.
+        if response_message is not None:
+            content = response_message['content']
+            if isinstance(content, list) and content:
+                content = content[-1]
+            if not isinstance(content, str):
+                return []
+            for key in ('loss', 'loss_scale'):
+                value = response_message.get(key)
+                if isinstance(value, list):
+                    value = value[-1] if value else None
+                if value is not None and value <= 0:
+                    return []
+        # Reuse the next user's opener between turns and teach the same stop token on the final answer.
+        return ['<|user|>']
+
     def _strip_newline_before_observation(self) -> bool:
         # only glm4_5 keeps `<|assistant|>\n` in front of a tool call; 4.7/5.x stay unchanged
         return self.template_meta.template_type != 'glm4_5'
@@ -347,8 +367,7 @@ register_template(
     GLM4_5TemplateMeta(
         LLMTemplateType.glm4_5,
         template_cls=GLM4_5Template,
-        # the shipped jinja ends a turn at the response text; the next `<|user|>` belongs to the
-        # following message, so appending one here would emit one token the official render never has
+        # The official render ends at the response text. The training terminator is not an inference suffix.
         suffix=[]))
 
 
@@ -735,6 +754,17 @@ class GLMOCRTemplate(Template):
     begin_of_image_token = 59256
     end_of_image_token = 59257
     placeholder_tokens = ['<|image|>']
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        # The official jinja renders an assistant turn without reasoning as '\n<think></think>' before
+        # its content (the else branch), history turns included; the response prefix already carries
+        # that leading newline.
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) \
+                    and not content.startswith(('<think>', '</think>')):
+                message['content'] = '<think></think>\n' + content
+        return super()._swift_encode(inputs)
 
     def init_processor(self, processor) -> None:
         if processor is None:

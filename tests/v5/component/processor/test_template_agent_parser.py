@@ -59,6 +59,14 @@ def test_agent_parser_round_trips_its_own_rendering(name, separator):
     assert parser.parse_errors(text) == []
 
 
+@pytest.mark.parametrize('name', ['qwen3_coder', 'qwen3_5'])
+def test_tool_parameter_whitespace(name):
+    parser = AgentToolParser(agent_template_map[name]())
+    arguments = {'code': '    return 1\n', 'separator': '  ', 'empty': ''}
+    text = _render(parser.agent, [{'name': 'edit', 'arguments': arguments}])
+    assert _parsed(parser, text) == [('edit', arguments)]
+
+
 @pytest.mark.parametrize('name', ['hermes', 'llama3', 'llama4'])
 def test_plain_reply_is_not_a_call(name):
     """A reply with no tool-call protocol parses to nothing, on every parser -- a prose brace must

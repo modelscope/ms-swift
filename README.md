@@ -260,6 +260,8 @@ StreamingDriver schedules multi-turn sampling and sandbox interactions per sampl
 
 The tables and command templates below cover training, inference, deployment and export. Each command starts with `USE_SWIFT_V5=1`, so no `export` is required. Replace model and dataset IDs with supported resources, and fill in task-specific options where `...` appears. For complete scripts, see [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/ms-swift-space/en/).
 
+For GPU/NPU traces in v5 and v4, see [Training Profiling](docs/v5/source_en/interfaces/profiling.mdx).
+
 ### Training
 
 Choose a training method below. Backend, parallelism and launch options are covered in the [CLI guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/cli/).
@@ -467,6 +469,11 @@ swift export \
 ```
 
 ## 🤝 Contributing
+
+The development and maintenance of ms-swift 5.0 have benefited from an **Open Workshop** composed of members from open-source technology teams and community developers, including:
+- [ModelScope](https://modelscope.cn/home) Open Source Community Project Team
+- [China Merchants Bank](https://www.cmbchina.com/) Open Source Technology Team
+- Technical staff from various compute hardware teams
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, issue requirements and testing. AI-assisted contributions must also follow [`AGENTS.md`](AGENTS.md); a human must review the changes and submit the PR.
 

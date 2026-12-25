@@ -180,6 +180,15 @@ def test_encoded_dataset_rejects_standard_rows(processor, dataset):
         EncodedDataset(dataset, build_template(processor))
 
 
+def test_encoded_dataset_without_lengths_fails_only_when_measured(processor, dataset):
+    from swift.dev.dataset import EncodedDataset
+    encoded = encode_ahead(processor, dataset).remove_columns(['lengths'])
+    ds = EncodedDataset(encoded, build_template(processor))
+    assert ds[0] == encoded[0]
+    with pytest.raises(ValueError, match='needs a `lengths` column'):
+        _ = ds.lengths
+
+
 # ---- PackingDataset ---------------------------------------------------------------------------
 
 

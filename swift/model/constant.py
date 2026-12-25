@@ -167,6 +167,7 @@ class MLLMModelType:
     qwen3_5_moe = 'qwen3_5_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
     qwen4_exp = 'qwen4_exp'
     qwen4_moe = 'qwen4_moe'
 

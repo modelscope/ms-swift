@@ -73,7 +73,7 @@ RLOO training can be enabled based on `GRPOTrainer` by setting the following par
 --kl_in_reward true         # Integrate KL divergence into the reward (default for RLOO)
 ```
 
-You can refer to this [script](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/internal/rloo.sh) for training.
+You can refer to this [script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/rloo.sh) for training.
 
 ### Important Parameters
 

@@ -145,7 +145,7 @@ Note that the launch command is `sft`, and the evaluation-related parameters inc
 - eval_limit: Number of samples from the evaluation dataset
 - eval_generation_config: Model inference configuration during evaluation, in JSON format, default is `{'max_tokens': 512}`
 
-More evaluation examples can be found in [examples](https://github.com/modelscope/ms-swift/tree/main/examples/eval).
+More evaluation examples can be found in [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/eval).
 
 ## Custom Evaluation Datasets
 

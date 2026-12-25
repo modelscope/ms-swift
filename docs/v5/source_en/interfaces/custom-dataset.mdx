@@ -549,4 +549,6 @@ To read the standard fields first and then rewrite them, call `self.standardise(
 
 Declarable attributes of `DatasetLoader`: `dataset_type` (registered name, required), `datasets` (Hub ID; a string when the two Hubs are the same, otherwise a `(ms_id, hf_id)` tuple with `None` for the missing side), `dataset_paths`, `subsets`, `split`, `preprocessor`, `columns`, `ms_revision`, `hf_revision`, `tags`, `help` and `huge_dataset`, with the same meaning as the fields of the same name in `dataset_info.json`. One registered name can bind both a Hub ID and a local path.
 
+Override `load_split(subset, split, **kwargs)` only when the built-in loading routes cannot represent the data source; keep ordinary field conversion in `Preprocessor.preprocess`.
+
 `--strict true` makes bad rows raise an error directly; by default rows that cannot be converted are dropped and a diagnostic is logged. When connecting a dataset for the first time, confirm the number of valid samples after loading to prevent field errors from filtering out a large amount of data. Multi-process map, streaming and caching are controlled by `--dataset_num_proc`, `--streaming` and `--load_from_cache_file` respectively. See [examples/v5/train/custom/dataset](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/custom/dataset) for a complete example.

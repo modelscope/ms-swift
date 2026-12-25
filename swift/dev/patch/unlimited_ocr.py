@@ -39,6 +39,14 @@ def _to_device(obj, device):
     if isinstance(obj, (list, tuple)):
         return type(obj)(_to_device(item, device) for item in obj)
     if isinstance(obj, dict):
+        from transformers.modeling_outputs import ModelOutput
+
+        # A ModelOutput is an OrderedDict subclass and the remote forward reads outputs[0]; rebuilding a plain
+        # dict drops integer indexing, so move tensors in place to keep the type and its tuple order.
+        if isinstance(obj, ModelOutput):
+            for key in list(obj.keys()):
+                obj[key] = _to_device(obj[key], device)
+            return obj
         return {key: _to_device(value, device) for key, value in obj.items()}
     return obj
 

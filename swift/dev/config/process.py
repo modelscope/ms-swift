@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Callable, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -63,6 +63,29 @@ def policy_clip_range(rl_config: 'RLConfig') -> float:
     return _policy_alias(rl_config, 'epsilon', 'cliprange')
 
 
+def _apply_npu_patches() -> None:
+    from twinkle.utils import torch_util
+
+    if not torch_util.is_npu_available():
+        return
+    # swift.model runs apply_all_patches() on first import. Environment and Accelerate
+    # patches still apply when Twinkle handles the model kernels.
+    import swift.model  # noqa: F401
+
+
+def _apply_npu_patches_in_worker() -> None:
+    cluster = os.environ.get('CLUSTER_NAME', '')
+    if cluster not in ('model', 'ref', 'critic'):
+        role, _, index = cluster.partition('_')
+        if role not in ('teacher', 'reward', 'prm') or not index.isdecimal():
+            return
+        # Scalar rewards and generative judges share reward_<i>. Twinkle names each
+        # worker <group>-<class>-<instance>-<rank>, so only patch model actors.
+        if role == 'reward' and not os.environ.get('WORKER_NAME', '').startswith(f'{cluster}-TransformersModel-'):
+            return
+    _apply_npu_patches()
+
+
 def process_configs(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -84,24 +107,41 @@ def process_configs(
     ``training`` is False for the commands that only run a model (infer, eval, deploy, export, merge):
     their TrainConfig is a placeholder and its learning rate is left alone.
     """
-    # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (read once
-    # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
+    # The model switch is read once, on first import, including imports from external plugins.
     from twinkle.utils import Platform
 
-    _npu_patch = str(Platform.get_platform().__name__ == 'NPU')
-    # An externally set value disagreeing with the platform verdict is overridden here; log the
-    # clobber rather than swallowing it.
+    from swift.dev.utils.plugin import PluginRegistry, publish_worker_setup_hook
+
+    is_npu = Platform.get_platform().__name__ == 'NPU'
+    npu_training = (
+        is_npu and training and distributed_config.mode != 'remote' and distributed_config.backend in (None, 'hf'))
+    enable_model_patch = is_npu
+    if npu_training:
+        model_kwargs = model_config.model_kwargs or {}
+        # Swift's model patches are process-wide. Leave the model untouched for any
+        # explicit Twinkle kernel selection, including a subset of ops.
+        enable_model_patch = not (model_config.enable_kernel or train_config.use_liger_kernel
+                                  or model_kwargs.get('use_liger_kernel') or model_kwargs.get('kernels'))
+    _npu_patch = str(enable_model_patch)
     _external = os.environ.get('SWIFT_ENABLE_NPU_MODEL_PATCH')
     if _external is not None and _external != _npu_patch:
-        logger.warning(f'SWIFT_ENABLE_NPU_MODEL_PATCH={_external} was set externally but the platform is '
-                       f'{Platform.get_platform().__name__}; overriding to {_npu_patch} (the model patch '
-                       'imports torch_npu unconditionally, so the switch follows the platform).')
+        logger.warning(f'Overriding SWIFT_ENABLE_NPU_MODEL_PATCH={_external} with {_npu_patch} '
+                       'based on the platform and selected model kernels.')
     os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] = _npu_patch
-
-    from swift.dev.utils.plugin import PluginRegistry
+    if npu_training:
+        _apply_npu_patches()
+        if distributed_config.mode == 'ray':
+            publish_worker_setup_hook(f'{__name__}:_apply_npu_patches_in_worker')
 
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
+    if distributed_config.mode == 'ray':
+        # Before Ray starts, so every worker inherits the hooks: families register their Auto* classes while
+        # building the config on the driver, and a worker receiving the pickled config resolves them itself.
+        from swift.dev.model.loader import MODEL_MAPPING
+        for loader_cls in set(MODEL_MAPPING.values()):
+            for target in loader_cls.worker_setup_hooks:
+                publish_worker_setup_hook(target)
     if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import detect_remote_backend
         detect_remote_backend(model_config, distributed_config)
@@ -121,6 +161,7 @@ def process_configs(
     _derive_packing(dataset_config, template_config)
     _derive_split_dataset_ratio(dataset_config)
     _derive_eval_schedule(train_config, dataset_config, checkpoint_config)
+    _derive_save_schedule(train_config, checkpoint_config)
     _derive_streaming_dataloader_workers(dataset_config)
     _derive_bnb_compute_dtype(model_config, quantize_config)
     _derive_rl_task_type(model_config, rl_config)
@@ -143,6 +184,7 @@ def process_configs(
         _derive_colocate_sleep_level(rollout_config)
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
+        _derive_vllm_lora(rollout_config, tuner_config)
 
 
 def process_and_validate_configs(
@@ -602,6 +644,9 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
     """
     if train_config.eval_strategy is not None:
         train_config.eval_strategy = train_config.eval_strategy.lower()
+        # 'best' is a SAVE trigger, not an eval cadence: evaluate on the step interval instead.
+        if train_config.eval_strategy == 'best':
+            train_config.eval_strategy = 'steps'
     if train_config.predict_with_generate:
         has_eval_data = bool(train_config.eval_dataset)
     else:
@@ -611,7 +656,13 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
     if not has_eval_data:
         train_config.eval_strategy = 'no'
     elif checkpoint_config is not None and train_config.eval_strategy is None:
-        train_config.eval_strategy = checkpoint_config.save_strategy
+        # 'best' saves on eval improvement, so its eval cadence follows the steps rule below
+        # (eval_steps inherits save_steps); the other strategies mirror themselves.
+        train_config.eval_strategy = ('steps'
+                                      if checkpoint_config.save_strategy == 'best' else checkpoint_config.save_strategy)
+        if train_config.eval_strategy == 'no':
+            logger.info("Setting eval_strategy='no' because save_strategy='no' (the eval cadence inherits the save "
+                        'cadence). Pass --eval_strategy steps with --eval_steps to evaluate without saving.')
     if train_config.eval_strategy == 'no':
         train_config.eval_steps = None
         if dataset_config.split_dataset_ratio > 0:
@@ -622,6 +673,31 @@ def _derive_eval_schedule(train_config: 'TrainConfig', dataset_config: 'DatasetC
         return
     if train_config.eval_strategy == 'steps' and train_config.eval_steps is None:
         train_config.eval_steps = checkpoint_config.save_steps
+
+
+def _derive_save_schedule(train_config: 'TrainConfig', checkpoint_config: Optional['CheckpointConfig']) -> None:
+    """Non-steps strategies replace the interval cadence, so no step interval remains.
+
+    Runs AFTER _derive_eval_schedule: under 'best' the interval was already inherited into
+    eval_steps (the eval cadence), and epoch/no/best saves fire from the epoch boundary, never,
+    or an eval improvement respectively -- none reads save_steps. The online loops read the
+    field raw, so the nulling must happen here in the shared layer, not in the offline-only
+    resolve_step_intervals.
+    """
+    if checkpoint_config is None or checkpoint_config.save_strategy == 'steps':
+        return
+    # metric_for_best_model stays None here on purpose: _derive_best_model_metric fills the key the eval
+    # actually publishes (eval_loss / rouge-l / reward); a bare 'loss' would shadow it and never match.
+    from .validate import _changed_fields
+
+    # An explicit --save_steps is dead under epoch/no, and under best when the eval cadence was
+    # set explicitly (eval_steps then wins over the inheritance). Say so before dropping it.
+    dead = checkpoint_config.save_strategy in ('epoch', 'no') or (checkpoint_config.save_strategy == 'best'
+                                                                  and 'eval_steps' in _changed_fields(train_config))
+    if dead and checkpoint_config.save_steps is not None and 'save_steps' in _changed_fields(checkpoint_config):
+        logger.warning(f'save_strategy={checkpoint_config.save_strategy} does not save on a step interval; '
+                       f'the explicit --save_steps {checkpoint_config.save_steps} is ignored.')
+    checkpoint_config.save_steps = None
 
 
 def _derive_streaming_dataloader_workers(dataset_config: 'DatasetConfig') -> None:
@@ -747,6 +823,25 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
     spec = colocate_sampler_parallel_spec(distributed_config)
     if spec is not None:
         rollout_config.sampler_parallel_spec = spec
+
+
+def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
+    """Size vLLM's LoRA slots when the engine owns the adapter.
+
+    Set ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone ``--vllm_enable_lora``
+    flag is retired). vLLM needs the slot count and max rank at build time, so this fills
+    ``max_loras`` and ``max_lora_rank`` from the LoRA tuner when omitted.
+    """
+    kwargs = rollout_config.vllm_engine_kwargs
+    if not kwargs.get('enable_lora'):
+        return
+    if tuner_config is None or getattr(tuner_config, 'tuner', None) != 'lora':
+        raise ValueError('vllm_engine_kwargs.enable_lora needs a LoRA tuner (--tuner lora): the engine hosts '
+                         'the trained adapter and a full-parameter run has none to load.')
+    if kwargs.get('max_loras') is None:
+        kwargs['max_loras'] = 1
+    if kwargs.get('max_lora_rank') is None:
+        kwargs['max_lora_rank'] = int(tuner_config.lora_rank)
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
