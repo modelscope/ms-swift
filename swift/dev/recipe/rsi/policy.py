@@ -37,7 +37,7 @@ from twinkle.harness.engine import atomic_json, read_json  # noqa: E402
 # Keys config.json's ``inference`` block uses for this module itself; the rest pass
 # straight through to the vLLM engine constructor (tensor_parallel_size, max_model_len,
 # gpu_memory_utilization, ...).
-_CONTROL_KEYS = ('cuda_visible_devices', 'max_output_tokens', 'temperature', 'top_p', 'top_k')
+_CONTROL_KEYS = ('cuda_visible_devices', 'max_output_tokens', 'temperature', 'top_p', 'top_k', 'template_options')
 
 
 def _flatten_ids(ids):
@@ -52,19 +52,20 @@ def _flatten_ids(ids):
     return [int(token) for token in ids]
 
 
-def _prompt_ids(tokenizer, messages, tools):
+def _prompt_ids(tokenizer, messages, tools, template_options=None):
     """Native token ids for one chat request, the same ids generation will consume."""
-    ids = tokenizer.apply_chat_template(messages, tools=tools, add_generation_prompt=True, tokenize=True)
+    ids = tokenizer.apply_chat_template(
+        messages, tools=tools, add_generation_prompt=True, tokenize=True, **(template_options or {}))
     return _flatten_ids(ids)
 
 
-def fit_messages(messages, tools, tokenizer, budget):
+def fit_messages(messages, tools, tokenizer, budget, template_options=None):
     """Fit native token counts, dropping only whole historical tool exchanges."""
     prefix, history, suffix = messages[:2], messages[2:-1], messages[-1:]
 
     def fits(start):
         result = prefix + history[start:] + suffix
-        return result, len(_prompt_ids(tokenizer, result, tools)) <= budget
+        return result, len(_prompt_ids(tokenizer, result, tools, template_options)) <= budget
 
     result, okay = fits(0)
     if okay:
@@ -237,6 +238,10 @@ def serve(root, checkpoint):
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams
     engine = {k: v for k, v in config.items() if k not in _CONTROL_KEYS}
+    # Template rendering options for the decision calls, e.g. Qwen3's enable_thinking:
+    # a thinking pass spends the output budget before the tool call and small models
+    # reach the call with nothing left to put in its arguments.
+    options = dict(config.get('template_options') or {})
     llm = LLM(model=checkpoint, **engine)
     tokenizer = AutoTokenizer.from_pretrained(checkpoint)
     max_output_tokens = int(config.get('max_output_tokens', 16384))
@@ -258,8 +263,8 @@ def serve(root, checkpoint):
             request = read_json(path)
             started = time.monotonic()
             try:
-                request['messages'] = fit_messages(request['messages'], request['tools'], tokenizer, budget)
-                ids = _prompt_ids(tokenizer, request['messages'], request['tools'])
+                request['messages'] = fit_messages(request['messages'], request['tools'], tokenizer, budget, options)
+                ids = _prompt_ids(tokenizer, request['messages'], request['tools'], options)
                 seq = llm.generate([{'prompt_token_ids': ids}], sampling)[0].outputs[0]
                 result = {
                     'status': 'succeeded',

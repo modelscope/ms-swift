@@ -1,6 +1,6 @@
 # swift rsi ↔ twinkle PR #443 对账表
 
-范围：PR #443 的 `tests/cookbook/rsi/posttrain/`（12 文件，38 测，1534 行）与 `cookbook/rsi/posttrain/`（11 文件，1252 行）→ swift 侧 `tests/dev/rsi/`（14 py，3503 行，58 收集）与 `swift/dev/recipe/rsi/`（14 py + contracts.txt，3221 行）+ `swift/dev/config/rsi_config.py`（103 行）。对齐方向 PR→swift 单向，PR 分支零改动（`git -C twinkle-443 status --porcelain` 为空，已核验）。
+范围：PR #443 的 `tests/cookbook/rsi/posttrain/`（12 文件，38 测，1534 行）与 `cookbook/rsi/posttrain/`（11 文件，1252 行）→ swift 侧 `tests/dev/rsi/`（14 py，1708 行，58 收集）与 `swift/dev/recipe/rsi/`（14 py + contracts.txt，3225 行）+ `swift/dev/config/rsi_config.py`（103 行）。对齐方向 PR→swift 单向，PR 分支零改动（`git -C twinkle-443 status --porcelain` 为空，已核验）。
 
 差异标注三类：**有意修复**（十四波真跑修复，决策 1 拍板保留：修复经十八轮真跑验证，PR 未验证故未暴露的协议/治理缺陷，复刻无对齐价值）、**形态差异**（swift 特有面，两侧合法解）、**待收敛**（无意偏离，当轮清零——本轮为零）。
 
@@ -17,7 +17,7 @@
 | test_sft.py | 15/2 | 映射重写 | test_progress.py | 31/3 | PR 测 sft.py 有限 loss 校验；swift 语义在 progress.py 的 finite 数值过滤——RsiProgressCallback 过滤非有限日志、透传正常日志、optimizer_updates 落盘 |
 | test_process_groups.py | 44/3 | 不搬（计划 2.1 拍板） | — | — | 测 twinkle FSDP strategy（node-local 组全局序）；swift 用自己训练底座，无对应物，随 twinkle 仓库 CI 走 |
 | test_harness.py | 351/17 | 不搬（决策 2 拍板 A） | conftest.py 承接依赖 | 28 | 测 twinkle harness 本体，swift 无副本（RSI_HARNESS_TWINKLE_ROOT 分支加载消费）；conftest 负责设分支路径并 fail loudly 校验可加载 |
-| gpu_fixture.py | 484 | 重写 | gpu_fixture.py | 506 | 见第 3 节夹具逐段对账 |
+| gpu_fixture.py | 484 | 重写 | gpu_fixture.py | 514 | 见第 3 节夹具逐段对账 |
 | test_gpu_fixture.py | 39/1 | 搬+适配 | test_gpu_fixture.py | 54/1 | audit 防御测试：numpy labels+模板输入变异；stub 点从 twinkle.template.Qwen3_5Template（batch_encode）换为 swift.dev.builder.model/.template 两模块（encode）；追加 verdicts 逐题断言 |
 | test_gpu_integration.py | 20/1 | 搬+重写 | test_gpu_integration.py | 19/1 | env 开关同构（TWINKLE_POSTTRAIN_TEST_MODEL → TWINKLE_RSI_TEST_MODEL），skip 原因可见；三断言同面：status succeeded / optimizer_updates==1 / resumed_researcher==training.checkpoint |
 | （无对应） | — | swift 特有追加 | test_audit_tools.py | 127/8 | _select 父回执三核对（status/model/evaluation_role）+候选回执核对、selection 绑定键（parent_receipt/parent_receipt_sha256）、_prepare 独立题覆盖门槛（加权不去重不计覆盖） |
@@ -31,7 +31,7 @@
 | PR 文件 | swift 对等 | 有意修复 | 形态差异 |
 |---|---|---|---|
 | loop.py 355 | loop.py 720 | arguments dict 协议；同 digest 拒绝；result_path 预检；run 硬终止（stuck>12/_status_polls>12）；argv 契约校验链（SHIM/train/spec 五步校验）；experiment_status 冻结轮询限；sealed 路径拒读（path() write=False 先查 self.sealed） | cockpit 工具面；多候选 adopt；top_k 决策；SHIM/COCKPIT 常量定位 shim.py；_world_size 由 DistributedConfig(parallel_spec) 推导 |
-| policy.py 267 | policy.py 287 | serve 消费 config.json inference 块（引擎驻留外置卡可通过 RSI_FIXTURE_* 共享）；fit_messages 预算裁剪保完整工具交换 | top_k 采样参数透传 |
+| policy.py 267 | policy.py 292 | serve 消费 config.json inference 块（引擎驻留外置卡可通过 RSI_FIXTURE_* 共享）；fit_messages 预算裁剪保完整工具交换；inference.template_options 透传 apply_chat_template（GPU 真跑修复：thinking 后 tool_call arguments 空，需可关） | top_k 采样参数透传 |
 | review.py 65 | review.py 118 | 三道新校验：verdicts 源头锁（data_roots 内）、配对全集锁（n_matched==len(verdicts)）、generation 0 sft_ok==parent_ok；逐题对账+PARENT/SFT isclose | validate_review 签名多 generation/data_roots |
 | checkpoints.py 128 | checkpoints.py 196 | adopt 两条路径共用 selection.parent_receipt_sha256==file_sha(parent_receipt) 摘要复验；handoff 收紧四条（picked∈claimed / 能力集一致 / 逐能力不退步 / per_question 全集），成功时 lineage 记 handoff 取证 | initialize/adopt 六参数签名 |
 | backend.py 63 | backend.py 76 | write_file 类型面（str/bytes） | GPU 步经 SwiftBackend 派发 shim |
@@ -48,7 +48,7 @@
 - supervision counts 序列化（PR eac7e77a）→ swift audit_tools/review 面以 encoding.json manifest ref + same_template_reencode 复算核对。
 - FSDP 组序 / Ray topology（PR 其余修复）→ 不适用：swift 无 native FSDP，eval 走 shim 单机多卡语义。
 
-## 3. gpu_fixture.py 逐段对账（PR 484 → swift 506）
+## 3. gpu_fixture.py 逐段对账（PR 484 → swift 514）
 
 | 段 | PR 形态 | swift 形态 | 标注 |
 |---|---|---|---|
@@ -57,9 +57,10 @@
 | audit 判分 | `str(pred).strip()==row['answer']` | extract_number 数值比对（abs≤1e-6） | 有意修复（数值面不依赖字符串全等；answer 支持数值型） |
 | verdicts 落点 | workspace 内 | data root（run root data/，进 read_roots） | 形态差异（swift review 源头锁要求 verdicts 过 data_roots 检查） |
 | cases.json | 无 per_question/scanned_inputs | 带 per_question 逐题+scanned_inputs（verdicts ref） | 形态差异（swift review 三锁消费面） |
+| researcher 引擎配置 | inference 块 `template_options: {enable_thinking: False}` | 同构：policy.serve 把 inference.template_options 透传 apply_chat_template，夹具关 thinking（GPU 真跑实证：0.6B think 空转后 tool_call arguments 为空） | 形态差异（PR 经 Qwen3_5Template 构造参数，swift 经原生 tokenizer kwarg） |
 | evaluate | ray+vLLMSampler 独立 evaluate 入口 | shim eval（run_infer，receipt 面） | 形态差异 |
 | select | 单候选绝对阈值 0.5 | audit_tools._select paired counters，需 baseline eval 步（plan2 四步：baseline_eval→sft→candidate_eval→select） | 形态差异（paired 语义更严） |
-| model_tool | arguments str | arguments dict 协议（str 兼容，3 次重试） | 有意修复（arguments dict 是 swift 工具协议真形态） |
+| model_tool | arguments str | arguments dict 协议（str 兼容，3 次重试）；record_recipe 的 learning_rate 加 enum [5e-6, 1e-5]（0.6B 对 enum 遵循良好，对自由 number 按先验给 1e-3 级，撞 lr 断言） | 有意修复（arguments dict 是 swift 工具协议真形态；enum 引导是对 443 number 形态的小模型适配） |
 | step 构造 | kind gpus=0 除 sft/evaluate | sft/eval 步 gpus=world+evaluation_role；select 步 decision 谓词；sft 步 progress 块 | 形态差异（swift loop 步契约） |
 | adopt/resume | adopt+request_file resume 断言 | 同构：adopt→request_file→next_policy→resumed.tick()→checkpoint 与 response 双断言 | 对等 |
 | proof | gpu_validation.json | 同构（多 metrics=progress.json） | 对等+追加 |
@@ -67,7 +68,8 @@
 
 ## 4. 验证记录（计划第 6 节逐项）
 
-- pytest `tests/dev/rsi` 全绿：**57 passed + 1 skipped**（gpu_integration 无 env skip，原因 'Requires an existing accelerator allocation' 可见）。
+- pytest `tests/dev/rsi` 全绿：**57 passed + 1 skipped**（无 env 时 gpu_integration skip，原因可见）。
+- **GPU 集成真跑全绿（2026-12-25，Qwen3-0.6B 快照，1×2 卡 + 引擎独占卡 7，770s）**：`TWINKLE_RSI_TEST_MODEL/TWINKLE_RSI_TEST_ROOT/TWINKLE_RSI_TEST_GPUS_PER_NODE=2/RSI_FIXTURE_ENGINE_CVD=7` 门控下三断言全过（status succeeded / optimizer_updates==1 / resumed_researcher==training.checkpoint）。链路实测：baseline eval 1.0 → train optimizer_updates=1（lr=5e-6 enum 生效）→ dev eval 1.0 → select accepted（paired 2/2 不退步）→ adopt checkpoint-final → resume 双断言。真跑修复四处（均非单测可暴露）：policy template_options 通道（0.6B think 空转后 tool_call arguments 空）、record_recipe lr enum（自由 number 按先验给 1e-3 撞断言）、shim/audit_tools 冻结拷贝（argv/inputs 引仓库路径撞读白名单）、sft artifacts 精简+adopt 改 checkpoint-final（shim 落盘名与 progress 归属）+loop._runs_shim 内容等价校验（字面量 SHIM 校验与冻结拷贝互斥）。
 - 反向验证 **21 防线**全部「绿→红→绿」实跑：review data_roots/n_matched/generation0、loop result_path 预检/同 digest/repeat guard/硬终止、checkpoints binding/questions/score、gpu_fixture train_prompts 顺序（编码后读池 → TypeError 红 → 移回编码前 → 绿，本表第 3 节第 2 行）为原 11 条；2026-12-24 增 10 条（sealed 拒读 / test 不入 read_roots / _select 三核对 / 候选核对 / pick∈claimed / 逐能力不退步 / 父回执 sha / unique 门槛，见第 5 节）。防线独占性两处构造修正：R2 verdicts 写进 data_root+phantom 行（绕开 L80/L69 兜底）、R3 计数全同步重导（绕开 recounted 复算兜底）。
 - mock e2e：`.rsi_verify/rsi_mock_e2e.py` **47/47** 不回归（2026-12-24：场景 D 手工 selection 补 parent_receipt/parent_receipt_sha256 两键后复跑全绿）。
 - lint 四件套：py_compile（lxy env）→ yapf 0.43.0 → flake8 7.4.1 → isort@8.0.1 全绿（tests/dev/rsi 与 swift/dev/recipe/rsi 两处）。

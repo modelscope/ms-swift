@@ -169,12 +169,21 @@ def run(root, parent, nodes, per_node):
     data = root / 'data'
     data.mkdir(exist_ok=True)
     world = nodes * per_node
-    source = Path(__file__).resolve()
 
-    # The contract is frozen into the run directory before anything reads config.json -- the
-    # read whitelist covers the run root, not this repository.
+    # The contract and this fixture itself are frozen into the run directory before anything
+    # reads config.json -- the read whitelist covers the run root, not this repository, and
+    # the audit step executes and freezes the fixture copy among its inputs.
     contracts = root / 'contracts.txt'
     contracts.write_text((Path(loop_mod.__file__).resolve().parent / 'contracts.txt').read_text())
+    source = root / 'fixture_audit.py'
+    source.write_text(Path(__file__).resolve().read_text())
+    # The step executables are frozen the same way: their repository paths sit outside
+    # the read whitelist, and running the copies still resolves swift imports from the
+    # environment, exactly as the originals would.
+    shim = root / 'shim.py'
+    shim.write_text(Path(SHIM).read_text())
+    audit_tools = root / 'audit_tools.py'
+    audit_tools.write_text(Path(AUDIT_TOOLS).read_text())
     config = {
         'max_generations': 1,
         'gpus': world,
@@ -197,6 +206,12 @@ def run(root, parent, nodes, per_node):
             'gpu_memory_utilization': float(os.environ.get('RSI_FIXTURE_GMU', '0.35')),
             'dtype': 'bfloat16',
             'enforce_eager': True,
+            # The 0.6B fixture model spends a thinking pass and reaches the tool call
+            # with nothing left for its arguments; decisions run without it, the same
+            # choice the 443 fixture makes.
+            'template_options': {
+                'enable_thinking': False
+            },
         },
     }
     Checkpoints(root).initialize(parent)
@@ -357,10 +372,18 @@ def run(root, parent, nodes, per_node):
             atomic_json(work / 'review.json', review)
             agent.execute('complete_review', {'path': str(work / 'review.json')})
             recipe = model_tool(
-                policy, parent, 'Choose a conservative positive learning rate and return the SFT integration recipe. '
-                f'Use exactly one update, global batch {world}, micro batch 1.', 'record_recipe', {
+                policy,
+                parent,
+                'Choose a conservative positive learning rate and return the SFT integration recipe. '
+                f'Use exactly one update, global batch {world}, micro batch 1.',
+                'record_recipe',
+                {
+                    # A free-form number lets a small model answer with its prior SFT rate
+                    # (1e-3 and up); the enum keeps the choice inside the conservative band
+                    # the assertion below guards.
                     'learning_rate': {
-                        'type': 'number'
+                        'type': 'number',
+                        'enum': [5e-6, 1e-5]
                     },
                     'steps': {
                         'type': 'integer',
@@ -374,7 +397,8 @@ def run(root, parent, nodes, per_node):
                         'type': 'integer',
                         'enum': [1]
                     }
-                }, ['learning_rate', 'steps', 'batch_size', 'micro_batch_size'])
+                },
+                ['learning_rate', 'steps', 'batch_size', 'micro_batch_size'])
             assert recipe['steps'] == 1 and recipe['batch_size'] == world and recipe['micro_batch_size'] == 1
             assert 0 < recipe['learning_rate'] <= 1e-4
             spec = {
@@ -422,23 +446,26 @@ def run(root, parent, nodes, per_node):
             }
             select_path = work / 'select_spec.json'
             atomic_json(select_path, select_spec)
+            # No extra artifact rows: the progress block already owns progress.json (the
+            # shim writes it under the training output), and the result alone is the step
+            # artifact, the same face the 443 fixture shows.
             sft_step = step('train', 'sft',
-                            [sys.executable, SHIM, 'train', str(spec_path)], work / 'sft' / 'result.json',
-                            ('baseline', ), ('progress.json', ))
-            sft_step['inputs'] = [str(spec_path), str(train_path), str(Path(SHIM))]
+                            [sys.executable, str(shim), 'train', str(spec_path)], work / 'sft' / 'result.json',
+                            ('baseline', ))
+            sft_step['inputs'] = [str(spec_path), str(train_path), str(shim)]
             sft_step['progress'] = {
                 'path': str(work / 'sft' / 'progress.json'),
                 'field': '/optimizer_updates',
                 'stale_seconds': 600
             }
             dev_step = step('dev', 'eval',
-                            [sys.executable, SHIM, 'eval', str(candidate_path)], candidate_spec['receipt_path'],
+                            [sys.executable, str(shim), 'eval', str(candidate_path)], candidate_spec['receipt_path'],
                             ('train', ))
-            dev_step['inputs'] = [str(candidate_path), str(dev_path), str(Path(SHIM))]
-            select_step = step(
-                'select', 'select',
-                [sys.executable, AUDIT_TOOLS, 'select', str(select_path)], work / 'selection.json', ('dev', ))
-            select_step['inputs'] = [str(select_path), str(baseline_path), str(candidate_path), str(Path(AUDIT_TOOLS))]
+            dev_step['inputs'] = [str(candidate_path), str(dev_path), str(shim)]
+            select_step = step('select', 'select',
+                               [sys.executable, str(audit_tools), 'select',
+                                str(select_path)], work / 'selection.json', ('dev', ))
+            select_step['inputs'] = [str(select_path), str(baseline_path), str(candidate_path), str(audit_tools)]
             execute_plan({
                 'schema_version':
                 1,
@@ -456,11 +483,14 @@ def run(root, parent, nodes, per_node):
                 },
                 'steps': [
                     step('baseline', 'eval',
-                         [sys.executable, SHIM, 'eval', str(baseline_path)], baseline['receipt_path']), sft_step,
+                         [sys.executable, str(shim), 'eval', str(baseline_path)], baseline['receipt_path']), sft_step,
                     dev_step, select_step
                 ]
             })
-            adoption = agent.adopt(work / 'sft' / 'final', 'train', 'dev', 'select')
+            # The swift train base names its final output checkpoint-final (twinkle's sft
+            # writes final); adopt and the resume assertions follow that name.
+            adopted = work / 'sft' / 'checkpoint-final'
+            adoption = agent.adopt(adopted, 'train', 'dev', 'select')
             request_file = work / 'next_round.txt'
             request_file.write_text('Inspect experiment_status once using the adopted checkpoint.')
             config['request_file'] = str(request_file)
@@ -469,10 +499,10 @@ def run(root, parent, nodes, per_node):
             resumed = loop_mod.ResearchLoop(root, next_policy, SwiftBackend(root, world))
             resumed.lease = lock
             resumed.tick()
-            assert resumed.checkpoints.load()['checkpoint'] == str(work / 'sft' / 'final')
+            assert resumed.checkpoints.load()['checkpoint'] == str(adopted)
             response_paths = sorted((root / 'policy').glob('response_*.json'), key=lambda p: p.stat().st_mtime_ns)
             response = read_json(response_paths[-1])
-            assert response['checkpoint'] == str(work / 'sft' / 'final')
+            assert response['checkpoint'] == str(adopted)
             proof = {
                 'status': 'succeeded',
                 'training': read_json(work / 'sft' / 'result.json'),

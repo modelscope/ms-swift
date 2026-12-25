@@ -23,6 +23,16 @@ SHIM = str(Path(__file__).parent / 'shim.py')
 COCKPIT = str(Path(__file__).parent / 'cockpit.py')
 
 
+def _runs_shim(path):
+    """Whether an argv entry runs the rsi shim's own logic. The shim may be frozen into
+    the run root -- the read whitelist covers the run root, not this repository -- so
+    content equality, not path equality, is the contract."""
+    try:
+        return file_sha(path) == file_sha(SHIM)
+    except OSError:
+        return False
+
+
 def function(name, description, properties, required):
     return {
         'type': 'function',
@@ -242,7 +252,7 @@ class ResearchLoop:
                                  'not executable -- run the script through the plan, not by naming it')
             if step['kind'] in ('sft', 'eval'):
                 action = 'train' if step['kind'] == 'sft' else 'eval'
-                if len(argv) < 4 or argv[1] != SHIM or argv[2] != action:
+                if len(argv) < 4 or argv[2] != action or not _runs_shim(argv[1]):
                     raise ValueError(f'{step["kind"]} steps must run the rsi shim {action} entry')
                 spec_path = self.path(argv[3])
                 spec = read_json(spec_path)
