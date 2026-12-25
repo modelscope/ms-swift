@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import os
 import pytest
 from datasets import Dataset as HfDataset
@@ -303,7 +304,7 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
 
 
 def test_openai_parallel_tool_responses_align_by_tool_call_id():
-    """Out-of-order OpenAI tool responses align to the call order before IDs are discarded."""
+    """Out-of-order OpenAI tool responses align to call order while retaining their IDs."""
     from swift.dev.dataset.format_converter import OpenAIConverter
 
     raw = [
@@ -643,6 +644,202 @@ def test_anthropic_parallel_tool_results_align_by_tool_use_id_with_images():
     ]
     converted_id_less = OpenAIConverter().convert({'messages': id_less})
     assert [m['content'] for m in converted_id_less['messages'] if m['role'] == 'tool_response'] == ['second', 'first']
+
+
+def _preprocess_tool_messages(messages):
+    from datasets import Features
+    from datasets.features import Json
+    from datasets.features import List as ListFeature
+
+    from swift.dev.dataset import Preprocessor
+
+    dataset = HfDataset.from_list([{'messages': messages}], features=Features({'messages': ListFeature(Json())}))
+    processed = Preprocessor(strict=True)(dataset, load_from_cache_file=False)
+    assert len(processed) == 1
+    return processed[0]
+
+
+@pytest.mark.parametrize('provider', ['chat', 'responses', 'anthropic'])
+def test_parallel_tool_results_reach_template_renderers(provider):
+    from swift.dev.template.agent.gemma4 import Gemma4AgentTemplate
+    from swift.dev.template.agent.kimi_k3 import KimiK3AgentTemplate
+    from swift.dev.template.agent.tml import Inkling2LoopAgentTemplate
+    from swift.dev.template.families.tml import Inkling2LoopTemplate
+    from swift.dev.template.inputs import StdTemplateInputs
+
+    lookup = dict(name='lookup', arguments='{"key":"x"}')
+    run = dict(name='run', input='print(2)')
+    loss = dict(loss=False, loss_scale=0.25)
+    if provider == 'chat':
+        calls = [dict(type='function', id='a', function=lookup), dict(type='custom', id='b', custom=run)]
+        raw = [
+            dict(role='assistant', tool_calls=calls, **loss),
+            dict(role='tool', tool_call_id='b', content='2'),
+            dict(role='tool', tool_call_id='a', content=[dict(type='text', text='found')]),
+        ]
+    elif provider == 'responses':
+        metadata = dict(namespace='records', caller={'type': 'direct'})
+        raw = [
+            dict(type='function_call', id='fc1', call_id='a', **lookup, **metadata, **loss),
+            dict(type='custom_tool_call', id='ct1', call_id='b', **run, **loss),
+            dict(type='custom_tool_call_output', id='out2', call_id='b', output='2'),
+            dict(type='function_call_output', id='out1', call_id='a', output=[dict(type='input_text', text='found')]),
+        ]
+    else:
+        calls = [
+            dict(type='tool_use', id='a', name='lookup', input={'key': 'x'}),
+            dict(type='tool_use', id='b', name='run', input={'input': 'print(2)'}),
+        ]
+        results = [
+            dict(type='tool_result', tool_use_id='b', content='2'),
+            dict(type='tool_result', tool_use_id='a', content='found'),
+        ]
+        raw = [dict(role='assistant', content=calls, **loss), dict(role='user', content=results)]
+
+    row = _preprocess_tool_messages([dict(role='user', content='look up x and run code'), *raw])
+    messages = row['messages']
+    _, first, second, *results = messages
+    assert [m['tool_call_id'] for m in (first, second)] == ['a', 'b']
+    assert all(m['loss'] is False and m['loss_scale'] == 0.25 for m in (first, second))
+    assert first['content'] == {'name': 'lookup', 'arguments': {'key': 'x'}}
+    assert second['content'] == {'name': 'run', 'arguments': {'input': 'print(2)'}}
+    if provider == 'responses':
+        assert first['namespace'] == 'records'
+        assert first['caller'] == {'type': 'direct'}
+    assert [(m['tool_call_id'], m['content']) for m in results] == [('a', 'found'), ('b', '2')]
+    assert all(m['role'] == 'tool_response' and not m.get('name') for m in results)
+
+    template_messages = StdTemplateInputs.from_dict(row).messages
+    tml = object.__new__(Inkling2LoopTemplate)
+    for frames in (template_messages, tml._normalize(messages)):
+        assert [(m['tool_call_id'], m['name'], m['content']) for m in frames
+                if m['role'] == 'tool'] == [('a', 'lookup', 'found'), ('b', 'run', '2')]
+    calls, results = template_messages[1:3], template_messages[3:]
+    gemma = Gemma4AgentTemplate()
+    assert 'call:run{input:<|"|>print(2)<|"|>}' in gemma._format_tool_calls(calls)
+    assert '"name":"run","args":{"input":"print(2)"}' in Inkling2LoopAgentTemplate()._format_tool_calls(calls)
+    rendered = gemma._get_tool_responses(results)
+    assert 'response:lookup{value:<|"|>found<|"|>}' in rendered
+    assert 'response:run{value:<|"|>2<|"|>}' in rendered
+    kimi = KimiK3AgentTemplate()
+    _, parts = kimi._format_tool_responses(kimi._format_tool_calls(calls), results)
+    assert 'tool="lookup" index="1"<|sep|>found' in parts[1]
+    assert 'tool="run" index="2"<|sep|>2' in parts[2]
+
+
+def test_preprocessor_preserves_explicit_tool_response_name():
+    from swift.dev.template.inputs import StdTemplateInputs
+
+    call = dict(type='function', id='c1', function=dict(name='search', arguments='{}'))
+    raw = [
+        dict(role='assistant', tool_calls=[call]),
+        dict(role='tool', tool_call_id='c1', name='document_search', content='Found one.'),
+    ]
+    row = _preprocess_tool_messages(raw)
+    assert row['messages'][1]['name'] == 'document_search'
+    assert StdTemplateInputs.from_dict(row).messages[1]['name'] == 'document_search'
+
+
+def test_standalone_responses_output_does_not_use_item_id_as_call_id():
+    from swift.dev.template.utils import normalize_messages
+
+    raw = [dict(type='function_call_output', id='out1', name='lookup', output='found', status='completed')]
+    expected = [dict(role='tool_response', content='found', name='lookup', status='completed')]
+    assert _preprocess_tool_messages(raw)['messages'] == expected
+    assert normalize_messages(raw) == expected
+
+
+def test_responses_parallel_outputs_align_before_lifting_images():
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    def output(key):
+        parts = [
+            dict(type='input_text', text=key),
+            dict(type='input_image', image_url=f'https://example.org/{key}.png'),
+        ]
+        return dict(type='function_call_output', id=f'out_{key}', call_id=key, output=parts)
+
+    raw = [
+        dict(type='function_call', id='fc_a', call_id='a', name='plot', arguments='{}'),
+        dict(type='function_call', id='fc_b', call_id='b', name='draw', arguments='{}'),
+        output('b'),
+        output('a'),
+        dict(type='message', role='assistant', content=[dict(type='output_text', text='done')]),
+    ]
+    row = OpenAIConverter().convert({'messages': raw})
+    _, _, a, b, assistant = row['messages']
+    assert [(m['tool_call_id'], m['content']) for m in (a, b)] == [('a', 'a<image>'), ('b', 'b<image>')]
+    assert row['images'] == ['https://example.org/a.png', 'https://example.org/b.png']
+    assert assistant == {'role': 'assistant', 'content': 'done'}
+
+    from swift.dev.template.inputs import StdTemplateInputs
+    user = dict(
+        role='user', content=[dict(type='input_text', text='plot'),
+                              dict(type='input_image', image_url='u.png')])
+    raw = [user, *raw]
+    for data in ({'messages': raw}, OpenAIConverter().convert({'messages': raw})):
+        template = StdTemplateInputs.from_dict(data)
+        assert template.images == ['u.png', 'https://example.org/a.png', 'https://example.org/b.png']
+        assert template.messages[0]['content'] == 'plot<image>'
+        assert template.messages[-1]['content'] == 'done'
+
+
+@pytest.mark.parametrize('key, value', [
+    ('is_error', False),
+    ('is_error', True),
+    ('status', 'failed'),
+    ('status', 'running'),
+    ('status', 'completed'),
+])
+def test_anthropic_tool_result_metadata_survives_preprocessing(key, value):
+    call = dict(type='tool_use', id='a', name='search', input={}, toolset_name='web', caller={'type': 'direct'})
+    result = dict(type='tool_result', tool_use_id='a', toolset_name='web', content='result', **{key: value})
+    raw = [dict(role='assistant', content=[call]), dict(role='user', content=[result])]
+    call, result = _preprocess_tool_messages(raw)['messages']
+    assert call['tool_call_id'] == result['tool_call_id'] == 'a'
+    assert call['toolset_name'] == result['toolset_name'] == 'web'
+    assert call['caller'] == {'type': 'direct'}
+    assert result[key] == value
+
+
+@pytest.mark.parametrize(
+    'block', [
+        dict(type='search_result', title='Forecast', source='example.org', content=[dict(type='text', text='Sunny')]),
+        dict(type='image', source=dict(type='file', file_id='file-123')),
+    ],
+    ids=['search-result', 'file-image'])
+def test_anthropic_structured_tool_result_stays_json(block):
+    call = dict(type='tool_use', id='a', name='search', input={})
+    result = dict(type='tool_result', tool_use_id='a', content=[block])
+    row = _preprocess_tool_messages([dict(role='assistant', content=[call]), dict(role='user', content=[result])])
+    assert json.loads(row['messages'][1]['content']) == block
+    assert not row.get('images')
+
+
+def test_anthropic_thinking_before_a_tool_call_is_kept_once():
+    thinking = dict(type='thinking', thinking='look up x', signature='private')
+    call = dict(type='tool_use', id='a', name='lookup', input={})
+    turn, tool = _preprocess_tool_messages([dict(role='assistant', content=[thinking, call])])['messages']
+    assert turn == dict(role='assistant', content='', reasoning_content='look up x')
+    assert tool == dict(role='tool_call', tool_call_id='a', content=dict(name='lookup', arguments={}))
+
+
+def test_anthropic_structured_result_blocks_are_separated():
+    blocks = [
+        dict(type='document', source=dict(type='text', media_type='text/plain', data='hello')),
+        dict(type='tool_reference', tool_name='lookup'),
+    ]
+    result = dict(type='tool_result', tool_use_id='a', content=blocks)
+    message, = _preprocess_tool_messages([dict(role='user', content=[result])])['messages']
+    assert [json.loads(line) for line in message['content'].splitlines()] == blocks
+
+
+def test_responses_binary_file_is_not_rendered_as_text():
+    from swift.dev.dataset.format_converter import OpenAIConverter
+
+    output = [dict(type='input_file', filename='example.pdf', file_data='data:application/pdf;base64,JVBERi0=')]
+    with pytest.raises(ValueError, match='input_file'):
+        OpenAIConverter().convert({'messages': [dict(type='function_call_output', call_id='a', output=output)]})
 
 
 def test_mixed_content_rows_survive_a_pooled_map():
