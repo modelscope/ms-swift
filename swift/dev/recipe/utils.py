@@ -1714,10 +1714,8 @@ def initialize_rl_devices(
                          "sampler needs a CheckpointEngineMixin engine. Use 'vllm' or 'sglang'.")
     if distributed_config.mode == 'remote':
         # Single-process client run: the server owns the trainer and sampler; no local runtime,
-        # DeviceGroups, perf actors or placement plan to initialize.
-        if backend != 'vllm':
-            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                             f'for the vLLM serving stack only (got {backend!r}).')
+        # DeviceGroups, perf actors or placement plan to initialize. The served client face is
+        # engine-agnostic HTTP, so the server's sampler_type decides the engine, not this flag.
         return template, None, {}
     raw_requests = group_requests()
     requests = []
@@ -1879,9 +1877,6 @@ def build_rl_sampler(
     server-side template.
     """
     if distributed_config is not None and distributed_config.mode == 'remote':
-        if rollout_config.rollout_sampler != 'vllm':
-            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                             f'for the vLLM serving stack only (got {rollout_config.rollout_sampler!r}).')
         if template_config is None:
             raise ValueError('build_rl_sampler needs template_config under mode=remote: the client '
                              'sampler rebuilds the dev Template server-side from its serialized spec.')
@@ -1907,10 +1902,12 @@ def build_rl_sampler(
     if router_replay_mode == 'R3' and backend == 'vllm':
         # R3 replays the sampler-reported MoE routing, which the engine exports only on request.
         sampler_engine_args.setdefault('enable_return_routed_experts', True)
+    # RL implements DP with independently dispatched sampler actors, so the replica count belongs to
+    # the device mesh only: forwarding it as the engine's own DP size makes every replica launch that
+    # many engines again outside its device range. Both engines spell it data_parallel_size here
+    # (build_engine_args renames sglang's dp_size), and the teacher sampler normalizes the same way.
+    sampler_engine_args['data_parallel_size'] = 1
     if backend == 'vllm':
-        # RL implements DP with independently dispatched sampler actors; forwarding the outer DP
-        # size would make every vLLM engine launch that many replicas again outside its device range.
-        sampler_engine_args['data_parallel_size'] = 1
         # Install the quant-aware worker extension so an FP8/MXFP4 engine can absorb the trainer's
         # BF16 stream (pass-through when unquantized); an explicit engine arg wins.
         from twinkle.sampler.vllm_sampler.quant_sync import QUANT_SYNC_WORKER_EXTENSION
