@@ -73,7 +73,7 @@ jobs:
           # No separate cpu leg: on a GPU box the cuda leg already runs every CPU-only case, so a
           # second leg without --gpus duplicated the suite (and its model/artifact skips) for no
           # extra coverage. CPU-only regressions are caught by the cuda leg's CPU cases.
-          # No npu leg either: no ascend runner is registered, so it sat pending forever.
+          # Single-card Ascend SFT runs separately in citest_npu.yaml.
     name: test (${{ matrix.accelerator }})
     runs-on: [self-hosted, "${{ matrix.runner }}"]
     timeout-minutes: 240

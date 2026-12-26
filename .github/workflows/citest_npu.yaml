@@ -1,0 +1,40 @@
+name: V5 NPU SFT
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "ci/npu-*"]
+    paths:
+      - ".github/workflows/citest_npu.yaml"
+      - ".github/ci_npu.sh"
+      - "swift/**"
+      - "tests/v5/**"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npu-sft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sft:
+    runs-on: linux-aarch64-a2-1
+    timeout-minutes: 45
+    # Ascend's runner injects the allocated device into the job container.
+    container:
+      image: quay.io/ascend/ms-swift:v4.6.1-cann9.2.0-torch_npu2.10.0.post7-910b-ubuntu22.04-py3.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/twinkle
+          ref: 4634569b7ab7b6c3028fa1c2a90d28a91ecded74
+          path: .twinkle
+          persist-credentials: false
+      - name: Run one V5 SFT optimizer step on A2
+        shell: bash
+        run: bash .github/ci_npu.sh

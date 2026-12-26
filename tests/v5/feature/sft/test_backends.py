@@ -99,6 +99,53 @@ def test_dev_sft_happy_path_via_cli(tmp_path):
     assert meta.get('model_type'), 'model_type missing from args.json'
 
 
+@pytest.mark.slow
+@pytest.mark.skipif(os.getenv('SWIFT_NPU_CI') != '1', reason='requires a dedicated single-NPU runner')
+def test_dev_sft_single_npu(tmp_path):
+    """Verify that the V5 local optimizer actually applies gradients on the assigned NPU."""
+    import math
+    import torch
+    from pathlib import Path
+    from torch.optim.optimizer import register_optimizer_step_post_hook
+
+    from swift.dev.cli import sft
+    from tests.v5.tiny import TinyData, TinyModel
+
+    root = Path(__file__).resolve().parents[4]
+    assert Path(sft.__file__).resolve() == root / 'swift/dev/cli/sft.py'
+    assert torch.npu.is_available() and torch.npu.device_count() == 1
+    print(f'V5 source={sft.__file__}, NPU={torch.npu.get_device_name(0)}')
+    model = TinyModel.build(tmp_path / 'model', num_hidden_layers=1)
+    dataset = TinyData.sft(tmp_path / 'train.jsonl')
+    out = tmp_path / 'out'
+    argv = _build_dev_argv(
+        out,
+        model=model,
+        model_type=TinyModel.MODEL_TYPE,
+        template=TinyModel.TEMPLATE,
+        dataset=[dataset],
+        max_length=128,
+        max_steps=1,
+        dataloader_num_workers=0,
+        mode='local',
+        attn_impl='eager')
+    steps = []
+
+    def record_devices(optimizer, args, kwargs):
+        steps.append({p.grad.device.type for group in optimizer.param_groups for p in group['params']
+                      if p.grad is not None})
+
+    with register_optimizer_step_post_hook(record_devices):
+        history = sft.sft_main(argv)
+    torch.npu.synchronize()
+    assert steps == [{'npu'}], steps
+    assert len(history) == 1
+    for key in ('loss', 'grad_norm'):
+        assert math.isfinite(history[0][key]) and history[0][key] > 0, history
+    assert (out / 'checkpoint-final' / 'args.json').is_file()
+    print(f'optimizer devices={steps}, history={history}')
+
+
 # Legacy-vs-dev comparison (same argv)
 
 
