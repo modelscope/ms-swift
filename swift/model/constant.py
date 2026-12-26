@@ -302,6 +302,7 @@ class MLLMModelType:
     hunyuan_ocr = 'hunyuan_ocr'
     step3_vl = 'step3_vl'
     muse_glimmer = 'muse_glimmer'
+    muse_glimmer_1_5 = 'muse_glimmer_1_5'
 
     jina_reranker_m0 = 'jina_reranker_m0'
     monkeyocrv2 = 'monkeyocrv2'
