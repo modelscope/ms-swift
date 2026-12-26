@@ -17,6 +17,21 @@ so every architecture keeps its family hooks without downloading weights. Plan:
   gemma | tiny gemma | as above | GeGLU/head_dim drift
   hunyuan_v1_dense | tiny Hunyuan dense | as above | Hunyuan rope/attention drift
   ernie4_5 | tiny ERNIE 4.5 dense | as above | ERNIE attention drift
+  qwen3_thinking | tiny Qwen3 thinking variant | as above | reasoning template/rope variant drift
+  qwen2_5_math | tiny Qwen2.5-Math | as above | math template variant drift
+  qwq_preview | tiny QwQ preview | as above | long-form template variant drift
+  marco_o1 | tiny Marco-o1 | as above | reasoning template variant drift
+  llama3 | tiny Llama-3 | as above | Llama3 template/rope drift
+  phi2 | tiny Phi-2 | as above | Phi2 attention/rope drift
+  phi4 | tiny Phi-4 | as above | Phi3-family phi4 template drift
+  aya | tiny Aya/Cohere | as above | Cohere family template drift
+  minicpm5 | tiny MiniCPM5 | as above | MiniCPM5 loader/hook drift
+  minimind | tiny MiniMind2 | as above | MiniMind2 loader drift
+  megrez | tiny Megrez | as above | Megrez loader/template drift
+  codefuse_codellama | tiny CodeFuse CodeLlama | as above | Llama code template drift
+  numina | tiny NuminaMath | as above | math template drift
+  dots1 | tiny dots1 MoE | as above | non-Qwen dense-MoE routing drift
+  qwen3_moe_coder | tiny Qwen3-MoE coder | as above | Qwen3-MoE coder template drift
 """
 import json
 import os
@@ -35,6 +50,28 @@ os.environ.setdefault('SWIFT_AUDIO_LOAD_BACKEND', 'soundfile_pyav')
 
 RUNNER = Path(__file__).resolve().parents[2] / '_runners' / 'rl_same_weight_probe.py'
 
+#: Generic tiny geometry shared by the structural families; shrink() applies a key only when
+#: the family config has that field.
+BASE_OVERRIDES = {
+    'hidden_size': 128,
+    'intermediate_size': 256,
+    'num_attention_heads': 4,
+    'num_key_value_heads': 2,
+    'head_dim': 32,
+    'query_pre_attn_scalar': 32,
+    'num_hidden_layers': 4,
+    'max_position_embeddings': 1024,
+    'tie_word_embeddings': True,
+    'num_experts': 4,
+    'n_routed_experts': 4,
+    'num_local_experts': 4,
+    'num_experts_per_tok': 2,
+    'moe_intermediate_size': 128,
+    'n_shared_experts': 1,
+    'shared_expert_intermediate_size': 128,
+    'first_k_dense_replace': 1,
+}
+
 #: (case name, model_type, template, tokenizer/config snapshot, family, dim overrides)
 FAMILIES = [
     ('tiny_glm4', 'glm4', 'glm4', 'ZhipuAI/GLM-4-9B-0414', 'text_dense', {'head_dim': 32}),
@@ -52,6 +89,21 @@ FAMILIES = [
     ('tiny_hunyuan_v1_dense', 'hunyuan_v1_dense', 'hunyuan', 'Tencent-Hunyuan/Hunyuan-0.5B-Instruct',
      'text_dense', {'head_dim': 32}),
     ('tiny_ernie4_5', 'ernie4_5', 'ernie', 'PaddlePaddle/ERNIE-4.5-0.3B-Base-PT', 'text_dense', {'head_dim': 32}),
+    ('tiny_qwen3_thinking', 'qwen3', 'qwen3_thinking', 'Qwen/Qwen3-4B-Thinking-2507', 'text_dense', {}),
+    ('tiny_qwen2_5_math', 'qwen2', 'qwen2_5_math', 'Qwen/Qwen2.5-Math-1.5B-Instruct', 'text_dense', {}),
+    ('tiny_qwq_preview', 'qwen2', 'qwq_preview', 'Qwen/QwQ-32B-Preview', 'text_dense', {}),
+    ('tiny_marco_o1', 'qwen2', 'marco_o1', 'AIDC-AI/Marco-o1', 'text_dense', {}),
+    ('tiny_llama3', 'llama', 'llama3', 'LLM-Research/Meta-Llama-3-8B-Instruct', 'text_dense', {}),
+    ('tiny_phi2', 'phi2', 'default', 'AI-ModelScope/phi-2', 'text_dense', {}),
+    ('tiny_phi4', 'phi3', 'phi4', 'LLM-Research/phi-4', 'text_dense', {}),
+    ('tiny_aya', 'aya', 'aya', 'AI-ModelScope/aya-expanse-8b', 'text_dense', {}),
+    ('tiny_minicpm5', 'llama', 'minicpm5', 'OpenBMB/MiniCPM5-1B', 'text_dense', {}),
+    ('tiny_minimind', 'llama', 'minimind', 'gongjy/MiniMind2', 'text_dense', {}),
+    ('tiny_megrez', 'llama', 'megrez', 'InfiniAI/Megrez-3b-Instruct', 'text_dense', {}),
+    ('tiny_codefuse_codellama', 'llama', 'codefuse_codellama', 'codefuse-ai/CodeFuse-CodeLlama-34B', 'text_dense', {}),
+    ('tiny_numina', 'llama', 'numina', 'AI-ModelScope/NuminaMath-7B-TIR', 'text_dense', {}),
+    ('tiny_dots1', 'dots1', 'dots1', 'rednote-hilab/dots.llm1.base', 'text_moe', {}),
+    ('tiny_qwen3_moe_coder', 'qwen3_moe', 'qwen3_coder', 'Qwen/Qwen3-Coder-30B-A3B-Instruct', 'text_moe', {}),
 ]
 
 
@@ -61,7 +113,8 @@ def _build_tiny(dest: Path, model_type: str, tokenizer_id: str, overrides: dict)
 
     path = Path(
         TinyModel.build(
-            dest, tokenizer_id=tokenizer_id, builder=loader_builder(model_type), **overrides))
+            dest, tokenizer_id=tokenizer_id, builder=loader_builder(model_type),
+            **{**BASE_OVERRIDES, **overrides}))
     # The snapshot config can carry remote-code/quantization hooks that do not match the random bf16
     # tiny weights; the registered loader path already ran the family hooks. Keep auto_map only when
     # the loader copied the referenced remote modules into the tiny directory.
