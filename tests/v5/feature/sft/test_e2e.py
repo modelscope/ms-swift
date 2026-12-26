@@ -1007,7 +1007,7 @@ def _write_imbalanced_dataset(path):
             f.write(json.dumps(r) + '\n')
 
 
-def _run_hf_shape(shape, data_path, out_dir, result_prefix):
+def _run_hf_shape(shape, data_path, out_dir, result_prefix, npu_tuner=None):
     """Launch _hf_dp_runner.py for ONE shape; returns one result dict per rank.
 
     dp2 goes through torchrun; single is a plain process (WORLD_SIZE unset -> twinkle default dp=1
@@ -1020,7 +1020,11 @@ def _run_hf_shape(shape, data_path, out_dir, result_prefix):
     if shape == 'dp2':
         cmd += ['-m', 'torch.distributed.run', '--nproc_per_node=2', f'--master_port={_master_port(9)}']
     cmd += [runner, '--shape', shape, '--data', data_path, '--out', result_prefix, '--out_dir', out_dir]
-    out, err = _run_torchrun(cmd)
+    if npu_tuner:
+        cmd += ['--npu_tuner', npu_tuner]
+    proc = Runners.launch(cmd)
+    out, err = proc.stdout, proc.stderr
+    assert proc.returncode == 0, f'{shape} failed ({proc.returncode}): {out[-2000:]}\n{err[-5000:]}'
 
     results = []
     for rank in range(2 if shape == 'dp2' else 1):
@@ -1047,11 +1051,35 @@ def test_run_sft_hf_dp_loss_is_globally_token_weighted(tmp_path):
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs')
 
+    _check_hf_dp(tmp_path)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(os.environ.get('SWIFT_NPU_CI') != '1', reason='requires a dedicated two-NPU runner')
+@pytest.mark.parametrize('tuner', ['full', 'lora'])
+def test_hccl_sft_matches_single_npu(tmp_path, tuner):
+    """Run the same global batch on one and two NPUs and verify the optimizer update on both ranks."""
+    assert torch.npu.is_available() and torch.npu.device_count() == 2
+    dp2, single = _check_hf_dp(tmp_path, tuner)
+    assert [r['rank'] for r in dp2] == [0, 1]
+    assert [r['device'] for r in dp2] == ['npu:0', 'npu:1']
+    assert single['device'] == 'npu:0' and single['dp_world_size'] == 1
+    for result in [*dp2, single]:
+        loss, = result['losses']
+        norm, = result['grad_norms']
+        assert math.isfinite(loss) and loss > 0
+        assert math.isfinite(norm) and norm > 0
+    assert dp2[0]['grad_norms'] == dp2[1]['grad_norms']
+    assert dp2[0]['grad_norms'][0] == pytest.approx(single['grad_norms'][0], rel=0.1)
+    print(f'{tuner} HCCL all-reduce and update verified: {dp2}, single={single}')
+
+
+def _check_hf_dp(tmp_path, npu_tuner=None):
     data_path = str(tmp_path / 'imbalanced.jsonl')
     _write_imbalanced_dataset(data_path)
 
-    dp2 = _run_hf_shape('dp2', data_path, str(tmp_path / 'dp2_out'), str(tmp_path / 'dp2'))
-    single = _run_hf_shape('single', data_path, str(tmp_path / 'single_out'), str(tmp_path / 'single'))
+    dp2 = _run_hf_shape('dp2', data_path, str(tmp_path / 'dp2_out'), str(tmp_path / 'dp2'), npu_tuner)
+    single = _run_hf_shape('single', data_path, str(tmp_path / 'single_out'), str(tmp_path / 'single'), npu_tuner)
 
     print(f'\nHF dp aggregation: dp2={[r["losses"] for r in dp2]} single={single[0]["losses"]}')
     for r in dp2:
@@ -1074,6 +1102,7 @@ def test_run_sft_hf_dp_loss_is_globally_token_weighted(tmp_path):
     assert rel < 0.02, (f'dp2 loss {got:.6f} is not the global token-weighted mean {ref:.6f} (rel={rel:.2e}, limit '
                         '2e-2): the two shapes trained on the same two samples, so this gap is an aggregation '
                         'convention difference, not noise')
+    return dp2, single[0]
 
 
 def _accel_device_count() -> int:
