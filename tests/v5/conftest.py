@@ -3,10 +3,20 @@
 requires_<engine> markers skip absent engines; SWIFT_UT_STRICT_SKIP=1 fails whole-file/artifact skips."""
 import ctypes
 import importlib.util
+import logging
 import os
 import pytest
 import re
 import shutil
+
+
+@pytest.fixture
+def dev_caplog(caplog, monkeypatch):
+    """Capture warnings from swift.dev, which does not propagate to pytest's root handler."""
+    logger = logging.getLogger('swift.dev')
+    monkeypatch.setattr(logger, 'handlers', [*logger.handlers, caplog.handler])
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        yield caplog
 
 
 def _preload_pip_cudnn():
