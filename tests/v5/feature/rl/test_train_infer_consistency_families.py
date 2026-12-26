@@ -105,6 +105,16 @@ FAMILIES = [
     ('tiny_dots1', 'dots1', 'dots1', 'rednote-hilab/dots.llm1.base', 'text_moe', {}),
     ('tiny_qwen3_moe_coder', 'qwen3_moe', 'qwen3_coder', 'Qwen/Qwen3-Coder-30B-A3B-Instruct', 'text_moe', {}),
     ('tiny_glm_edge', 'glm_edge', 'chatglm4', 'ZhipuAI/glm-edge-1.5b-chat', 'text_dense', {}),
+    ('tiny_deepseek_llm', 'llama', 'deepseek', 'deepseek-ai/deepseek-llm-7b-base', 'text_dense', {}),
+    ('tiny_deepseek_coder', 'llama', 'deepseek', 'deepseek-ai/deepseek-coder-1.3b-base', 'text_dense', {}),
+    ('tiny_gemma2', 'gemma2', 'gemma', 'LLM-Research/gemma-2-2b-it', 'text_dense', {}),
+    ('tiny_mimo', 'mimo', 'qwen', 'XiaomiMiMo/MiMo-7B-Base', 'text_dense', {}),
+    ('tiny_nemotron_h', 'nemotron_h', 'nemotron_h', 'nv-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16', 'text_moe', {}),
+    ('tiny_qwen3_guard', 'qwen3', 'qwen3_guard', 'Qwen/Qwen3Guard-Gen-0.6B', 'text_dense', {}),
+    ('tiny_qwen3_moe_thinking', 'qwen3_moe', 'qwen3_thinking', 'Qwen/Qwen3-30B-A3B-Thinking-2507', 'text_moe', {}),
+    ('tiny_code_qwen', 'qwen2', 'qwen', 'Qwen/CodeQwen1.5-7B', 'text_dense', {}),
+    ('tiny_qwen2_5_coder', 'qwen2', 'qwen2_5', 'Qwen/Qwen2.5-Coder-0.5B-Instruct', 'text_dense', {}),
+    ('tiny_yi', 'llama', 'chatml', '01ai/Yi-6B', 'text_dense', {}),
 ]
 
 
