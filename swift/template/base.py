@@ -860,8 +860,16 @@ class Template(ProcessorMixin):
                             **kwargs) -> Any:
         if kwargs.get('spaces_between_special_tokens') is None:
             kwargs['spaces_between_special_tokens'] = False
-        generate_ids = self.skip_stop_tokens(generate_ids, is_finished)
+        generate_ids, eos_stripped, suffix_stripped, single_stop_id = self._skip_stop_tokens(generate_ids, is_finished)
         response = self.tokenizer.decode(generate_ids, **kwargs)
+        if not suffix_stripped:
+            response = self._strip_stop_suffix_text(
+                response,
+                generate_ids,
+                is_finished=is_finished,
+                eos_stripped=eos_stripped,
+                has_single_stop_id=single_stop_id is not None,
+                decode_kwargs=kwargs)
         response_prefix = self._get_response_prefix(template_inputs)
         if first_token and response_prefix:
             response = response_prefix + response
@@ -903,28 +911,137 @@ class Template(ProcessorMixin):
                 outputs.loss = outputs.loss * ((labels[:, 1:] != -100).sum() / num_items_in_batch)
         return outputs
 
-    def skip_stop_tokens(self, generate_ids: List[int], is_finished: bool = True) -> List[int]:
+    def _single_stop_token_id(self, template_suffix: str) -> Optional[int]:
+        # Prefer exact vocab lookup so SentencePiece's dummy space prefix (e.g. Mini-InternVL-Chat-4B-V1-5)
+        # still resolves single special tokens, while multi-token strings fall back to text stripping.
+        tokenizer = self.tokenizer
+        convert = getattr(tokenizer, 'convert_tokens_to_ids', None)
+        if callable(convert):
+            token_id = convert(template_suffix)
+            unk_token_id = getattr(tokenizer, 'unk_token_id', None)
+            if isinstance(token_id, int) and token_id >= 0 and (token_id != unk_token_id or template_suffix == getattr(
+                    tokenizer, 'unk_token', None)):
+                return token_id
+        encoded = tokenizer.encode(template_suffix, add_special_tokens=False)
+        if len(encoded) == 1:
+            return encoded[0]
+        return None
+
+    def _skip_stop_tokens(self,
+                          generate_ids: List[int],
+                          is_finished: bool = True) -> Tuple[List[int], bool, bool, Optional[int]]:
         # Do not print template_meta.suffix_stop and eos_token.
         # However, other stop_words will be printed.
         tokenizer = self.tokenizer
 
+        eos_stripped = False
         if len(generate_ids) > 0 and generate_ids[-1] == tokenizer.eos_token_id:
             generate_ids = generate_ids[:-1]
+            eos_stripped = True
         # skip suffix and eos_token
-        template_suffix = self.template_meta.suffix_stop
+        raw_suffix_stop = self.template_meta.suffix_stop
+        template_suffix = raw_suffix_stop
+        single_stop_id = None
         if isinstance(template_suffix, str):
-            # [-1:]: fix OpenGVLab/Mini-InternVL-Chat-4B-V1-5
-            template_suffix = tokenizer.encode(template_suffix, add_special_tokens=False)[-1:]
+            single_stop_id = self._single_stop_token_id(template_suffix)
+            template_suffix = [single_stop_id] if single_stop_id is not None else []
+        elif isinstance(template_suffix, int):
+            template_suffix = [template_suffix]
+
+        # Strip unmerged multi-token string suffix_stop directly when finished; the decode guard
+        # prevents SentencePiece's dummy space prefix from eating a real trailing space.
+        if (is_finished and not template_suffix and isinstance(raw_suffix_stop, str) and raw_suffix_stop
+                and len(generate_ids) > 0):
+            encoded = tokenizer.encode(raw_suffix_stop, add_special_tokens=False)
+            len_enc = len(encoded)
+            if (len_enc > 1 and list(generate_ids[-len_enc:]) == encoded and
+                (tokenizer.decode(generate_ids[:-len_enc], spaces_between_special_tokens=False) + raw_suffix_stop
+                 == tokenizer.decode(generate_ids, spaces_between_special_tokens=False))):
+                return generate_ids[:-len_enc], eos_stripped, True, single_stop_id
 
         # a template that renders its own terminator has no suffix_stop
-        len_tokens = len(template_suffix or [])
-        if is_finished and generate_ids[-len_tokens:] == template_suffix:
+        if not template_suffix:
+            return generate_ids, eos_stripped, False, single_stop_id
+
+        len_tokens = len(template_suffix)
+        suffix_stripped = False
+        if is_finished and list(generate_ids[-len_tokens:]) == template_suffix:
             generate_ids = generate_ids[:-len_tokens]
+            suffix_stripped = True
         elif not is_finished:
             for i in range(len_tokens, 0, -1):
-                if generate_ids[-i:] == template_suffix[:i]:
+                if list(generate_ids[-i:]) == template_suffix[:i]:
                     generate_ids = generate_ids[:-i]
+                    suffix_stripped = True
                     break
+        return generate_ids, eos_stripped, suffix_stripped, single_stop_id
+
+    def _strip_stop_suffix_text(self, response: str, generate_ids: List[int], *, is_finished: bool, eos_stripped: bool,
+                                has_single_stop_id: bool, decode_kwargs: Dict[str, Any]) -> str:
+        template_suffix = self.template_meta.suffix_stop
+        if not isinstance(template_suffix, str) or not template_suffix or not response:
+            return response
+        eos_token = getattr(self.tokenizer, 'eos_token', None)
+        if eos_stripped and isinstance(eos_token, str) and eos_token and template_suffix.endswith(eos_token):
+            template_suffix = template_suffix[:-len(eos_token)]
+            if not template_suffix:
+                return response
+
+        if is_finished:
+            raw_suffix = self.template_meta.suffix[-1] if self.template_meta.suffix else None
+            if isinstance(raw_suffix, str):
+                raw_suffix = raw_suffix.lstrip()
+                if (raw_suffix != template_suffix and raw_suffix.startswith(template_suffix)
+                        and response.endswith(raw_suffix)):
+                    return response[:-len(raw_suffix)]
+            if response.endswith(template_suffix):
+                return response[:-len(template_suffix)]
+            idx = response.rfind(template_suffix)
+            if idx >= 0 and len(generate_ids) > 0:
+                # Handle a final token that merges the stop tail with trailing text (e.g. '|>\n').
+                prev_response = self.tokenizer.decode(generate_ids[:-1], **decode_kwargs)
+                if idx + len(template_suffix) > len(prev_response):
+                    return response[:idx]
+            return response
+
+        if has_single_stop_id:
+            return response
+        max_overlap = min(len(response), len(template_suffix))
+        for i in range(max_overlap, 0, -1):
+            if response.endswith(template_suffix[:i]):
+                return response[:-i]
+        # Hold back incomplete multi-byte UTF-8 sequences (U+FFFD) at a non-ASCII stop boundary.
+        if response.endswith('\ufffd') and not template_suffix.endswith('\ufffd'):
+            trimmed = response.rstrip('\ufffd')
+            max_trimmed = min(len(trimmed), len(template_suffix) - 1)
+            for i in range(max_trimmed, 0, -1):
+                if ord(template_suffix[i]) >= 0x80 and trimmed.endswith(template_suffix[:i]):
+                    return trimmed[:-i]
+            if ord(template_suffix[0]) >= 0x80:
+                return trimmed
+        return response
+
+    def _has_held_back_stop(self, generate_ids: List[int], *, template_inputs=None, **kwargs) -> bool:
+        if not generate_ids:
+            return False
+        if kwargs.get('spaces_between_special_tokens') is None:
+            kwargs['spaces_between_special_tokens'] = False
+        trimmed_ids, eos_stripped, suffix_stripped, single_stop_id = self._skip_stop_tokens(
+            generate_ids, is_finished=False)
+        if eos_stripped or suffix_stripped:
+            return True
+        raw_response = self.tokenizer.decode(trimmed_ids, **kwargs)
+        stripped = self._strip_stop_suffix_text(
+            raw_response,
+            trimmed_ids,
+            is_finished=False,
+            eos_stripped=False,
+            has_single_stop_id=single_stop_id is not None,
+            decode_kwargs=kwargs)
+        return len(stripped) < len(raw_response)
+
+    def skip_stop_tokens(self, generate_ids: List[int], is_finished: bool = True) -> List[int]:
+        generate_ids, _, _, _ = self._skip_stop_tokens(generate_ids, is_finished)
         return generate_ids
 
     def prepare_generate_kwargs(self, generate_kwargs: Dict[str, Any], *, model=None) -> Dict[str, Any]:
