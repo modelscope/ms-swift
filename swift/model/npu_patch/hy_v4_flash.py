@@ -23,7 +23,7 @@ def apply_patch() -> None:
 
     @wraps(original)
     def fp8_round_trip(x):
-        if x.device.type == 'npu' and torch.npu.get_device_name(x.device).startswith('Ascend910_93'):
+        if x.device.type == 'npu' and torch.npu.get_device_name(x.device).startswith(('Ascend910_93', 'Ascend910B2C')):
             return _emulate_fp8_round_trip(x)
         return original(x)
 
