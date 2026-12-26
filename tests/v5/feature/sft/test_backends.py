@@ -132,8 +132,10 @@ def test_dev_sft_single_npu(tmp_path):
     steps = []
 
     def record_devices(optimizer, args, kwargs):
-        steps.append({p.grad.device.type for group in optimizer.param_groups for p in group['params']
-                      if p.grad is not None})
+        steps.append(
+            {p.grad.device.type
+             for group in optimizer.param_groups
+             for p in group['params'] if p.grad is not None})
 
     with register_optimizer_step_post_hook(record_devices):
         history = sft.sft_main(argv)

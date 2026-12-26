@@ -2,11 +2,20 @@ name: V5 NPU SFT
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main, "ci/npu-*"]
+  # Limit the initial runner rollout to PRs that exercise this smoke test.
+  pull_request:
+    branches: [main]
     paths:
       - ".github/workflows/citest_npu.yaml"
       - ".github/ci_npu.sh"
+      - ".github/ci_pytest.sh"
+      - "tests/v5/feature/sft/test_backends.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/citest_npu.yaml"
+      - ".github/ci_npu.sh"
+      - ".github/ci_pytest.sh"
       - "swift/**"
       - "tests/v5/**"
       - "pyproject.toml"
