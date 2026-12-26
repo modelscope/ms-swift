@@ -1111,22 +1111,12 @@ class ModelLoader:
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from twinkle.patch.awq import apply_awq_compat
 
-        from swift.dev.builder.model import _patch_tp_plan
+        from swift.dev.builder.model import _hub_kernels_load_kwargs, _patch_tp_plan
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
         self.compat_meta_model(config, model_dir)
-        import transformers
-        from packaging.version import Version
-        if Version(transformers.__version__) >= Version('5.25'):
-            try:
-                from modelscope_hub.kernels import patch_kernels_hub
-                patch_kernels_hub()
-                import kernels._internals.hf_hub as kernels_hf_hub
-                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
-                    kwargs['use_kernels'] = False
-            except (ImportError, AttributeError):
-                kwargs['use_kernels'] = False
+        kwargs.update(_hub_kernels_load_kwargs())
         # Map the sampler engine's raw experts_impl to from_pretrained's experts_implementation; the
         # training builder pre-maps it, so its experts_implementation kwarg passes through untouched.
         experts_impl = kwargs.pop('experts_impl', None)

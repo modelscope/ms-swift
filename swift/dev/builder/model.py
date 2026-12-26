@@ -222,6 +222,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 with _patch_tp_plan():
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
+                load_kwargs.update(_hub_kernels_load_kwargs())
                 with _patch_tp_plan():
                     trust = {} if auto_model_cls is not None else {
                         'trust_remote_code':
@@ -336,6 +337,29 @@ def _forward_experts_impl(load_kwargs: dict, experts_impl) -> None:
             raise ValueError('experts_impl is only supported in "transformers>=5.0.0".')
         return
     _set_load_kwarg(load_kwargs, 'experts_implementation', experts_impl)
+
+
+def _hub_kernels_load_kwargs() -> dict:
+    """Route hub-kernel publisher verification through modelscope, or turn hub kernels off.
+
+    kernels verifies the publisher over the network and raises when that call fails, so an offline
+    host cannot load a kernelized family. Every checkpoint load path needs this, not just the
+    loader's: seq_cls / reranker bases load through the direct Auto* call below.
+    """
+    import transformers
+    from packaging.version import Version
+
+    if Version(transformers.__version__) < Version('5.25'):
+        return {}
+    try:
+        from modelscope_hub.kernels import patch_kernels_hub
+        patch_kernels_hub()
+        import kernels._internals.hf_hub as kernels_hf_hub
+        if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+            return {'use_kernels': False}
+    except (ImportError, AttributeError):
+        return {'use_kernels': False}
+    return {}
 
 
 @contextmanager

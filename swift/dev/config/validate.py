@@ -257,6 +257,20 @@ def _check_remote_mode(
         raise ValueError(f'--mode remote does not support {spelled}: a served auxiliary (reference / teacher / '
                          'reward) is another handle on the server, which owns its parallel layout. Remove them '
                          'under --mode remote, or run mode=ray.')
+    # The training strategy is server-owned too: build_remote_model returns before
+    # _build_transformers_model, the only reader of these knobs, and the server's TrainingArguments
+    # accepts strategy 'accelerate' / 'native_fsdp' only -- DeepSpeed has no remote path at all.
+    local_strategy = [
+        f'--{name}' for name in ('deepspeed', 'zero_hpz_partition_size', 'deepspeed_autotp_size', 'fsdp',
+                                 'fsdp_config', 'ddp_timeout', 'ddp_find_unused_parameters', 'ddp_broadcast_buffers',
+                                 'ddp_bucket_cap_mb', 'ddp_static_graph')
+        if getattr(distributed_config, name) is not None
+    ]
+    if local_strategy:
+        raise ValueError(f'--mode remote does not support {sorted(local_strategy)}: the served model is wrapped by '
+                         "the server deployment's own strategy (accelerate / native_fsdp), so these client-side "
+                         'DeepSpeed / FSDP / DDP knobs would be silently ignored. Configure the strategy on the '
+                         'server, or run mode=local/ray.')
     # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
     # the client's forward_only needs a training handle the frozen build never creates.
     _check_remote_frozen_reward(reward_config)
