@@ -401,16 +401,20 @@ def _summarize(recs):
     }
 
 
-def _build_bundle(model_path, model_type, template_name, attn_impl, template_max_length=512):
+def _build_bundle(model_path, model_type, template_name, attn_impl, template_max_length=512,
+                  trust_remote_code=False):
     from swift.dev.builder import build_template
     from swift.dev.builder.model import build_model
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(model_path, model_type=model_type, load_model=False)
+    _, proc = get_model_processor(
+        model_path, model_type=model_type, load_model=False,
+        **({'trust_remote_code': True} if trust_remote_code else {}))
     template_config = TemplateConfig(template=template_name, max_length=template_max_length)
     template = build_template(template_config, proc)
-    model_config = ModelConfig(model=model_path, model_type=model_type, torch_dtype='bfloat16', attn_impl=attn_impl)
+    model_config = ModelConfig(model=model_path, model_type=model_type, torch_dtype='bfloat16', attn_impl=attn_impl,
+                               trust_remote_code=True if trust_remote_code else None)
     dist = DistributedConfig(mode='local')
     model = build_model(model_config, dist, None, None)
     return {'template': template, 'template_config': template_config, 'model_config': model_config, 'dist': dist,
@@ -548,7 +552,8 @@ def run(args):
     }
     sampler = None
     try:
-        bundle = _build_bundle(args.model_path, args.model_type, args.template, args.attn_impl, args.template_max_length)
+        bundle = _build_bundle(args.model_path, args.model_type, args.template, args.attn_impl, args.template_max_length,
+                               trust_remote_code=args.trust_remote_code)
         _configure_runtime(bundle)
         template, model = bundle['template'], bundle['model']
         lora_only = args.mode == 'lora_only'
@@ -626,6 +631,8 @@ def main():
                         help='vLLM moe_backend override (e.g. triton to avoid flashinfer MoE JIT)')
     parser.add_argument('--template-max-length', type=int, default=512,
                         help='TemplateConfig.max_length used to build the template (default 512)')
+    parser.add_argument('--trust-remote-code', action='store_true',
+                        help='Explicitly allow checkpoint custom code in config/model/processor loading')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')
