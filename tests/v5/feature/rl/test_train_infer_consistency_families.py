@@ -115,7 +115,23 @@ FAMILIES = [
     ('tiny_code_qwen', 'qwen2', 'qwen', 'Qwen/CodeQwen1.5-7B', 'text_dense', {}),
     ('tiny_qwen2_5_coder', 'qwen2', 'qwen2_5', 'Qwen/Qwen2.5-Coder-0.5B-Instruct', 'text_dense', {}),
     ('tiny_yi', 'llama', 'chatml', '01ai/Yi-6B', 'text_dense', {}),
+    ('tiny_qwen2_moe', 'qwen2_moe', 'qwen', 'Qwen/Qwen1.5-MoE-A2.7B-Chat', 'text_moe', {}),
+    ('tiny_ernie4_5_moe', 'ernie4_5_moe', 'ernie', 'PaddlePaddle/ERNIE-4.5-21B-A3B-Base-PT', 'text_moe', {}),
+    ('tiny_olmoe', 'olmoe', 'olmoe', 'allenai/OLMoE-1B-7B-0125', 'text_moe', {}),
+    ('tiny_olmoe_0924', 'olmoe', 'olmoe_0924', 'allenai/OLMoE-1B-7B-0924', 'text_moe', {}),
+    ('tiny_devstral', 'mistral', 'devstral', 'mistralai/Devstral-Small-2505', 'text_dense',
+     {'max_position_embeddings': 4096}),
 ]
+
+#: Extra probe args for families whose engine/template configuration differs from the default.
+PROBE_EXTRAS = {
+    'tiny_qwen3_5': ('--gdn-prefill-backend', 'triton'),
+    'tiny_qwen2_moe': ('--vllm-moe-backend', 'triton'),
+    'tiny_ernie4_5_moe': ('--vllm-moe-backend', 'triton'),
+    'tiny_olmoe': ('--vllm-moe-backend', 'triton'),
+    'tiny_olmoe_0924': ('--vllm-moe-backend', 'triton'),
+    'tiny_devstral': ('--max-model-len', '2048', '--template-max-length', '2048'),
+}
 
 
 def _build_tiny(dest: Path, model_type: str, tokenizer_id: str, overrides: dict) -> Path:
@@ -164,6 +180,7 @@ def test_structural_family_same_weight_matches_transformers(tmp_path, name, mode
         '--max-model-len', '512',
         '--gpu-mem-util', '0.08',
         '--out', str(out),
+        *PROBE_EXTRAS.get(name, ()),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, env=os.environ.copy(), check=False)
     assert out.exists(), f'probe wrote no artifact\nstdout:\n{proc.stdout[-4000:]}\nstderr:\n{proc.stderr[-4000:]}'
