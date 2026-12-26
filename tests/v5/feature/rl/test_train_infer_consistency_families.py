@@ -121,6 +121,24 @@ FAMILIES = [
     ('tiny_olmoe_0924', 'olmoe', 'olmoe_0924', 'allenai/OLMoE-1B-7B-0924', 'text_moe', {}),
     ('tiny_devstral', 'mistral', 'devstral', 'mistralai/Devstral-Small-2505', 'text_dense',
      {'max_position_embeddings': 4096}),
+    ('tiny_glm4_moe', 'glm4_moe', 'glm4_5', 'ZhipuAI/GLM-4.5-Air-Base', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_glm4_7', 'glm4_moe', 'glm4_7', 'ZhipuAI/GLM-4.7', 'text_moe', {'tie_word_embeddings': False}),
+    ('tiny_ling', 'bailing_moe', 'ling', 'inclusionAI/Ling-lite', 'text_moe', {'tie_word_embeddings': False}),
+    ('tiny_minimax_m2', 'minimax_m2', 'minimax_m2', 'MiniMax/MiniMax-M2', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_minimax_m2_1', 'minimax_m2', 'minimax_m2_1', 'MiniMax/MiniMax-M2.1', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_minimax_m2_5', 'minimax_m2', 'minimax_m2_5', 'MiniMax/MiniMax-M2.5', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_minimax_m2_7', 'minimax_m2', 'minimax_m2_7', 'MiniMax/MiniMax-M2.7', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_qwen3_next', 'qwen3_next', 'qwen3_nothinking', 'Qwen/Qwen3-Next-80B-A3B-Instruct', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_qwen3_next_thinking', 'qwen3_next', 'qwen3_thinking', 'Qwen/Qwen3-Next-80B-A3B-Thinking', 'text_moe',
+     {'tie_word_embeddings': False}),
+    ('tiny_qwen3_next_coder', 'qwen3_next', 'qwen3_coder', 'Qwen/Qwen3-Coder-Next-Base', 'text_moe',
+     {'tie_word_embeddings': False}),
 ]
 
 #: Extra probe args for families whose engine/template configuration differs from the default.
@@ -131,6 +149,16 @@ PROBE_EXTRAS = {
     'tiny_olmoe': ('--vllm-moe-backend', 'triton'),
     'tiny_olmoe_0924': ('--vllm-moe-backend', 'triton'),
     'tiny_devstral': ('--max-model-len', '2048', '--template-max-length', '2048'),
+    'tiny_glm4_moe': ('--vllm-moe-backend', 'triton'),
+    'tiny_glm4_7': ('--vllm-moe-backend', 'triton'),
+    'tiny_ling': ('--vllm-moe-backend', 'triton'),
+    'tiny_minimax_m2': ('--vllm-moe-backend', 'triton'),
+    'tiny_minimax_m2_1': ('--vllm-moe-backend', 'triton'),
+    'tiny_minimax_m2_5': ('--vllm-moe-backend', 'triton'),
+    'tiny_minimax_m2_7': ('--vllm-moe-backend', 'triton'),
+    'tiny_qwen3_next': ('--gdn-prefill-backend', 'triton'),
+    'tiny_qwen3_next_thinking': ('--gdn-prefill-backend', 'triton'),
+    'tiny_qwen3_next_coder': ('--gdn-prefill-backend', 'triton'),
 }
 
 
