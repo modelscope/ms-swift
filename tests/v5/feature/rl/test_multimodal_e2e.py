@@ -32,6 +32,29 @@ def _vl_content_reward(trajectories, **kwargs):
     return [float(sum(ord(ch) for ch in last_assistant_text(t)) % 11) / 11.0 for t in trajectories]
 
 
+def _audio_bearing_paths(value):
+    """Normalise a row's ``audios`` entry to its path strings (same shapes as ``images``)."""
+    if value is None:
+        return []
+    if isinstance(value, (str, dict)):
+        value = [value]
+    return [(audio.get('path') if isinstance(audio, dict) else audio) for audio in value]
+
+
+def _audio_content_reward(trajectories, **kwargs):
+    """Content-varied ORM reward that also asserts every scored sample carried its audio.
+
+    The mirror of ``_vl_content_reward`` for the Omni audio dimension: a rollout that dropped the
+    audio (e.g. left only the placeholder) fails here before any loss is taken.
+    """
+    for trajectory in trajectories:
+        sample_audios = trajectory.get('audios')
+        assert _audio_bearing_paths(sample_audios), (
+            f'Omni audio rollout dropped the audio: a scored sample carried no media reference '
+            f'(keys={sorted(trajectory)}, audios={sample_audios!r})')
+    return [float(sum(ord(ch) for ch in last_assistant_text(t)) % 11) / 11.0 for t in trajectories]
+
+
 def _varied_content_reward(trajectories, **kwargs):
     """The pure-text control's reward: content-varied, and asserts NO media column rode the text rollout.
 
@@ -107,6 +130,41 @@ def test_vl_rft_rollout_consumes_image(tiny_vl, rl_data, tmp_path, assert_rl_tra
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'rft', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_omni_audio_grpo_rollout_consumes_audio(tiny_omni, rl_data, tmp_path, assert_rl_trained):
+    """Omni audio GRPO end to end: a real vLLM rollout conditioned on the wav feeds a policy step.
+
+    The Omni thinker forward raises on a token/feature mismatch, so a run that trains ``lora_B``
+    proves ``input_features`` reached the audio tower; ``_audio_content_reward`` independently
+    proves the ``audios`` column rode the rollout trajectory through to scoring.
+    """
+    out_dir = str(tmp_path / 'out_omni_audio_grpo')
+    configs = rl_configs(
+        rl_type='grpo',
+        model=tiny_omni,
+        model_type='qwen2_5_omni',
+        template='qwen2_5_omni',
+        dataset=rl_data.audio(n_audios=2),
+        out_dir=out_dir,
+        max_steps=2,
+        rlhf_over={'num_generations': 4},
+        reward_over={'orm': [_audio_content_reward]},
+        # vLLM's default flashinfer backend fails engine warmup in the Omni thinker forward
+        # (trtllm_batch_context_with_kv_cache rejects variable_window_token_starts); pin FLASH_ATTN.
+        rollout_over={'vllm_engine_kwargs': {
+            'attention_backend': 'FLASH_ATTN'
+        }},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
 
 
 @pytest.mark.slow
