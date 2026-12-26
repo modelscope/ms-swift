@@ -700,10 +700,24 @@ def test_rollout_mask_preserves_text_turn(rollout_chat, sample_first):
     assert [w for w in row['loss_scale'] if w] == ([0.5] + [1.] * 4 if sample_first else [1.] * 6 + [0.5])
 
 
-def test_text_sft_keeps_turn_ends(rollout_chat):
+@pytest.mark.parametrize('mask', [{}, {'loss': False}, {'loss_scale': 0.0}])
+def test_text_sft_keeps_turn_ends(rollout_chat, mask):
     messages = [_turn('user', 'one'), _turn('assistant', 'a'), _turn('user', 'two'), _turn('assistant', 'b')]
+    messages[-1].update(mask)
     row = rollout_chat.encode({'messages': messages})
-    assert _supervised(rollout_chat.tokenizer, row) == 'a<|im_end|>\nb<|im_end|>\n'
+    assert rollout_chat.tokenizer.decode(row['input_ids']).endswith('b<|im_end|>\n')
+    expected = 'a<|im_end|>\n' if mask else 'a<|im_end|>\nb<|im_end|>\n'
+    assert _supervised(rollout_chat.tokenizer, row) == expected
+    assert sum(row['loss_scale']) == len(rollout_chat.tokenizer.encode(expected, add_special_tokens=False))
+
+
+@pytest.mark.parametrize('reply', ['', '<|im_end|>\nhidden'])
+def test_supervised_prompt_does_not_restore_a_masked_stop(turn_template, reply):
+    template = turn_template('qwen2_5', loss_scale='all')
+    messages = [_turn('user', 'one'), dict(_turn('assistant', reply), loss=False)]
+    row = template.encode({'messages': messages})
+    assert template.tokenizer.decode(row['input_ids']).endswith(f'assistant\n{reply}<|im_end|>\n')
+    assert _supervised(template.tokenizer, row).endswith('assistant\n')
 
 
 @pytest.mark.parametrize('stop_weight', [0., 0.25, 1.])

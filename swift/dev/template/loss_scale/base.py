@@ -39,6 +39,7 @@ class LossScale:
         res_context_list = []
         res_loss_scale = []
         i = 0
+        mask_suffix = False
         last_user_round = get_last_user_round(messages)
         for context, context_type in zip(context_list, context_types):
             is_last_round = 2 * i >= last_user_round
@@ -50,15 +51,19 @@ class LossScale:
                         '`{{RESPONSE}}`; render multiple frames (thinking/text/tool) as one response string '
                         'instead of several contexts.')
                 query = messages[2 * i]['content']
-                # Currently, we only support applying loss/mask to the response part.
                 loss = messages[2 * i + 1].get('loss')
                 loss_scale = messages[2 * i + 1].get('loss_scale')
+                mask_suffix = isinstance(context, str) and (loss == 0 or loss_scale == 0)
                 if context != messages[2 * i + 1]['content']:
                     # Not an assert: it would vanish under `python -O`, letting a mispaired
                     # context/weight through unweighed.
                     raise ValueError(f'Loss-scale context pairing broke at turn {i}: rendered {context!r} does not '
                                      f"match the message it was weighed against ({messages[2 * i + 1]['content']!r}).")
                 i += 1
+            elif context_type == ContextType.SUFFIX and mask_suffix:
+                loss = False
+            else:
+                mask_suffix = False
             if not isinstance(context, list) or (len(context) > 0 and isinstance(context[0], int)):
                 context = [context]
             has_prior = False

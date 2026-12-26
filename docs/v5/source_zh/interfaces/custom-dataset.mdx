@@ -78,6 +78,7 @@ CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
 
 - **loss**：写在 assistant 消息上，决定该轮回复是否参与损失计算：`false` 强制不计算，`true` 强制计算，不写则按命令行 `--loss_scale` 的基础策略（`default` 监督全部 assistant 回复，`last_round` 只监督最后一轮，`all` 整个序列）。只对 assistant 消息生效。
 - **loss_scale**：写在 assistant 消息上，是一个数值权重。该轮参与损失计算时，整轮回复的每个 token 都乘这个权重，不再按 `--loss_scale` 选的加权配置（例如 `ignore_empty_think` 给空 think 块降权）分段计算。`loss: false` 的轮次写了也不生效。使用 0.5，2.0 这类非二值权重时需设置 `--is_binary_loss_scale false`，否则权重被二值化为是否参与损失，无法表达降低或提高权重。
+- 若最后一条 assistant 文本回复设置了 `"loss": false` 或 `"loss_scale": 0`，模板追加的轮次结束符仍保留在输入中，但不参与损失计算。
 - **连续 tool_call**：多条 `tool_call` 合并为一条 assistant 消息，`loss`/`loss_scale` 只取第一条的设置。
 - **reasoning_content**：写在 assistant 消息上，编码时折入 think 块，与部署时的模板约定保持一致。
 
