@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+from ._datasets_compat import patch_datasets_json_precision
 from .base import SwiftDataset
 from .encoded_dataset import EncodedDataset
 from .format_converter import AlpacaConverter  # noqa: F401  (re-exported for callers of the migrated converter)
@@ -14,6 +15,7 @@ from .storage import (CORE_STORE_FIELDS, STORAGE_MAPPING, DatasetStorage, detect
                       register_storage, store_path, validate_store_fields, validate_store_format, write_dataset_store)
 
 # Register the dataset_info.json families at import, mirroring the dev-side package init.
+patch_datasets_json_precision()
 register_dataset_info()
 
 __all__ = [

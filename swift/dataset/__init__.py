@@ -11,8 +11,9 @@ from .preprocessor import (AlpacaPreprocessor, AnthropicMessagesPreprocessor, Au
 from .register import (DATASET_MAPPING, DatasetMeta, SubsetDataset, get_dataset_list, register_dataset,
                        register_dataset_info)
 from .utils import (AddLengthPreprocessor, EncodePreprocessor, LazyLLMDataset, get_temporary_cache_files_directory,
-                    sample_dataset)
+                    patch_datasets_json_precision, sample_dataset)
 
 datasets.fingerprint.get_temporary_cache_files_directory = get_temporary_cache_files_directory
 datasets.arrow_dataset.get_temporary_cache_files_directory = get_temporary_cache_files_directory
+patch_datasets_json_precision()
 register_dataset_info()
