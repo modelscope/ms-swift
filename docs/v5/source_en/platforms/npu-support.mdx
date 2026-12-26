@@ -676,6 +676,9 @@ For the meaning of more arguments see the [command-line arguments documentation]
 ### NPU model patch
 
 ms-swift enables a model-layer patch automatically in NPU environments to adapt some Transformers models to the operator and compatibility requirements of Ascend NPUs. The switch follows the platform: it is enabled on NPU and disabled on other hardware, and there is no corresponding command-line argument (the old `--enable_npu_model_patch` has been removed; an externally set `SWIFT_ENABLE_NPU_MODEL_PATCH` that does not match the platform is overridden and a warning is printed).
+
+For local and Ray Hugging Face training, explicitly selecting Twinkle kernels disables optional Swift model optimizations. On Ascend A3, Hy4-Flash Engram still uses software E4M3FN rounding because the device cannot cast to this FP8 format. Frozen Engram embeddings can independently use CPU offload with native FSDP2 and `NGRAM_EMBEDDING_CPU_OFFLOAD=1`.
+
 ## Model saving, Merge LoRA and resuming from a checkpoint
 
 During training, `--output_dir` specifies the output directory, `--save_steps` controls the checkpoint save interval, and `--save_total_limit` controls how many checkpoints are kept at most. After LoRA training, the checkpoint directory contains the adapter weights, the training arguments and the trainer state. A common directory layout:

@@ -107,3 +107,69 @@ def test_skip_gpu(monkeypatch, calls):
     configure()
     assert calls == ['plugins']
     assert os.environ['SWIFT_ENABLE_NPU_MODEL_PATCH'] == 'False'
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_hy4_fp8_with_optional_model_kernels(monkeypatch, enabled):
+    import torch
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from swift.model import npu_patch
+    from swift.model.npu_patch import env, fsdp, hy_v4_flash
+
+    original = Mock()
+    hy4 = SimpleNamespace(_fp8_round_trip=original)
+    monkeypatch.setattr(hy_v4_flash, 'import_optional_module', lambda name: hy4)
+    monkeypatch.setattr(npu_patch, '_APPLIED', False)
+    monkeypatch.setenv('SWIFT_ENABLE_NPU_MODEL_PATCH', str(enabled))
+    monkeypatch.setattr(env, 'apply_patch', Mock())
+    monkeypatch.setattr(fsdp, 'apply_patch', Mock())
+    model = Mock()
+    monkeypatch.setattr(npu_patch, 'model', model, raising=False)
+    npu_patch.apply_all_patches()
+    wrapped = hy4._fp8_round_trip
+    npu_patch.apply_all_patches()
+    assert hy4._fp8_round_trip is wrapped
+    assert model.apply_patch.call_count == int(enabled)
+
+    npu = Mock()
+    monkeypatch.setattr(torch, 'npu', npu, raising=False)
+    assert wrapped(torch.ones(1)) is original.return_value
+    npu.get_device_name.assert_not_called()
+    x = SimpleNamespace(device=SimpleNamespace(type='npu'))
+    npu.get_device_name.return_value = 'Ascend950'
+    assert wrapped(x) is original.return_value
+    npu.get_device_name.return_value = 'Ascend910_9382'
+    emulate = Mock()
+    monkeypatch.setattr(hy_v4_flash, '_emulate_fp8_round_trip', emulate)
+    assert wrapped(x) is emulate.return_value
+    emulate.assert_called_once_with(x)
+
+
+def test_hy4_fp8_rounding_and_gradient():
+    import torch
+
+    from swift.model.npu_patch.hy_v4_flash import _emulate_fp8_round_trip
+
+    # Include ties on both sides of the smallest normal and vary the per-vector scale.
+    row = torch.tensor([448, -432, 1.0625, -1.1875, 2**-10, -3 * 2**-10, 2**-6, 0], dtype=torch.bfloat16)
+    x = torch.stack([row, row / 4, torch.zeros_like(row)]).requires_grad_()
+    scale = x.detach().abs().amax(dim=-1, keepdim=True).clamp_min(1e-12) / torch.finfo(torch.float8_e4m3fn).max
+    expected = (x.detach() / scale).to(torch.float8_e4m3fn).to(x.dtype) * scale
+    actual = _emulate_fp8_round_trip(x)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    grad = torch.arange(x.numel(), dtype=x.dtype).reshape_as(x)
+    actual.backward(grad)
+    torch.testing.assert_close(x.grad, grad, rtol=0, atol=0)
+
+
+def test_hy4_without_fp8_helper(monkeypatch):
+    from types import SimpleNamespace
+
+    from swift.model.npu_patch import hy_v4_flash
+
+    module = SimpleNamespace()
+    monkeypatch.setattr(hy_v4_flash, 'import_optional_module', lambda name: module)
+    hy_v4_flash.apply_patch()
+    assert not hasattr(module, '_fp8_round_trip')

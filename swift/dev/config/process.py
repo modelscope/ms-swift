@@ -118,7 +118,7 @@ def process_configs(
     enable_model_patch = is_npu
     if npu_training:
         model_kwargs = model_config.model_kwargs or {}
-        # Swift's model patches are process-wide. Leave the model untouched for any
+        # Swift's optional model kernels are process-wide. Disable them for any
         # explicit Twinkle kernel selection, including a subset of ops.
         enable_model_patch = not (model_config.enable_kernel or train_config.use_liger_kernel
                                   or model_kwargs.get('use_liger_kernel') or model_kwargs.get('kernels'))
