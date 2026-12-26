@@ -359,7 +359,7 @@ class MuseGlimmerLoader(ModelLoader):
     requires = ['transformers>=5.15']
     tags = ['vision', 'video']
     is_multimodal = True
-    models = ['meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-1.5-30B']
+    models = ['meta-models/Muse-Glimmer-30B']
 
     @property
     def model_arch(self) -> ModelArch:
@@ -368,6 +368,15 @@ class MuseGlimmerLoader(ModelLoader):
             aligner=['model.vision_adapter', 'model.vision_projection'],
             vision_tower=['model.vision_tower'],
         )
+
+
+@register_model
+class MuseGlimmer15Loader(MuseGlimmerLoader):
+    # The architecture is shared. Keep 1.0 as its single reverse-lookup owner for unnamed checkpoints.
+    model_type = 'muse_glimmer_1_5'
+    architectures = []
+    template = 'muse_glimmer_1_5'
+    models = ['meta-models/Muse-Glimmer-1.5-30B']
 
 
 @register_model
