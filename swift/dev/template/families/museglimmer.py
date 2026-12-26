@@ -1,14 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
+from ..agent.base import BaseAgentTemplate
 from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
-from ..utils import Context, Prompt, findall
+from ..utils import Context, Prompt, findall, get_last_user_round
 
 
 class MuseGlimmerTemplate(Template):
@@ -112,6 +114,90 @@ class MuseGlimmerTemplate(Template):
         return encoded
 
 
+class MuseGlimmer15Template(MuseGlimmerTemplate):
+    """Glimmer 1.5 owns the system block, recipients and reasoning frames in its checkpoint Jinja."""
+
+    def _fold_reasoning_content(self, inputs):
+        # Keep reasoning_content separate for the native to=self frame.
+        if not self.use_chat_template:
+            super()._fold_reasoning_content(inputs)
+
+    def _preprocess_tools(self, inputs):
+        if not self.use_chat_template:
+            return super()._preprocess_tools(inputs)
+        if isinstance(inputs.tools, str):
+            inputs.tools = json.loads(inputs.tools)
+        if isinstance(inputs.tools, dict):
+            inputs.tools = [inputs.tools]
+
+    def _swift_prepare_inputs(self, inputs):
+        # Do not add 1.0 headers. _render_contexts also runs on its own for render_delta.
+        if not self.use_chat_template:
+            return super()._swift_prepare_inputs(inputs)
+
+    @staticmethod
+    def _native_messages(inputs):
+        # StdTemplateInputs flattens media into markers. The native template escapes literal
+        # markers in text, so only restore the ones backed by media as typed content parts.
+        remaining = {'image': len(inputs.images), 'video': len(inputs.videos)}
+        messages = []
+        tool_names = []
+        for source in inputs.messages:
+            message = source.copy()
+            content = message['content']
+            if message['role'] == 'tool_call':
+                function = BaseAgentTemplate._parse_tool_call(content)
+                tool_names.append(function['name'])
+                if not messages or messages[-1]['role'] != 'assistant':
+                    messages.append({**message, 'role': 'assistant', 'content': ''})
+                messages[-1].setdefault('tool_calls', []).append({'type': 'function', 'function': function})
+                continue
+            if message['role'] == 'tool' and tool_names:
+                # The dataset converter orders observations by call id, then drops ids and names.
+                message.setdefault('name', tool_names.pop(0))
+            else:
+                tool_names.clear()
+            if message['role'] == 'assistant' and content is None and message.get('reasoning_content'):
+                message['content'] = ''
+            if isinstance(content, str) and any(remaining.values()) and ('<image>' in content or '<video>' in content):
+                parts = []
+                for part in re.split(r'(<image>|<video>)', content):
+                    if part in ('<image>', '<video>') and remaining[part[1:-1]]:
+                        kind = part[1:-1]
+                        parts.append({'type': kind})
+                        remaining[kind] -= 1
+                    elif part:
+                        parts.append({'type': 'text', 'text': part})
+                message['content'] = parts
+            messages.append(message)
+        return messages
+
+    def _render_contexts(self, inputs):
+        if not self.use_chat_template:
+            return super()._render_contexts(inputs)
+        # Both backends must use the same protocol, including when replaying a prompt prefix.
+        inputs = replace(inputs, messages=self._native_messages(inputs))
+        if not self.is_training or self.task_type != 'causal_lm':
+            return self._jinja_encode(inputs)
+        strategy = self.loss_scale.base_strategy
+        if strategy == 'last_round':
+            for message in inputs.messages[:max(0, get_last_user_round(inputs.messages))]:
+                if message['role'] == 'assistant' and message.get('loss') is None:
+                    message['loss'] = 0
+        elif strategy == 'all':
+            # Locate only explicitly masked responses, then train their complement.
+            for message in inputs.messages:
+                if message['role'] == 'assistant':
+                    message['loss'] = int(message.get('loss') == 0)
+        contexts, weights, answer_len = self._jinja_encode(inputs)
+        if weights == [1.]:
+            # The generic Jinja fallback would silently supervise the whole prompt.
+            raise ValueError('Could not locate the Muse Glimmer 1.5 assistant spans.')
+        if strategy == 'all':
+            weights = [1. - weight for weight in weights]
+        return contexts, weights, answer_len
+
+
 @dataclass
 class MuseGlimmerTemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=lambda: ['<|begin_of_text|>{{SYSTEM}}'])
@@ -124,3 +210,4 @@ class MuseGlimmerTemplateMeta(TemplateMeta):
 
 
 register_template(MuseGlimmerTemplateMeta(MLLMTemplateType.muse_glimmer, template_cls=MuseGlimmerTemplate))
+register_template(MuseGlimmerTemplateMeta(MLLMTemplateType.muse_glimmer_1_5, template_cls=MuseGlimmer15Template))

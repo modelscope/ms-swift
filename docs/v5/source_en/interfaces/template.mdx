@@ -24,6 +24,8 @@ USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
 
 `model_type` selects the model loader and `template` selects the encoding protocol; neither can replace the other. A local checkpoint also needs the template that matches the original model. See [swift/dev/template](https://github.com/modelscope/ms-swift/tree/main/swift/dev/template) for the registered list.
 
+For `meta-models/Muse-Glimmer-1.5-30B`, V5 selects `muse_glimmer_1_5` and renders the checkpoint's Jinja template. Keep `reasoning_content` separate from the final assistant `content`. Pass `reasoning_effort` in the sample's `chat_template_kwargs` to select `low`, `medium`, `high` or `xhigh`. Both Glimmer versions share an architecture, so for a renamed 1.5 checkpoint without saved model metadata, specify `--model_type muse_glimmer_1_5 --template muse_glimmer_1_5`.
+
 | Argument | Default | Description |
 |---|---|---|
 | `template` | Auto-selected | Use the model's registered default template |
