@@ -104,6 +104,7 @@ FAMILIES = [
     ('tiny_numina', 'llama', 'numina', 'AI-ModelScope/NuminaMath-7B-TIR', 'text_dense', {}),
     ('tiny_dots1', 'dots1', 'dots1', 'rednote-hilab/dots.llm1.base', 'text_moe', {}),
     ('tiny_qwen3_moe_coder', 'qwen3_moe', 'qwen3_coder', 'Qwen/Qwen3-Coder-30B-A3B-Instruct', 'text_moe', {}),
+    ('tiny_glm_edge', 'glm_edge', 'chatglm4', 'ZhipuAI/glm-edge-1.5b-chat', 'text_dense', {}),
 ]
 
 
