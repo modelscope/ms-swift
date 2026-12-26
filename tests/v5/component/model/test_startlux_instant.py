@@ -30,9 +30,8 @@ class StartLuxInstantTests(unittest.TestCase):
     def test_rejects_megatron(self):
         loader = StartLuxInstantLoader(None)
         with self.assertRaisesRegex(NotImplementedError, 'Megatron'):
-            loader.task_head_loader()
-        with self.assertRaisesRegex(NotImplementedError, 'Megatron'):
-            loader.build_task_head('', None, None)
+            loader.megatron_task_head_loader()
+        self.assertEqual(loader.task_head_loader(), (StartLuxInstantLoader.__module__, 'StartLuxInstantLoader'))
 
     def test_instant_reads_future_tokens(self):
         self._check_attention('sdpa', 'cpu', torch.float32)

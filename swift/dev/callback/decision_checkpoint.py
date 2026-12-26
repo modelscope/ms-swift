@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from swift.dev.callback.base import CALLBACK, CallbackControl, CallbackState, TrainCallback
@@ -53,6 +54,11 @@ class DecisionCheckpointCallback(TrainCallback):
         save_weights = self._save_weights
         if save_weights is None:
             save_weights = _is_adapter_model(self._model)
+        from swift.dev.model.decision_head import ScoringHead
+        if save_weights and os.path.isfile(os.path.join(checkpoint_dir, ScoringHead.TASK_HEAD_WEIGHTS_NAME)):
+            # Twinkle already wrote the active adapter's trained head into task_head.safetensors;
+            # keep scoring_head.json metadata only so an inner base head cannot shadow it.
+            save_weights = False
         # The write lease is taken where the head lives: the worker stages/uploads checkpoint_dir
         # itself; a driver-side staging dir would be unwritable from a worker on another node.
         try:
@@ -65,7 +71,6 @@ class DecisionCheckpointCallback(TrainCallback):
         saved = saved if isinstance(saved, bool) else any(saved)
         if not saved:
             return
-        from swift.dev.model.decision_head import ScoringHead
         if save_weights:
             logger.info(
                 (f'decision: saved scoring_head ({ScoringHead.HEAD_WEIGHTS_NAME} + {ScoringHead.HEAD_META_NAME}) to '
