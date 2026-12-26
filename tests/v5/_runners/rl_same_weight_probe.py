@@ -401,14 +401,14 @@ def _summarize(recs):
     }
 
 
-def _build_bundle(model_path, model_type, template_name, attn_impl):
+def _build_bundle(model_path, model_type, template_name, attn_impl, template_max_length=512):
     from swift.dev.builder import build_template
     from swift.dev.builder.model import build_model
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.model import get_model_processor
 
     _, proc = get_model_processor(model_path, model_type=model_type, load_model=False)
-    template_config = TemplateConfig(template=template_name, max_length=512)
+    template_config = TemplateConfig(template=template_name, max_length=template_max_length)
     template = build_template(template_config, proc)
     model_config = ModelConfig(model=model_path, model_type=model_type, torch_dtype='bfloat16', attn_impl=attn_impl)
     dist = DistributedConfig(mode='local')
@@ -431,7 +431,7 @@ def _configure_runtime(bundle):
 
 def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
                    gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm',
-                   vllm_attn_backend=None):
+                   vllm_attn_backend=None, vllm_moe_backend=None):
     if backend == 'sglang':
         from twinkle.sampler.sglang_sampler import SGLangSampler
 
@@ -456,6 +456,8 @@ def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, 
         'enforce_eager': not cuda_graph,
         'attention_backend': vllm_attn_backend or 'FLASH_ATTN',
     }
+    if vllm_moe_backend:
+        engine_args['moe_backend'] = vllm_moe_backend
     if gdn_prefill_backend:
         # Qwen3.5 GDN prefill defaults to flashinfer on SM90+/SM100; older flashinfer builds lack
         # the kwargs vLLM 0.35 passes. Force the in-tree triton path when the flashinfer GDN is broken.
@@ -536,6 +538,7 @@ def run(args):
         'attn_impl': args.attn_impl,
         'gdn_prefill_backend': args.gdn_prefill_backend,
         'vllm_attn_backend': args.vllm_attn_backend,
+        'vllm_moe_backend': args.vllm_moe_backend,
         'vllm_tp': args.vllm_tp,
         'vllm_cuda_graph': args.vllm_cuda_graph,
         'rollout_backend': args.rollout_backend,
@@ -545,7 +548,7 @@ def run(args):
     }
     sampler = None
     try:
-        bundle = _build_bundle(args.model_path, args.model_type, args.template, args.attn_impl)
+        bundle = _build_bundle(args.model_path, args.model_type, args.template, args.attn_impl, args.template_max_length)
         _configure_runtime(bundle)
         template, model = bundle['template'], bundle['model']
         lora_only = args.mode == 'lora_only'
@@ -553,6 +556,7 @@ def run(args):
             args.model_path, template, args.max_model_len, args.gpu_mem_util, enable_lora=lora_only,
             gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph,
             vllm_attn_backend=args.vllm_attn_backend,
+            vllm_moe_backend=args.vllm_moe_backend,
             backend=args.rollout_backend)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
@@ -618,6 +622,10 @@ def main():
                         help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
     parser.add_argument('--vllm-attn-backend', default=None,
                         help='vLLM attention_backend override (default FLASH_ATTN; e.g. TRITON_MLA for MLA models)')
+    parser.add_argument('--vllm-moe-backend', default=None,
+                        help='vLLM moe_backend override (e.g. triton to avoid flashinfer MoE JIT)')
+    parser.add_argument('--template-max-length', type=int, default=512,
+                        help='TemplateConfig.max_length used to build the template (default 512)')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')
