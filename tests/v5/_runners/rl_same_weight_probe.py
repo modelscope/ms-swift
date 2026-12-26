@@ -203,19 +203,36 @@ def _evaluate_p1(ids, trainer_arr, engine_logprobs, placeholder_ids):
     return out
 
 
-def _p2_stage(template, model, sampler, prompt_feat, prompt_ids, max_new_tokens):
+def _engine_ids_match(template, engine_ids, expected_ids, sampler, placeholder_ids):
+    """Compare engine-reported prompt ids with the template ids.
+
+    SGLang's ``input_token_logprobs`` mask media embedding positions with token id ``0``; accept
+    that only where the template id is a media placeholder, while keeping text ids exact.
+    """
+    engine_ids = list(engine_ids or [])
+    expected_ids = list(expected_ids or [])
+    if engine_ids == expected_ids:
+        return True
+    if len(engine_ids) != len(expected_ids) or getattr(sampler, 'template_backend', None) != 'sglang':
+        return False
+    placeholders = set(placeholder_ids) if placeholder_ids is not None else _placeholder_ids(template)
+    return all(a == b or (b in placeholders and a == 0) for a, b in zip(engine_ids, expected_ids))
+
+
+def _p2_stage(template, model, sampler, prompt_feat, prompt_ids, max_new_tokens, placeholder_ids=None):
     from twinkle.data_format.sampling import SamplingParams
 
     max_tokens = min(max_new_tokens, max(1, 512 - len(prompt_ids) - 8))
-    resp = sampler.sample(
-        [copy.deepcopy(prompt_feat)],
-        SamplingParams(max_tokens=max_tokens, temperature=0.0, top_p=1.0, logprobs=1, num_samples=1),
-    )[0]
+    p2_params = dict(max_tokens=max_tokens, temperature=0.0, top_p=1.0, logprobs=1, num_samples=1)
+    if getattr(sampler, 'template_backend', None) == 'sglang':
+        # SGLang only reports the media-expanded prompt ids through input_token_logprobs.
+        p2_params['prompt_logprobs'] = 0
+    resp = sampler.sample([copy.deepcopy(prompt_feat)], SamplingParams(**p2_params))[0]
     seq = resp.sequences[0]
     gen_tokens = [int(t) for t in seq.tokens]
     eng_lp = [float(entry[0][1]) if entry else None for entry in (seq.logprobs or [])]
     p2 = {
-        'prompt_ids_match': list(resp.prompt_token_ids or []) == prompt_ids,
+        'prompt_ids_match': _engine_ids_match(template, resp.prompt_token_ids, prompt_ids, sampler, placeholder_ids),
         'gen_len': len(gen_tokens),
         'gen_text': template.tokenizer.decode(gen_tokens, skip_special_tokens=True)[:120],
         'ids_match': False,
@@ -256,7 +273,7 @@ def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, pro
     alt_feat, alt_trainer, alt_ids = _make_p1_feats(template, prompt_alt, response_tokens)
     resp_alt = sampler.sample(
         [alt_feat], SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
-    if list(resp_alt.prompt_token_ids or []) != alt_ids:
+    if not _engine_ids_match(template, resp_alt.prompt_token_ids, alt_ids, sampler, placeholder_ids):
         rec['ok'] = False
         rec['errors'].append('alt media engine ids mismatch')
         return
@@ -303,7 +320,7 @@ def _run_case(family, template, model, sampler, placeholder_ids, spec, response_
     resp_p1 = sampler.sample(
         [engine_feat], SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
     engine_ids = list(resp_p1.prompt_token_ids or [])
-    if engine_ids != full_ids:
+    if not _engine_ids_match(template, engine_ids, full_ids, sampler, placeholder_ids):
         first_diff = next((i for i, (a, b) in enumerate(zip(engine_ids, full_ids)) if a != b), None)
         rec['ok'] = rec['ids_match'] = False
         rec['errors'].append(f'p1 ids mismatch len {len(engine_ids)} vs {len(full_ids)} first_diff={first_diff}')
@@ -323,7 +340,7 @@ def _run_case(family, template, model, sampler, placeholder_ids, spec, response_
     _run_media_stage(family, template, model, sampler, rec, spec, media_alt, prompt_ids, full_ids, trainer_arr, eng_lp,
                      response_tokens, placeholder_ids)
 
-    p2 = _p2_stage(template, model, sampler, prompt_feat, prompt_ids, spec['max_new_tokens'])
+    p2 = _p2_stage(template, model, sampler, prompt_feat, prompt_ids, spec['max_new_tokens'], placeholder_ids)
     rec['p2'] = p2
     if not (p2['prompt_ids_match'] and p2['ids_match']):
         rec['ok'] = rec['ids_match'] = False
@@ -413,7 +430,22 @@ def _configure_runtime(bundle):
 
 
 def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
-                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False):
+                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm'):
+    if backend == 'sglang':
+        from twinkle.sampler.sglang_sampler import SGLangSampler
+
+        engine_args = {
+            'tensor_parallel_size': vllm_tp,
+            'data_parallel_size': 1,
+            'mem_fraction_static': gpu_memory_utilization,
+            'disable_cuda_graph': not cuda_graph,
+            'enable_memory_saver': enable_lora,
+            'context_length': max_model_len,
+            'trust_remote_code': True,
+        }
+        sampler = SGLangSampler(model_id=model_path, engine_args=engine_args)
+        sampler.set_template(template)
+        return sampler
     from twinkle.sampler.vllm_sampler.vllm_sampler import vLLMSampler
 
     engine_args = {
@@ -504,6 +536,7 @@ def run(args):
         'gdn_prefill_backend': args.gdn_prefill_backend,
         'vllm_tp': args.vllm_tp,
         'vllm_cuda_graph': args.vllm_cuda_graph,
+        'rollout_backend': args.rollout_backend,
         'gpu_memory_utilization': args.gpu_mem_util,
         'max_model_len': args.max_model_len,
         'stages': {},
@@ -516,7 +549,8 @@ def run(args):
         lora_only = args.mode == 'lora_only'
         sampler = _build_sampler(
             args.model_path, template, args.max_model_len, args.gpu_mem_util, enable_lora=lora_only,
-            gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph)
+            gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph,
+            backend=args.rollout_backend)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
         result['cases_requested'] = len(specs)
@@ -581,6 +615,7 @@ def main():
                         help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
+    parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')
     parser.add_argument('--lora-rank', type=int, default=8)
     parser.add_argument('--lora-alpha', type=int, default=32)
     parser.add_argument('--lora-fill-scale', type=float, default=0.02)
