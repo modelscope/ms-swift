@@ -1,0 +1,49 @@
+name: V5 dual-NPU SFT
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/citest_npu_dp.yaml"
+      - ".github/ci_npu_dp.sh"
+      - "tests/v5/_runners/hf_dp.py"
+      - "tests/v5/feature/sft/test_e2e.py"
+      - "swift/dev/recipe/sft/**"
+      - "swift/dev/builder/model.py"
+      - "swift/dev/builder/dataset.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/citest_npu_dp.yaml"
+      - ".github/ci_npu_dp.sh"
+      - "tests/v5/_runners/hf_dp.py"
+      - "tests/v5/feature/sft/test_e2e.py"
+      - "swift/dev/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npu-dp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sft-dp2:
+    runs-on: linux-aarch64-a2-2
+    timeout-minutes: 40
+    container:
+      image: quay.io/ascend/ms-swift:v4.6.1-cann9.2.0-torch_npu2.10.0.post7-910b-ubuntu22.04-py3.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/twinkle
+          ref: 4634569b7ab7b6c3028fa1c2a90d28a91ecded74
+          path: .twinkle
+          persist-credentials: false
+      - name: Check HCCL and compare Full and LoRA SFT against one NPU
+        shell: bash
+        run: bash .github/ci_npu_dp.sh
