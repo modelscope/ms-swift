@@ -430,7 +430,8 @@ def _configure_runtime(bundle):
 
 
 def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
-                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm'):
+                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm',
+                   vllm_attn_backend=None):
     if backend == 'sglang':
         from twinkle.sampler.sglang_sampler import SGLangSampler
 
@@ -453,7 +454,7 @@ def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, 
         'gpu_memory_utilization': gpu_memory_utilization,
         'max_model_len': max_model_len,
         'enforce_eager': not cuda_graph,
-        'attention_backend': 'FLASH_ATTN',
+        'attention_backend': vllm_attn_backend or 'FLASH_ATTN',
     }
     if gdn_prefill_backend:
         # Qwen3.5 GDN prefill defaults to flashinfer on SM90+/SM100; older flashinfer builds lack
@@ -534,6 +535,7 @@ def run(args):
         'mode': args.mode,
         'attn_impl': args.attn_impl,
         'gdn_prefill_backend': args.gdn_prefill_backend,
+        'vllm_attn_backend': args.vllm_attn_backend,
         'vllm_tp': args.vllm_tp,
         'vllm_cuda_graph': args.vllm_cuda_graph,
         'rollout_backend': args.rollout_backend,
@@ -550,6 +552,7 @@ def run(args):
         sampler = _build_sampler(
             args.model_path, template, args.max_model_len, args.gpu_mem_util, enable_lora=lora_only,
             gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph,
+            vllm_attn_backend=args.vllm_attn_backend,
             backend=args.rollout_backend)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
@@ -613,6 +616,8 @@ def main():
     parser.add_argument('--attn-impl', default=None)
     parser.add_argument('--gdn-prefill-backend', default=None,
                         help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
+    parser.add_argument('--vllm-attn-backend', default=None,
+                        help='vLLM attention_backend override (default FLASH_ATTN; e.g. TRITON_MLA for MLA models)')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')
