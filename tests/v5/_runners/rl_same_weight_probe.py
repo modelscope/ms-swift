@@ -435,7 +435,7 @@ def _configure_runtime(bundle):
 
 def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
                    gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm',
-                   vllm_attn_backend=None, vllm_moe_backend=None):
+                   vllm_attn_backend=None, vllm_moe_backend=None, vllm_limit_mm=None):
     if backend == 'sglang':
         from twinkle.sampler.sglang_sampler import SGLangSampler
 
@@ -462,6 +462,8 @@ def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, 
     }
     if vllm_moe_backend:
         engine_args['moe_backend'] = vllm_moe_backend
+    if vllm_limit_mm:
+        engine_args['limit_mm_per_prompt'] = json.loads(vllm_limit_mm)
     if gdn_prefill_backend:
         # Qwen3.5 GDN prefill defaults to flashinfer on SM90+/SM100; older flashinfer builds lack
         # the kwargs vLLM 0.35 passes. Force the in-tree triton path when the flashinfer GDN is broken.
@@ -562,6 +564,7 @@ def run(args):
             gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph,
             vllm_attn_backend=args.vllm_attn_backend,
             vllm_moe_backend=args.vllm_moe_backend,
+            vllm_limit_mm=args.vllm_limit_mm,
             backend=args.rollout_backend)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
@@ -633,6 +636,8 @@ def main():
                         help='TemplateConfig.max_length used to build the template (default 512)')
     parser.add_argument('--trust-remote-code', action='store_true',
                         help='Explicitly allow checkpoint custom code in config/model/processor loading')
+    parser.add_argument('--vllm-limit-mm', default=None,
+                        help='JSON dict passed as vLLM limit_mm_per_prompt (e.g. {\"image\": 0})')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')
