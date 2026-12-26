@@ -2,10 +2,9 @@
 """Tests for dev dataset/dataloader APIs."""
 import numpy as np
 import pytest
-import sys
 import torch
 from datasets import Dataset as HfDataset
-from torch.utils.data import DataLoader, Dataset, IterableDataset
+from torch.utils.data import Dataset, IterableDataset
 from unittest.mock import MagicMock, patch
 
 
@@ -709,23 +708,20 @@ class TestDataSharding(ShardedBatchSamplerCase):
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
     def test_build_dataloaders_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch,
-                                                                              caplog):
+                                                                              dev_caplog):
         """Length grouping needs the global order, so the pair is mutually exclusive;
         build_dataloaders downgrades data_sharding with a warning rather than failing, and must SAY so."""
-        import logging
-
         from swift.dev.builder.dataset import build_dataloaders
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
         mock_load.return_value = (make_encoded_dataset(16), None)
         monkeypatch.setattr('swift.dev.builder.dataset._extract_lengths', lambda enc: list(range(16)))
-        with patch('twinkle.dataloader.DataLoader', return_value='L') as mock_dl, \
-                caplog.at_level(logging.WARNING, logger='swift.dev.builder.dataset'):
+        with patch('twinkle.dataloader.DataLoader', return_value='L') as mock_dl:
             build_dataloaders(
                 DatasetConfig(dataset=['d'], data_sharding=True, group_by_length=True), make_mock_template(),
                 TrainConfig(), DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1'))
         assert mock_dl.call_args.kwargs['data_sharding'] is False
         assert mock_dl.call_args.kwargs['group_by_length'] is True
-        assert 'data_sharding=False' in caplog.text
+        assert 'data_sharding=False' in dev_caplog.text
 
 
 # === TestDataLoaderResumeContract ===

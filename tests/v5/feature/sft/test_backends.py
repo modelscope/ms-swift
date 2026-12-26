@@ -101,7 +101,8 @@ def test_dev_sft_happy_path_via_cli(tmp_path):
 
 @pytest.mark.slow
 @pytest.mark.skipif(os.getenv('SWIFT_NPU_CI') != '1', reason='requires a dedicated single-NPU runner')
-def test_dev_sft_single_npu(tmp_path):
+@pytest.mark.parametrize('tuner', ['full', 'lora'])
+def test_dev_sft_single_npu(tmp_path, tuner, assert_trained):
     """Verify that the V5 local optimizer actually applies gradients on the assigned NPU."""
     import math
     import torch
@@ -121,6 +122,8 @@ def test_dev_sft_single_npu(tmp_path):
     argv = _build_dev_argv(
         out,
         model=model,
+        tuner_type=tuner,
+        task_type='causal_lm',
         model_type=TinyModel.MODEL_TYPE,
         template=TinyModel.TEMPLATE,
         dataset=[dataset],
@@ -144,8 +147,15 @@ def test_dev_sft_single_npu(tmp_path):
     assert len(history) == 1
     for key in ('loss', 'grad_norm'):
         assert math.isfinite(history[0][key]) and history[0][key] > 0, history
-    assert (out / 'checkpoint-final' / 'args.json').is_file()
-    print(f'optimizer devices={steps}, history={history}')
+    assert_trained(history, out, 'causal_lm', max_loss=20.0)
+    checkpoint = out / 'checkpoint-final'
+    optimizer = torch.load(checkpoint / 'optimizer.pt', map_location='cpu', weights_only=True)
+    assert optimizer['state']
+    assert all(state['step'] == 1 for state in optimizer['state'].values())
+    rng = torch.load(checkpoint / 'rng_state_rank_0.pt', map_location='cpu', weights_only=True)
+    assert rng['device_type'] == 'npu'
+    assert rng['device_rng_state'].numel() > 0
+    print(f'tuner={tuner}, optimizer devices={steps}, history={history}')
 
 
 # Legacy-vs-dev comparison (same argv)

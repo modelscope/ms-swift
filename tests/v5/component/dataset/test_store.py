@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-import logging
 import os
 import pytest
 from datasets import Dataset as HfDataset
@@ -71,19 +70,17 @@ def test_validate_rejects_known_field_absent_from_this_data():
         validate_store_fields(['rollout_logps'], ['input_ids', 'labels', 'lengths'])
 
 
-def test_validate_warns_when_lengths_dropped(caplog):
+def test_validate_warns_when_lengths_dropped(dev_caplog):
     """Dropping ``lengths`` is legal (a tokens-only store) but disables every length-aware consumer, so it
     is surfaced rather than passed silently."""
-    with caplog.at_level(logging.WARNING):
-        keep = validate_store_fields(['input_ids', 'labels'], ['input_ids', 'labels', 'lengths'])
+    keep = validate_store_fields(['input_ids', 'labels'], ['input_ids', 'labels', 'lengths'])
     assert keep == ['input_ids', 'labels']
-    assert any('lengths' in rec.message for rec in caplog.records)
+    assert any('lengths' in rec.message for rec in dev_caplog.records)
 
 
-def test_validate_no_warning_when_data_has_no_lengths(caplog):
-    with caplog.at_level(logging.WARNING):
-        validate_store_fields(['input_ids'], ['input_ids', 'labels'])
-    assert not any('lengths' in rec.message for rec in caplog.records)
+def test_validate_no_warning_when_data_has_no_lengths(dev_caplog):
+    validate_store_fields(['input_ids'], ['input_ids', 'labels'])
+    assert not any('lengths' in rec.message for rec in dev_caplog.records)
 
 
 # --- write/load: arrow backend --------------------------------------------------------

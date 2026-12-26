@@ -1,15 +1,19 @@
-name: V5 NPU SFT
+name: V5 single-NPU CI
 
 on:
   workflow_dispatch:
-  # Limit the initial runner rollout to PRs that exercise this smoke test.
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/citest_npu.yaml"
       - ".github/ci_npu.sh"
       - ".github/ci_pytest.sh"
-      - "tests/v5/feature/sft/test_backends.py"
+      - "swift/dev/**"
+      - "tests/v5/**"
+      - "tests/general/test_npu_rng_state.py"
+      - "tests/utils/test_npu_optimizer_checkpoint.py"
+      - "tests/utils/test_ascend_check_env.py"
+      - "examples/v4/ascend/check_env.py"
   push:
     branches: [main]
     paths:
@@ -18,6 +22,10 @@ on:
       - ".github/ci_pytest.sh"
       - "swift/**"
       - "tests/v5/**"
+      - "tests/general/test_npu_rng_state.py"
+      - "tests/utils/test_npu_optimizer_checkpoint.py"
+      - "tests/utils/test_ascend_check_env.py"
+      - "examples/v4/ascend/check_env.py"
       - "pyproject.toml"
 
 permissions:
@@ -44,6 +52,6 @@ jobs:
           ref: 4634569b7ab7b6c3028fa1c2a90d28a91ecded74
           path: .twinkle
           persist-credentials: false
-      - name: Run one V5 SFT optimizer step on A2
+      - name: Run V5 single-NPU tests on A2
         shell: bash
         run: bash .github/ci_npu.sh

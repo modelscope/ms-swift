@@ -81,13 +81,11 @@ def test_stream_derived_from_dataset_presence(fake_model):
     assert r['generation_config'].stream is False
 
 
-def test_all_format_warns_on_ignored_best_of_n_knobs(fake_model, caplog):
+def test_all_format_warns_on_ignored_best_of_n_knobs(fake_model, dev_caplog):
     """output_format='all' stores every candidate as-is, so a best-of-n ranking knob is silently
     ignored; the CLI says so instead of dropping it."""
-    import logging
-    with caplog.at_level(logging.WARNING, logger='swift.dev'):
-        parse_infer_configs(['--model', fake_model, '--output_format', 'all', '--n_best_to_keep', '3'])
-    assert any("output_format='all' ignores" in rec.message for rec in caplog.records)
+    parse_infer_configs(['--model', fake_model, '--output_format', 'all', '--n_best_to_keep', '3'])
+    assert any("output_format='all' ignores" in rec.message for rec in dev_caplog.records)
 
 
 def test_derive_result_path_explicit_wins(fake_model, tmp_path):
