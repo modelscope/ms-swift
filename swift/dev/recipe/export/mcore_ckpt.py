@@ -399,29 +399,52 @@ _SOURCE_TUNER_KEYS = (
     'lora_dtype',
     'use_rslora',
 )
+TARGET_MODULE_KEYWORDS = ('all-linear', 'all-embedding', 'all-router')
 
 
 def load_source_args(ckpt_dir: Optional[str]) -> Dict[str, Any]:
     """Read the tuner/task settings a source mcore checkpoint was trained with, from its args.json.
 
     Only the consumed keys are picked out; ``mcore_model`` is dropped for a full-parameter
-    checkpoint so its stale self-reference never pins a later conversion's source.
+    checkpoint so its stale self-reference never pins a later conversion's source. LoRA
+    hyper-parameters absent from args.json are read from the checkpoint's adapter_config.json.
     """
     res: Dict[str, Any] = {}
     if ckpt_dir is None:
         return res
-    args_path = os.path.join(ckpt_dir, 'args.json')
-    if not os.path.exists(args_path):
-        return res
     import json
 
-    with open(args_path, 'r', encoding='utf-8') as f:
-        old_args = json.load(f)
+    args_path = os.path.join(ckpt_dir, 'args.json')
+    old_args = {}
+    if os.path.exists(args_path):
+        with open(args_path, 'r', encoding='utf-8') as f:
+            old_args = json.load(f)
     keys = list(_SOURCE_TUNER_KEYS) + ['mcore_model', 'task_type', 'num_labels', 'bridge_backend']
     for key in keys:
         old_value = old_args.get(key)
         if old_value is not None:
             res[key] = old_value
+    adapter_config_path = os.path.join(ckpt_dir, 'adapter_config.json')
+    if os.path.exists(adapter_config_path):
+        with open(adapter_config_path, 'r', encoding='utf-8') as f:
+            adapter_config = json.load(f)
+        lora_aliases = {
+            'lora_rank': 'r',
+            'lora_alpha': 'lora_alpha',
+            'lora_dropout': 'lora_dropout',
+            'lora_bias': 'bias',
+            'use_rslora': 'use_rslora',
+            'target_modules': 'target_modules',
+            'modules_to_save': 'modules_to_save',
+        }
+        for key, source_key in lora_aliases.items():
+            value = adapter_config.get(source_key)
+            if value is None or key in res:
+                continue
+            if key == 'target_modules' and isinstance(value, str) and value not in TARGET_MODULE_KEYWORDS:
+                res.setdefault('target_regex', value)
+            else:
+                res[key] = value
     if res.get('tuner_type') == 'full':
         res.pop('mcore_model', None)
     return res

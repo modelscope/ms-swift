@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
 from .base import BaseWeightTransform
-from .mcore_ckpt import load_mcore_dist_checkpoint, load_source_args, save_mcore_dist_checkpoint
+from .mcore_ckpt import TARGET_MODULE_KEYWORDS, load_mcore_dist_checkpoint, load_source_args, save_mcore_dist_checkpoint
 
 if TYPE_CHECKING:
     from twinkle.model.megatron import MegatronStrategy
@@ -385,7 +385,7 @@ class CheckpointConverter(BaseWeightTransform):
             # A regex wins over the module list and stays a str: get_target_modules returns it as
             # is and PEFT matches a str as a regex.
             target_modules = source_args['target_regex']
-        elif isinstance(target_modules, str):
+        elif isinstance(target_modules, str) and target_modules in TARGET_MODULE_KEYWORDS:
             target_modules = [target_modules]
         modules_to_save = list(source_args.get('modules_to_save') or [])
         task_type, _ = self._resolved_task(source_args)

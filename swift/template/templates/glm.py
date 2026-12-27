@@ -462,6 +462,29 @@ register_template(
     ))
 
 
+class GLM5_4Template(GLM5_3Template):
+    """GLM-5.4 (``glm_loop``): GLM-5.3 chat semantics on the looped MRoPE text tower.
+
+    Checked against the official ``chat_template.jinja`` of ``ZhipuAI/GLM-5.4-BF16``: for
+    text-only messages the jinja is identical to GLM-5.3's. The only official change is
+    multi-modal content emission (``<|begin_of_image|><|image|><|end_of_image|>`` etc.), which
+    V1's text-only tower does not use yet.
+    """
+    support_padding_free = True
+
+
+register_template(
+    GLM4_7TemplateMeta(
+        LLMTemplateType.glm5_4,
+        template_cls=GLM5_4Template,
+        agent_template='glm5_1',
+        non_thinking_prefix='<think></think>',
+        history_thinking_prefix='<think></think>',
+        preserve_thinking=True,
+        force_thinking=True,
+    ))
+
+
 class GLM4_5VTemplate(GLM4vPackingTemplateMixin, GLM4_5Template):
     placeholder_tokens = ['<|image|>', '<|video|>']
     strip_newline = False

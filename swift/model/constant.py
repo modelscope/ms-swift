@@ -32,6 +32,7 @@ class LLMModelType:
     glm4_moe = 'glm4_moe'
     glm4_moe_lite = 'glm4_moe_lite'
     glm_moe_dsa = 'glm_moe_dsa'
+    glm_loop = 'glm_loop'
 
     glm_edge = 'glm_edge'
     codefuse_codegeex2 = 'codefuse_codegeex2'

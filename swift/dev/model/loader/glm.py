@@ -1,6 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import torch
+from transformers import AutoConfig, PretrainedConfig
+
 from .base import ModelArch, ModelLoader, register_model
 
 
@@ -348,3 +351,267 @@ class Glm5NextLoader(ModelLoader):
             aligner=['model.visual.merger'],
             vision_tower=['model.visual'],
         )
+
+
+class GlmLoopTextConfig(PretrainedConfig):
+    """GLM-5.4 text tower config (``glm_loop_text``).
+
+    Transformers ships no ``glm_loop`` implementation, so this local class registers with
+    ``AutoConfig`` and exposes the fields mcore-bridge / ms-swift read. Defaults and validation
+    mirror the reference checkpoint config (no SwiGLU clamp).
+    """
+    model_type = 'glm_loop_text'
+    keys_to_ignore_at_inference = ['past_key_values']
+    vocab_size: int = 154880
+    hidden_size: int = 6144
+    intermediate_size: int = 12288
+    num_hidden_layers: int = 78
+    num_attention_heads: int = 64
+    num_key_value_heads: int = 64
+    q_lora_rank: int = 2048
+    kv_lora_rank: int = 512
+    qk_nope_head_dim: int = 192
+    qk_rope_head_dim: int = 64
+    qk_head_dim: int = 256
+    v_head_dim: int = 256
+    n_routed_experts: int = 256
+    n_shared_experts: int = 1
+    num_experts_per_tok: int = 8
+    moe_intermediate_size: int = 2048
+    n_group: int = 1
+    topk_group: int = 1
+    norm_topk_prob: bool = True
+    routed_scaling_factor: float = 2.5
+    scoring_func: str = 'sigmoid'
+    topk_method: str = 'noaux_tc'
+    moe_router_dtype: str = 'float32'
+    hidden_act: str = 'silu'
+    max_position_embeddings: int = 202752
+    initializer_range: float = 0.02
+    rms_norm_eps: float = 1e-05
+    attention_bias: bool = False
+    attention_dropout: float = 0.0
+    tie_word_embeddings: bool = False
+    mlp_layer_types: list[str] | None = None
+    indexer_types: list[str] | None = None
+    layer_types: list[str] | None = None
+    first_k_dense_replace: int = 3
+    index_topk: int = 2048
+    index_head_dim: int = 128
+    index_n_heads: int = 32
+    index_share_for_mtp_iteration: bool = True
+    head_dim: int = 64
+    loop_prelude_layers: int = 26
+    loop_layers: int = 28
+    loop_cycles: int = 2
+    loop_coda_layers: int = 24
+    loop_swa_window: int = 128
+    num_nextn_predict_layers: int = 1
+    position_embedding_type: str = 'mrope-interleave'
+    rope_interleave: bool = True
+    indexer_rope_interleave: bool = True
+    ignore_keys_at_rope_validation = {'mrope_section'}
+
+    def __init__(self, **kwargs):
+        num_layers = int(kwargs.get('num_hidden_layers', self.num_hidden_layers))
+        if kwargs.get('mlp_layer_types') is None:
+            first_dense = min(int(kwargs.get('first_k_dense_replace', self.first_k_dense_replace)), num_layers)
+            kwargs['mlp_layer_types'] = ['dense'] * first_dense + ['sparse'] * (num_layers - first_dense)
+        if kwargs.get('indexer_types') is None:
+            schedule_keys = ('index_topk_pattern', 'index_topk_freq', 'index_skip_topk_offset')
+            if not any(key in kwargs for key in schedule_keys):
+                kwargs['indexer_types'] = ['full' if i < 3 or i % 4 == 2 else 'shared' for i in range(num_layers)]
+            elif kwargs.get('index_topk_pattern') is not None:
+                pattern = kwargs['index_topk_pattern']
+                kwargs['indexer_types'] = ([{
+                    'F': 'full',
+                    'S': 'shared'
+                }[c] for c in pattern] if isinstance(pattern, str) else list(pattern))
+            else:
+                freq = max(int(kwargs.get('index_topk_freq', 1) or 1), 1)
+                offset = int(kwargs.get('index_skip_topk_offset', 2))
+                kwargs['indexer_types'] = [
+                    'full' if (max(i - offset + 1, 0) % freq) == 0 else 'shared' for i in range(num_layers)
+                ]
+        kwargs.setdefault('layer_types', ['indexed_attention'] * num_layers)
+        kwargs.setdefault(
+            'first_k_dense_replace',
+            kwargs['mlp_layer_types'].index('sparse') if 'sparse' in kwargs['mlp_layer_types'] else num_layers)
+        kwargs.setdefault('scoring_func', 'sigmoid')
+        kwargs.setdefault('topk_method', 'noaux_tc')
+        kwargs.setdefault('moe_router_dtype', 'float32')
+        if kwargs.get('rope_parameters') is None:
+            kwargs['rope_parameters'] = {
+                'rope_type': 'default',
+                'rope_theta': 8000000,
+                'mrope_section': [8, 12, 12],
+            }
+        kwargs.setdefault('tie_word_embeddings', False)
+        super().__init__(**kwargs)
+        self.qk_head_dim = self.qk_nope_head_dim + self.qk_rope_head_dim
+        self.head_dim = self.qk_rope_head_dim
+        self.validate_architecture()
+
+    def validate_architecture(self):
+        if self.qk_rope_head_dim <= 0 or self.qk_rope_head_dim % 2:
+            raise ValueError('GlmLoop requires a positive, even qk_rope_head_dim.')
+        if self.q_lora_rank is None:
+            raise ValueError('GlmLoop DSA attention requires q_lora_rank.')
+        if min(self.loop_prelude_layers, self.loop_coda_layers) < 0 or self.loop_layers < 1 or self.loop_cycles < 2:
+            raise ValueError('Loop regions require nonnegative lengths, at least one shared layer and two cycles.')
+        if self.loop_prelude_layers + self.loop_layers + self.loop_coda_layers != self.num_hidden_layers:
+            raise ValueError('Loop regions must add up to num_hidden_layers (physical layers).')
+        for name, choices in (('mlp_layer_types', {'dense', 'sparse'}), ('indexer_types', {'full', 'shared'})):
+            values = getattr(self, name)
+            if len(values) != self.num_hidden_layers or any(value not in choices for value in values):
+                raise ValueError(f'{name} must contain one supported entry per physical layer.')
+        if self.indexer_types[0] != 'full':
+            raise ValueError('The first Loop attention layer requires a full indexer.')
+        expected_mlp = (['dense'] * self.first_k_dense_replace + ['sparse'] *
+                        (self.num_hidden_layers - self.first_k_dense_replace))
+        if self.mlp_layer_types != expected_mlp:
+            raise ValueError('GlmLoop requires a dense prefix followed by MoE layers.')
+        if self.first_k_dense_replace > self.loop_prelude_layers:
+            raise ValueError('The shared Loop region must follow the dense prefix.')
+        if self.loop_swa_window <= 0:
+            raise ValueError('Loop cycles require a positive loop_swa_window.')
+        if self.n_group != 1 or self.topk_group != 1 or not self.norm_topk_prob:
+            raise ValueError('GlmLoop requires a single expert group with normalized Top-K weights.')
+        if self.position_embedding_type != 'mrope-interleave' or not (self.rope_interleave
+                                                                      and self.indexer_rope_interleave):
+            raise ValueError('GlmLoop requires interleaved MRoPE for attention and indexers.')
+        rope_parameters = self.rope_parameters
+        if (not isinstance(rope_parameters, dict) or rope_parameters.get('rope_type') != 'default'
+                or rope_parameters.get('partial_rotary_factor', 1.0) != 1.0):
+            raise ValueError('GlmLoop requires default RoPE over the full qk_rope_head_dim.')
+        sections = rope_parameters.get('mrope_section')
+        if (not isinstance(sections, (list, tuple)) or len(sections) != 3 or any(section <= 0 for section in sections)
+                or sum(sections) * 2 != self.qk_rope_head_dim):
+            raise ValueError('mrope_section must contain three positive sections totaling qk_rope_head_dim / 2.')
+
+
+class GlmLoopVisionConfig(PretrainedConfig):
+    """GLM-5.4 vision config (``glm_loop_vision``); V1 does not build the vision tower."""
+    model_type = 'glm_loop_vision'
+    base_config_key = 'vision_config'
+    depth: int = 24
+    hidden_size: int = 1024
+    hidden_act: str = 'silu'
+    attention_bias: bool = True
+    attention_dropout: float = 0.0
+    num_heads: int = 16
+    in_channels: int = 3
+    image_size: int = 336
+    patch_size: int = 14
+    rms_norm_eps: float = 1e-05
+    spatial_merge_size: int = 2
+    temporal_patch_size: int = 2
+    out_hidden_size: int = 1536
+    intermediate_size: int = 4096
+    initializer_range: float = 0.02
+    projection_intermediate_size: int = 10240
+
+    def __init__(self, **kwargs):
+        kwargs.pop('swiglu_limit', None)
+        kwargs.pop('model_type', None)
+        super().__init__(**kwargs)
+
+
+class GlmLoopConfig(PretrainedConfig):
+    """Composite ``glm_loop`` config: nested text and vision configs."""
+    model_type = 'glm_loop'
+    sub_configs = {'text_config': GlmLoopTextConfig, 'vision_config': GlmLoopVisionConfig}
+    keys_to_ignore_at_inference = ['past_key_values']
+    tie_word_embeddings: bool = False
+    image_token_id: int = 154854
+    video_token_id: int = 154855
+    image_start_token_id: int = 154830
+    image_end_token_id: int = 154831
+    video_start_token_id: int = 154832
+    video_end_token_id: int = 154833
+
+    def __init__(self, text_config=None, vision_config=None, **kwargs):
+        if isinstance(text_config, dict):
+            text_config = GlmLoopTextConfig(**text_config)
+        elif text_config is None:
+            text_config = GlmLoopTextConfig()
+        if isinstance(vision_config, dict):
+            vision_config = GlmLoopVisionConfig(**vision_config)
+        self.text_config = text_config
+        self.vision_config = vision_config
+        kwargs.setdefault('tie_word_embeddings', False)
+        super().__init__(**kwargs)
+
+    def __getattr__(self, name):
+        # Delegate text-tower attributes to text_config so top-level readers agree.
+        try:
+            return super().__getattribute__(name)
+        except AttributeError:
+            text_config = super().__getattribute__('text_config')
+            if hasattr(text_config, name):
+                return getattr(text_config, name)
+            raise
+
+
+# Register at import: composite configs are pickled by reference into Ray workers.
+AutoConfig.register('glm_loop_text', GlmLoopTextConfig, exist_ok=True)
+AutoConfig.register('glm_loop_vision', GlmLoopVisionConfig, exist_ok=True)
+AutoConfig.register('glm_loop', GlmLoopConfig, exist_ok=True)
+
+
+class _GlmLoopMetaModel(torch.nn.Module):
+    """Config carrier for weightless inspection/export until transformers ships GlmLoop."""
+
+    _auto_class = None
+
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.generation_config = None
+
+    @classmethod
+    def from_config(cls, config, **kwargs):
+        return cls(config)
+
+    @classmethod
+    def from_pretrained(cls, *args, **kwargs):
+        raise NotImplementedError(
+            'GLM-5.4 (glm_loop) has no native transformers model class in this environment; use the '
+            'Megatron backend for training and export.')
+
+    def forward(self, *args, **kwargs):
+        raise NotImplementedError('GLM-5.4 (glm_loop) requires a native transformers implementation for forward.')
+
+
+@register_model
+class GlmLoopLoader(ModelLoader):
+    """GLM-5.4 (``glm_loop``): looped DSA+MoE text tower over a composite checkpoint config.
+
+    Transformers has no ``glm_loop`` model class, so the local configs above register with
+    ``AutoConfig`` on import and the text tower trains on the Megatron backend
+    (``mcore_model_type='glm_loop'``). V1 covers BF16/FP32 text-tower weights only: use the
+    ``GLM-5.4-BF16`` release (the default ``GLM-5.4`` checkpoint is MXFP8, which mcore-bridge
+    does not dequantize for BF16 training yet). The vision tower and multi-step MTP are not built.
+    """
+    model_type = 'glm_loop'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['GlmLoopForConditionalGeneration']
+    template = 'glm5_4'
+    mcore_model_type = 'glm_loop'
+    is_moe = True
+    models = [
+        ('ZhipuAI/GLM-5.4', 'zai-org/GLM-5.4'),
+        ('ZhipuAI/GLM-5.4-BF16', 'zai-org/GLM-5.4-BF16'),
+    ]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(language_model=['model.language_model', 'lm_head'])
+
+    @classmethod
+    def resolve_model_cls(cls, config=None) -> type:
+        import transformers
+
+        if getattr(transformers, 'GlmLoopForCausalLM', None) is not None:
+            return super().resolve_model_cls(config)
+        return _GlmLoopMetaModel
