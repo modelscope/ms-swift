@@ -43,6 +43,9 @@ class RLConfig(Config):
     # weight for weight, so its sharding has to be the policy's: None then always inherits the
     # policy layout, and a written layout has to equal it.
     ref_parallel_spec: Optional[str] = None
+    # FSDP selector for the separately built frozen reference ('fsdp2' or a config file). None
+    # inherits the trainer's --fsdp (and --fsdp_config); 'none'/'off' disables FSDP for this role.
+    ref_fsdp: Optional[str] = None
     # dpo/kto only: move the separately built frozen reference (full tuning, or --ref_adapters) to
     # the CPU between its logps forwards. It shares the trainer's cards under --sampler_mode
     # colocate, so one card then holds the trainer plus one set of weights at a time.
@@ -50,6 +53,9 @@ class RLConfig(Config):
     # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...). None takes the trainer's layout
     # under colocate and must be written without it. The critic always plans its own group.
     critic_parallel_spec: Optional[str] = None
+    # FSDP selector for the trainable PPO value critic ('fsdp2' or a config file). None inherits the
+    # trainer's --fsdp (and --fsdp_config); 'none'/'off' disables FSDP for the critic.
+    critic_fsdp: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
     # Storage dtype of the online policy's parameters (transformers backend). Default 'float32' keeps
@@ -184,6 +190,10 @@ class RLConfig(Config):
     teacher_model_type: Optional[str] = None
     teacher_model_revision: Optional[str] = None
     teacher_deepspeed: Optional[str] = None
+    # FSDP selector for the frozen model teacher ('fsdp2' or a config file). None inherits the
+    # trainer's --fsdp (and --fsdp_config); 'none'/'off' disables FSDP for the teacher. An explicit
+    # teacher_deepspeed takes precedence over an inherited --fsdp.
+    teacher_fsdp: Optional[str] = None
     offload_teacher_model: bool = False
     # Per-teacher route tags, positional with teacher_model; required only for multiple teachers.
     teacher_tags: Optional[List[List[str]]] = None

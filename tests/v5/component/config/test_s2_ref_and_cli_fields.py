@@ -107,6 +107,17 @@ def test_live_template_fields_parse_on_every_command(parser, flag, value, field,
     assert got in expected if isinstance(expected, tuple) else got == expected
 
 
+def test_role_fsdp_cli_flags_parse():
+    from swift.dev.cli.rl import parse_rl_configs
+
+    configs = parse_rl_configs([
+        '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'grpo', '--ref_fsdp', 'fsdp2',
+        '--teacher_fsdp', 'none', '--critic_fsdp', 'off'
+    ])
+    rl = configs['rl_config']
+    assert (rl.ref_fsdp, rl.teacher_fsdp, rl.critic_fsdp) == ('fsdp2', 'none', 'off')
+
+
 def test_removed_option_list_names_no_live_config_field():
     """A removed-option entry must not name a live field of a Config the SAME command builds:
     ``REMOVED_OPTION_FIELDS`` rides every command (no live field of any atomic Config), while

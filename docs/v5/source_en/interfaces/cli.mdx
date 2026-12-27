@@ -95,7 +95,7 @@ There are 11 axes; `sp` is a flag without a number:
 
 How the other components get their layout, by sampler placement:
 
-- **The sampler shares the trainer's GPUs** (`--sampler_mode colocate`): a component without a layout of its own takes the trainer's, and the sampler defaults to one replica per card.
+- **The sampler shares the trainer's GPUs** (`--sampler_mode colocate`): a component without a layout of its own takes the trainer's, and the sampler inherits the trainer's tp/pp while using the remaining cards as dp replicas.
 - **The components use different GPUs** (`--sampler_mode standalone`, also the default when `--sampler_mode` is not given): every component that holds GPUs must name its own layout; a missing one is an error that lists what is missing.
 
 Without `--parallel_spec` the trainer uses every visible device, data parallel only. That covers colocate, where every component shares those cards; without colocation the sampler owns other cards, so the trainer's layout has to be written.
@@ -556,11 +556,13 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
 - 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'rft', 'real'. Default: 'dpo'.
 - ref_model: id or path of the reference model. Needs to be passed when using dpo, kto, ppo, grpo, etc. with full-parameter training. Default: None, set to `--model`.
 - ref_adapters: list of adapter paths of the reference model. When using LoRA weights produced by SFT for DPO/KTO/GRPO, set `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`. When resuming training in that scenario, set `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`. Default: `[]`.
-- ref_model_type: same as model_type, acting on the reference model. Default: None.
-- ref_model_revision: same as model_revision, acting on the reference model. Default: None.
+- ref_model_type: model type override for the reference model. If this option is omitted and `--ref_model` specifies a different model ID or path from `--model`, the reference model type is detected automatically.
+- ref_model_revision: revision override for the reference checkpoint. If this option is omitted and `--ref_model` specifies a different model ID or path from `--model`, the reference model uses its own default revision.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it. With `--sync_ref_model` the reference has to share the policy's sharding: None then inherits the policy's layout, and a written one must describe the same layout.
+- ref_fsdp: [v5] FSDP selector for the separately built frozen reference ('fsdp2' or a custom config file path). Default: None, which inherits the trainer's `--fsdp` / `--fsdp_config`; `'none'`/`'off'` disables FSDP for the reference. With `--sync_ref_model`, an explicit value must match the policy's FSDP selection.
 - offload_ref_model: [v5] move the frozen reference model of dpo/kto to the CPU between its logps forwards. With `--sampler_mode colocate` the reference shares the trainer's cards, so one card holds a full-parameter run: `--sampler_mode colocate --offload_ref_model true`. Needs a separately built reference (full-parameter tuning, or `--ref_adapters`); refused otherwise and under `--mode remote`. Default: False.
 - critic_parallel_spec: [v5] parallel spec of the critic (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it.
+- critic_fsdp: [v5] FSDP selector for the trainable PPO value critic ('fsdp2' or a custom config file path). Default: None, which inherits the trainer's `--fsdp` / `--fsdp_config`; `'none'`/`'off'` disables FSDP for the critic.
 - 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
 - max_completion_length: maximum number of generated tokens. Default: 512. `--response_length` on the command line is its alias. In multi-turn training, the generation length per turn is controlled by `max_new_tokens`. The two are independent.
 - label_smoothing: label smoothing coefficient of DPO. Default: 0.
@@ -677,9 +679,10 @@ The teacher model arguments are used in gkd, rft, and grpo (OPD-RL, RLSD, SDAR).
 - teacher_backend: [v5] teacher scoring backend: 'sampler' or 'model'. Default: 'sampler'. Full-vocab GKD (gkd_logits_topk unset) must explicitly select 'model'.
 - teacher_model: list of teacher model ids or paths. Multiple teachers are routed per sample by teacher_tags; they are never mixed with weights. Default: None.
 - teacher_adapters: list of LoRA weight paths loaded by teacher_model. Default: `[]`. When specified explicitly together with teacher_model, an independent frozen teacher model is loaded even if teacher_model and model are the same, instead of reusing by disabling the adapter.
-- teacher_model_type: same as model_type, acting on the teacher model. Default: None.
-- teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
-- teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which uses the training model's deepspeed configuration.
+- teacher_model_type: model type override for the teacher model. If this option is omitted, the model type is detected automatically for each teacher in `--teacher_model` whose model ID or path differs from `--model`.
+- teacher_model_revision: revision override for the teacher checkpoint. If this option is omitted, each teacher in `--teacher_model` whose model ID or path differs from `--model` uses its own default revision.
+- teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which disables DeepSpeed for the teacher (it does not inherit the trainer's `deepspeed` setting); an explicit value takes precedence over an inherited `--fsdp`.
+- teacher_fsdp: FSDP selector for a separately loaded, frozen Transformers teacher in GKD. Set `--rl_type gkd`, `--teacher_backend model`, and `--teacher_model`. Pass `fsdp2` or a custom configuration file path. Default: None, which inherits the trainer's `--fsdp` / `--fsdp_config`; `'none'`/`'off'` disables FSDP for the teacher. Use either `teacher_fsdp` or `teacher_deepspeed`; an explicit `teacher_deepspeed` wins over an inherited `--fsdp`.
 - offload_teacher_model: offload the model teacher to CPU between scoring forwards. Model backend only. Default: False.
 - teacher_tags: [v5] route tags positional with teacher_model, for example `'[["math"],["code"]]'`. Required only for multiple teachers; tags must be non-empty, unique, and non-overlapping.
 - teacher_tag_key: [v5] dataset column used for per-sample routing. Default: 'dataset'.
@@ -794,7 +797,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 
 - sampler_mode: GPU placement of the training process and the sampling process. 'colocate' shares the same set of GPUs, and 'standalone' uses disjoint GPUs. Default: None, that is, 'standalone'.
 - rollout_sampler: [v5] inference engine used by the standalone sampling process. Options are 'vllm', 'sglang'. Default: 'vllm'.
-- sampler_parallel_spec: [v5] parallel layout of the sampler, in the same grammar as parallel_spec, for example `tp2pp1dp2`; only tp/pp/dp are accepted (the sampler engine has no cp/ep axis). It is split into the engine selected by rollout_sampler (`vllm_tensor_parallel_size` / `vllm_pipeline_parallel_size` / `vllm_data_parallel_size`, or `sglang_tp_size` / `sglang_pp_size` / `sglang_dp_size`), so every GPU role can be laid out in one grammar. An engine knob explicitly set to a different value is an error. Default: None, which gives one replica per card under colocate and must be written without it (or the engine's own width knobs must be).
+- sampler_parallel_spec: [v5] parallel layout of the sampler, in the same grammar as parallel_spec, for example `tp2pp1dp2`; only tp/pp/dp are accepted (the sampler engine has no cp/ep axis). It is split into the engine selected by rollout_sampler (`vllm_tensor_parallel_size` / `vllm_pipeline_parallel_size` / `vllm_data_parallel_size`, or `sglang_tp_size` / `sglang_pp_size` / `sglang_dp_size`), so every GPU role can be laid out in one grammar. An engine knob explicitly set to a different value is an error. Default: None, which under colocate inherits the trainer's tp/pp, drops trainer-only axes (fsdp/cp/ep/vpp/ul/sp), and uses the remaining cards as dp replicas; without colocation it must be written (or the engine's own width knobs must be).
 - async_mode: [v5] degree of asynchrony of rollout relative to training. 'none' samples synchronously. 'one_step_off' samples with the model after the previous round's update, which speeds up training and does not support multi-turn scenarios. 'fully_async' samples fully asynchronously with training, and max_staleness limits the number of policy versions it lags behind. Default: 'none'.
 - async_generate: equivalent to `--async_mode one_step_off`. When set together with async_mode, the two must be consistent. Default: False.
 - max_staleness: [v5] under fully_async mode, the maximum number of versions that in-progress trajectories lag behind the training policy. Fixed at 1 for one_step_off. Default: 1.

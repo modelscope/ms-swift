@@ -91,6 +91,16 @@ def test_colocate_keeps_a_written_sampler_layout(monkeypatch):
     assert configs.rollout.vllm_tensor_parallel_size == 2 and configs.rollout.vllm_data_parallel_size == 1
 
 
+def test_colocate_sampler_inherits_trainer_tp_and_derives_dp(monkeypatch):
+    configs = _drive(monkeypatch, '--sampler_mode', 'colocate', '--parallel_spec', 'tp2')
+    assert configs.rollout.sampler_parallel_spec == 'tp2'
+    assert configs.rollout.vllm_tensor_parallel_size == 2 and configs.rollout.vllm_data_parallel_size == 1
+
+    configs = _drive(monkeypatch, '--sampler_mode', 'colocate', '--parallel_spec', 'dp2tp2')
+    assert configs.rollout.sampler_parallel_spec == 'tp2dp2'
+    assert configs.rollout.vllm_tensor_parallel_size == 2 and configs.rollout.vllm_data_parallel_size == 2
+
+
 def test_synced_reference_takes_the_policy_layout():
     """One argument lays out the reference: a frozen reference keeps what was written, a synced
     one (paired EMA) inherits the policy's layout, spelled either way."""

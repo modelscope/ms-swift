@@ -81,3 +81,26 @@ def test_spec_less_critic_is_single_rank_even_under_a_wide_policy():
     value_dist, _ = _capture_critic_dist(configs, None)
     assert value_dist.world_size == 1
     assert value_dist.parallel_spec == 'dp1'
+
+
+def test_critic_fsdp_inherits_overrides_and_can_be_disabled():
+    policy = DistributedConfig(backend='hf', mode='ray', fsdp='fsdp2', fsdp_config={'repeat': 1})
+    configs = _configs(policy, None)
+    value_dist, _ = _capture_critic_dist(configs, None)
+    assert value_dist.fsdp == 'fsdp2' and value_dist.fsdp_config == {'repeat': 1}
+
+    configs.rl.critic_fsdp = 'custom.json'
+    value_dist, _ = _capture_critic_dist(configs, None)
+    assert value_dist.fsdp == 'custom.json' and value_dist.fsdp_config == {'repeat': 1}
+
+    configs.rl.critic_fsdp = 'none'
+    value_dist, _ = _capture_critic_dist(configs, None)
+    assert value_dist.fsdp is None and value_dist.fsdp_config is None
+
+
+def test_critic_fsdp_explicit_override_clears_inherited_deepspeed():
+    policy = DistributedConfig(backend='hf', mode='ray', deepspeed='zero2')
+    configs = _configs(policy, None)
+    configs.rl.critic_fsdp = 'fsdp2'
+    value_dist, _ = _capture_critic_dist(configs, None)
+    assert value_dist.fsdp == 'fsdp2' and value_dist.deepspeed is None

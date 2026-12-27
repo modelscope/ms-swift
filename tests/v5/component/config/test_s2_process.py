@@ -453,6 +453,50 @@ def test_rlhf_ref_model_derivation():
     assert rl.ref_model == 'm' and rl.ref_model_type == 'qwen2'
 
 
+@pytest.mark.parametrize('ref_model', [None, 'policy-id', '/cache/policy', 'ref-id'])
+def test_rlhf_ref_model_derives_metadata_only_for_policy_checkpoint(ref_model):
+    model = ModelConfig(model='/cache/policy', model_type='qwen3', model_revision='policy-revision')
+    model._model_id_or_path = 'policy-id'
+    rl = RLConfig(rl_type='dpo', ref_model=ref_model)
+
+    _derive_rl_ref_model(model, None, rl)
+
+    assert rl.ref_model == (ref_model or model.model)
+    expected = (None, None) if ref_model == 'ref-id' else ('qwen3', 'policy-revision')
+    assert (rl.ref_model_type, rl.ref_model_revision) == expected
+
+
+def test_same_checkpoint_checks_scheme_prefix_path_and_revision(tmp_path):
+    policy_dir = tmp_path / 'policy'
+    policy_dir.mkdir()
+    model = ModelConfig(
+        model=str(policy_dir), model_type='qwen3', model_revision='v1')
+    model._model_id_or_path = 'org/policy-id'
+    model._model_scheme = 'ms'
+
+    assert model._is_same_checkpoint('org/policy-id/')
+    assert model._is_same_checkpoint('ms://org/policy-id')
+    assert model._is_same_checkpoint(str(policy_dir))
+    assert model._is_same_checkpoint('org/policy-id', model_revision='v1')
+    assert model._is_same_checkpoint('org/policy-id', model_revision=None)
+
+    assert not model._is_same_checkpoint('hf://org/policy-id')
+    assert not model._is_same_checkpoint('org/policy-id', model_revision='v2')
+    assert not model._is_same_checkpoint('org/policy-id:sub')
+    assert not model._is_same_checkpoint('org/other-id')
+    assert not model._is_same_checkpoint('org/policy-id', model_type='qwen2')
+
+
+def test_rlhf_ref_model_does_not_inherit_metadata_for_other_revision():
+    model = ModelConfig(model='/cache/policy', model_type='qwen3', model_revision='policy-revision')
+    model._model_id_or_path = 'policy-id'
+    rl = RLConfig(rl_type='dpo', ref_model='policy-id', ref_model_revision='other-revision')
+
+    _derive_rl_ref_model(model, None, rl)
+
+    assert (rl.ref_model_type, rl.ref_model_revision) == (None, 'other-revision')
+
+
 def test_grpo_reward_defaults():
     """kl_in_reward only for the reinforce-family estimators; scale_rewards follows the
     per-estimator table."""
@@ -553,7 +597,16 @@ def test_resolve_model_snapshots_and_keeps_id(monkeypatch):
     _resolve_model(model, DatasetConfig())
     assert model.model == '/cache/models/m'
     assert model._model_id_or_path == 'm'
+    assert model._model_scheme == 'ms'
     assert calls == [('m', 'v2')]
+    # An explicit hub scheme is recorded on resolution too.
+    model = ModelConfig(model='hf://m')
+    _resolve_model(model, DatasetConfig())
+    assert model._model_id_or_path == 'm' and model._model_scheme == 'hf'
+    # Without a recorded scheme, an explicit role scheme is treated conservatively as different.
+    manual = ModelConfig(model='/cache/policy')
+    manual._model_id_or_path = 'policy-id'
+    assert not manual._is_same_checkpoint('hf://policy-id')
     # an empty model is a no-op
     model = ModelConfig()
     _resolve_model(model, None)
@@ -859,6 +912,63 @@ def test_colocate_sampler_defaults_to_one_replica_per_card():
     )
     assert rollout.sampler_parallel_spec == 'dp2'
     assert rollout.vllm_data_parallel_size == 2
+
+
+@pytest.mark.parametrize(
+    'trainer_spec, expected_sampler_spec, expected_dp',
+    [
+        ('dp2', 'dp2', 2),
+        ('fsdp2', 'dp2', 2),
+        ('tp2', 'tp2', 1),
+        ('tp2pp2', 'tp2pp2', 1),
+        ('dp2tp2', 'tp2dp2', 2),
+        ('fsdp2tp2', 'tp2dp2', 2),
+        ('tp2cp2', 'tp2dp2', 2),
+        ('vpp2pp2', 'pp2', 1),
+        ('tp2ep2', 'tp2', 1),
+        ('tp2sp', 'tp2', 1),
+    ],
+)
+def test_colocate_sampler_projects_trainer_layout(trainer_spec, expected_sampler_spec, expected_dp):
+    """Keep trainer tp/pp, drop trainer-only axes, and use the remaining cards as dp replicas."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec=trainer_spec),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == expected_sampler_spec
+    assert rollout.vllm_data_parallel_size == expected_dp
+
+
+def test_colocate_sampler_uses_axis_knobs_and_rejects_untileable_world_size():
+    from types import SimpleNamespace
+
+    from swift.dev.config.process import colocate_sampler_parallel_spec
+
+    knobbed = SimpleNamespace(world_size=4, parallel_axes={'tp_size': 2}, layout_spec='tp2')
+    assert colocate_sampler_parallel_spec(knobbed) == 'tp2dp2'
+    untileable = SimpleNamespace(world_size=3, parallel_axes={'tp_size': 2}, layout_spec='tp2')
+    with pytest.raises(ValueError, match='not divisible by'):
+        colocate_sampler_parallel_spec(untileable)
+
+
+def test_colocate_sampler_keeps_an_explicit_engine_width_knob():
+    rollout = _explicit(RolloutConfig(sampler_mode='colocate'), 'vllm_tensor_parallel_size')
+    rollout.vllm_tensor_parallel_size = 2
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='tp2pp2'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec is None
+    assert rollout.vllm_tensor_parallel_size == 2
 
 
 def test_colocate_sampler_spec_leaves_an_engine_it_cannot_split_to_validation():

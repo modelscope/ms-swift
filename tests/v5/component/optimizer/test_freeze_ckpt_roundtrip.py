@@ -92,6 +92,7 @@ def test_teacher_config_roundtrip_through_restore(tmp_path):
     assert args['lmbda'] == 0.5
     assert args['teacher_deepspeed'] == 'zero2'
     assert args['offload_teacher_model'] is True
+    assert 'teacher_fsdp' not in args and 'ref_fsdp' not in args and 'critic_fsdp' not in args
 
     reader_rl = RLConfig(rl_type='gkd')
     configs = [ModelConfig(model=ckpt), reader_rl, CheckpointConfig()]
@@ -102,6 +103,30 @@ def test_teacher_config_roundtrip_through_restore(tmp_path):
     assert reader_rl.lmbda == 0.5
     assert reader_rl.teacher_deepspeed == 'zero2'
     assert reader_rl.offload_teacher_model is True
+
+
+def test_role_fsdp_fields_roundtrip_through_restore(tmp_path):
+    ckpt = str(tmp_path)
+    writer_rl = RLConfig(
+        rl_type='gkd',
+        teacher_model=['teacher'],
+        teacher_backend='model',
+        teacher_fsdp='fsdp2',
+        ref_fsdp='fsdp2',
+        critic_fsdp='none')
+    write_ckpt_args_json(ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl)
+    with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
+        args = json.load(f)
+    assert args['teacher_fsdp'] == 'fsdp2'
+    assert args['ref_fsdp'] == 'fsdp2'
+    assert args['critic_fsdp'] == 'none'
+
+    reader_rl = RLConfig(rl_type='gkd')
+    configs = [ModelConfig(model=ckpt), reader_rl, CheckpointConfig()]
+    _restore_checkpoint_args(configs, default_load_args=True)
+    assert reader_rl.teacher_fsdp == 'fsdp2'
+    assert reader_rl.ref_fsdp == 'fsdp2'
+    assert reader_rl.critic_fsdp == 'none'
 
 
 def test_gkd_temperature_roundtrip_through_restore(tmp_path):

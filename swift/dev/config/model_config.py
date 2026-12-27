@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -78,3 +79,67 @@ class ModelConfig(Config):
     fp8_amax_history_len: int = 1024
     # 'max' is legacy's default; megatron's is 'most_recent' (same rationale as above).
     fp8_amax_compute_algo: Literal['most_recent', 'max'] = 'max'
+
+    @staticmethod
+    def _split_model_ref(value: str) -> tuple:
+        """Split a model reference into ``(scheme, kind, normalized_id)``.
+
+        ``scheme`` is the explicit hub/protocol prefix (``hf`` / ``ms`` / ``oss`` ...), ``kind``
+        distinguishes a filesystem path from a portable hub id, and local paths are normalized so
+        equivalent spellings compare equal. A hub id keeps its ``:subfolder`` suffix because that
+        selects a different checkpoint inside the repository.
+        """
+        from swift.dev.utils.hub import split_hub_scheme
+
+        text = str(value).strip()
+        scheme_hf, bare = split_hub_scheme(text)
+        if scheme_hf is not None:
+            scheme = 'hf' if scheme_hf else 'ms'
+        else:
+            scheme_name, sep, _ = text.partition('://')
+            if sep and scheme_name:
+                scheme = scheme_name.lower()
+                bare = text
+            else:
+                scheme = None
+                bare = text
+        expanded = os.path.expanduser(bare)
+        if os.path.isabs(expanded) or expanded.startswith(('./', '../')) or os.path.exists(expanded):
+            return scheme, 'path', os.path.normcase(os.path.normpath(os.path.abspath(expanded)))
+        return scheme, 'id', bare.rstrip('/')
+
+    def _is_same_checkpoint(
+        self,
+        model_id: Optional[str],
+        *,
+        model_revision: Optional[str] = None,
+        model_type: Optional[str] = None,
+    ) -> bool:
+        """Whether ``model_id`` names the policy's own checkpoint (same reference and revision).
+
+        A missing role revision inherits the policy's, so only an explicit mismatch is different.
+        The comparison strips hub schemes (while refusing conflicting explicit schemes), normalizes
+        local paths, keeps any subfolder suffix, and honors a conflicting explicit ``model_type``.
+        """
+        if not model_id:
+            return False
+        if model_type is not None and self.model_type is not None and model_type != self.model_type:
+            return False
+        effective_revision = self.model_revision if model_revision is None else model_revision
+        if str(effective_revision) != str(self.model_revision):
+            return False
+        candidate_scheme, candidate_kind, candidate_id = self._split_model_ref(model_id)
+        stored_scheme = getattr(self, '_model_scheme', None)
+        for reference in (self.model, getattr(self, '_model_id_or_path', None)):
+            if not reference:
+                continue
+            policy_scheme, policy_kind, policy_id = self._split_model_ref(reference)
+            if candidate_kind != policy_kind or candidate_id != policy_id:
+                continue
+            if candidate_scheme and policy_scheme and candidate_scheme != policy_scheme:
+                continue
+            if candidate_scheme and not policy_scheme and candidate_kind == 'id':
+                if not stored_scheme or candidate_scheme != str(stored_scheme).lower():
+                    continue
+            return True
+        return False
