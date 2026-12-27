@@ -100,8 +100,7 @@ class Ling3AgentTemplate(BaseAgentTemplate):
         assistant_content: str,
         tool_messages,
     ) -> Tuple[str, 'Prompt']:
-        with_action = (self.keyword.action in assistant_content and self.keyword.action_input in assistant_content)
-        if with_action:
+        if self._has_react_action(assistant_content):
             return super()._format_tool_responses(assistant_content, tool_messages)
         # Close assistant turn, open OBSERVATION, then re-open ASSISTANT.
         # chat_sep is NOT added when next query is tool, so we must include <|role_end|>.

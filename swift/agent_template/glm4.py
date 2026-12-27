@@ -50,8 +50,7 @@ class ChatGLM4AgentTemplate(BaseAgentTemplate):
         assistant_content: str,
         tool_messages,
     ) -> Tuple[str, 'Prompt']:
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
-        if with_action:
+        if self._has_react_action(assistant_content):
             return super()._format_tool_responses(assistant_content, tool_messages)
         res = ['\n']
         for i, tool_message in enumerate(tool_messages):
@@ -146,8 +145,7 @@ class GLM4_5AgentTemplate(BaseAgentTemplate):
         assistant_content: str,
         tool_messages,
     ) -> Tuple[str, 'Prompt']:
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
-        if with_action:
+        if self._has_react_action(assistant_content):
             return super()._format_tool_responses(assistant_content, tool_messages)
         if self.model_type == 'glm4_5':
             res = []

@@ -67,8 +67,7 @@ class FlintAgentTemplate(GLM4_5AgentTemplate):
         return ''.join(tool_calls) + '<|observation|>'
 
     def _format_tool_responses(self, assistant_content: str, tool_messages) -> Tuple[str, 'Prompt']:
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
-        if with_action:
+        if self._has_react_action(assistant_content):
             return super(GLM4_5AgentTemplate, self)._format_tool_responses(assistant_content, tool_messages)
         res = []
         for tool_message in tool_messages:

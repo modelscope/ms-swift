@@ -1479,7 +1479,7 @@ class Template(ProcessorMixin):
                     user_end += 1
                 # Keep tool results and follow-ups in one query so the pairwise encoder still sees
                 # (query, assistant).
-                is_react = agent.keyword.action in pre_content and agent.keyword.action_input in pre_content
+                is_react = agent._has_react_action(pre_content)
                 if user_end > i + 1 and self.use_chat_template:
                     if is_react and agent.uses_react_tool_responses:
                         merged = agent._format_react_tool_user_followup(tool_content, messages[i + 1:user_end])

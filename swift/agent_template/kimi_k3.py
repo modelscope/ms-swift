@@ -131,11 +131,10 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
         assistant_content,
         tool_messages,
     ) -> Tuple[str, 'Prompt']:
+        if self._has_react_action(assistant_content):
+            return super()._format_tool_responses(assistant_content, tool_messages)
         contents = assistant_content if isinstance(assistant_content, list) else [assistant_content]
         joined = ''.join(c for c in contents if isinstance(c, str))
-        with_action = self.keyword.action in joined and self.keyword.action_input in joined
-        if with_action:
-            return super()._format_tool_responses(assistant_content, tool_messages)
         # `tool`/`index` attributes are resolved from the preceding assistant tool calls,
         # in call order (aligned with the `tool_index` enumeration in encoding_k3.py).
         names = re.findall(r'<\|open\|>call tool="(.*?)" index="\d+"<\|sep\|>', joined)

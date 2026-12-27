@@ -167,13 +167,12 @@ class Gemma4AgentTemplate(BaseAgentTemplate):
         assistant_content: Union[str, List[str]],
         tool_messages,
     ) -> Tuple[Union[str, List[str]], 'Prompt']:
+        if self._has_react_action(assistant_content):
+            return super()._format_tool_responses(assistant_content, tool_messages)
         if isinstance(assistant_content, list):
             # Keep merged assistant segments aligned with their loss/loss_scale entries.
             last_content, res = self._format_tool_responses(assistant_content[-1], tool_messages)
             return assistant_content[:-1] + [last_content], res
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
-        if with_action:
-            return super()._format_tool_responses(assistant_content, tool_messages)
         # If the model hallucinated a trailing `<|tool_response>` opener (e.g. when stop
         # tokens were not configured), strip it so the rendered turn does not contain
         # `<|tool_response><|tool_response>response:...`.
