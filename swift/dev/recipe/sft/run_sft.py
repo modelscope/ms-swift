@@ -4,7 +4,6 @@ from __future__ import annotations
 from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
-from swift.dev.config.adapter_config import has_adapter
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.supervised import run_supervised
@@ -413,7 +412,10 @@ def run_decision(
     def wire(handler) -> None:
         _bind_temperature_calibration(handler, cluster.template, cluster.model, cluster.eval_dataloader, micro_step_fn,
                                       train_config.eval_iters)
-        _bind_decision_checkpoint(handler, cluster.model, has_adapter(tuner_config))
+        # Meta-only: the head WEIGHTS ride the unified checkpoint (adapter modules_to_save keys for a
+        # LoRA run, model state_dict for full finetune) via twinkle's save; the callback persists only
+        # the scoring_head.json constructor/calibration metadata beside them.
+        _bind_decision_checkpoint(handler, cluster.model, save_weights=False)
 
     return run_supervised(
         cluster,

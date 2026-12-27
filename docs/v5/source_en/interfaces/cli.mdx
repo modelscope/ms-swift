@@ -275,7 +275,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
   - Note: `all-linear` of an LLM automatically finds all linear layers except lm_head. For multimodal LLMs, the default is to attach only on the LLM, controlled by `freeze_llm`, `freeze_vit`, and `freeze_aligner`.
 - 🔥target_regex: use a regular expression to specify the modules the tuner attaches to. When passed, `target_modules` is ignored. Default: None.
 - target_parameters: list of parameter names to replace with LoRA. Similar to `target_modules`, but takes parameter names. Applies when MoE layers do not use nn.Linear. Requires `lora_dropout` of 0. Default: None.
-- 🔥modules_to_save: extra original model modules that are trained and saved after the tuner is attached. Default: `[]`, for example `--modules_to_save embed_tokens lm_head`. The weights are saved in `adapter_model.safetensors`.
+- 🔥modules_to_save: extra original model modules that are trained and saved after the tuner is attached. Default: `[]`, for example `--modules_to_save embed_tokens lm_head`. The weights are saved in `adapter_model.safetensors`. For a `seq_cls`/`reranker` run the classification head name is added automatically (the family's native head, e.g. `score`), so the trained head rides the adapter as `modules_to_save` keys. Under `--mode remote` an explicit `--modules_to_save` is accepted only for classification/scoring head names; the server host binds the readout head from `--task_type` and saves it in the same unified format.
 - 🔥lora_rank: Default: `8`.
 - 🔥lora_alpha: Default: `32`.
 - lora_dropout: Default: `0.05`.
