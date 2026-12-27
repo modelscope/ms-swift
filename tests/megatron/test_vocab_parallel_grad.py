@@ -164,6 +164,37 @@ class TestVocabParallelGrad(unittest.TestCase):
 
         self._assert_matches('logps+entropy', ref, sharded, shard_output=False)
 
+    def test_topk_gkd_does_not_save_active_vocab_shards(self):
+        from swift.megatron.trainers.gkd_utils import tp_gather_topk, tp_gather_topk_rows
+        from swift.rlhf_trainers.gkd_loss import TeacherOutput, gkd_loss
+
+        # Keep K small relative to each local shard. Include both sides of every shard boundary.
+        width = max(1024, self.world * 256)
+        logits = self.full.repeat(1, 1, width * self.world // VOCAB).requires_grad_()
+        ids = torch.arange(self.world, device=logits.device) * width
+        ids = torch.cat([ids, ids + width - 1]).expand(BATCH, SEQ, -1)
+        scores = self.teacher.repeat(1, 1, self.world)[..., :ids.shape[-1]].clone()
+        scores[0, 0] = -torch.inf
+        teacher = TeacherOutput(topk_logprobs=scores, topk_indices=ids, labels=self.labels)
+        expected, count = gkd_loss(logits, teacher, self.labels, BETA, 1.)
+        expected_grad, = torch.autograd.grad(expected, logits)
+        rank_slice = slice(self.rank * width, (self.rank + 1) * width)
+        local = logits[..., rank_slice].detach().requires_grad_()
+        saved = []
+
+        def record(tensor):
+            saved.append(tensor.shape)
+            return tensor.detach()
+
+        with torch.autograd.graph.saved_tensors_hooks(record, lambda x: x):
+            total, n = gkd_loss(
+                local, teacher, self.labels, BETA, 1., gather_fn=tp_gather_topk, gather_rows_fn=tp_gather_topk_rows)
+        grad, = torch.autograd.grad(total, local)
+        torch.testing.assert_close(n, count)
+        torch.testing.assert_close(total, expected)
+        torch.testing.assert_close(grad, expected_grad[..., rank_slice])
+        self.assertNotIn((int(n), width), saved)
+
     def test_jsd_matches_reference(self):
         """The GKD consumer: log_softmax and kl_div composed as swift's jsd_loss does."""
         from swift.megatron.trainers.vocab_parallel_utils import vocab_parallel_kl_div, vocab_parallel_log_softmax
