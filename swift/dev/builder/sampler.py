@@ -441,7 +441,10 @@ def _build_openai_sampler(model_config: 'ModelConfig', template: Any, is_pooling
 
     No engine and no local model: ``model`` is the name the server routes on, and the server
     applies its own chat template. A reply carries token ids only when a local ``template`` is
-    passed; logprobs are None. Pooling and local LoRA have no OpenAI surface.
+    passed; logprobs are None. Pooling has no OpenAI surface. ``adapters`` are SERVER-side LoRA
+    references (a ``twinkle://`` checkpoint or a served weight directory), not a local engine load:
+    the rollout forwards each generation's ``adapter_path`` as the request's ``adapter_uri`` and the
+    gateway applies the served adapter, so nothing is loaded here.
     """
     from twinkle_agentic.protocol.api_sampler import APISampler
     from twinkle_agentic.protocol.openai import OpenAI
@@ -450,10 +453,6 @@ def _build_openai_sampler(model_config: 'ModelConfig', template: Any, is_pooling
         raise ValueError('backend="openai" cannot serve the pooling task_type='
                          f'{model_config.task_type!r}: the OpenAI API generates text only. Run pooling locally, or '
                          "serve it through the gateway's OpenAI-compatible /embeddings route.")
-    if adapters:
-        raise ValueError(f'backend="openai" received local adapters {adapters!r}: a local adapter directory cannot '
-                         'load into a served model. Serve the merged or LoRA-loaded model with `swift deploy` and '
-                         'point --infer_url at it, or run the local backends.')
     if not base_url:
         raise ValueError('backend="openai" needs --infer_url: the OpenAI-compatible base_url of the served model '
                          '(e.g. http://127.0.0.1:8100/v1, a `swift deploy` or any OpenAI server).')

@@ -402,6 +402,11 @@ def _resolve_adapters(tuner_config: Optional['TunerConfig'], dataset_config: Opt
         name, path = split_served_name(adapter)
         # `hf://` / `ms://` on an adapter path picks the hub explicitly; the default follows --use_hf.
         scheme_hf, path = split_hub_scheme(path)
+        if path.startswith('twinkle://'):
+            # A server-side checkpoint reference (e.g. a served LoRA the gateway applies via
+            # adapter_uri): the serving endpoint resolves it, not a local/hub download.
+            resolved.append(f'{name}={path}' if name else path)
+            continue
         local = safe_snapshot_download(
             path, use_hf=scheme_hf if scheme_hf is not None else default_hf, hub_token=hub_token)
         resolved.append(f'{name}={local}' if name else local)

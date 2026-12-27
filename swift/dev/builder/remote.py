@@ -25,17 +25,41 @@ logger = get_logger()
 _READOUT_MICRO_BATCH_KEYS = ('micro_batch_size', 'max_tokens_per_micro_batch')
 
 
+def _wire_input_messages(inputs: Any) -> Any:
+    """Convert encoded entries' internal messages to the OpenAI form the HTTP wire speaks.
+
+    Encoded features retain swift's internal ``tool_call``/``tool_response`` messages, but the
+    server validates ``inputs`` against the OpenAI-role ``WireMessage`` schema. Packed groups
+    (lists) recurse; entries already in OpenAI form pass through unchanged (idempotent).
+    """
+    from swift.dev.template.utils import denormalize_messages
+
+    def convert(entry: Any) -> Any:
+        if isinstance(entry, list):
+            return [convert(item) for item in entry]
+        if isinstance(entry, dict) and entry.get('messages'):
+            return {**entry, 'messages': denormalize_messages(entry['messages'])}
+        return entry
+
+    if isinstance(inputs, list):
+        return [convert(entry) for entry in inputs]
+    return inputs
+
+
 def _remote_forward_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize record-level readouts onto the remote host's whole-batch path.
 
     Token-level readouts use the shared unpack/merge path and keep the caller's micro-batch knobs;
-    only record-level labels/decision_meta need the attached-head restriction.
+    only record-level labels/decision_meta need the attached-head restriction. Encoded ``inputs``
+    also have their internal messages folded back to the OpenAI wire form (see _wire_input_messages).
     """
     from twinkle.processor.tasks import get_task_spec
 
     spec = get_task_spec(kwargs.get('task', 'causal_lm'))
     if spec.readout and not spec.token_level_labels:
-        return {key: value for key, value in kwargs.items() if key not in _READOUT_MICRO_BATCH_KEYS}
+        kwargs = {key: value for key, value in kwargs.items() if key not in _READOUT_MICRO_BATCH_KEYS}
+    if kwargs.get('inputs') is not None:
+        kwargs = {**kwargs, 'inputs': _wire_input_messages(kwargs['inputs'])}
     return kwargs
 
 
