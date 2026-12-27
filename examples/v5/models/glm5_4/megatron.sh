@@ -7,8 +7,9 @@ export USE_SWIFT_V5=1
 # --expert_model_parallel_size and the node count, this single-node layout is a template.
 # Prerequisites: a megatron-core build + mcore-bridge registering `glm_loop`; GLM-5.4 V1
 # trains the text tower only (vision tower ignored with a warning).
-# V1 layout guards: pipeline_model_parallel_size=1 and context_parallel_size=1 (loop regions and
-# cross-cycle KV banks do not cross ranks); TP>1 needs sequence_parallel (AbsorbedMLA).
+# V1 layout guards: pipeline_model_parallel_size=1 (loop regions and cross-cycle KV banks do not
+# cross ranks); context_parallel_size>1 needs --cp_comm_type allgather (zigzag layout); TP>1 needs
+# sequence_parallel (AbsorbedMLA).
 # MTP: omit --mtp_num_layers to disable it; pass --mtp_num_layers 1 (single non-shared step) to train the head.
 # The cycle-1 two-bank attention uses the chunked PyTorch sparse fallback (dsa_kernel_backend=none
 # only; cudnn/tilelang are rejected in V1).

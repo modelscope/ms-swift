@@ -5,8 +5,9 @@ export USE_SWIFT_V5=0
 # Prerequisites: mcore-bridge registering `glm_loop` (text tower only in V1; the vision tower
 # weights are ignored with a warning). mcore-bridge registers the `glm_loop` AutoConfig classes
 # through swift's loader; keep `--mtp_num_layers 0` (set 1 for the single non-shared MTP step).
-# V1 layout guards: pipeline_model_parallel_size=1 and context_parallel_size=1; TP>1 requires
-# sequence_parallel (AbsorbedMLA). The cycle-1 two-bank attention uses the chunked PyTorch sparse
+# V1 layout guards: pipeline_model_parallel_size=1; context parallelism (context_parallel_size>1)
+# needs --cp_comm_type allgather (zigzag layout); TP>1 requires sequence_parallel (AbsorbedMLA).
+# The cycle-1 two-bank attention uses the chunked PyTorch sparse
 # fallback (dsa_kernel_backend=none only; cudnn/tilelang are rejected in V1).
 #
 # Layout (tp2 ep4 on 8 ranks, pp1 cp1): tp pairs share attention/MLP weights; each EP rank holds
