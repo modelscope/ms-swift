@@ -120,7 +120,7 @@ def test_seq_strategy_drops_an_all_padding_row_instead_of_scoring_it_perfect():
 def test_seq_strategy_with_cu_seqlens_scores_each_packed_sequence_separately():
     """Under padding-free packing the row is several sequences, so ``cu_seqlens`` is what delimits them."""
     result = compute_acc(
-        np.array([[1, 2, 3, 0]]), np.array([[0, 1, 2, 3]]), acc_strategy='seq', cu_seqlens=np.array([0, 2, 3]))
+        np.array([[1, 2, 3, 0]]), np.array([[0, 1, 2, 3]]), acc_strategy='seq', cu_seqlens=np.array([0, 2, 4]))
     assert list(result) == ['seq_acc']
     assert [bool(x) for x in result['seq_acc']] == [True, True]
 
