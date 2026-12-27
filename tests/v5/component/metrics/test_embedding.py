@@ -68,6 +68,20 @@ def test_use_batch_false_keeps_each_query_to_its_own_negatives(monkeypatch):
     assert result['margin'] == pytest.approx(0.7)
 
 
+@pytest.mark.parametrize('use_batch', ['True', 'False'])
+def test_margin_does_not_broadcast_across_queries(monkeypatch, use_batch):
+    """The mean alone cannot distinguish paired differences from an all-pairs matrix."""
+    monkeypatch.setenv('INFONCE_USE_BATCH', use_batch)
+    mean = np.mean
+
+    def check_mean(values, *args, **kwargs):
+        assert np.shape(values) != (2, 2)
+        return mean(values, *args, **kwargs)
+
+    monkeypatch.setattr(np, 'mean', check_mean)
+    _infonce()._calculate_metrics(_TWO_QUERIES, _TWO_QUERY_LABELS)
+
+
 def test_hard_negatives_truncates_the_negatives(monkeypatch):
     """``INFONCE_HARD_NEGATIVES`` caps how many negatives a query is scored against; the surviving
     negatives here are all orthogonal to the anchor."""
