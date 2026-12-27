@@ -275,7 +275,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - 注意：LLM 的 `all-linear` 自动寻找除 lm_head 外的 linear；多模态 LLM 默认只在 LLM 上附加，由 `freeze_llm`，`freeze_vit`，`freeze_aligner` 控制。
 - 🔥target_regex: 用正则表达式指定 tuner 附加的模块，传入后 `target_modules` 失效。默认为 None。
 - target_parameters: 要替换为 LoRA 的参数名 list，与 `target_modules` 类似但传入参数名。MoE 层未使用 nn.Linear 时适用，需要 `lora_dropout` 为 0。默认为 None。
-- 🔥modules_to_save: 附加 tuner 后额外参与训练并保存的原模型模块。默认为 `[]`，例如 `--modules_to_save embed_tokens lm_head`，权重保存在 `adapter_model.safetensors` 中。
+- 🔥modules_to_save: 附加 tuner 后额外参与训练并保存的原模型模块。默认为 `[]`，例如 `--modules_to_save embed_tokens lm_head`，权重保存在 `adapter_model.safetensors` 中。`seq_cls`/`reranker` 训练会自动加入分类头名（家族原生头，如 `score`），训好的头以 `modules_to_save` 键随 adapter 保存。`--mode remote` 下显式 `--modules_to_save` 仅接受分类/打分头名；服务端宿主按 `--task_type` 绑定读出头并以同一统一格式保存。
 - 🔥lora_rank: 默认为 `8`。
 - 🔥lora_alpha: 默认为 `32`。
 - lora_dropout: 默认为 `0.05`。

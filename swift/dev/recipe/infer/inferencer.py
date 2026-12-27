@@ -215,16 +215,22 @@ class Inferencer(Recipe):
             if reward_adapter not in sampler_adapters:
                 sampler_adapters.append(reward_adapter)
         if self.backend == 'openai':
-            # No engine/mesh/LoRA/local model: --model is the served name and the server applies its
-            # own chat template; no template is handed downstream, so replies carry no token ids.
+            # No engine/mesh/local weights: --model is the served name and the server applies its own
+            # chat template for generation. --adapters are SERVER-side LoRA references (twinkle:// or a
+            # served weight dir) the rollout forwards as adapter_uri; nothing loads into a local engine.
+            # A token budget needs token-level accounting: build the local swift template (tokenizer
+            # only, no GPU) so the rollout uses TurnLedger and enforces max_trajectory_tokens / truncation
+            # exactly as a training rollout does. Without a budget the reply stays text-only.
+            if getattr(self.rollout_config, 'max_trajectory_tokens', None):
+                _, processor = load_model_processor(model_config)
+                template = build_template(self.template_config, processor)
             sampler = build_sampler(
                 model_config,
                 backend='openai',
-                # Passed so the builder's own refusal fires: a local adapter cannot load
-                # into a served model, and dropping the flag here would ignore it silently.
                 adapters=sampler_adapters or None,
                 base_url=infer_config.infer_url,
                 api_key=infer_config.infer_api_key,
+                template=template,
             )
         elif self.backend != 'no':
             _, processor = load_model_processor(model_config)
@@ -445,9 +451,9 @@ class Inferencer(Recipe):
             candidates = answered
             if index is not None and candidates:
                 state['prompts'] += 1
-                state['tokens'] += sum(len(candidate.get('response_token_ids') or []) for candidate in candidates)
+                state['tokens'] += sum(_generated_token_count(candidate) for candidate in candidates)
                 trajectory, ground_truth = prompt(index)
-                scores = self._score_group(candidates, rows[index], trajectory, ground_truth)
+                scores, named_orm = self._score_group(candidates, rows[index], trajectory, ground_truth)
                 out_rows = emit(
                     rows[index],
                     trajectory,
@@ -456,6 +462,7 @@ class Inferencer(Recipe):
                     scores,
                     infer_config,
                     multi_turn=multi_turn_enabled,
+                    named_orm=named_orm,
                 )
                 results.extend(out_rows)
             # Written even for empty groups: under torchrun gather every rank must enter the same
@@ -644,14 +651,15 @@ class Inferencer(Recipe):
                                          self.infer_config.metric)
 
     def _score_group(self, candidates: List[Any], row: Dict[str, Any], trajectory: Dict[str, Any],
-                     ground_truth: Optional[str]) -> Optional[List[float]]:
-        """Score one prompt's candidates -> one float each, or None when no channel is configured.
+                     ground_truth: Optional[str]) -> Tuple[Optional[List[float]], Optional[List[Dict[str, Any]]]]:
+        """Score one prompt's candidates -> (one combined float each, named ORM scores each).
 
         A scored ground truth is appended as the normalisation anchor, then trimmed back off --
-        it is never emitted as a candidate.
+        it is never emitted as a candidate. The named ORM block is the per-channel evidence the
+        multi-turn emit records as ``rewards.orm`` (the same column RL's CompletionLog reads).
         """
         if not self._scorers:
-            return None
+            return None, None
         columns = {key: value for key, value in row.items() if key != 'messages'}
         scored = [{**columns, **candidate} for candidate in candidates]
         if self.infer_config.score_ground_truth and ground_truth:
@@ -668,7 +676,9 @@ class Inferencer(Recipe):
         from swift.dev.utils.scoring import collect
 
         matrix = [list(values) for values in zip(*(collect(scorer(scored)) for scorer in self._scorers))]
-        return self._combined(matrix)[:len(candidates)]
+        orm_names = self._scorer_names[:self._orm_count]
+        named_orm = [dict(zip(orm_names, row[:self._orm_count])) for row in matrix[:len(candidates)]]
+        return self._combined(matrix)[:len(candidates)], named_orm
 
     def _combined(self, matrix: List[List[Optional[float]]]) -> List[float]:
         """The matrix's two channel blocks -> one score per candidate (weight, normalise, sum).
@@ -981,6 +991,17 @@ def _candidate_messages(candidate: Dict[str, Any]) -> List[Dict[str, Any]]:
     return copy.deepcopy(candidate['messages'])
 
 
+def _generated_token_count(candidate: Dict[str, Any]) -> int:
+    """Tokens the policy generated this episode: the positions labelled for loss (``labels != -100``).
+
+    ``response_token_ids`` is the RL-completion view (labels intersected with ``completion_mask``);
+    the chat-gateway APISampler appends demonstration turns whose mask is zero, so that view is empty
+    even though the model generated a full reply. Labels mark the generated assistant tokens in both
+    that path and the vLLM completion path, where the count equals ``len(response_token_ids)``.
+    """
+    return sum(1 for label in (candidate.get('labels') or []) if label != -100)
+
+
 def _emit_all(
     row: Dict[str, Any],
     trajectory: Dict[str, Any],
@@ -990,6 +1011,7 @@ def _emit_all(
     infer_config: 'InferConfig',
     *,
     multi_turn: bool = False,
+    named_orm: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """'all' format: one row per prompt carrying every candidate (the plain-inference / eval shape).
 
@@ -1005,6 +1027,18 @@ def _emit_all(
         # Each multi-turn candidate is a distinct trajectory (its own tool calls); ``messages`` keeps
         # only the first, so store every candidate's full trajectory rather than losing all but one.
         out['all_messages'] = [_candidate_messages(candidate) for candidate in candidates]
+        # Record the rollout's per-episode evidence in the same shape RL's CompletionLog writes, so a
+        # frozen-policy eval reads check / truncation / census identically across the two entries.
+        primary = candidates[0]
+        out['prompt'] = trajectory.get('messages')
+        rewards = dict(named_orm[0]) if named_orm else {}
+        rewards.update({k: v for k, v in (primary.get('rewards') or {}).items() if k not in ('orm', 'baseline')})
+        out['rewards'] = rewards
+        out['check_report'] = primary.get('check_report')
+        out['episode_end'] = primary.get('episode_end')
+        out['truncated'] = bool(primary.get('truncated'))
+        out['stop_reason'] = primary.get('stop_reason')
+        out['completion_length'] = _generated_token_count(primary)
     if candidates[0].get('rollout_logps'):
         # Present for a generated candidate (a cached one has none); logprobs for the response
         # this row keeps.
@@ -1027,6 +1061,7 @@ def _emit_dpo(
     infer_config: 'InferConfig',
     *,
     multi_turn: bool = False,
+    named_orm: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """'dpo' format: best-of-n chosen/rejected pairs for DPO training.
 

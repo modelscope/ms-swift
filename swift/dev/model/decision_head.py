@@ -496,9 +496,10 @@ class ScoringHead(nn.Module):
 
         weights_file, slot_file = self._resolve_head_weights(load_directory)
         meta_file = self._first_existing(load_directory, self.HEAD_META_NAME)
+        adapter_state = self._adapter_head_state(load_directory)
         has_weights = weights_file is not None
         has_meta = meta_file is not None
-        if not has_weights and not has_meta:
+        if not has_weights and not has_meta and adapter_state is None:
             return False
         meta = self._read_saved_meta(load_directory) if has_meta else None
         if has_weights:
@@ -506,6 +507,10 @@ class ScoringHead(nn.Module):
             if slot_file is not None:
                 state = self._load_task_head_slot(state, weights_file)
             self._validate_and_load(state, weights_file)
+        elif adapter_state is not None:
+            # Unified format: the head rides the adapter's modules_to_save keys (no weight sidecar).
+            own = self._restore_head_state(adapter_state, 'adapter_model.safetensors')
+            self._validate_and_load(own, 'adapter_model.safetensors')
         elif has_meta:
             state = self._extract_head_state_from_model_dir(load_directory)
             if state is not None:
@@ -542,32 +547,50 @@ class ScoringHead(nn.Module):
     def _load_task_head_slot(self, state: Dict[str, torch.Tensor], source: str) -> Dict[str, torch.Tensor]:
         """Normalize the serving host's attached-head slot export (``task_head.safetensors``).
 
-        The slot prefixes every key with ``task_head.`` and also carries the head's NON-persistent
-        buffers (verbalizer ids / ranges / calibration temperatures), which the head's own
-        ``state_dict`` omits. Strip the prefix, restore those buffers onto the head (they are the
-        trained architecture/calibration, authoritative over any factory default), and return the
-        remaining persistent state for the regular strict validation.
+        The slot prefixes every key with ``task_head.``; strip it and restore the head-relative
+        params + non-persistent buffers via :meth:`_restore_head_state`.
         """
         prefix = 'task_head.'
-        buffers = dict(self.named_buffers())
-        persistent = set(self.state_dict())
-        own: Dict[str, torch.Tensor] = {}
+        stripped: Dict[str, torch.Tensor] = {}
         for key, value in state.items():
             if not key.startswith(prefix):
                 raise ValueError(f'{source}: slot key {key!r} lacks the {prefix!r} prefix.')
-            name = key[len(prefix):]
+            stripped[key[len(prefix):]] = value
+        return self._restore_head_state(stripped, source)
+
+    def _restore_head_state(self, state: Dict[str, torch.Tensor], source: str) -> Dict[str, torch.Tensor]:
+        """Restore head-relative keys (params AND non-persistent calibration buffers: verbalizer ids /
+        ranges / temperatures, which the head's own ``state_dict`` omits). Buffers are the trained
+        architecture/calibration, authoritative over any factory default; return the persistent
+        parameter state for the regular strict validation."""
+        buffers = dict(self.named_buffers())
+        persistent = set(self.state_dict())
+        own: Dict[str, torch.Tensor] = {}
+        for name, value in state.items():
             if name in persistent:
                 own[name] = value
                 continue
             buf = buffers.get(name)
             if buf is None:
-                raise ValueError(f'{source}: slot carries {name!r}, which head {type(self).__name__} does not have; '
+                raise ValueError(f'{source}: carries {name!r}, which head {type(self).__name__} does not have; '
                                  'the adapter was trained against a different task head.')
             if tuple(buf.shape) != tuple(value.shape):
-                raise ValueError(f'{source}: slot {name!r} has shape {tuple(value.shape)}, the head buffer has '
+                raise ValueError(f'{source}: {name!r} has shape {tuple(value.shape)}, the head buffer has '
                                  f'{tuple(buf.shape)}; the adapter was trained against a different head layout.')
             buf.copy_(value.to(buf.dtype))
         return own
+
+    def _adapter_head_state(self, load_directory: str) -> Optional[Dict[str, torch.Tensor]]:
+        """Unified-format head weights carried as PEFT modules_to_save keys inside
+        ``adapter_model.safetensors`` (``base_model.model.scoring_head.<rel>``, params + non-persistent
+        buffers). None when the adapter carries no scoring_head keys (legacy sidecar checkpoint)."""
+        path = self._first_existing(load_directory, 'adapter_model.safetensors')
+        if path is None:
+            return None
+        from twinkle.model.base import read_head_adapter_state
+
+        state = read_head_adapter_state(os.path.dirname(path), ('scoring_head', ))
+        return state or None
 
     def _validate_and_load(self, state: Dict[str, torch.Tensor], source: str) -> None:
         if any(key.startswith('_output_embeddings.') for key in state):

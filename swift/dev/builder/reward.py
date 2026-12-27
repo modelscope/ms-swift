@@ -162,6 +162,7 @@ def _build_frozen_reward_model(spec: 'RewardSpec',
         role='reward',
         task=reward_model_config.task_type,
         num_labels=reward_model_config.num_labels,
+        model_config=reward_model_config,
     )
     if getattr(reward_template, 'use_model', False):
         reward_template.model = getattr(reward_model, 'model', reward_model)

@@ -235,7 +235,7 @@ model application 默认是 `causal_lm` 的基座宿主。训练序列分类、r
 | `embedding` | pooling，lm_head 置为 identity | 前向时传 `task='embedding'`，不建头 | 句向量 |
 | `generative_reranker` | 正负 token 的 logit 差 | 前向时传 `task='generative_reranker'`，不建头；正负 token 默认 `yes` / `no` | 生成式 reranker |
 
-`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端按该任务绑定对应槽位，不传则取宿主的 `task_type` 默认值；`num_labels` 只在该租户任务等于宿主默认任务时继承，reranker / value 租户需自己传。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
+`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端按该任务绑定对应槽位，不传则取宿主的 `task_type` 默认值；`num_labels` 只在该租户任务等于宿主默认任务时继承，reranker / value 租户需自己传。客户端 `modules_to_save` 若列分类/打分头名（`score`/`classifier`/`output_layer`、`task_head`/`scoring_head`）会被接受：宿主剥除这些名并把头放进槽位，其它名一律拒绝。训好的头以 `modules_to_save` 键写进 `adapter_model.safetensors`（统一 PEFT 格式，与本地原生头 adapter 一致），因此远程训与本地训的 checkpoint 可互换。
 
 ```python
 # 宿主 task_type 为 seq_cls 时
