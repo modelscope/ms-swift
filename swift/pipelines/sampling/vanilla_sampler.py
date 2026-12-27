@@ -13,6 +13,11 @@ from .utils import get_messages_md5, get_reward, normalize_rewards
 logger = get_logger()
 
 
+def _rank_candidates(orm_score, prm_score):
+    """Return indices in descending order of the combined normalized rewards."""
+    return np.argsort(prm_score + 10 * orm_score)[::-1]
+
+
 def _pop_engine_torch_dtype(engine_kwargs):
     # torch_dtype is always passed explicitly from --torch_dtype; a leftover
     # copy in engine_kwargs (the old workaround for it being ignored) would
@@ -200,16 +205,14 @@ class VanillaSampler(Sampler):
             _resps['messages'][-1]['content'] = ground_truth
             infer_requests.append(_resps)
             if self.args.orm_model is not None:
-                orm_score, _orm_mask = self.get_orm_score(infer_requests, ground_truth)
-                orm_score = normalize_rewards(orm_score)
+                raw_orm, _orm_mask = self.get_orm_score(infer_requests, ground_truth)
             else:
-                orm_score = np.array([1.0] * len(infer_requests))
+                raw_orm = np.ones(len(infer_requests))
                 _orm_mask = np.array([True] * len(infer_requests))
             if self.args.prm_model is not None:
-                prm_score, _prm_mask = self.get_prm_score(infer_requests, ground_truth)
-                prm_score = normalize_rewards(prm_score)
+                raw_prm, _prm_mask = self.get_prm_score(infer_requests, ground_truth)
             else:
-                prm_score = np.array([1.0] * len(infer_requests))
+                raw_prm = np.ones(len(infer_requests))
                 _prm_mask = np.array([True] * len(infer_requests))
 
             _mask = _orm_mask & _prm_mask
@@ -228,11 +231,20 @@ class VanillaSampler(Sampler):
                     _resps['messages'][-1]['content'] = str(positive)
                     generated.append(json.dumps(_resps, ensure_ascii=False) + '\n')
             else:
-                score = np.array(prm_score) + np.array(orm_score * 10)
-                sorted_indices = np.argsort(score)[::-1]
-                pos_indexes = sorted_indices[0:self.args.n_best_to_keep]
+                # Keep filtered responses in the rejection pool and preserve the easy-query filter.
+                orm_score = normalize_rewards(raw_orm)
+                prm_score = normalize_rewards(raw_prm)
+                sorted_indices = _rank_candidates(orm_score, prm_score)
                 neg_index = sorted_indices[-1]
-                pos_indexes = [int(i) for i in pos_indexes if _mask[i] and i != neg_index]
+                if not _mask.all():
+                    # A filtered response must neither rescale the eligible scores nor consume a top-k slot.
+                    valid_orm = normalize_rewards(raw_orm[_mask])
+                    valid_prm = normalize_rewards(raw_prm[_mask])
+                    sorted_indices = np.flatnonzero(_mask)[_rank_candidates(valid_orm, valid_prm)]
+                    # Compare two eligible responses on the same scale to avoid reversing the preference.
+                    if _mask[neg_index]:
+                        neg_index = sorted_indices[-1]
+                pos_indexes = sorted_indices[sorted_indices != neg_index][:self.args.n_best_to_keep].tolist()
                 logger.info(
                     f'orm:{orm_score}, prm:{prm_score}, positive index: {pos_indexes}, negative index: {neg_index}')
                 if self.args.easy_query_threshold is not None and sum([score > 0 for score in orm_score]) - 1 >= int(

@@ -37,8 +37,8 @@ USE_SWIFT_V5=0 swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sa
 ```
 
 A `jsonl` file with a timestamp as the filename will be generated in the `sample_output` directory of the current folder. This file **will contain at most** 10 lines, each representing a complete `messages` format data.
-> The reason it contains at most 10 lines is that although 5 data points are processed in total, and 2 are kept for each data point (`n_best_to_keep`), ORM may fail some validations, and failed data will not be retained in the file.
-> Additionally, after adding `--prm_model` or `--orm_model`, the file format is slightly different and includes a `rejected_response` key, which contains the responses with the lowest PRM scores.
+> Each query yields up to `n_best_to_keep` positive responses. Candidates (including the reference answer) must pass each enabled check (ORM score above zero, PRM score above `prm_threshold`). The sampler normalizes each channel over eligible candidates and ranks them by descending `10 × ORM + PRM`.
+> To choose `rejected_response`, the sampler first finds the lowest combined score after normalizing over all candidates. If that response fails a threshold check, it becomes the negative. If it passes, the sampler takes the last response in the eligible ranking. The negative is excluded from the positives.
 
 ## Customizing PRM or ORM
 
