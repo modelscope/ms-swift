@@ -159,6 +159,9 @@ class RolloutConfig(Config):
     # Name of a 'harness' plugin that runs an external agent program per episode (codex,
     # ms_agent, or your own via --external_plugins); None rolls out with the built-in tool loop.
     harness: Optional[str] = None
+    # Wall-clock seconds before the harness agent program is killed (the only bound on a harness
+    # episode); None takes the CliAgent default (1800). Raise it for long trajectories (e.g. 128K).
+    harness_timeout: Optional[float] = None
     # Reward models in --orm are served to the sandbox over the rollout's endpoint (a script run in
     # the sandbox POSTs {TWINKLE_BASE_URL}/rewards/<name> and the score joins the episode's env reward,
     # which --env_reward_weight weights) instead of scoring each finished trajectory on the driver.
