@@ -44,6 +44,12 @@
 # segments can sum past max_length; left truncation drops the earliest segments (keeping the prompt tail
 # and completion the reward conditions on) instead of raising a fatal MaxLengthError. RL rollouts only
 # accept left/delete (right would cut the prompt tail; split would fork one prompt into two rollout rows).
+# --padding_free true: RL trajectories are variable-length, so the trainer must ride the packed (THD
+# cu_seqlens) attention path. Without it the QSA indexer falls back to a dense SBHD bool mask, whose
+# unfused softmax is quadratic in sequence length and OOMs around 44K -- far below 128K. padding_free
+# routes attention through the variable-length sparse kernel (linear memory); it also covers the beta>0
+# KL reference forward, which reuses the same path. For very long packed micro-batches that still OOM on
+# activations, add --recompute_granularity full --recompute_method uniform --recompute_num_layers 1.
 export USE_SWIFT_V5=1
 TWINKLE_SERVER_URL=${TWINKLE_SERVER_URL:-https://www.modelscope.cn/twinkle}
 TWINKLE_API_KEY=${TWINKLE_API_KEY:-${MODELSCOPE_TOKEN:-}}
@@ -61,6 +67,7 @@ swift rl \
     --server_api_key "$TWINKLE_API_KEY" \
     --rlhf_type grpo \
     --beta 0 \
+    --padding_free true \
     --model Qwen/Qwen4-35B-A3B \
     --tuner lora \
     --lora_rank 32 \
