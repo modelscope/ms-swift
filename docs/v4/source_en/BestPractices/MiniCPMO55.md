@@ -1,49 +1,107 @@
 # MiniCPM-o 5.5 multimodal LoRA
 
-Use the v4 training CLI with an audited local snapshot of `openbmb/MiniCPM-o-5_5`. This example runs remote model code. The optional `o55_toolkit` wheel handles media expansion, labels and adapter evaluation. Only this model needs the companion package.
+Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with ms-swift v4 on one GPU. Train for eight steps on synthetic image, audio and video conversations, then compare text answers with and without the LoRA adapter.
 
-Start at the repository root in a new Python 3.12 environment with the appropriate PyTorch 2.10.0, torchvision 0.25.0 and torchaudio 2.10.0 builds. Install FFmpeg and ffprobe with libx264 and AAC support. The reference GPU is an H100 80 GB. Set `MODEL` to your local model directory. The checked-out branch already contains the integration. Only the requirements from `export_framework` are used below.
+## Before you start
+
+- Use Linux, a fresh Python 3.12 environment and one GPU with BF16 support. The reference setup uses an H100 80 GB.
+- Install CUDA-compatible builds of PyTorch 2.10.0, torchvision 0.25.0 and torchaudio 2.10.0. Generating the examples requires FFmpeg with libx264 and AAC encoders, plus ffprobe.
+- Download the complete model, including its weights, configuration, tokenizer and Python files. Review the Python files first because loading the model runs this code.
+
+## 1. Install dependencies
+
+Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.0](https://pypi.org/project/o55-toolkit/0.2.0/) processes media, builds training labels and supplies the dependency list for this example.
 
 ```bash
-set -e
 REPO="$PWD"
-MODEL=/absolute/path/to/MiniCPM-o-5_5
-mkdir -p work/temp work/cache
-export TMPDIR="$PWD/work/temp" TMP="$PWD/work/temp" TEMP="$PWD/work/temp" XDG_CACHE_HOME="$PWD/work/cache"
+MODEL_DIR="/absolute/path/to/MiniCPM-o-5_5"
+mkdir -p work
+RUN=$(mktemp -d "$REPO/work/minicpmo55.XXXXXXXX")
+echo "Run directory: $RUN"
 python -m pip install 'o55_toolkit==0.2.0'
-python -c 'import o55_toolkit as o; o.export_framework("swift", "work/requirements")'
-python -m pip install -r work/requirements/swift.txt -e .
+python -c 'import sys, o55_toolkit as o; o.export_framework("swift", sys.argv[1])' "$RUN/requirements"
+python -m pip install -r "$RUN/requirements/swift.txt" -e .
 python -m pip check
-export CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO O55_SPARSE_LOGITS=1
-export O55_AUDIO=frozen O55_TTS=0 O55_REFERENCE_GDN=1 PYTORCH_ALLOC_CONF=expandable_segments:True
-MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL" "$PWD/work/model-view")
+```
+
+## 2. Prepare the model and data
+
+`prepare_model_dir` returns the path to use for training. Keep the original directory in place because the function may create `$RUN/model-view` with links to the downloaded weights.
+
+```bash
+export USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
+export O55_SPARSE_LOGITS=1 O55_AUDIO=frozen O55_TTS=0 O55_REFERENCE_GDN=1
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view")
 export MODEL
-python -c 'import o55_toolkit as o; o.make_examples("work/demo", count=12, evaluation=True)'
-cd work/demo
-python -c 'import os, o55_toolkit as o; print(o.validate_data(os.environ["MODEL"], "mixed.jsonl"))'
+python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo"
+cd "$RUN/demo"
+```
+
+Run this check from `$RUN/demo`. It should print **8**, the number of conversations in `mixed.jsonl`. The `count=12` argument controls a separate set of color examples in `colors.jsonl`.
+
+```bash
+python -c 'import os, o55_toolkit as o; print(o.validate_data(os.environ["MODEL"], "mixed.jsonl")["rows"])'
+```
+
+## 3. Train the LoRA adapter
+
+Stay in `$RUN/demo`. The example trains for one epoch with one conversation per step and packing disabled. It saves checkpoints at steps 4 and 8. Only assistant replies and their end tokens contribute to the loss. LoRA updates the query and value projections in the language model’s attention layers.
+
+```bash
 bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "$MODEL" mixed.jsonl "$PWD/out" --save_steps 4
+```
+
+## 4. Compare answers
+
+Use the 24 separate conversations in `evaluation.jsonl` to compare the base model with `out/checkpoint-8`. With `heldout=True`, the last assistant reply in each conversation is kept as a reference and hidden from the model.
+
+```bash
 python - <<'PY'
 import os
 import o55_toolkit as o55
 
-o55.predict(os.environ["MODEL"], "evaluation.jsonl", adapters=["out/checkpoint-8"],
-            heldout=True, output="predictions.json", max_new_tokens=16)
+result = o55.predict(
+    os.environ["MODEL"], "evaluation.jsonl", adapters=["out/checkpoint-8"],
+    heldout=True, output="predictions.json", max_new_tokens=16,
+)
+for name in ("base", "adapter_0"):
+    print(name, result[name]["predictions"][0])
 PY
 ```
+
+The command prints the first result for `base` and `adapter_0` and saves all answers to `$RUN/demo/predictions.json`. These synthetic examples check training and adapter loading. Use independent data to assess performance on your task.
+
+## Use your own data
+
+Start again at step 1 from the repository root to create a fresh run directory. In step 2, replace `$RUN/demo/mixed.jsonl` before validation. Write one conversation per line, alternating `user` and `assistant` turns and ending with an answer. This example uses the sound in a video.
 
 ```json
 {"messages":[{"role":"user","content":"<video_audio>Is the tone high or low?"},{"role":"assistant","content":"low"}],"images":[],"audios":[],"videos":["media/clip-0.mp4"]}
 ```
 
-Each row uses ordered local media lists. Use `<image>` for images, `<audio>` for recordings, `<video>` for frames alone and `<video_audio>` for frames with sound. Use separate rows for the two video markers. Only assistant text and EOS receive labels. This example trains language attention Q/V adapters on eight synthetic rows. Use one example per device with packing disabled. Keep the original model directory in place because the compatibility view links to it.
+| Marker | Field | Input |
+| --- | --- | --- |
+| `<image>` | `images` | Image |
+| `<audio>` | `audios` | Audio recording |
+| `<video>` | `videos` | Video frames only |
+| `<video_audio>` | `videos` | Video frames and audio |
 
-For offline duplex training, run the following from the same environment. The exported manifest references local tensor records with their own labels. Tool responses are context. This test does not execute tools or synthesize speech.
+- Put markers in user messages only. For each media type, list local files in marker order. Relative paths start at the JSONL directory. Do not mix `<video>` and `<video_audio>` in the same row.
+- Keep each conversation within 8,192 tokens after media expansion. Keep the batch size at one per GPU and packing disabled.
+- In step 4, use the checkpoint you actually saved and replace `evaluation.jsonl` with separate conversations that include reference answers.
 
-```python
+## Optional offline duplex training
+
+After step 2, you can train the model to decide when to listen or speak. Run the following from `$RUN/demo` to export 12 labeled conversations and train a separate adapter in `duplex-out/`. Tool results provide context only. Training does not call tools or synthesize speech.
+
+```bash
+python - <<'PY'
 import os
 import o55_toolkit as o55
 
 data = o55.export_cases("duplex")
 print(o55.validate_manifest(data["manifest"]))
 o55.train("swift", model=os.environ["MODEL"], manifest=data["manifest"], output="duplex-out")
+PY
 ```
