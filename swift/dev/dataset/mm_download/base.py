@@ -125,15 +125,30 @@ class MediaDownloader:
         return config
 
     @staticmethod
+    def _stage_file(src: str, dst: str) -> None:
+        """Place ``src`` at ``dst`` without removing ``src`` from the HF download/extract cache."""
+        if os.path.lexists(dst):
+            if os.path.exists(src) and os.path.exists(dst) and os.path.samefile(src, dst):
+                return
+            os.unlink(dst)
+        if not os.path.islink(src):
+            try:
+                os.link(src, dst)
+                return
+            except OSError:
+                pass
+        shutil.copy2(src, dst, follow_symlinks=False)
+
+    @staticmethod
     def move_directory_contents(src_dir: str, dst_dir: str) -> None:
-        """Merge everything under ``src_dir`` into ``dst_dir``, preserving sub-structure."""
+        """Stage everything under ``src_dir`` into ``dst_dir``, keeping ``src_dir`` intact."""
         os.makedirs(dst_dir, exist_ok=True)
         for dirpath, _, filenames in os.walk(src_dir):
             relative_path = os.path.relpath(dirpath, src_dir)
             target_dir = os.path.join(dst_dir, relative_path)
             os.makedirs(target_dir, exist_ok=True)
             for filename in filenames:
-                shutil.move(os.path.join(dirpath, filename), os.path.join(target_dir, filename))
+                MediaDownloader._stage_file(os.path.join(dirpath, filename), os.path.join(target_dir, filename))
 
     @staticmethod
     def safe_save(image, file_name: str, folder: str, image_format: str = 'JPEG') -> str:
@@ -171,7 +186,7 @@ class FileDownloader(MediaDownloader):
         from datasets.download.download_manager import DownloadManager
         downloaded = DownloadManager(download_config=self.download_config()).download(source)
         filename = source.split('/')[-1]
-        shutil.move(str(downloaded), os.path.join(dest_dir, filename))
+        self._stage_file(str(downloaded), os.path.join(dest_dir, filename))
 
 
 class ShardedDownloader(MediaDownloader):
@@ -202,4 +217,4 @@ class FilesDownloader(MediaDownloader):
         manager = DownloadManager(download_config=self.download_config())
         for url in source:
             downloaded = manager.download(url)
-            shutil.move(str(downloaded), os.path.join(dest_dir, url.split('/')[-1]))
+            self._stage_file(str(downloaded), os.path.join(dest_dir, url.split('/')[-1]))
