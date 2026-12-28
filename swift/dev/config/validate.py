@@ -261,8 +261,8 @@ def _check_remote_mode(
     # _build_transformers_model, the only reader of these knobs, and the server's TrainingArguments
     # accepts strategy 'accelerate' / 'native_fsdp' only -- DeepSpeed has no remote path at all.
     local_strategy = [
-        f'--{name}' for name in ('deepspeed', 'zero_hpz_partition_size', 'deepspeed_autotp_size', 'fsdp',
-                                 'fsdp_config', 'ddp_timeout', 'ddp_find_unused_parameters', 'ddp_broadcast_buffers',
+        f'--{name}' for name in ('deepspeed', 'zero_hpz_partition_size', 'deepspeed_autotp_size', 'fsdp', 'fsdp_config',
+                                 'ddp_timeout', 'ddp_find_unused_parameters', 'ddp_broadcast_buffers',
                                  'ddp_bucket_cap_mb', 'ddp_static_graph')
         if getattr(distributed_config, name) is not None
     ]
@@ -271,6 +271,13 @@ def _check_remote_mode(
                          "the server deployment's own strategy (accelerate / native_fsdp), so these client-side "
                          'DeepSpeed / FSDP / DDP knobs would be silently ignored. Configure the strategy on the '
                          'server, or run mode=local/ray.')
+    # --seed does reach the client RNG and the rollout request seeds, so it stays effective here;
+    # only the served adapter / task-head init is server-owned, which a warning must state.
+    if train_config is not None and 'seed' in _changed_fields(train_config):
+        logger.warning(
+            '--mode remote: --seed=%s seeds the client RNG and the rollout request seeds, but the '
+            'served LoRA / task-head initialization runs on the server and is not pinned by it, so two '
+            'runs can start from different adapter weights.', train_config.seed)
     # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
     # the client's forward_only needs a training handle the frozen build never creates.
     _check_remote_frozen_reward(reward_config)

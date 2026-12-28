@@ -465,6 +465,9 @@ def _preference_loss_kwargs(rl_type: str, rl_config: 'RLConfig') -> Dict[str, An
             kwargs['sft_weight'] = rl_config.rpo_alpha
     elif rl_type == 'simpo':
         kwargs['gamma'] = rl_config.simpo_gamma
+        # cpo_alpha > 0 means CPO-SimPO (SimPO + chosen-side NLL), which is legacy's default (1.0).
+        # twinkle SimPOLoss takes the same bc_coef weight CPOLoss uses, so the default configs match.
+        kwargs['bc_coef'] = rl_config.cpo_alpha
     elif rl_type == 'cpo':
         # twinkle CPOLoss names the behaviour-cloning weight bc_coef; dev keeps legacy's cpo_alpha.
         kwargs['bc_coef'] = rl_config.cpo_alpha

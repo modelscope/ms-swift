@@ -378,6 +378,16 @@ def build_sampler(
                 kwargs.setdefault('is_embedding', True)
         if adapters:
             _enable_lora(kwargs, engine, adapters)
+        elif engine == 'sglang' and kwargs.get('enable_lora') and kwargs.get('max_lora_rank'):
+            # sglang has no engine_kwargs surface, so this rank was derived from the tuner, never
+            # named by the user; vLLM's own derivation happens at the config boundary instead.
+            base = int(kwargs['max_lora_rank'])
+            required = fused_expert_lora_rank(model_config, kwargs.get('lora_target_modules'), base)
+            if required > base:
+                logger.warning(f'sglang max_lora_rank {base} -> {required}: peft mounts the fused expert '
+                               'projection at r * fused branches, and the engine reserves the largest rank '
+                               'the adapter carries.')
+                kwargs['max_lora_rank'] = required
 
         # A local single-process build carries no GPU-group assignment: pin TP=1 so engine-side
         # auto-TP does not grab every visible card; explicit engine_args and meshed/remote builds
@@ -542,8 +552,41 @@ def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
     return sorted(modules) if modules else ['all']
 
 
+def fused_expert_lora_rank(model_config: 'ModelConfig', targets: Optional[List[str]], base_rank: int) -> int:
+    """Rank an engine must reserve when peft mounts LoRA on FUSED expert parameters.
+
+    peft's transformers-v5 MoE converter writes ``rank_pattern[fused] = r * len(branches)``
+    (gate_up_proj carries w1+w3), and the engines size against max(r, *rank_pattern.values()).
+    Reads peft's own fusion tables so the multiplier is not restated here; a peft without that
+    converter has no fused targets, so the base rank is already correct.
+    """
+    try:
+        from peft.utils.transformers_weight_conversion import _MODEL_TO_CONVERSION_PATTERN, _MOE_FUSED_TARGETS
+    except ImportError:
+        return base_rank
+    from transformers import PretrainedConfig
+    try:
+        config_dict, _ = PretrainedConfig.get_config_dict(model_config.model, revision=model_config.model_revision)
+    except Exception:
+        # A hub id or remote config that cannot be read here: keep the base rank, and the engine
+        # refuses loudly at the first adapter if it turns out to need more.
+        return base_rank
+    fused = _MOE_FUSED_TARGETS.get(_MODEL_TO_CONVERSION_PATTERN.get(config_dict.get('model_type')), {})
+    names = [t for t in (targets or []) if t]
+    covers_all = not names or any(t in ('all', 'all-linear') for t in names)
+    multiplier = 1
+    for branches in fused.values():
+        if covers_all or all(any(t == b or t.endswith(f'.{b}') for t in names) for b in branches):
+            multiplier = max(multiplier, len(branches))
+    return base_rank * multiplier
+
+
 def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
-    """Largest ``r`` across the adapters, from their configs; ``default`` when none can be read."""
+    """Largest EFFECTIVE rank across the adapters; ``default`` when none can be read.
+
+    vLLM reserves against max(r, *rank_pattern.values()) (PEFTHelper.validate_legal), and peft's fused
+    MoE converter writes r*branches into rank_pattern, so reading r alone under-reserves the engine.
+    """
     ranks = []
     for adapter in adapters:
         config_path = os.path.join(adapter, 'adapter_config.json')
@@ -552,7 +595,8 @@ def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
             logger.warning(f'No adapter_config.json under {adapter}; falling back to max_lora_rank={default}.')
             continue
         with open(config_path, encoding='utf-8') as f:
-            ranks.append(int(json.load(f).get('r', default)))
+            config = json.load(f)
+        ranks.append(max([int(config.get('r', default)), *(config.get('rank_pattern') or {}).values()]))
     return max(ranks) if ranks else default
 
 

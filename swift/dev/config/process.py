@@ -177,6 +177,7 @@ def process_configs(
     _derive_virtual_pipeline(distributed_config, is_megatron)
     _derive_grad_accum_dtype(model_config, train_config, is_megatron)
     _derive_per_token_loss(model_config, train_config, rl_config, is_megatron)
+    _derive_mtp(model_config, is_megatron, distributed_config, dataset_config)
     if rollout_config is not None:
         # Both entry points run this function (CLI and initialize_rl_devices); a derivation kept
         # only in the CLI path would be a no-op for recipes built in Python.
@@ -184,7 +185,7 @@ def process_configs(
         _derive_colocate_sleep_level(rollout_config)
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
-        _derive_vllm_lora(rollout_config, tuner_config)
+        _derive_vllm_lora(rollout_config, tuner_config, model_config)
 
 
 def process_and_validate_configs(
@@ -572,6 +573,58 @@ def _derive_per_token_loss(model_config: 'ModelConfig', train_config: 'TrainConf
     train_config.calculate_per_token_loss = is_causal_lm and not is_rl
 
 
+def _derive_mtp(model_config: 'ModelConfig',
+                is_megatron: bool,
+                distributed_config: 'DistributedConfig',
+                dataset_config: Optional['DatasetConfig'] = None) -> None:
+    """Settle MTP depth once here so the bridge config only ever sees a concrete int or None.
+
+    v4 spells "disabled" as 0 and "detect from the checkpoint" as 'auto'; mcore-bridge's ModelConfig
+    rejects both, so they are normalized at this boundary rather than at every call site.
+    """
+    num_layers = model_config.mtp_num_layers
+    if isinstance(num_layers, str) and num_layers != 'auto':
+        # The CLI collects this int|str option as a string (see parser._patch_type_hints).
+        try:
+            num_layers = int(num_layers)
+        except ValueError:
+            raise ValueError("`mtp_num_layers` must be an integer or 'auto'.") from None
+    if num_layers == 0:
+        num_layers = None
+    if num_layers == 'auto':
+        num_layers = None
+        if is_megatron and distributed_config.bridge_backend == 'megatron-bridge':
+            logger.warning("mtp_num_layers='auto' is not supported with bridge_backend='megatron-bridge'; "
+                           'MTP is disabled.')
+        elif is_megatron:
+            from mcore_bridge.model import get_mcore_model_type, get_model_meta, resolve_mtp_config
+            from transformers import AutoConfig
+
+            from swift.dev.utils.hub import safe_snapshot_download
+
+            # This runs before bootstrap_run resolves --model, and remote mode never resolves it on the
+            # client, so a hub id must go through swift's own resolver (metadata only) instead of HF.
+            model_dir = safe_snapshot_download(
+                model_config.model,
+                revision=model_config.model_revision,
+                download_model=False,
+                use_hf=dataset_config.use_hf if dataset_config is not None else None,
+                hub_token=dataset_config.hub_token if dataset_config is not None else None)
+            hf_config = AutoConfig.from_pretrained(model_dir, trust_remote_code=model_config.trust_remote_code)
+            mcore_type = get_mcore_model_type(hf_config.model_type)
+            model_meta = get_model_meta(mcore_type) if mcore_type else None
+            if model_meta is None:
+                logger.warning(f'mtp_num_layers=auto: no mcore model meta for {hf_config.model_type!r}, '
+                               'so MTP depth cannot be detected and no MTP block is built.')
+            else:
+                num_layers, _ = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
+                                                   model_config.mtp_shared_weights)
+    model_config.mtp_num_layers = num_layers
+    if num_layers is None:
+        # No MTP block means the factor scales nothing; validate_configs refuses the pair.
+        model_config.mtp_loss_scaling_factor = None
+
+
 def _derive_vit_gradient_checkpointing(train_config: 'TrainConfig', tuner_config: Optional['TunerConfig']) -> None:
     """Follow the LLM tower's gradient checkpointing."""
     if train_config.vit_gradient_checkpointing is not None:
@@ -794,19 +847,23 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
     from twinkle import DeviceMesh
 
     axes = DeviceMesh.parse_spec(distributed_config.replica_spec)
-    rollout_config.sampler_parallel_spec = ''.join(
-        f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES if kwarg in axes) or f'dp{distributed_config.world_size}'
+    rollout_config.sampler_parallel_spec = ''.join(f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES
+                                                   if kwarg in axes) or f'dp{distributed_config.world_size}'
 
 
-def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
+def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any],
+                      model_config: 'ModelConfig') -> None:
     """Size vLLM's LoRA slots when the engine owns the adapter.
 
-    Set ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone ``--vllm_enable_lora``
-    flag is retired). vLLM needs the slot count and max rank at build time, so this fills
-    ``max_loras`` and ``max_lora_rank`` from the LoRA tuner when omitted.
+    Two paths reach that state: ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone
+    ``--vllm_enable_lora`` flag is retired), and an online-RL policy that publishes its in-process
+    adapter over the weight-sync channel. Both need the slot count and max rank before the first
+    request, so they are normalized here once; an explicit engine arg always wins.
     """
     kwargs = rollout_config.vllm_engine_kwargs
-    if not kwargs.get('enable_lora'):
+    from swift.dev.builder.sampler import fused_expert_lora_rank, supports_synced_lora
+    synced = supports_synced_lora(rollout_config.rollout_sampler, tuner_config)
+    if not kwargs.get('enable_lora') and not synced:
         return
     if tuner_config is None or getattr(tuner_config, 'tuner', None) != 'lora':
         raise ValueError('vllm_engine_kwargs.enable_lora needs a LoRA tuner (--tuner lora): the engine hosts '
@@ -814,7 +871,13 @@ def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[An
     if kwargs.get('max_loras') is None:
         kwargs['max_loras'] = 1
     if kwargs.get('max_lora_rank') is None:
-        kwargs['max_lora_rank'] = int(tuner_config.lora_rank)
+        base = int(tuner_config.lora_rank)
+        required = fused_expert_lora_rank(model_config, tuner_config.target_modules, base)
+        if required > base:
+            logger.warning(f'vllm max_lora_rank {base} -> {required}: peft mounts the fused expert projection '
+                           'at r * fused branches, and the engine reserves the largest rank the adapter carries. '
+                           'Name max_lora_rank in --vllm_engine_kwargs to override.')
+        kwargs['max_lora_rank'] = required
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

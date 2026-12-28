@@ -1192,17 +1192,20 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         wake_up_supports_tags = (
             colocate_sleeping and 'tags' in inspect.signature(self.engine.engine.wake_up).parameters)
 
-        if colocate_sleeping and needs_weight_sync:
-            kwargs = {'tags': ['weights']} if wake_up_supports_tags else {}
-            aggressive_empty_cache()
-            self.engine.engine.wake_up(**kwargs)
-
-        if needs_weight_sync:
-            self._move_model_to_vllm(skip_async_check=True)
-            self._last_loaded_step = self.state.global_step
-
         context = self.offload_context if self.enable_offload else nullcontext
+        # The sampler's weights wake must not share the card with a resident trainer: offload first,
+        # wake second, and bring the model back only for the export that reads its parameter views.
         with context():
+            if colocate_sleeping and needs_weight_sync:
+                kwargs = {'tags': ['weights']} if wake_up_supports_tags else {}
+                aggressive_empty_cache()
+                self.engine.engine.wake_up(**kwargs)
+
+            if needs_weight_sync:
+                with self._export_device_context():
+                    self._move_model_to_vllm(skip_async_check=True)
+                self._last_loaded_step = self.state.global_step
+
             rollout_failed = False
             try:
                 if colocate_sleeping and self.engine.inner_model_executor.is_sleeping:
@@ -1477,6 +1480,26 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         for buf in model.buffers():
             if buf is not None and buf.device.type == 'cpu':
                 buf.data = buf.data.to(device, non_blocking=True)
+
+    @contextmanager
+    def _export_device_context(self):
+        # The export reads live parameter views and merges LoRA on the base layer's own device, so it
+        # needs the model on the card; hand it back to CPU before the sampler's KV cache wakes.
+        model = self.accelerator.unwrap_model(self.model)
+        offloaded = False
+        if self.enable_offload and self.args.offload_model:
+            for param in model.parameters():
+                tensor = param.ds_tensor if is_deepspeed_enabled() and hasattr(param, 'ds_tensor') else param
+                if tensor.device.type == 'cpu':
+                    offloaded = True
+                    break
+        if offloaded:
+            self.load_model(model)
+        try:
+            yield
+        finally:
+            if offloaded:
+                self.offload_model(model)
 
     @torch.no_grad()
     def offload_optimizer(self):

@@ -1,14 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Dict, List, Literal, Optional
 
 from ..base import Template
 from ..constant import MLLMTemplateType
 from ..register import TemplateMeta, register_template
 from ..template_inputs import StdTemplateInputs
-from ..utils import Context, Prompt, findall
+from ..utils import Context, ContextType, Prompt, findall
 
 
 class MuseGlimmerTemplate(Template):
@@ -112,6 +114,261 @@ class MuseGlimmerTemplate(Template):
         return encoded
 
 
+@lru_cache(maxsize=128)
+def _compile_assistant_template(chat_template):
+    """Compile the checkpoint Jinja twice: once untouched, once with ownership markers wrapped around
+    every ``for``-loop body. The markers let us read each assistant message's rendered span back out
+    of the text without changing a single rendered character."""
+    from jinja2 import nodes
+    from jinja2.visitor import NodeTransformer
+    from transformers.utils.chat_template_utils import _compile_jinja_template
+
+    original = _compile_jinja_template(chat_template)
+    environment = original.environment
+
+    class TrackAssistant(NodeTransformer):
+
+        def __init__(self):
+            self.targets = []
+
+        @staticmethod
+        def boundary(target, kind):
+            message = nodes.Name(target, 'load')
+            selected = nodes.Call(nodes.Name('_assistant_is_selected', 'load'), [message], [], None, None)
+            marker = nodes.Call(nodes.Name('_assistant_boundary', 'load'), [message, nodes.Const(kind)], [], None, None)
+            return nodes.If(selected, [nodes.Output([marker])], [], [])
+
+        def visit_For(self, node, *args, **kwargs):
+            target = node.target.name if isinstance(node.target, nodes.Name) else None
+            self.targets.append(target)
+            node = self.generic_visit(node, *args, **kwargs)
+            self.targets.pop()
+            if target is not None:
+                node.body = [self.boundary(target, 'S'), *node.body, self.boundary(target, 'E')]
+            return node
+
+        def visit_Continue(self, node, *args, **kwargs):
+            if self.targets and self.targets[-1] is not None:
+                return [self.boundary(self.targets[-1], 'E'), node]
+            return node
+
+        visit_Break = visit_Continue
+
+    return original, environment.from_string(TrackAssistant().visit(environment.parse(chat_template)))
+
+
+def _assistant_char_spans(tokenizer, messages, selected, expected_text, **kwargs):
+    """Return ``(start, end, message_index)`` char spans of the selected assistant messages inside
+    ``expected_text``. Fails loud when the markers cannot be balanced or the rendering drifts, so a
+    template the pass cannot read never silently supervises the wrong tokens."""
+    import uuid
+
+    if not selected:
+        return []
+    template = tokenizer.get_chat_template(kwargs.pop('chat_template', None), tools=kwargs.get('tools'))
+    _, compiled = _compile_assistant_template(template)
+    for key in ('tokenize', 'return_dict', 'return_tensors', 'return_assistant_tokens_mask', 'padding', 'truncation',
+                'max_length', 'continue_final_message', 'tokenizer_kwargs'):
+        kwargs.pop(key, None)
+    message_indices = {id(messages[index]): index for index in selected}
+    selected_ids = set(message_indices)
+    seen = set()
+    prefix = f'<<ASSISTANT_{uuid.uuid4().hex}:'
+    block_count = 0
+    pending = {}
+    owners = {}
+
+    def is_selected(message):
+        return id(message) in selected_ids
+
+    def boundary(message, kind):
+        nonlocal block_count
+        message_id = id(message)
+        if kind == 'S':
+            index = block_count
+            block_count += 1
+            pending.setdefault(message_id, []).append(index)
+            owners[index] = message_id
+            seen.add(message_id)
+        else:
+            index = pending[message_id].pop()
+        return f'{prefix}{kind}{index}>>'
+
+    render_kwargs = {
+        **tokenizer.special_tokens_map,
+        'tools': None,
+        'documents': None,
+        'add_generation_prompt': False,
+        **kwargs,
+    }
+    rendered = compiled.render(**{
+        **render_kwargs,
+        'messages': messages,
+        '_assistant_is_selected': is_selected,
+        '_assistant_boundary': boundary,
+    })
+    parts, stack, spans = [], [], []
+    productive = set()
+    cursor, length = 0, 0
+    for match in re.finditer(re.escape(prefix) + r'([SE])(\d+)>>', rendered):
+        part = rendered[cursor:match.start()]
+        parts.append(part)
+        length += len(part)
+        kind, index = match.group(1), int(match.group(2))
+        if kind == 'S':
+            stack.append((index, length))
+        elif not stack or stack[-1][0] != index:
+            raise ValueError('Jinja assistant ownership markers are not balanced')
+        else:
+            start = stack.pop()[1]
+            spans.append((start, length, owners[index]))
+            if length > start:
+                productive.add(owners[index])
+        cursor = match.end()
+    parts.append(rendered[cursor:])
+    if (stack or len(spans) != block_count or seen != selected_ids or productive != selected_ids
+            or ''.join(parts) != expected_text):
+        raise ValueError('Jinja template cannot preserve assistant ownership without changing its rendering')
+    return [(start, end, message_indices[owner]) for start, end, owner in sorted(spans) if start != end]
+
+
+class MuseGlimmer15Template(MuseGlimmerTemplate):
+    """Glimmer 1.5 owns the system block, recipients and reasoning frames in its checkpoint Jinja.
+
+    Rendering is delegated to that native template so the protocol matches byte for byte; the
+    assistant spans it renders are handed to the standard ``loss_scale`` machinery for supervision.
+    """
+
+    # The generation prompt is only `<|start|>assistant`; the recipient marker that follows it is
+    # generated by the model and belongs to the response.
+    response_opener = '<|start|>assistant'
+
+    def _preprocess_tools(self, inputs):
+        if not self.use_chat_template:
+            return super()._preprocess_tools(inputs)
+        # The native Jinja renders raw OpenAI tool schemas itself; do not let the agent template
+        # rewrite them into ReAct text first.
+        if isinstance(inputs.tools, str):
+            inputs.tools = json.loads(inputs.tools)
+        if isinstance(inputs.tools, dict):
+            inputs.tools = [inputs.tools]
+
+    def _swift_prepare_inputs(self, inputs):
+        # The native Jinja owns message normalization (consecutive turns, tool frames, system block);
+        # the 1.0 header materialization must not run on top of it.
+        if not self.use_chat_template:
+            return super()._swift_prepare_inputs(inputs)
+
+    @staticmethod
+    def _native_messages(inputs):
+        from swift.agent_template.base import BaseAgentTemplate
+
+        # StdTemplateInputs flattens media into markers. The native template escapes literal markers
+        # in text, so only restore the ones backed by media as typed content parts.
+        remaining = {'image': len(inputs.images), 'video': len(inputs.videos)}
+        messages = []
+        tool_names = []
+        for source in inputs.messages:
+            message = source.copy()
+            content = message['content']
+            if message['role'] == 'tool_call':
+                function = BaseAgentTemplate._parse_tool_call(content)
+                tool_names.append(function['name'])
+                if not messages or messages[-1]['role'] != 'assistant':
+                    messages.append({**message, 'role': 'assistant', 'content': ''})
+                messages[-1].setdefault('tool_calls', []).append({'type': 'function', 'function': function})
+                continue
+            if message['role'] == 'tool' and tool_names:
+                # The dataset converter orders observations by call id, then drops ids and names.
+                message.setdefault('name', tool_names.pop(0))
+            else:
+                tool_names.clear()
+            if message['role'] == 'assistant' and content is None and message.get('reasoning_content'):
+                message['content'] = ''
+            if isinstance(content, str) and any(remaining.values()) and ('<image>' in content or '<video>' in content):
+                parts = []
+                for part in re.split(r'(<image>|<video>)', content):
+                    if part in ('<image>', '<video>') and remaining[part[1:-1]]:
+                        kind = part[1:-1]
+                        parts.append({'type': kind})
+                        remaining[kind] -= 1
+                    elif part:
+                        parts.append({'type': 'text', 'text': part})
+                message['content'] = parts
+            messages.append(message)
+        return messages
+
+    def _render_native(self, inputs):
+        messages = self._native_messages(inputs)
+        if inputs.system is not None:
+            messages.insert(0, {'role': 'system', 'content': inputs.system})
+        if messages and messages[-1]['content'] is None:
+            messages.pop()
+        add_generation_prompt = messages[-1]['role'] != 'assistant'
+        kwargs = {}
+        if inputs.tools:
+            kwargs['tools'] = inputs.tools
+        kwargs.update(self.chat_template_kwargs)
+        kwargs.update(inputs.chat_template_kwargs)
+        text = self.tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=add_generation_prompt, **kwargs)
+        if not self.is_training or self.task_type != 'causal_lm':
+            return [text], [1.], 0
+        selected = {i for i, message in enumerate(messages) if message['role'] == 'assistant'}
+        spans = _assistant_char_spans(
+            self.tokenizer, messages, selected, text, add_generation_prompt=add_generation_prompt, **kwargs)
+        contexts, types, payload = [], [], []
+        cursor = 0
+        for start, end, index in spans:
+            frame = text[start:end]
+            if not frame.startswith(self.response_opener):
+                raise ValueError('Could not locate the Muse Glimmer 1.5 assistant span opener.')
+            start += len(self.response_opener)
+            if start > cursor:
+                contexts.append(text[cursor:start])
+                types.append(ContextType.OTHER)
+            response = text[start:end]
+            contexts.append(response)
+            types.append(ContextType.RESPONSE)
+            query = messages[index - 1] if index > 0 else None
+            payload.append({
+                'role': query['role'] if query else 'user',
+                'content': self._message_text(query),
+            })
+            message = messages[index]
+            payload.append({
+                'role': 'assistant',
+                'content': response,
+                'loss': message.get('loss'),
+                'loss_scale': message.get('loss_scale'),
+            })
+            cursor = end
+        if cursor < len(text):
+            contexts.append(text[cursor:])
+            types.append(ContextType.OTHER)
+        contexts, scales = self.loss_scale(contexts, types, payload)
+        return contexts, scales, 0
+
+    @staticmethod
+    def _message_text(message):
+        if message is None:
+            return ''
+        content = message.get('content')
+        if isinstance(content, list):
+            return ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
+        return content or ''
+
+    def _swift_encode(self, inputs):
+        if not self.use_chat_template:
+            return super()._swift_encode(inputs)
+        return self._render_native(inputs)
+
+    def _jinja_encode(self, inputs):
+        if not self.use_chat_template:
+            return super()._jinja_encode(inputs)
+        return self._render_native(inputs)
+
+
 @dataclass
 class MuseGlimmerTemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=lambda: ['<|begin_of_text|>{{SYSTEM}}'])
@@ -121,3 +378,4 @@ class MuseGlimmerTemplateMeta(TemplateMeta):
 
 
 register_template(MuseGlimmerTemplateMeta(MLLMTemplateType.muse_glimmer, template_cls=MuseGlimmerTemplate))
+register_template(MuseGlimmerTemplateMeta(MLLMTemplateType.muse_glimmer_1_5, template_cls=MuseGlimmer15Template))

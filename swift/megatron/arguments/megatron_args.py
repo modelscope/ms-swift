@@ -785,6 +785,9 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 old_args = json.load(f)
             keys = list(f.name for f in fields(MegatronTunerMixin))
             keys += ['mcore_model', 'task_type', 'num_labels', 'bridge_backend']
+            # MTP shape is part of the checkpoint's structure: a run with mtp_num_layers=0 saves no MTP
+            # weights, so re-deriving 'auto' from the HF config makes conversion demand missing keys.
+            keys += ['mtp_num_layers', 'mtp_shared_weights']
             for key in keys:
                 old_value = old_args.get(key)
                 if old_value is not None:

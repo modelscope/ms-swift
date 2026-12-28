@@ -1645,6 +1645,13 @@ def _patch_qwen3_5_linear_attention_sequence_parallel() -> None:
             attention_mask: Optional[torch.Tensor] = None,
             **kwargs,
         ):
+            # transformers renamed cache_params -> cache, so the decoder layer now passes cache= and it
+            # lands in **kwargs. The single-sequence branch below clears kwargs, so without rescuing it
+            # the HF forward received cache=None: the linear-attention layers never stored conv/recurrent
+            # state (cumulative_length_linear stayed 0) and incremental decoding degenerated.
+            cache_from_kwargs = kwargs.pop('cache', None)
+            if cache_from_kwargs is not None:
+                cache_params = cache_from_kwargs
             # A single sequence can carry degenerate varlen metadata [0, seq_len]. It does not need the Swift
             # padding-free kernels, which may be unavailable on platforms where the Transformers path still works.
             cu_seqlens = kwargs.get('cu_seq_lens_q')

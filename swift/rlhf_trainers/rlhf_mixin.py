@@ -68,7 +68,9 @@ class RLHFTrainerMixin:
         return inputs
 
     def get_train_dataloader(self, *args, **kwargs):
-        train_dataloader = super().get_train_dataloader(*args, **kwargs)
+        # KTO precomputes reference logps here, before any compute_loss, so the upcast must cover it too.
+        with self._fp32_preference_logits(self.model):
+            train_dataloader = super().get_train_dataloader(*args, **kwargs)
         base_dataloader = train_dataloader.base_dataloader if hasattr(
             train_dataloader, 'base_dataloader') and isinstance(train_dataloader.base_dataloader,
                                                                 DataLoader) else train_dataloader
@@ -80,6 +82,10 @@ class RLHFTrainerMixin:
                 num_workers=self.args.dataloader_num_workers,
                 rank=self.args.process_index)
         return train_dataloader
+
+    def get_eval_dataloader(self, *args, **kwargs):
+        with self._fp32_preference_logits(self.model):
+            return super().get_eval_dataloader(*args, **kwargs)
 
     def concatenated_forward(
         self, model: nn.Module, batch: Dict[str, Union[List, torch.LongTensor]]
@@ -118,8 +124,42 @@ class RLHFTrainerMixin:
         with _patch_concatenated_forward():
             return super().concatenated_forward(model, model_kwargs)
 
+    #: Families whose loss subtracts two SEQUENCE-level logp sums. At seq 512 a sum is ~-296, where
+    #: the bf16 ulp is 2.0, so the difference cancels catastrophically. Keyed by trainer class, not
+    #: args.rlhf_type: TrainerFactory.get_training_args drops fields absent from the TrainingArguments
+    #: signature, and rlhf_type is not one of them. SimPO is carried by CPOTrainer; RewardTrainer is
+    #: excluded because its loss differences scalar scores, not sequence sums.
+    _FP32_LOGITS_TRAINERS = ('DPOTrainer', 'KTOTrainer', 'CPOTrainer', 'ORPOTrainer')
+
+    @contextmanager
+    def _fp32_preference_logits(self, model):
+        """Upcast policy AND reference logits to fp32 inside the preference loss.
+
+        Both sides are required: a bf16 reference sum cancels just as badly as the policy one. With
+        fp32 logits, selective_log_softmax (swift's and TRL's) takes its stable gather+logsumexp
+        branch, so the per-token logps and every later sequence sum stay fp32.
+        """
+        if self.__class__.__name__ not in self._FP32_LOGITS_TRAINERS:
+            yield
+            return
+
+        def upcast(module, args, output):
+            logits = getattr(output, 'logits', None)
+            if logits is not None and logits.dtype in (torch.float16, torch.bfloat16):
+                # ModelOutput.__setattr__ writes through to the dict, so attribute and item agree.
+                output.logits = logits.float()
+            return output
+
+        handles = [m.register_forward_hook(upcast) for m in (model, self.ref_model) if m is not None]
+        try:
+            yield
+        finally:
+            for handle in handles:
+                handle.remove()
+
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-        res = super().compute_loss(model, inputs, return_outputs=return_outputs)
+        with self._fp32_preference_logits(model):
+            res = super().compute_loss(model, inputs, return_outputs=return_outputs)
         # compat transformers>=4.46.*
         if num_items_in_batch is not None and self.model_accepts_loss_kwargs:
             loss = res[0] if return_outputs else res
@@ -141,6 +181,15 @@ class RLHFTrainerMixin:
         # trainers consume it in DataLoaderMixin's BatchSamplerShard, but this trainer family never
         # reaches that mixin, so HF Trainer's default RandomSampler shuffled the data whatever the
         # flag said. Honor the flag by reading the dataset in its own order, as SFT does.
+        get_train_sampler = super()._get_train_sampler
+        parameters = inspect.signature(get_train_sampler).parameters
+        kwargs = {'train_dataset': train_dataset} if 'train_dataset' in parameters else {}
+        sampler = get_train_sampler(**kwargs)
+        # GRPO's RepeatSampler carries the num_generations copies of each prompt and owns its shuffle
+        # flag; replacing it would put unrelated prompts into one advantage group.
+        if hasattr(sampler, 'shuffle'):
+            sampler.shuffle = False
+            return sampler
         from torch.utils.data import SequentialSampler
         return SequentialSampler(train_dataset)
 
