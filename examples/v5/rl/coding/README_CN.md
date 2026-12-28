@@ -52,6 +52,7 @@ ADAPTER=twinkle://<training id>/checkpoint-final bash infer.sh
 - 第 2 步的偏好数据来自 AI-ModelScope/image-preferences-results（Apache-2.0），每对拆成 chosen（label 1.0）和 rejected（label 0.0）两行，图片从 modelscope.cn 上的 data-is-better-together/open-image-preferences-v1 镜像下载。--pairs 越大，RM 的美学判别信号越强。
 - 第 3 步的 checkpoint 写在 output/rm/<版本>/checkpoint-final，第 4 步会自动找到它；也可以用 RM_ADAPTER 手动指定本地目录或 twinkle:// URI。
 - 第 4 步跑起来后看 output/coding 下的 completions.jsonl 和步日志：rewards.env 非零说明 RM 分数进来了，grad_norm > 0 说明奖励在驱动学习。
+- KL 惩罚：coding.sh 默认 `--beta 0`（标准 GRPO，不加 KL 惩罚，奖励即截图 RM 的 env 分）。**`beta > 0` 同样受支持**——它启用 KL 参考模型，LoRA 下参考复用 policy 基座（禁用 adapter，不另加载参考权重），与 policy 走同一条长序列路径。要加 KL 项把 `--beta` 设为正值（如 0.04）即可；beta=0 只是配方默认，不是长序列运行的必需前提。
 - 第 5 步的 training id 在第 4 步的日志里打印。ADAPTER 留空就用基座模型生成，方便和训后模型对比。
 
 ## 使用训好的模型

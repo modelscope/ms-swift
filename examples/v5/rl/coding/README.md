@@ -53,6 +53,7 @@ ADAPTER=twinkle://<training id>/checkpoint-final bash infer.sh
 - The preference data in step 2 comes from AI-ModelScope/image-preferences-results (Apache-2.0). Each pair becomes a chosen (label 1.0) and a rejected (label 0.0) row; the images are downloaded from the data-is-better-together/open-image-preferences-v1 mirror on modelscope.cn. A larger --pairs gives the RM a stronger aesthetic signal.
 - Step 3 writes its checkpoint to output/rm/<version>/checkpoint-final, and step 4 finds it automatically. You can also set RM_ADAPTER to a local directory or a twinkle:// URI.
 - While step 4 runs, watch completions.jsonl and the step logs under output/coding: a non-zero rewards.env means the RM score arrived, and grad_norm > 0 means the reward drives learning.
+- KL penalty: coding.sh defaults to `--beta 0` (standard GRPO without a KL penalty; the reward is the screenshot RM env score). **`beta > 0` is also supported** -- it enables the KL reference, which under LoRA reuses the policy base with its adapter disabled (no separate reference weights) and runs through the same long-sequence path as the policy. Set `--beta` to a positive value (e.g. 0.04) to add the KL term; beta=0 is just the recipe default, not a prerequisite for long-sequence runs.
 - The training id for step 5 is printed in the step 4 log. Leave ADAPTER empty to generate with the base model, which is useful for comparison.
 
 ## Use the trained model

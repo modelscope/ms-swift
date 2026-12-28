@@ -20,6 +20,11 @@
 # with Playwright and POSTs it there BEFORE the session closes. The returned RM score becomes the
 # episode env reward (--env_reward_weight) and enters the GRPO advantage (rewards.env == rm_score).
 #
+# KL penalty: --beta 0 is this recipe's default (standard GRPO without a KL penalty; the reward is the
+# screenshot RM env score). beta > 0 is also supported -- it enables the KL reference, which under LoRA
+# reuses the policy base with its adapter disabled (no separate reference weights), so it runs through
+# the same long-sequence path as the policy. Set --beta to a positive value (e.g. 0.04) to add the KL term.
+#
 # Train the reward model first (bash rm.sh); RM_ADAPTER defaults to its checkpoint under output/rm.
 # A twinkle://<training id>/checkpoint-final URI of a server-side training run also works.
 #
