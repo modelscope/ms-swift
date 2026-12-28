@@ -1,60 +1,93 @@
-# v5 coding GRPO: the policy writes a web page in a sandbox and a reward model scores a screenshot of it.
-# Read ../agentic/agentic.sh first for the sandboxed multi-turn rollout; only the reward source differs.
-
-# --sandbox_rewards true serves the --orm reward model on an HTTP endpoint next to the policy. At episode end
-# the --episode_end plugin score_page (loaded by --external_plugins) screenshots index.html with Playwright and
-# POSTs it there; the returned score becomes the episode reward, weighted by --env_reward_weight.
+# Step 4: GRPO training of the web-page policy on the Twinkle Server (--mode remote), with the
+# generation side driven by the codex CLI harness (--harness codex) in a LocalEnv sandbox.
 #
-# --orm_task_type seq_cls with --orm_adapters "$RM_ADAPTER" attaches a trained scoring adapter to the --orm base
-# model. Train one first, e.g. swift sft --task_type seq_cls --num_labels 1 --problem_type regression --tuner lora
-# on screenshots labelled by page quality. RM_ADAPTER also accepts a twinkle:// URI of a training server.
+# Generation mechanism: instead of the built-in tool-call loop, the rollout runs `codex exec` per
+# episode (twinkle_agentic/harness/codex.py). codex speaks the OpenAI *responses* protocol against a
+# custom provider whose base_url is the rollout's harness endpoint (env_key=TWINKLE_API_KEY, the
+# episode id); approvals and codex's own sandbox are disabled (--dangerously-bypass-approvals-and-sandbox)
+# because the episode's LocalEnv session IS the sandbox. codex writes index.html with its own file
+# tools inside the episode workspace (-C <workspace>); the agent runs its own loop and the rollout
+# answers each generation request, so --max_turns (a tool-loop bound) does not apply here -- the
+# episode is bounded by agent exit, --max_trajectory_tokens and the template --max_length.
 #
-# The sandbox needs Playwright with Chromium (pip install playwright && playwright install chromium), and
-# Chromium needs far more address space than the 2 GB default: --sandbox_memory_limit_gb 9999 here, otherwise the
-# screenshot step dies with "Target crashed".
+# --tools sandbox is still required under harness: it builds the LocalEnv (sandbox_kind=local default)
+# the agent runs in; any OTHER --tools plugin is rejected at build time. --segment_policy collect keeps
+# every compaction segment trainable (codex rewrites history as it goes; the default 'drop' would keep
+# only the last segment, discarding earlier tokens of a long trajectory).
 #
-# For --mode remote drop CUDA_VISIBLE_DEVICES, --sampler_mode, --attn_impl and --torch_dtype (the server owns the
-# served model) and add --server_base_url plus --orm_adapters twinkle://<training id>/...
+# Reward mechanism (unchanged from the tool-loop form): --sandbox_rewards true serves the --orm seq_cls
+# RM on the rollout's /rewards endpoint; at episode end --episode_end score_page screenshots index.html
+# with Playwright and POSTs it there BEFORE the session closes. The returned RM score becomes the
+# episode env reward (--env_reward_weight) and enters the GRPO advantage (rewards.env == rm_score).
 #
-# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler + the --orm reward model behind its HTTP endpoint
+# KL penalty: --beta 0 is this recipe's default (standard GRPO without a KL penalty; the reward is the
+# screenshot RM env score). beta > 0 is also supported -- it enables the KL reference, which under LoRA
+# reuses the policy base with its adapter disabled (no separate reference weights), so it runs through
+# the same long-sequence path as the policy. Set --beta to a positive value (e.g. 0.04) to add the KL term.
 #
-# Budget: Qwen3.5-4B thinks first, and one episode has to write index.html with file tools AND open it in a
-# browser. At --max_completion_length 1024 every trajectory is cut off mid-page (64/64 truncated, only 1 row
-# ever reached a tool call), so --episode_end score_page never fires and NO row gets a score: advantages are
-# all zero and loss/grad_norm stay 0 for every step. Turning thinking off alone does not help (2/64 scored).
-# 4096 completion tokens with thinking off already yields a gradient (28/64 scored, grad_norm 1.0625), but
-# --max_trajectory_tokens 6144 then caps the episode: at 8192 completion tokens only 46/64 rows get scored.
-# Raising the trajectory cap as well scores 60/64 rows (grad_norm 0.636719). Thinking off is not required at
-# these caps -- 8192/16384 with thinking still on scores 61/64 and gives grad_norm 0.383 from step 2 -- it is
-# set because it shortens each episode, and because at 4096 completion tokens it is what makes the difference.
+# Train the reward model first (bash rm.sh); RM_ADAPTER defaults to its checkpoint under output/rm.
+# A twinkle://<training id>/checkpoint-final URI of a server-side training run also works.
+#
+# Dependencies on THIS machine (the sandbox runs here):
+#   - codex CLI (codex-cli >= 0.172.0) on PATH;
+#   - Playwright with Chromium (pip install playwright && playwright install chromium).
+# Chromium needs far more address space than the 2 GB default, hence --sandbox_memory_limit_gb 9999;
+# otherwise the screenshot step dies with "Target crashed". --sandbox_command_timeout >= 120 bounds the
+# screenshot script (not the agent).
+#
+# Token budget: the server policy slots (trainer + sampler) must be raised to MAX_LENGTH (default
+# 131072 = 128K); the RM slot only eats screenshot vision tokens (~4300/page) and stays at 16384.
+# --harness_timeout (default 7200s) raises the CliAgent episode bound (default 1800s) so a long 128K
+# trajectory is not killed mid-run. Do not shrink the completion cap: a trajectory cut off mid-page
+# never reaches score_page, no row gets a score, and loss/grad_norm stay 0.
 export USE_SWIFT_V5=1
-CUDA_VISIBLE_DEVICES=0 \
-RM_ADAPTER=output/rm/checkpoint-final \
+TWINKLE_SERVER_URL=${TWINKLE_SERVER_URL:-https://www.modelscope.cn/twinkle}
+TWINKLE_API_KEY=${TWINKLE_API_KEY:-${MODELSCOPE_TOKEN:-}}
+: "${TWINKLE_API_KEY:?set TWINKLE_API_KEY (or MODELSCOPE_TOKEN) to your ModelScope access token}"
+RM_MODEL=${RM_MODEL:-Qwen/Qwen3.5-4B}
+RM_ADAPTER=${RM_ADAPTER:-$(find output/rm -type d -name checkpoint-final 2>/dev/null | head -1)}
+: "${RM_ADAPTER:?no RM checkpoint found under output/rm -- run rm.sh first, or set RM_ADAPTER}"
+MAX_LENGTH=${MAX_LENGTH:-131072}
+HARNESS_TIMEOUT=${HARNESS_TIMEOUT:-7200}
+COMPLETION_LENGTH=${COMPLETION_LENGTH:-12288}
+
 swift rl \
+    --mode remote \
+    --server_base_url "$TWINKLE_SERVER_URL" \
+    --server_api_key "$TWINKLE_API_KEY" \
     --rlhf_type grpo \
-    --model Qwen/Qwen3.5-4B \
-    --attn_impl flash_attention_2 \
+    --beta 0 \
+    --model Qwen/Qwen4-35B-A3B \
+    --tuner lora \
+    --lora_rank 32 \
+    --lora_alpha 64 \
     --dataset prompts.jsonl \
     --system "You are a front-end engineer. Write the page the user asks for to index.html with your file tools, then open it in a browser to check it." \
     --external_plugins score_page.py \
-    --orm "Qwen/Qwen3.5-4B" \
+    --orm "$RM_MODEL" \
     --orm_adapters "$RM_ADAPTER" \
     --orm_task_type seq_cls \
+    --env_reward_weight 1.0 \
     --sandbox_rewards true \
     --episode_end score_page \
-    --max_turns 8 \
+    --harness codex \
+    --harness_timeout "$HARNESS_TIMEOUT" \
+    --segment_policy collect \
     --tools sandbox \
-    --sandbox_num_envs 2 \
+    --sandbox_num_envs 4 \
     --sandbox_command_timeout 120 \
     --sandbox_memory_limit_gb 9999 \
-    --max_trajectory_tokens 16384 \
-    --sampler_mode colocate \
-    --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 8192 \
+    --max_trajectory_tokens "$MAX_LENGTH" \
+    --max_completion_length "$COMPLETION_LENGTH" \
+    --max_length "$MAX_LENGTH" \
+    --num_generations 4 \
     --enable_thinking false \
-    --max_length 8192 \
-    --max_steps 20 \
+    --max_steps 100 \
+    --learning_rate 1e-4 \
+    --warmup_ratio 0.05 \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 8 \
     --log_completions true \
     --output_dir output/coding \
-    --save_steps 10 \
-    --save_total_limit 2
+    --save_steps 25 \
+    --save_total_limit 3

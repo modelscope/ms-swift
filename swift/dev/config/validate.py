@@ -1046,8 +1046,10 @@ def _check_rollout_tools(rollout_config: Optional['RolloutConfig'], rl_config: O
     if not rollout_config.tools:
         return
     # Tools are injected per-turn by the multi-turn engine, so a single-turn rollout has no turn to
-    # call them in -- requiring max_turns turns a silent no-op into a clear error.
-    if rollout_config.max_turns is None:
+    # call them in -- requiring max_turns turns a silent no-op into a clear error. Under a harness the
+    # only allowed tool is 'sandbox', which builds the episode env (the agent runs its own loop, no
+    # per-turn tool injection), so max_turns is not required there.
+    if rollout_config.max_turns is None and rollout_config.harness is None:
         raise ValueError('RolloutConfig.tools requires a multi-turn rollout: set max_turns (>= 1) so the engine has '
                          'turns in which to call the tools. A single-turn rollout cannot invoke them.')
     kind = rollout_config.sandbox_kind
