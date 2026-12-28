@@ -69,22 +69,29 @@ def page_census() -> dict:
     rewards = os.environ.get('TWINKLE_REWARDS', '')
     census['rm_requested'] = bool(rewards)
     if load_ok and rewards:
-        request = urllib.request.Request(
-            f"{os.environ['TWINKLE_BASE_URL']}/rewards/{rewards.split()[0]}",
-            data=json.dumps({
-                'messages': [{
-                    'role': 'user',
-                    'content': 'How good is the web page in this screenshot?',
-                }],
-                'images': [f'data:image/png;base64,{screenshot}'],
-            }).encode(),
-            headers={
-                'Content-Type': 'application/json',
-                'Authorization': f"Bearer {os.environ['TWINKLE_API_KEY']}"
-            },
-        )
-        census['rm_score'] = json.loads(urllib.request.urlopen(request, timeout=120).read())['score']
-        census['page_scored'] = True
+        try:
+            request = urllib.request.Request(
+                f"{os.environ['TWINKLE_BASE_URL']}/rewards/{rewards.split()[0]}",
+                data=json.dumps({
+                    'messages': [{
+                        'role': 'user',
+                        'content': 'How good is the web page in this screenshot?',
+                    }],
+                    'images': [f'data:image/png;base64,{screenshot}'],
+                }).encode(),
+                headers={
+                    'Content-Type': 'application/json',
+                    'Authorization': f"Bearer {os.environ['TWINKLE_API_KEY']}"
+                },
+            )
+            census['rm_score'] = json.loads(urllib.request.urlopen(request, timeout=120).read())['score']
+            census['page_scored'] = True
+        except Exception:
+            # RM unavailable (e.g. its server replica was retired): pad the RM slot with 0.0 so the
+            # score vector keeps its fixed length and the objective check reward still trains the
+            # policy, instead of crashing page_census and dropping the whole env reward.
+            census['rm_score'] = 0.0
+            census['page_scored'] = False
     return census
 
 
