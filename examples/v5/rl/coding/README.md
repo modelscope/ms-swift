@@ -1,6 +1,6 @@
 # Coding RL: web-page generation with a screenshot reward model
 
-This example trains Qwen/Qwen4-35B-A3B (LoRA) to write runnable web pages from natural-language requirements. The policy writes index.html in a sandbox; at the end of each episode a reward model scores a screenshot of the page, and that score is the GRPO reward. All training runs on the ModelScope-hosted Twinkle Server (the competition platform calls it Tango Server). Your own machine only runs the sandbox, so no local training GPU is needed.
+This example trains Qwen/Qwen4-35B-A3B (LoRA) to write runnable web pages from natural-language requirements. The generation side runs the **codex CLI harness** (`--harness codex`): each episode runs `codex exec` in a LocalEnv sandbox session, writing index.html with codex's own file tools against the rollout's responses-protocol endpoint. At the end of each episode a reward model scores a screenshot of the page, and that score is the GRPO reward. All training runs on the ModelScope-hosted Twinkle Server (the competition platform calls it Tango Server). Your own machine runs the sandbox and the codex CLI, so no local training GPU is needed.
 
 ## Preparation
 
@@ -13,14 +13,20 @@ This example trains Qwen/Qwen4-35B-A3B (LoRA) to write runnable web pages from n
   pip install playwright && playwright install chromium
   ```
 
+- The codex CLI on the same machine (the harness runs `codex exec` per episode), codex-cli >= 0.172.0:
+
+  ```bash
+  npm install -g @openai/codex   # provides the `codex` binary on PATH
+  ```
+
 ### Server requirements
 
 The server hosts two resident model slots; the competition's hosted service already has them. For self-hosting, extend server_config.yaml according to the table below; the launch walkthrough is [examples/v5/server](../../server/README.md).
 
 | slot | model | key settings |
 | --- | --- | --- |
-| policy (trainer + sampler) | `Qwen/Qwen4-35B-A3B` | `train_mode: lora`, `max_r >= 32`, `max_length: 16384`; vLLM sampler with `enable_lora`, `max_lora_rank: 32`, `max_model_len: 16384` |
-| reward model | `Qwen/Qwen3.5-4B` | the raw vision-language base (vision tower kept); `task_type: seq_cls`, `num_labels: 1`, `max_num_labels: 1`, `backend: transformers`, `template: {template_cls: Template}`, `train_mode: lora`, `max_r >= 8`, `target_modules: [all-linear]`, `max_length: 16384` |
+| policy (trainer + sampler) | `Qwen/Qwen4-35B-A3B` | `train_mode: lora`, `max_r >= 32`, `max_length: 131072` (128K), queue `max_input_tokens: 131072`; vLLM sampler with `enable_lora`, `max_lora_rank: 32`, `max_model_len: 131072`. 128K needs VRAM headroom: enlarge sampler TP / lower `max_num_seqs` / tune `gpu_memory_utilization`, and give the trainer `cp_size > 1` (context parallel) and/or offload if 128K activations OOM. If 128K does not fit, lower `MAX_LENGTH` to the largest value that runs and report the bottleneck. |
+| reward model | `Qwen/Qwen3.5-4B` | the raw vision-language base (vision tower kept); `task_type: seq_cls`, `num_labels: 1`, `max_num_labels: 1`, `backend: transformers`, `template: {template_cls: Template}`, `train_mode: lora`, `max_r >= 8`, `target_modules: [all-linear]`, `max_length: 16384` (screenshot vision tokens ~4300/page; 16384 is enough, no need to raise) |
 
 ## Run in order
 
@@ -72,12 +78,16 @@ Load output/merged directly with vLLM or transformers.
 | `prompts.jsonl` | 8 ready-to-use requirement rows |
 | `make_rm_data.py` | build the RM regression dataset from human aesthetics preference pairs |
 | `rm.sh` | remote SFT of the screenshot reward model (seq_cls, LoRA) |
-| `coding.sh` | remote GRPO with the screenshot reward (`--sandbox_rewards true`) |
+| `coding.sh` | remote GRPO with the codex harness (`--harness codex`) + screenshot reward (`--sandbox_rewards true`) |
 | `score_page.py` | episode-end plugin: screenshot `index.html` in the sandbox, POST it to the served RM |
-| `infer.sh` | one-shot generation through the server chat gateway (base or trained LoRA) |
+| `infer.sh` | server-side inference, codex harness (`--sampler openai --harness codex`) generation (base or trained LoRA) |
 
 ## Troubleshooting
 
-- grad_norm stays 0 every step: trajectories are cut off before scoring, so no row gets a score. Keep the token caps in coding.sh (12288 completion / 16384 trajectory); shrinking them to e.g. 1024 truncates every episode mid-page.
+- grad_norm stays 0 every step: trajectories are cut off before scoring, so no row gets a score. Keep the completion cap in coding.sh (COMPLETION_LENGTH default 12288) and the trajectory cap at MAX_LENGTH; shrinking the completion cap to e.g. 1024 truncates every episode mid-page.
 - The screenshot step reports Target crashed: Chromium needs far more address space than the 2 GB sandbox default; keep --sandbox_memory_limit_gb 9999.
 - The RM scores good and bad pages almost the same: the preference dataset is too small; raise --pairs and retrain rm.sh.
+- Episode discarded with "agent did not finish within 1800s": the codex harness CliAgent default timeout (1800s) is too short for a long trajectory. Raise --harness_timeout (coding.sh HARNESS_TIMEOUT default 7200). Under harness --max_turns does not bound the episode (the agent runs its own loop); the bounds are agent exit, --max_trajectory_tokens and --max_length.
+- Long trajectory loses early tokens after codex compaction: keep --segment_policy collect (the default 'drop' keeps only the last compaction segment trainable).
+- "codex: command not found" or harness build error: install the codex CLI (>= 0.172.0) on PATH; under --harness the only allowed --tools value is sandbox (any other tool plugin is rejected at build time).
+- Server OOM at 128K: the sampler KV cache grows with max_model_len and the trainer activations grow with sequence length. Enlarge sampler TP / lower max_num_seqs / tune gpu_memory_utilization; give the trainer cp_size > 1 and/or offload. If 128K still does not fit, lower MAX_LENGTH to the largest runnable value and report which component OOMs at which stage with measured VRAM.
