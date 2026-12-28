@@ -84,8 +84,8 @@ def _assert_refit(result, family):
         assert value <= 2.0 * base, f'{tag}: {value} > 2x baseline {base}'
         stage = stages[tag]
         ratio = stage.get('p1_mismatch_gt_0.1_tokens', 0) / max(stage.get('p1_tokens', 0), 1)
-        assert ratio <= max(3.0 * base_ratio, 0.05), (
-            f'{tag}: mismatch ratio {ratio:.3f} > limit (baseline {base_ratio:.3f})')
+        assert ratio <= max(3.0 * base_ratio,
+                            0.05), (f'{tag}: mismatch ratio {ratio:.3f} > limit (baseline {base_ratio:.3f})')
         p2b = stages['baseline'].get('p2_mean_abs_median')
         p2 = stage.get('p2_mean_abs_median')
         if p2 is not None:
@@ -138,24 +138,36 @@ def main():
                 sf.flush()
                 continue
             cmd = [
-                sys.executable, args.probe,
-                '--model-path', model_dir,
-                '--template', template,
-                '--family', family,
-                '--mode', 'refit',
-                '--lora-fill-scale', '0.005',
-                '--attn-impl', 'flash_attention_2',
-                '--limit-specs', '4',
-                '--max-model-len', str(max_len),
-                '--gpu-mem-util', str(util),
-                '--out', str(out_json),
+                sys.executable,
+                args.probe,
+                '--model-path',
+                model_dir,
+                '--template',
+                template,
+                '--family',
+                family,
+                '--mode',
+                'refit',
+                '--lora-fill-scale',
+                '0.005',
+                '--attn-impl',
+                'flash_attention_2',
+                '--limit-specs',
+                '4',
+                '--max-model-len',
+                str(max_len),
+                '--gpu-mem-util',
+                str(util),
+                '--out',
+                str(out_json),
                 *extra,
             ]
             print(f'[RUN] {model_id} shard={args.shard}', flush=True)
             started = time.time()
             try:
                 with log_path.open('w') as lf:
-                    proc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=args.timeout, env=os.environ.copy())
+                    proc = subprocess.run(
+                        cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=args.timeout, env=os.environ.copy())
                 rc = proc.returncode
                 if rc != 0 or not out_json.exists():
                     raise RuntimeError(f'probe rc={rc}')

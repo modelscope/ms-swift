@@ -452,12 +452,12 @@ def test_builder_applies_rope_and_dtype_on_the_prepared_loader_config(tmp_path):
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['type'] == 'linear'
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['factor'] == 2.0  # ceil(128 / 64)
 
+
 def test_omni_process_model_initializes_missing_inference_ignore_keys(monkeypatch):
     """Some transformers 5.x Omni configs omit ``keys_to_ignore_at_inference``; the loader hook must
     initialize it on the outer and thinker configs without duplicating entries."""
-    from types import SimpleNamespace
-
     from transformers import Qwen2_5OmniConfig
+    from types import SimpleNamespace
 
     from swift.dev.model.loader.base import ModelLoader
     from swift.dev.model.loader.qwen import _QwenOmniLoader

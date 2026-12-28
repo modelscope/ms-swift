@@ -15,12 +15,11 @@ the stage summaries and gates on them. Each invocation owns its own process and 
 import argparse
 import copy
 import json
+import numpy as np
 import os
 import time
-from pathlib import Path
-
-import numpy as np
 import torch
+from pathlib import Path
 
 os.environ.setdefault('SWIFT_AUDIO_LOAD_BACKEND', 'soundfile_pyav')
 
@@ -32,8 +31,10 @@ TEXT_PROMPTS = [
 ]
 
 PROMPTS = {
-    'text_dense': TEXT_PROMPTS,
-    'text_moe': TEXT_PROMPTS,
+    'text_dense':
+    TEXT_PROMPTS,
+    'text_moe':
+    TEXT_PROMPTS,
     'vl': [
         ('<image>Describe this image.', True),
         ('What is 2 + 2? Answer briefly.', False),
@@ -133,7 +134,7 @@ def _make_p1_feats(template, prompt_feat, response_tokens):
 
 def _trainer_logps(model, features):
     from twinkle.utils import collect
-    out = model.forward_only(inputs=features, output_fields=('logps',), temperature=1.0)
+    out = model.forward_only(inputs=features, output_fields=('logps', ), temperature=1.0)
     logps = collect(out['logps'])
     logps = torch.as_tensor(logps).detach().float().cpu()
     if logps.dim() == 2 and logps.shape[0] == 1:
@@ -148,8 +149,8 @@ def _placeholder_ids(template):
             val = getattr(owner, f'{kind}_token_id', None) if owner is not None else None
             if isinstance(val, int):
                 ids.add(val)
-    for name in ('<|image_pad|>', '<|video_pad|>', '<|audio_pad|>', '<|IMAGE|>', '<|AUDIO|>', '<|image|>',
-                 '<|video|>', '<|audio|>', '<image_pad>', '<audio_pad>'):
+    for name in ('<|image_pad|>', '<|video_pad|>', '<|audio_pad|>', '<|IMAGE|>', '<|AUDIO|>', '<|image|>', '<|video|>',
+                 '<|audio|>', '<image_pad>', '<audio_pad>'):
         try:
             tid = template.tokenizer.convert_tokens_to_ids(name)
         except Exception:
@@ -259,8 +260,8 @@ def _p2_stage(template, model, sampler, prompt_feat, prompt_ids, max_new_tokens,
     return p2
 
 
-def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, prompt_ids, full_ids, trainer_arr,
-                     eng_lp, response_tokens, placeholder_ids):
+def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, prompt_ids, full_ids, trainer_arr, eng_lp,
+                     response_tokens, placeholder_ids):
     from twinkle.data_format.sampling import SamplingParams
 
     if not (spec['has_media'] and media_alt is not None):
@@ -271,8 +272,8 @@ def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, pro
         rec['errors'].append('alt media changed prompt ids')
         return
     alt_feat, alt_trainer, alt_ids = _make_p1_feats(template, prompt_alt, response_tokens)
-    resp_alt = sampler.sample(
-        [alt_feat], SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
+    resp_alt = sampler.sample([alt_feat],
+                              SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
     if not _engine_ids_match(template, resp_alt.prompt_token_ids, alt_ids, sampler, placeholder_ids):
         rec['ok'] = False
         rec['errors'].append('alt media engine ids mismatch')
@@ -281,8 +282,10 @@ def _run_media_stage(family, template, model, sampler, rec, spec, media_alt, pro
     last_media = max((i for i, tok in enumerate(full_ids) if tok in placeholder_ids), default=-1)
     # Positions before/at the media placeholders are prompt-only; the media effect shows on text
     # tokens after the last media item and in the response.
-    positions = [p for p in range(last_media + 1, len(full_ids))
-                 if eng_lp[p] is not None and resp_alt.prompt_logprobs[p] is not None]
+    positions = [
+        p for p in range(last_media + 1, len(full_ids))
+        if eng_lp[p] is not None and resp_alt.prompt_logprobs[p] is not None
+    ]
     t_delta = np.asarray([float(trainer_arr[p - 1] - alt_arr[p - 1]) for p in positions])
     e_delta = np.asarray([float(eng_lp[p] - resp_alt.prompt_logprobs[p]) for p in positions])
     t_mean = float(np.abs(t_delta).mean()) if len(t_delta) else 0.0
@@ -317,8 +320,8 @@ def _run_case(family, template, model, sampler, placeholder_ids, spec, response_
     }
 
     engine_feat, trainer_feat, full_ids = _make_p1_feats(template, prompt_feat, response_tokens)
-    resp_p1 = sampler.sample(
-        [engine_feat], SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
+    resp_p1 = sampler.sample([engine_feat],
+                             SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=0, num_samples=1))[0]
     engine_ids = list(resp_p1.prompt_token_ids or [])
     if not _engine_ids_match(template, engine_ids, full_ids, sampler, placeholder_ids):
         first_diff = next((i for i, (a, b) in enumerate(zip(engine_ids, full_ids)) if a != b), None)
@@ -365,8 +368,10 @@ def _run_stage(tag, family, template, model, sampler, placeholder_ids, specs):
         recs.append(rec)
         p1 = rec.get('p1', {}).get('all', {}).get('mean_abs', -1)
         p2 = rec.get('p2', {}).get('metrics', {}).get('mean_abs', -1)
-        print(f'[stage={tag}] idx={idx} ok={rec["ok"]} drift={rec["drift"]} p1={p1:.3e} p2={p2:.3e} '
-              f't={rec["elapsed_s"]:.2f}s', flush=True)
+        print(
+            f'[stage={tag}] idx={idx} ok={rec["ok"]} drift={rec["drift"]} p1={p1:.3e} p2={p2:.3e} '
+            f't={rec["elapsed_s"]:.2f}s',
+            flush=True)
     return recs
 
 
@@ -401,24 +406,36 @@ def _summarize(recs):
     }
 
 
-def _build_bundle(model_path, model_type, template_name, attn_impl, template_max_length=512,
-                  trust_remote_code=False):
+def _build_bundle(model_path, model_type, template_name, attn_impl, template_max_length=512, trust_remote_code=False):
     from swift.dev.builder import build_template
     from swift.dev.builder.model import build_model
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.model import get_model_processor
 
     _, proc = get_model_processor(
-        model_path, model_type=model_type, load_model=False,
-        **({'trust_remote_code': True} if trust_remote_code else {}))
+        model_path,
+        model_type=model_type,
+        load_model=False,
+        **({
+            'trust_remote_code': True
+        } if trust_remote_code else {}))
     template_config = TemplateConfig(template=template_name, max_length=template_max_length)
     template = build_template(template_config, proc)
-    model_config = ModelConfig(model=model_path, model_type=model_type, torch_dtype='bfloat16', attn_impl=attn_impl,
-                               trust_remote_code=True if trust_remote_code else None)
+    model_config = ModelConfig(
+        model=model_path,
+        model_type=model_type,
+        torch_dtype='bfloat16',
+        attn_impl=attn_impl,
+        trust_remote_code=True if trust_remote_code else None)
     dist = DistributedConfig(mode='local')
     model = build_model(model_config, dist, None, None)
-    return {'template': template, 'template_config': template_config, 'model_config': model_config, 'dist': dist,
-            'model': model}
+    return {
+        'template': template,
+        'template_config': template_config,
+        'model_config': model_config,
+        'dist': dist,
+        'model': model
+    }
 
 
 def _configure_runtime(bundle):
@@ -433,9 +450,19 @@ def _configure_runtime(bundle):
     model.set_eval_mode()
 
 
-def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, enable_lora,
-                   gdn_prefill_backend=None, vllm_tp=1, cuda_graph=False, backend='vllm',
-                   vllm_attn_backend=None, vllm_moe_backend=None, vllm_limit_mm=None):
+def _build_sampler(model_path,
+                   template,
+                   max_model_len,
+                   gpu_memory_utilization,
+                   enable_lora,
+                   gdn_prefill_backend=None,
+                   vllm_tp=1,
+                   cuda_graph=False,
+                   backend='vllm',
+                   vllm_attn_backend=None,
+                   vllm_moe_backend=None,
+                   vllm_limit_mm=None,
+                   vllm_kv_cache_dtype=None):
     if backend == 'sglang':
         from twinkle.sampler.sglang_sampler import SGLangSampler
 
@@ -464,6 +491,8 @@ def _build_sampler(model_path, template, max_model_len, gpu_memory_utilization, 
         engine_args['moe_backend'] = vllm_moe_backend
     if vllm_limit_mm:
         engine_args['limit_mm_per_prompt'] = json.loads(vllm_limit_mm)
+    if vllm_kv_cache_dtype:
+        engine_args['kv_cache_dtype'] = vllm_kv_cache_dtype
     if gdn_prefill_backend:
         # Qwen3.5 GDN prefill defaults to flashinfer on SM90+/SM100; older flashinfer builds lack
         # the kwargs vLLM 0.35 passes. Force the in-tree triton path when the flashinfer GDN is broken.
@@ -513,18 +542,24 @@ def _sync(mgr, result, sampler_mode, merged):
 
     gc.collect()
     torch.cuda.empty_cache()
-    result.setdefault('trainer_mem_before_sync', []).append(
-        {'allocated_gib': round(torch.cuda.memory_allocated() / 2**30, 2)})
+    result.setdefault('trainer_mem_before_sync',
+                      []).append({'allocated_gib': round(torch.cuda.memory_allocated() / 2**30, 2)})
     t0 = time.time()
     if merged:
         mgr.sync_weights()
     else:
         mgr.sync_weights(merge_and_sync=False, skip_base_sync=True)
-    entry = {'mode': sampler_mode, 'seconds': round(time.time() - t0, 3), 'version': mgr.version(),
-             'base_sync_done': mgr.base_sync_done}
+    entry = {
+        'mode': sampler_mode,
+        'seconds': round(time.time() - t0, 3),
+        'version': mgr.version(),
+        'base_sync_done': mgr.base_sync_done
+    }
     result.setdefault('syncs', []).append(entry)
-    print(f'[sync] mode={sampler_mode} sec={entry["seconds"]} version={entry["version"]} '
-          f'base_sync_done={entry["base_sync_done"]}', flush=True)
+    print(
+        f'[sync] mode={sampler_mode} sec={entry["seconds"]} version={entry["version"]} '
+        f'base_sync_done={entry["base_sync_done"]}',
+        flush=True)
 
 
 def run(args):
@@ -532,8 +567,10 @@ def run(args):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     media_dir = Path(args.media_dir) if args.media_dir else out_path.parent / f'{out_path.stem}_media'
     family = args.family
-    print(f'[start] family={family} mode={args.mode} model={args.model_path} '
-          f'gpu={os.environ.get("CUDA_VISIBLE_DEVICES")}', flush=True)
+    print(
+        f'[start] family={family} mode={args.mode} model={args.model_path} '
+        f'gpu={os.environ.get("CUDA_VISIBLE_DEVICES")}',
+        flush=True)
     t0 = time.time()
     result = {
         'model_path': args.model_path,
@@ -554,17 +591,29 @@ def run(args):
     }
     sampler = None
     try:
-        bundle = _build_bundle(args.model_path, args.model_type, args.template, args.attn_impl, args.template_max_length,
-                               trust_remote_code=args.trust_remote_code)
+        bundle = _build_bundle(
+            args.model_path,
+            args.model_type,
+            args.template,
+            args.attn_impl,
+            args.template_max_length,
+            trust_remote_code=args.trust_remote_code)
         _configure_runtime(bundle)
         template, model = bundle['template'], bundle['model']
         lora_only = args.mode == 'lora_only'
         sampler = _build_sampler(
-            args.model_path, template, args.max_model_len, args.gpu_mem_util, enable_lora=lora_only,
-            gdn_prefill_backend=args.gdn_prefill_backend, vllm_tp=args.vllm_tp, cuda_graph=args.vllm_cuda_graph,
+            args.model_path,
+            template,
+            args.max_model_len,
+            args.gpu_mem_util,
+            enable_lora=lora_only,
+            gdn_prefill_backend=args.gdn_prefill_backend,
+            vllm_tp=args.vllm_tp,
+            cuda_graph=args.vllm_cuda_graph,
             vllm_attn_backend=args.vllm_attn_backend,
             vllm_moe_backend=args.vllm_moe_backend,
             vllm_limit_mm=args.vllm_limit_mm,
+            vllm_kv_cache_dtype=args.vllm_kv_cache_dtype,
             backend=args.rollout_backend)
         image_pairs, audio_pairs = _build_media(media_dir)
         specs = _pick_specs(family, image_pairs, audio_pairs, args.max_new_tokens, args.limit_specs)
@@ -581,7 +630,6 @@ def run(args):
             raw = _run_stage('lora_presync_1', family, template, model, sampler, placeholder_ids, specs)
             result['stages']['lora_presync_1'] = _summarize(raw)
             import inspect
-
             from twinkle.checkpoint_engine.manager import CheckpointEngineManager
             if 'mode' in inspect.signature(CheckpointEngineManager.__init__).parameters:
                 mgr = CheckpointEngineManager(model, sampler, mode='naive')
@@ -626,18 +674,27 @@ def main():
     parser.add_argument('--gpu-mem-util', type=float, default=0.12)
     parser.add_argument('--limit-specs', type=int, default=4)
     parser.add_argument('--attn-impl', default=None)
-    parser.add_argument('--gdn-prefill-backend', default=None,
-                        help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
-    parser.add_argument('--vllm-attn-backend', default=None,
-                        help='vLLM attention_backend override (default FLASH_ATTN; e.g. TRITON_MLA for MLA models)')
-    parser.add_argument('--vllm-moe-backend', default=None,
-                        help='vLLM moe_backend override (e.g. triton to avoid flashinfer MoE JIT)')
-    parser.add_argument('--template-max-length', type=int, default=512,
-                        help='TemplateConfig.max_length used to build the template (default 512)')
-    parser.add_argument('--trust-remote-code', action='store_true',
-                        help='Explicitly allow checkpoint custom code in config/model/processor loading')
-    parser.add_argument('--vllm-limit-mm', default=None,
-                        help='JSON dict passed as vLLM limit_mm_per_prompt (e.g. {\"image\": 0})')
+    parser.add_argument(
+        '--gdn-prefill-backend', default=None, help='vLLM additional_config.gdn_prefill_backend (e.g. triton)')
+    parser.add_argument(
+        '--vllm-attn-backend',
+        default=None,
+        help='vLLM attention_backend override (default FLASH_ATTN; e.g. TRITON_MLA for MLA models)')
+    parser.add_argument(
+        '--vllm-moe-backend', default=None, help='vLLM moe_backend override (e.g. triton to avoid flashinfer MoE JIT)')
+    parser.add_argument(
+        '--template-max-length',
+        type=int,
+        default=512,
+        help='TemplateConfig.max_length used to build the template (default 512)')
+    parser.add_argument(
+        '--trust-remote-code',
+        action='store_true',
+        help='Explicitly allow checkpoint custom code in config/model/processor loading')
+    parser.add_argument(
+        '--vllm-limit-mm', default=None, help='JSON dict passed as vLLM limit_mm_per_prompt (e.g. {"image": 0})')
+    parser.add_argument(
+        '--vllm-kv-cache-dtype', default=None, help='vLLM kv_cache_dtype override (e.g. bfloat16 to disable fp8 KV)')
     parser.add_argument('--vllm-tp', type=int, default=1)
     parser.add_argument('--vllm-cuda-graph', action='store_true')
     parser.add_argument('--rollout-backend', choices=['vllm', 'sglang'], default='vllm')

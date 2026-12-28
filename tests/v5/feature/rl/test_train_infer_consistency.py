@@ -18,11 +18,10 @@ own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
 """
 import json
 import os
+import pytest
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 os.environ.setdefault('SWIFT_AUDIO_LOAD_BACKEND', 'soundfile_pyav')
 
@@ -49,15 +48,24 @@ def _run_probe(request, tmp_path, fixture_name, model_type, template, family, mo
     model = request.getfixturevalue(fixture_name)
     out = tmp_path / f'{fixture_name}_{mode}.json'
     cmd = [
-        sys.executable, str(RUNNER),
-        '--model-path', model,
-        '--model-type', model_type,
-        '--template', template,
-        '--family', family,
-        '--mode', mode,
-        '--out', str(out),
-        '--limit-specs', str(limit_specs),
-        '--max-new-tokens', '16',
+        sys.executable,
+        str(RUNNER),
+        '--model-path',
+        model,
+        '--model-type',
+        model_type,
+        '--template',
+        template,
+        '--family',
+        family,
+        '--mode',
+        mode,
+        '--out',
+        str(out),
+        '--limit-specs',
+        str(limit_specs),
+        '--max-new-tokens',
+        '16',
         *extra,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, env=os.environ.copy(), check=False)
@@ -91,8 +99,8 @@ def _assert_same_weight(stage, family, p1_budget, has_media):
     FAMILIES,
     ids=[f[0] for f in FAMILIES],
 )
-def test_same_weight_logprobs_within_tiny_family_budget(request, tmp_path, fixture_name, model_type, template,
-                                                         family, p1_budget, has_media):
+def test_same_weight_logprobs_within_tiny_family_budget(request, tmp_path, fixture_name, model_type, template, family,
+                                                        p1_budget, has_media):
     extra = ('--gdn-prefill-backend', 'triton') if model_type == 'qwen3_5' else ()
     result = _run_probe(request, tmp_path, fixture_name, model_type, template, family, 'same_weight', extra=extra)
     stage = result['stages']['baseline']
@@ -176,8 +184,9 @@ def test_refit_lora_only_round_trip_restores_consistency(request, tmp_path):
     baseline = stages['baseline']['p1_mean_abs_avg']
     _assert_same_weight(stages['baseline'], 'text_dense', DENSE_P1_BUDGET, has_media=False)
     for tag in ('lora_presync_1', 'lora_presync_2'):
-        assert stages[tag]['p1_mean_abs_avg'] >= max(5 * baseline, 0.05), (
-            f'{tag} did not show the adapter drift: {stages[tag]["p1_mean_abs_avg"]} vs baseline {baseline}')
+        assert stages[tag]['p1_mean_abs_avg'] >= max(
+            5 * baseline,
+            0.05), (f'{tag} did not show the adapter drift: {stages[tag]["p1_mean_abs_avg"]} vs baseline {baseline}')
     for tag in ('post_sync_1', 'post_sync_2'):
         _assert_same_weight(stages[tag], 'text_dense', LORA_ONLY_P1_BUDGET, has_media=False)
         assert stages[tag]['drift'] == 0

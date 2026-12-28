@@ -304,6 +304,41 @@ def tiny_qwen3_5(tmp_path_factory):
 
 
 @pytest.fixture(scope='session')
+def tiny_qwen3_5_sglang(tmp_path_factory):
+    """4-layer Qwen3.5 (last full-attention layer) for SGLang; 2-layer all-linear fails SGLang's KV pool."""
+    import os
+    import shutil
+
+    from tests.v5.tiny import TinyModel
+    from tests.v5.tiny_loader import build_tiny_multimodal
+
+    dest = tmp_path_factory.mktemp('tiny_qwen3_5_sglang') / 'model'
+    model = build_tiny_multimodal(
+        str(dest),
+        model_type='qwen3_5',
+        model_id='Qwen/Qwen3.5-2B',
+        dims={
+            'num_hidden_layers': 4,
+            'hidden_size': 128,
+            'intermediate_size': 256,
+            'num_attention_heads': 4,
+            'num_key_value_heads': 2,
+            'head_dim': 32,
+            'linear_num_key_heads': 4,
+            'linear_num_value_heads': 4,
+            'linear_key_head_dim': 64,
+            'linear_value_head_dim': 64,
+        })
+    snapshot = TinyModel.tokenizer_dir('Qwen/Qwen3.5-2B')
+    for name in ('preprocessor_config.json', 'video_preprocessor_config.json'):
+        src = os.path.join(snapshot, name)
+        dst = os.path.join(model, name)
+        if os.path.exists(src) and not os.path.exists(dst):
+            shutil.copy(src, dst)
+    return model
+
+
+@pytest.fixture(scope='session')
 def tiny_vl(tmp_path_factory):
     """A tiny random-weight Qwen2.5-VL checkpoint (model + image processor) for the multimodal dimension."""
     from tests.v5.tiny_loader import build_tiny_multimodal

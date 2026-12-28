@@ -11,8 +11,11 @@ import pytest
 
 pytest.importorskip('sglang')
 
-from tests.v5.feature.rl.test_train_infer_consistency import (  # noqa: E402
-    DENSE_P1_BUDGET, _assert_same_weight, _run_probe)
+from tests.v5.feature.rl.test_train_infer_consistency import (
+    DENSE_P1_BUDGET,
+    QWEN3_5_P1_BUDGET,  # noqa: E402
+    _assert_same_weight,
+    _run_probe)
 
 SGLANG_EXTRA = ('--rollout-backend', 'sglang')
 
@@ -25,6 +28,25 @@ def test_sglang_same_weight_logprobs_match_transformers(request, tmp_path):
     assert result['rollout_backend'] == 'sglang'
     stage = result['stages']['baseline']
     _assert_same_weight(stage, 'text_dense', DENSE_P1_BUDGET, has_media=False)
+    assert stage['drift'] == 0
+
+
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_sglang_qwen3_5_same_weight_matches_transformers(request, tmp_path):
+    result = _run_probe(
+        request,
+        tmp_path,
+        'tiny_qwen3_5_sglang',
+        'qwen3_5',
+        'qwen3_5',
+        'text_dense',
+        'same_weight',
+        extra=(*SGLANG_EXTRA, '--gdn-prefill-backend', 'triton'),
+        limit_specs=2)
+    assert result['rollout_backend'] == 'sglang'
+    stage = result['stages']['baseline']
+    _assert_same_weight(stage, 'text_dense', QWEN3_5_P1_BUDGET, has_media=False)
     assert stage['drift'] == 0
 
 
@@ -57,8 +79,9 @@ def test_sglang_refit_round_trip_restores_consistency(request, tmp_path):
     _assert_same_weight(stages['baseline'], 'text_dense', DENSE_P1_BUDGET, has_media=False)
     for tag in ('lora_presync_1', 'lora_presync_2'):
         stage = stages[tag]
-        assert stage['p1_mean_abs_avg'] >= max(5 * baseline, 0.05), (
-            f'{tag} did not show the adapter drift: {stage["p1_mean_abs_avg"]} vs baseline {baseline}')
+        assert stage['p1_mean_abs_avg'] >= max(
+            5 * baseline,
+            0.05), (f'{tag} did not show the adapter drift: {stage["p1_mean_abs_avg"]} vs baseline {baseline}')
         assert stage['p1_mismatch_gt_0.1_tokens'] > 0
     for tag in ('post_sync_1', 'post_sync_2'):
         _assert_same_weight(stages[tag], 'text_dense', DENSE_P1_BUDGET, has_media=False)

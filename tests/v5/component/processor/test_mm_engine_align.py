@@ -9,7 +9,6 @@ CPU only, no model weights. Each case compares two renders of the same sample:
     packed features, ``feature_attention_mask`` and ``audio_feature_lengths`` per waveform.
 """
 import copy
-
 import numpy as np
 import pytest
 import torch
@@ -135,13 +134,11 @@ def _assert_audio_aligned(train, tensors):
         assert torch.equal(found, expected), 'audio features differ outside the padded frames'
 
 
-@pytest.mark.parametrize(
-    'template_type,model_id',
-    [
-        ('qwen2_5_vl', VL_MODEL),
-        ('qwen2_5_omni', OMNI2_MODEL),
-        ('qwen3_omni', OMNI3_MODEL),
-    ])
+@pytest.mark.parametrize('template_type,model_id', [
+    ('qwen2_5_vl', VL_MODEL),
+    ('qwen2_5_omni', OMNI2_MODEL),
+    ('qwen3_omni', OMNI3_MODEL),
+])
 def test_image_aligns_with_vllm_processor(templates, vllm_processors, template_type, model_id):
     dev = templates(template_type, model_id)
     rng = np.random.RandomState(0)
@@ -191,12 +188,10 @@ def _write_video(path, frames=12, sr=16000):
     return str(path)
 
 
-@pytest.mark.parametrize(
-    'template_type,model_id',
-    [
-        ('qwen2_5_omni', OMNI2_MODEL),
-        ('qwen3_omni', OMNI3_MODEL),
-    ])
+@pytest.mark.parametrize('template_type,model_id', [
+    ('qwen2_5_omni', OMNI2_MODEL),
+    ('qwen3_omni', OMNI3_MODEL),
+])
 @pytest.mark.parametrize(
     'durations', [
         (1.0, ),
@@ -217,12 +212,10 @@ def test_omni_audio_aligns_with_vllm_processor(templates, vllm_processors, tmp_p
     _assert_audio_aligned(train, tensors)
 
 
-@pytest.mark.parametrize(
-    'template_type,model_id,media_kind',
-    [
-        ('qwen2_5_vl', VL_MODEL, 'image'),
-        ('qwen2_5_omni', OMNI2_MODEL, 'audio'),
-    ])
+@pytest.mark.parametrize('template_type,model_id,media_kind', [
+    ('qwen2_5_vl', VL_MODEL, 'image'),
+    ('qwen2_5_omni', OMNI2_MODEL, 'audio'),
+])
 def test_media_pads_are_never_supervised_and_engine_fold_reverses(templates, tmp_path, template_type, model_id,
                                                                   media_kind):
     """Expanded media pad tokens stay out of the loss and the engine placeholder fold is reversible.
@@ -270,7 +263,11 @@ def test_media_pads_are_never_supervised_and_engine_fold_reverses(templates, tmp
             'role': 'user',
             'content': sample['messages'][0]['content']
         }],
-        **({media_kind + 's': [image]} if media_kind == 'image' else {'audios': [audio]}),
+        **({
+            media_kind + 's': [image]
+        } if media_kind == 'image' else {
+               'audios': [audio]
+           }),
     }
     expanded = dev.encode(copy.deepcopy(prompt_only), add_generation_prompt=True)
     prompt = dev.encode_prompt(copy.deepcopy(prompt_only), backend='vllm', add_generation_prompt=True)
@@ -311,25 +308,21 @@ def test_engine_prompt_audio_placeholders_are_checked(templates, tmp_path):
     token = dev._media_token_ids()['audio']
     assert list(prompt['engine_input_ids']).count(token) == 2
     with pytest.raises(ValueError, match='audio placeholder'):
-        dev._check_engine_placeholders(
-            list(prompt['engine_input_ids']), MediaBundle(audios=media.audios[:1]))
+        dev._check_engine_placeholders(list(prompt['engine_input_ids']), MediaBundle(audios=media.audios[:1]))
     # A video carrying its own soundtrack adds no AUDIO placeholder: the video placeholder owns it.
-    dev._check_engine_placeholders(
-        [token],
-        MediaBundle(videos=('v', ), audios=('a', 'v-a')),
-        mm_processor_kwargs={'use_audio_in_video': True})
+    dev._check_engine_placeholders([token],
+                                   MediaBundle(videos=('v', ), audios=('a', 'v-a')),
+                                   mm_processor_kwargs={'use_audio_in_video': True})
     with pytest.raises(ValueError, match='audio placeholder'):
-        dev._check_engine_placeholders(
-            [token],
-            MediaBundle(videos=('v', ), audios=('a', 'v-a', 'extra')),
-            mm_processor_kwargs={'use_audio_in_video': True})
+        dev._check_engine_placeholders([token],
+                                       MediaBundle(videos=('v', ), audios=('a', 'v-a', 'extra')),
+                                       mm_processor_kwargs={'use_audio_in_video': True})
 
-@pytest.mark.parametrize(
-    'template_type,model_id',
-    [
-        ('qwen2_5_omni', OMNI2_MODEL),
-        ('qwen3_omni', OMNI3_MODEL),
-    ])
+
+@pytest.mark.parametrize('template_type,model_id', [
+    ('qwen2_5_omni', OMNI2_MODEL),
+    ('qwen3_omni', OMNI3_MODEL),
+])
 def test_engine_prompt_video_audio_respects_use_audio_in_video(monkeypatch, tmp_path, template_type, model_id):
     """A video with USE_AUDIO_IN_VIDEO emits a video placeholder only, not a separate audio placeholder;
     all serving backends must accept that sample (mm_processor_kwargs is dropped outside vLLM mode)."""
