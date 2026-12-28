@@ -9,11 +9,13 @@ Differences from ../score_page.py, each fixing a measured gap of the basic examp
 - the row's ``checks`` column (packed in user_data) is scored here with the verifier library
   (``run_checks``) inside the live env session, before it closes;
 - the RM POST is optional: without TWINKLE_REWARDS (eval serves no RM) the score vector carries
-  the check score alone.
+  the check score alone; when an RM is served the vector is fixed-length two slots, and a page that
+  failed to load carries 0.0 in the RM slot (the check score still grades the workspace).
 
-Returns ``{'scores': [check_score, rm_score?], 'evidence': {**census, 'check_report': ...}}``; the
-rollout folds the vector into rewards.env at --sandbox_reward_weights (1.0 1.0 in coding_pro.sh).
-Any failure raises, and the rollout drops the episode's env reward with a warning.
+Returns ``{'scores': [check_score, rm_score], 'evidence': {**census, 'check_report': ...}}`` (one slot
+when no RM is served); the rollout folds the vector into rewards.env at --sandbox_reward_weights
+(1.0 1.0 in coding_pro.sh). A crash or non-finite score raises, and the rollout drops the episode's
+env reward with a warning.
 """
 import inspect
 from typing import Any
@@ -55,6 +57,7 @@ def page_census() -> dict:
         'external_requests': len(external),
     }
     rewards = os.environ.get('TWINKLE_REWARDS', '')
+    census['rm_requested'] = bool(rewards)
     if load_ok and rewards:
         request = urllib.request.Request(
             f"{os.environ['TWINKLE_BASE_URL']}/rewards/{rewards.split()[0]}",
@@ -104,7 +107,10 @@ class ScorePagePro(EpisodeEndPlugin):
                 final_answer=last_assistant_text(trajectory),
                 env=env,
                 episode_id=episode_id))
+        # Fixed-length score vector: when an RM slot is served (rm_requested) the vector always carries
+        # two slots to match --sandbox_reward_weights; a page that failed to load has no rm_score, so its
+        # RM slot is 0.0 instead of shortening the vector and dropping the whole env reward on a mismatch.
         scores = [float(report.score)]
-        if 'rm_score' in census:
-            scores.append(float(census['rm_score']))
+        if census.get('rm_requested'):
+            scores.append(float(census.get('rm_score', 0.0)))
         return {'scores': scores, 'evidence': {**census, 'check_report': report.to_dict()}}
