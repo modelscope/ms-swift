@@ -56,6 +56,16 @@ def page_census() -> dict:
         'page_errors': len(page_errors),
         'external_requests': len(external),
     }
+    # Eval evidence mode (TWINKLE_EVAL_ARTIFACTS=1, set by the eval run): return the full-page
+    # screenshot and page HTML so the eval harness can archive them per episode for base-vs-trained
+    # comparison. Training does not set the flag, so its episode_end stays the small census (no bloat).
+    if os.environ.get('TWINKLE_EVAL_ARTIFACTS'):
+        census['screenshot'] = screenshot
+        try:
+            with open('index.html', encoding='utf-8') as html_file:
+                census['html'] = html_file.read()
+        except Exception:
+            census['html'] = ''
     rewards = os.environ.get('TWINKLE_REWARDS', '')
     census['rm_requested'] = bool(rewards)
     if load_ok and rewards:
