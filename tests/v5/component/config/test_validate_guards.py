@@ -189,16 +189,23 @@ def test_reward_channel_names_the_gae_consequence():
 
 
 def test_sandbox_rewards_passes_the_served_shape_and_narrows_orm_weights():
-    """_check_sandbox_rewards accepts a policy recipe with the sandbox env serving a reward model
-    at weight 1.0, and folds that served entry out of orm_weights (its score is an env reward,
-    weighted by --env_reward_weight); with the flag off nothing is gated or rewritten."""
-    reward = RewardConfig(orm=['accuracy', 'org/reward-model'], orm_weights=[0.5, 1.0])
-    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=True, tools=['sandbox']), RLConfig(rl_type='grpo'))
-    assert reward.orm_weights == [0.5]
-    # Every entry served: the driver keeps no weight of its own.
-    reward = RewardConfig(orm=['org/reward-model'], orm_weights=[1.0])
-    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=True, tools=['sandbox']), RLConfig(rl_type='grpo'))
+    """_check_sandbox_rewards accepts a policy recipe serving a SUBSET of the --orm models and folds
+    exactly the served entries out of orm_weights (their scores return through the episode_end
+    plugin as env rewards); the served slot's own weight is irrelevant -- no 1.0 is forced."""
+    reward = RewardConfig(orm=['accuracy', 'org/rm-a', 'org/rm-b'], orm_weights=[0.5, 0.7, 0.2])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/rm-a'], tools=['sandbox']),
+                           RLConfig(rl_type='grpo'))
+    assert reward.orm_weights == [0.5, 0.2]  # the served 0.7 slot leaves; the rule's 0.5 stays
+    # Every entry served: the driver keeps no weight of its own (None, not an empty list).
+    reward = RewardConfig(orm=['org/reward-model'], orm_weights=[0.7])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/reward-model'], tools=['sandbox']),
+                           RLConfig(rl_type='grpo'))
     assert reward.orm_weights is None
+    # A wrong-length orm_weights is the driver's channel error to raise; the guard leaves it alone.
+    reward = RewardConfig(orm=['accuracy', 'org/reward-model'], orm_weights=[0.5])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/reward-model'], tools=['sandbox']),
+                           RLConfig(rl_type='grpo'))
+    assert reward.orm_weights == [0.5]
     # Flag off (and no rollout at all): an offline recipe with unweighted models is untouched.
     reward = RewardConfig(orm=['org/reward-model'], orm_weights=[0.5])
     _check_sandbox_rewards(reward, RolloutConfig(), RLConfig(rl_type='dpo'))
@@ -206,10 +213,30 @@ def test_sandbox_rewards_passes_the_served_shape_and_narrows_orm_weights():
     assert reward.orm_weights == [0.5]
 
 
+def test_sandbox_rewards_names_adapter_slots_and_narrows_expanded_weights():
+    """With one base broadcasting to N adapters, sandbox_rewards names a slot by its adapter directory
+    basename, and orm_weights (aligned to the EXPANDED entries) loses exactly the served slot's weight."""
+    reward = RewardConfig(
+        orm=['accuracy', 'org/base'], orm_adapters=['/ckpts/rm_page', '/ckpts/rm_style'], orm_weights=[0.5, 0.7, 0.2])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['rm_page'], tools=['sandbox']),
+                           RLConfig(rl_type='grpo'))
+    assert reward.orm_weights == [0.5, 0.2]  # served rm_page (0.7) leaves; rule 0.5 + rm_style 0.2 stay
+    # Colliding basenames fall back to the full adapter path as the service name; that name serves too.
+    reward = RewardConfig(orm=['org/base'], orm_adapters=['/a/rm', '/b/rm'], orm_weights=[0.7, 0.2])
+    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['/b/rm'], tools=['sandbox']),
+                           RLConfig(rl_type='grpo'))
+    assert reward.orm_weights == [0.7]
+    # An unknown adapter name is refused, naming the slot service names.
+    with pytest.raises(ValueError, match=r"names \['rm_nope'\]"):
+        _check_sandbox_rewards(
+            RewardConfig(orm=['org/base'], orm_adapters=['/ckpts/rm_page']),
+            RolloutConfig(sandbox_rewards=['rm_nope'], tools=['sandbox']), RLConfig(rl_type='grpo'))
+
+
 def test_sandbox_rewards_refuses_every_shape_it_cannot_serve():
-    """_check_sandbox_rewards refuses, verbatim: a non-policy recipe, a missing sandbox env,
-    an --orm with no reward-model id, and a served model weighted other than 1.0."""
-    sandbox = RolloutConfig(sandbox_rewards=True, tools=['sandbox'])
+    """_check_sandbox_rewards refuses, verbatim: a non-policy recipe, a missing sandbox env, and a
+    name --orm does not carry as a reward model id (a rule name included)."""
+    sandbox = RolloutConfig(sandbox_rewards=['org/reward-model'], tools=['sandbox'])
     with pytest.raises(ValueError) as exc:
         _check_sandbox_rewards(RewardConfig(orm=['org/reward-model']), sandbox, RLConfig(rl_type='dpo'))
     assert str(exc.value) == (
@@ -217,22 +244,31 @@ def test_sandbox_rewards_refuses_every_shape_it_cannot_serve():
         "policy recipes ['grpo', 'ppo', 'real'] build, but rl_type='dpo'.")
     with pytest.raises(ValueError) as exc:
         _check_sandbox_rewards(
-            RewardConfig(orm=['org/reward-model']), RolloutConfig(sandbox_rewards=True), RLConfig(rl_type='grpo'))
+            RewardConfig(orm=['org/reward-model']), RolloutConfig(sandbox_rewards=['org/reward-model']),
+            RLConfig(rl_type='grpo'))
     assert str(exc.value) == (
         'sandbox_rewards serves the reward models of --orm to scripts running in the sandbox, so it needs '
         'the sandbox env: pass --tools sandbox, or leave sandbox_rewards off.')
-    with pytest.raises(ValueError) as exc:
-        _check_sandbox_rewards(RewardConfig(orm=['accuracy']), sandbox, RLConfig(rl_type='grpo'))
-    assert str(
-        exc.value) == ('sandbox_rewards serves the reward models of --orm to the sandbox, but --orm names none: '
-                       'add a reward model id (with --orm_adapters for its adapter), or leave sandbox_rewards off.')
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ValueError, match=r"names \['org/unknown'\]"):
         _check_sandbox_rewards(
-            RewardConfig(orm=['org/reward-model'], orm_weights=[0.5]), sandbox, RLConfig(rl_type='grpo'))
-    assert str(
-        exc.value) == ("--orm_weights gives a weight other than 1.0 to ['org/reward-model'], which sandbox_rewards "
-                       'serves to the sandbox: its scores are env rewards, weighted by --env_reward_weight. Give the '
-                       'served model 1.0 in --orm_weights.')
+            RewardConfig(orm=['org/reward-model']), RolloutConfig(sandbox_rewards=['org/unknown'], tools=['sandbox']),
+            RLConfig(rl_type='grpo'))
+    # A rule name is not a servable model: rules always stay on the driver.
+    with pytest.raises(ValueError, match=r"names \['accuracy'\]"):
+        _check_sandbox_rewards(
+            RewardConfig(orm=['accuracy', 'org/reward-model']),
+            RolloutConfig(sandbox_rewards=['accuracy'], tools=['sandbox']), RLConfig(rl_type='grpo'))
+
+
+def test_sandbox_reward_weights_without_episode_end_is_refused():
+    """sandbox_reward_weights weighs the episode_end plugin's score vector; with no --episode_end
+    nothing would read them (a set-but-unread knob), and the guard fires even with sandbox_rewards off."""
+    with pytest.raises(ValueError, match='sets no --episode_end'):
+        _check_sandbox_rewards(RewardConfig(), RolloutConfig(sandbox_reward_weights=[1.0, 1.0]),
+                               RLConfig(rl_type='grpo'))
+    # With the plugin set the weights have a reader; no sandbox_rewards means nothing else to gate.
+    _check_sandbox_rewards(RewardConfig(), RolloutConfig(sandbox_reward_weights=[1.0], episode_end='score_page'),
+                           RLConfig(rl_type='grpo'))
 
 
 @pytest.mark.parametrize(

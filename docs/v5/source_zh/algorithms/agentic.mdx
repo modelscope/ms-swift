@@ -135,9 +135,11 @@ GRPO/PPO 至少需要一个奖励通道，否则每个组的 advantage 都是 Na
 
 1. **ORM（结果奖励）**：`--orm` 的每一项可以是注册规则名（`accuracy`，`format`，`repetition`，`soft_overlong`，`code_execution`），通过 `--external_plugins` 注册的插件名，或一个冻结的奖励模型 ID；`--orm_weights` 对齐加权，缺省等权。模型 ID 可配 `--orm_task_type seq_cls`（标量头），`--orm_template`，`--orm_parallel_spec`。
 2. **PRM（过程奖励）**：`--prm` 语法同上，对每个闭合 segment 评分，通过 `--prm_orm_mix`（`mix × process + (1 - mix) × orm`）融合到每个 response token 的奖励；设了 `--prm` 而 `prm_orm_mix` 小于 1 时必须同时设 `--orm`。segment 的划分由 `--prm_scorer turn|delimiter` 决定（多轮默认按 assistant 轮切，单轮默认按 `--prm_step_delimiter` 切）。
-3. **环境奖励**：数据行的 `checks` 列在样本（Sample）结束，env session 关闭之前在同一沙箱里执行，得分写入 `rewards.check`；env 自身的 `step` / `close` 返回的分数写入 `rewards.env`（local 与 agentenv 不评分）。`--env_reward_weight` 控制这类奖励是否计入训练（1.0 计入，0.0 只记录到指标）。配置了 `--tools sandbox` 即视为已有奖励通道。
+3. **环境奖励**：env 自身 `step` / `close` 返回的分数，加上 `--episode_end` 插件返回的分数向量，一起写入 `rewards.env`（local 与 agentenv 自身不评分）。插件在样本（Sample）结束、env session 关闭之前被调用一次，返回 `{'scores': [float, ...], 'evidence': {...}}`：scores 按 `--sandbox_reward_weights` 加权求和（未设等权），evidence 落盘为轨迹的 `episode_end` 列；返回不含 `scores` 的 dict 只记录证据不计分；插件抛异常或返回形状非法时，该轨迹的 env 奖励整体置 None（不是 0 分，下游按 NaN 剔除）并告警。`--env_reward_weight` 控制这类奖励是否计入训练（1.0 计入，0.0 只记录到指标）。配置了 `--tools sandbox` 即视为已有奖励通道。
 
-`checks` 是程序化验证，不经裁判模型，同一条轨迹永远得同一个分：
+`--sandbox_rewards` 是 `--orm` 槽位服务名的子集列表（adapter 槽用目录 basename 或全路径，裸 RM 用模型 id），只决定哪些奖励槽位经 rollout 的 HTTP 端点（`/rewards/<name>`）服务进沙箱，供 env 内运行的脚本调用；端点只回分不记账，分数仍须由 `--episode_end` 插件返回并折进 `rewards.env`，被服务槽位自身的 `--orm_weights` 槽位会被收窄丢弃。三层权重各管一段：`--orm_weights` 是 driver 侧的通道权重，`--sandbox_reward_weights` 是 episode_end 分数向量的槽位权重，`--env_reward_weight` 是环境奖励的族级标量。
+
+`checks` 是程序化验证，不经裁判模型，同一条轨迹永远得同一个分。数据集的 `checks` 列打包进轨迹的 `user_data`，由 `--episode_end` 插件读出并在同一沙箱 session 内调 `twinkle_agentic.verifier` 的 `run_checks` 评分（完整实现见 `examples/v5/rl/coding/pro/score_page_pro.py`）：
 
 ```jsonl
 {"messages": [{"role": "user", "content": "在仓库里实现 utils/parse.py 的 parse_config 函数，并通过 tests/test_parse.py。"}], "checks": [{"kind": "shell", "code": "python -m pytest tests/test_parse.py -q", "timeout": 120}, {"kind": "file_exists", "path": "utils/parse.py", "weight": 0.2}]}
@@ -203,7 +205,28 @@ cluster.engine.sync_weights()
 
 ## 完整示例：AgentENV 上的代码任务 GRPO
 
-任务：模型在 microVM 内读取文件，编写代码，运行测试；`checks` 在同一个 microVM 内运行 `pytest`，通过比例作为奖励。先准备数据 `swe_tasks.jsonl`（格式见上文的 `checks` 示例），部署 AgentENV 并构建模板（依赖预装在模板里，运行时不执行 `pip install`），然后：
+任务：模型在 microVM 内读取文件，编写代码，运行测试；`--episode_end` 插件在同一个 microVM 内运行 `pytest`，通过比例作为奖励。先准备数据 `swe_tasks.jsonl`（格式见上文的 `checks` 示例），部署 AgentENV 并构建模板（依赖预装在模板里，运行时不执行 `pip install`），再写评分插件 `score_checks.py`：
+
+```python
+from swift.dev.episode_end import EpisodeEndPlugin
+from swift.dev.utils.plugin import PluginRegistry
+from twinkle.data_format import ground_truth, last_assistant_text
+from twinkle_agentic.verifier import CheckContext, checks_from_dicts, run_checks
+
+
+@PluginRegistry.register('episode_end', 'score_checks')
+class ScoreChecks(EpisodeEndPlugin):
+
+    def __call__(self, trajectory, env, episode_id):
+        report = run_checks(
+            checks_from_dicts(ground_truth(trajectory, 'checks') or []),
+            CheckContext(
+                workspace=env.workspace(episode_id), final_answer=last_assistant_text(trajectory),
+                env=env, episode_id=episode_id))
+        return {'scores': [report.score], 'evidence': {'check_report': report.to_dict()}}
+```
+
+然后：
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
@@ -229,6 +252,8 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --sandbox_command_timeout 120 \
     --sandbox_num_envs 16 \
     --sandbox_num_workers 4 \
+    --external_plugins score_checks.py \
+    --episode_end score_checks \
     --env_reward_weight 1.0 \
     --num_generations 8 \
     --generation_batch_size 4 \
@@ -246,6 +271,8 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
 同一流程用组件实现，训练循环完全可见：
 
 ```python
+import score_checks  # noqa: F401  注册 episode_end 插件（见上文的 score_checks.py）
+
 import math
 import os
 
@@ -294,7 +321,8 @@ def build_configs() -> RecipeConfigs:
             rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
             max_completion_length=1024, log_completions=True,
         ),
-        # 奖励来自数据集的 ``checks`` 列（rewards.check，在同一沙箱 session 内执行），不配置 ORM
+        # 奖励来自 episode_end 插件：读 user_data 里的 checks 列，在同一沙箱 session 内跑 run_checks，
+        # 分数折进 rewards.env；不配置 ORM
         reward=RewardConfig(env_reward_weight=1.0),
         # 沙箱工具绑定到 AgentENV microVM；max_turns 限制每个 episode 的工具调用轮数，
         # max_trajectory_tokens 限制整条轨迹，sandbox_num_envs 决定并发环境数
@@ -303,7 +331,7 @@ def build_configs() -> RecipeConfigs:
             tools=['sandbox'], max_turns=8, max_trajectory_tokens=8192,
             sandbox_kind='agentenv', sandbox_template='swift-code', sandbox_api_url='http://10.0.1.20:8000',
             sandbox_timeout=900, sandbox_command_timeout=120, sandbox_num_envs=16, sandbox_num_workers=4,
-            generation_batch_size=4),
+            episode_end='score_checks', generation_batch_size=4),
         generation=GenerationConfig(temperature=1.0),
     )
 

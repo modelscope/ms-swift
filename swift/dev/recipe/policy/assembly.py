@@ -37,7 +37,7 @@ def _uses_reference(rl: RLConfig) -> bool:
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
-    from swift.dev.reward.scorer import split_channel
+    from swift.dev.reward.scorer import channel_slot_groups
 
     rl, reward = configs.rl, configs.reward
     assert rl is not None and reward is not None
@@ -50,10 +50,12 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         parallel_spec = reference_parallel_spec(configs)
         requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
-    requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
-    # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
-    for index in range(len(split_channel(list(reward.prm))[1])):
-        requests.append((f'prm_{index}', reward.prm_parallel_spec))
+    # One engine group per base id (a base's adapters merge into one multi-tenant engine); the group
+    # order matches resolve_reward_scorers, so reward_<i>/prm_<i> name the same engine in both places.
+    for i, (_base, spec) in enumerate(channel_slot_groups(reward.orm, reward.orm_adapters, reward.orm_parallel_spec)):
+        requests.append((f'reward_{i}', spec))
+    for i, (_base, spec) in enumerate(channel_slot_groups(reward.prm, reward.prm_adapters, reward.prm_parallel_spec)):
+        requests.append((f'prm_{i}', spec))
     return requests
 
 
@@ -303,13 +305,12 @@ def build_policy_objects(
     orm_scorers, orm_names = resolve_reward_scorers('orm', **scorer_kwargs)
     scorers = {}
     if rollout_config.sandbox_rewards:
-        # The reward models answer the sandbox over the rollout's endpoint; rules stay with the driver.
-        from swift.dev.reward.scorer import split_channel
-
-        _, model_ids = split_channel(list(reward.orm))
-        scorers = {name: scorer for name, scorer in zip(orm_names, orm_scorers) if name in model_ids}
-        orm_scorers = [scorer for name, scorer in zip(orm_names, orm_scorers) if name not in scorers]
-        orm_names = [name for name in orm_names if name not in scorers]
+        # The named reward models answer the sandbox over the rollout's endpoint; the rest stay
+        # with the driver (validate already checked the names against --orm).
+        served = set(rollout_config.sandbox_rewards)
+        scorers = {name: scorer for name, scorer in zip(orm_names, orm_scorers) if name in served}
+        orm_scorers = [scorer for name, scorer in zip(orm_names, orm_scorers) if name not in served]
+        orm_names = [name for name in orm_names if name not in served]
     rollout = build_rollout(
         sampler,
         template,

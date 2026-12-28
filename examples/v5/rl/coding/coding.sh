@@ -15,10 +15,11 @@
 # every compaction segment trainable (codex rewrites history as it goes; the default 'drop' would keep
 # only the last segment, discarding earlier tokens of a long trajectory).
 #
-# Reward mechanism (unchanged from the tool-loop form): --sandbox_rewards true serves the --orm seq_cls
-# RM on the rollout's /rewards endpoint; at episode end --episode_end score_page screenshots index.html
-# with Playwright and POSTs it there BEFORE the session closes. The returned RM score becomes the
-# episode env reward (--env_reward_weight) and enters the GRPO advantage (rewards.env == rm_score).
+# Reward mechanism (unchanged from the tool-loop form): --sandbox_rewards (the served RM slot, named by
+# its adapter directory basename) serves the --orm seq_cls RM on the rollout's /rewards endpoint; at
+# episode end --episode_end score_page screenshots index.html with Playwright and POSTs it there BEFORE
+# the session closes. The returned RM score becomes the episode env reward (--env_reward_weight) and
+# enters the GRPO advantage (rewards.env == rm_score).
 #
 # KL penalty: --beta 0 is this recipe's default (standard GRPO without a KL penalty; the reward is the
 # screenshot RM env score). beta > 0 is also supported -- it enables the KL reference, which under LoRA
@@ -27,6 +28,10 @@
 #
 # Train the reward model first (bash rm.sh); RM_ADAPTER defaults to its checkpoint under output/rm.
 # A twinkle://<training id>/checkpoint-final URI of a server-side training run also works.
+# --sandbox_rewards names the served reward SLOT by its service name: an adapter slot by the adapter
+# directory's basename (here checkpoint-final), a bare RM by its model id. One base id can broadcast to
+# several adapters (--orm_adapters a b c): each is a slot, named by its own basename, and any subset can
+# be served while the rest stay on the driver.
 #
 # Dependencies on THIS machine (the sandbox runs here):
 #   - codex CLI (codex-cli >= 0.172.0) on PATH;
@@ -84,7 +89,7 @@ swift rl \
     --orm_adapters "$RM_ADAPTER" \
     --orm_task_type seq_cls \
     --env_reward_weight 1.0 \
-    --sandbox_rewards true \
+    --sandbox_rewards "$(basename "$RM_ADAPTER")" \
     --episode_end score_page \
     --harness codex \
     --harness_timeout "$HARNESS_TIMEOUT" \

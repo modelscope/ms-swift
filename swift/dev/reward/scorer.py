@@ -60,10 +60,14 @@ class RewardSpec:
     revision: Optional[str] = None
     template_name: Optional[str] = None
     parallel_spec: Optional[str] = None
+    #: The slot's service name (adapter directory basename, or the full adapter string on a basename
+    #: collision; a bare-model slot's model id). Names the metric column, the sandbox scorer endpoint
+    #: and ``sandbox_rewards``; for an adapter slot it is also the multi-tenant routing key.
+    adapter_name: Optional[str] = None
 
     @property
     def display_name(self) -> str:
-        return self.model_id or self.adapter or 'judge'
+        return self.adapter_name or self.model_id or self.adapter or 'judge'
 
 
 @dataclass
@@ -71,7 +75,8 @@ class ChannelCompanions:
     """The per-channel companion lists a reward model's identity is aligned with (all optional).
 
     Each list carries exactly one entry per model id in the channel, or ``None`` for all-default;
-    ``parallel_spec`` is the channel model's own parallel layout (``--orm_parallel_spec`` / prm twin).
+    ``parallel_spec`` carries the channel models' own parallel layouts (``--orm_parallel_spec`` /
+    prm twin), a single layout broadcasting to all of them.
     """
 
     adapters: Optional[List[str]] = None
@@ -79,7 +84,7 @@ class ChannelCompanions:
     task_types: Optional[List[str]] = None
     model_revisions: Optional[List[str]] = None
     template_names: Optional[List[str]] = None
-    parallel_spec: Optional[str] = None
+    parallel_spec: Optional[List[str]] = None
 
 
 @dataclass
@@ -109,6 +114,161 @@ def split_channel(items: List[Any]) -> Tuple[List[Any], List[str]]:
     rules = [item for item in items if is_registered_reward(item)]
     model_ids = [item for item in items if not is_registered_reward(item)]
     return rules, model_ids
+
+
+def aligned_parallel_specs(spec: Any, n: int) -> List[Optional[str]]:
+    """One parallel layout per reward model: a single layout broadcasts, a list aligns positionally.
+
+    Accepts the legacy single-string spelling and the per-model list alike; None is all-default.
+    """
+    if spec is None:
+        return [None] * n
+    if isinstance(spec, str):
+        return [spec] * n
+    values = list(spec)
+    if len(values) == 1:
+        return values * n
+    if len(values) != n:
+        raise ValueError(f'parallel_spec must carry one layout per reward model ({n} model(s)) or a single '
+                         f'layout to broadcast, but got {len(values)}: {values}.')
+    return values
+
+
+def _align_companion(values: Optional[List[Any]], n: int, channel: str, field: str) -> List[Any]:
+    """One value per model slot: None is all-default, a single entry broadcasts, a list aligns positionally."""
+    if values is None:
+        return [None] * n
+    values = list(values)
+    if len(values) == 1:
+        return values * n
+    if len(values) != n:
+        raise ValueError(f'--{channel}_{field} must carry one entry per model slot ({n} slot(s)) or a single '
+                         f'entry to broadcast, but got {len(values)}: {values}.')
+    return values
+
+
+def _channel_slots(items: List[Any], adapters: Optional[List[str]], sampler_model: Optional[str],
+                   channel: str) -> Tuple[List[Tuple[Optional[str], Optional[str]]], List[str]]:
+    """The (base, adapter) model slots a channel resolves to, plus its bare model ids (rules excluded).
+
+    The adapter list defines the slots: a single base id broadcasts across N adapters, N base ids align
+    1:1, and no base id reuses the policy sampler (``sampler_model``) for every adapter. Without adapters
+    the bare model ids are the slots.
+    """
+    _, model_ids = split_channel(list(items))
+    adapters = list(adapters) if adapters else []
+    if adapters:
+        n = len(adapters)
+        if len(model_ids) == n:
+            bases = list(model_ids)
+        elif len(model_ids) == 1:
+            bases = [model_ids[0]] * n
+        elif not model_ids:
+            bases = [sampler_model] * n
+        else:
+            raise ValueError(f'--{channel} carries {len(model_ids)} model ids but --{channel}_adapters carries '
+                             f'{n} adapters: give one base id to broadcast across the adapters, one base id per '
+                             'adapter, or no base id to reuse the policy sampler.')
+        slots = list(zip(bases, adapters))
+    else:
+        slots = [(model_id, None) for model_id in model_ids]
+    return slots, model_ids
+
+
+def channel_slot_count(items: List[Any], adapters: Optional[List[str]]) -> int:
+    """The number of model scoring slots a channel resolves to (rules excluded)."""
+    slots, _ = _channel_slots(items, adapters, None, 'channel')
+    return len(slots)
+
+
+def channel_slot_groups(items: List[Any],
+                        adapters: Optional[List[str]],
+                        parallel_spec: Any,
+                        channel: str = 'channel') -> List[Tuple[Optional[str], Optional[str]]]:
+    """Ordered merge groups for resource planning: one per distinct base id, with its shared layout.
+
+    Mirrors :func:`resolve_channel`'s slot construction without resolving model kinds (no hub access),
+    so the plan can size one engine group per base before any model is built. ``resolve_channel`` guards
+    that a base carries a single kind and a single layout, so grouping by base here matches grouping by
+    (base, kind) there. Adapter-only reuse slots share the policy base (``None`` placeholder here).
+    """
+    slots, _ = _channel_slots(items, adapters, None, channel)
+    layouts = aligned_parallel_specs(parallel_spec, len(slots) or 1)
+    groups: Dict[Optional[str], Optional[str]] = {}
+    for (base, _adapter), layout in zip(slots, layouts):
+        groups.setdefault(base, layout)
+    return list(groups.items())
+
+
+def _slot_service_names(slots: List[Tuple[Optional[str], Optional[str]]]) -> List[Optional[str]]:
+    """An adapter slot's directory basename (the full adapter string when two basenames collide), a
+    bare-model slot's model id."""
+    basenames = [os.path.basename(adapter.rstrip('/')) for _base, adapter in slots if adapter]
+    names: List[Optional[str]] = []
+    for base, adapter in slots:
+        if adapter:
+            bn = os.path.basename(adapter.rstrip('/'))
+            names.append(adapter if basenames.count(bn) > 1 else bn)
+        else:
+            names.append(base)
+    return names
+
+
+def channel_service_names(items: List[Any],
+                          adapters: Optional[List[str]],
+                          sampler_model: Optional[str] = None,
+                          channel: str = 'channel') -> List[Optional[str]]:
+    """The service names a channel's model slots resolve to (for ``sandbox_rewards`` derivation), without
+    resolving model kinds (no hub access)."""
+    slots, _ = _channel_slots(items, adapters, sampler_model, channel)
+    return _slot_service_names(slots)
+
+
+def _assign_service_names(specs: List['RewardSpec'], channel: str) -> None:
+    """Name each slot for metrics / sandbox routing; refuse a name shared by two slots."""
+    names = _slot_service_names([(spec.model_id, spec.adapter) for spec in specs])
+    for spec, name in zip(specs, names):
+        spec.adapter_name = name
+    if len(set(names)) != len(names):
+        dup = sorted({name for name in names if names.count(name) > 1})
+        raise ValueError(f'--{channel} reward slots share the service name {dup}: an adapter basename collides '
+                         'with another slot (a bare model id or another adapter); rename the adapter directory '
+                         'or use distinct model ids.')
+
+
+def _expand_channel(items: List[Any], model_ids: List[str], slot_payloads: List[Any]) -> List[Any]:
+    """Walk the typed channel, expanding each model entry to its adapter slots in order; rules pass through.
+
+    ``slot_payloads`` carries one payload per model slot (a RewardSpec for resolve, a service name for
+    weight narrowing). A single base entry broadcasts to all its slots; adapter-only slots append after
+    the rules. The result order is what the channel weights align to positionally.
+    """
+    from .reward import is_registered_reward
+
+    n = len(slot_payloads)
+    per_entry = (n // len(model_ids)) if model_ids else 0
+    entries: List[Any] = []
+    cursor = 0
+    for item in items:
+        if is_registered_reward(item):
+            entries.append(item)
+        else:
+            for _ in range(per_entry):
+                entries.append(slot_payloads[cursor])
+                cursor += 1
+    if not model_ids:
+        entries.extend(slot_payloads)
+    return entries
+
+
+def channel_entry_names(items: List[Any],
+                        adapters: Optional[List[str]],
+                        sampler_model: Optional[str] = None,
+                        channel: str = 'channel') -> List[Any]:
+    """The ordered expanded entry names a channel's weights align to: rule items as typed, model slots by
+    service name (no hub access). Used to narrow ``orm_weights`` past the served slots."""
+    slots, model_ids = _channel_slots(items, adapters, sampler_model, channel)
+    return _expand_channel(items, model_ids, _slot_service_names(slots))
 
 
 def resolve_reward_model(value: Optional[str],
@@ -158,60 +318,64 @@ def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel:
                     backend: str) -> ChannelPlan:
     """Resolve one merged ``--orm`` / ``--prm`` list into an ordered :class:`ChannelPlan`.
 
-    Registered-name-first; a channel carries at most ONE reward model and the companion lists
-    align positionally with that model subsequence. A lone ``adapters`` entry with no model id
-    reuses the sampler as a judge.
+    The adapter list defines the model slots: a single base id broadcasts across N adapters, N base ids
+    align 1:1, and no base id reuses the policy sampler for every adapter. Without adapters the base ids
+    are the (bare-model) slots. Companions align to the slots (a single entry broadcasts). Entries keep
+    the typed order, each model entry expanding to its adapter slots, so the channel weights align
+    positionally with the resolved scorers.
     """
-    rules, model_ids = split_channel(list(items))
-    if len(model_ids) > 1:
-        raise ValueError(f'--{channel} resolves at most one reward model alongside any number of rule names, but got '
-                         f'{len(model_ids)} model ids: {model_ids}. Keep one model id per channel.')
+    slots, model_ids = _channel_slots(items, companions.adapters, sampler_model, channel)
+    n = len(slots)
+    if len(set(slots)) != len(slots):
+        raise ValueError(f'--{channel} repeats a (model, adapter) scoring slot: {slots}. Each base+adapter scores '
+                         'once per channel; list it once and weigh it through the channel weights.')
+    spec_layouts = aligned_parallel_specs(companions.parallel_spec, n or 1)
+    model_type_list = _align_companion(companions.model_types, n, channel, 'model_type')
+    task_type_list = _align_companion(companions.task_types, n, channel, 'task_type')
+    revision_list = _align_companion(companions.model_revisions, n, channel, 'model_revision')
+    template_list = _align_companion(companions.template_names, n, channel, 'template')
 
-    def aligned(values: Optional[List[Any]], field: str, *, solo_ok: bool = False) -> Optional[List[Any]]:
-        if values is None:
-            return None
-        values = list(values)
-        if len(values) == len(model_ids):
-            return values
-        if solo_ok and not model_ids and len(values) == 1:
-            return values
-        raise ValueError(f'--{channel}_{field} must carry exactly one entry per model id in the channel '
-                         f'({len(model_ids)} model id(s)), but got {len(values)}: {values}.')
-
-    adapter_list = aligned(companions.adapters, 'adapters', solo_ok=True)
-    model_type_list = aligned(companions.model_types, 'model_type')
-    task_type_list = aligned(companions.task_types, 'task_type')
-    revision_list = aligned(companions.model_revisions, 'model_revision')
-    template_list = aligned(companions.template_names, 'template')
-
-    def model_spec(model_id: str, adapter: Optional[str]) -> Optional[RewardSpec]:
-        index = model_ids.index(model_id) if model_id in model_ids else None
-        # Explicit model_type/task_type must be resolved BEFORE the call: resolve_model_info needs
-        # them up front (family matching and the head that decides scalar-vs-generative).
-        model_type = model_type_list[index] if (model_type_list and index is not None) else None
-        task_type = task_type_list[index] if (task_type_list and index is not None) else None
+    specs: List[RewardSpec] = []
+    for index, (base, adapter) in enumerate(slots):
+        # Explicit model_type/task_type must be resolved BEFORE the call: resolve_model_info needs them
+        # up front (family matching and the head that decides scalar-vs-generative).
         spec = resolve_reward_model(
-            model_id, adapter, sampler_model, backend, model_type=model_type, task_type=task_type)
-        if spec is not None:
-            spec.parallel_spec = companions.parallel_spec
-            if index is not None:
-                spec.model_type = model_type
-                spec.revision = revision_list[index] if revision_list else None
-                spec.template_name = template_list[index] if template_list else None
-        return spec
+            base, adapter, sampler_model, backend, model_type=model_type_list[index], task_type=task_type_list[index])
+        if spec is None:
+            raise ValueError(f'--{channel} slot base={base!r} adapter={adapter!r} resolved to no reward model.')
+        spec.parallel_spec = spec_layouts[index]
+        spec.model_type = model_type_list[index]
+        spec.revision = revision_list[index]
+        spec.template_name = template_list[index]
+        specs.append(spec)
+    _assign_service_names(specs, channel)
+    _check_merge_groups(specs, channel)
 
-    entries: List[Any] = []
-    for item in items:
-        if item in rules:
-            entries.append(item)
-        else:
-            entries.append(model_spec(item, adapter_list[model_ids.index(item)] if adapter_list else None))
-    if adapter_list and not model_ids:
-        # No model id in the list: the lone adapter entry means "reuse the sampler as a judge".
-        spec = model_spec(sampler_model, adapter_list[0])
-        if spec is not None:
-            entries.append(spec)
-    return ChannelPlan(entries=entries)
+    # Expand the typed entries: each model entry yields its adapter slots in order; rules stay in place.
+    return ChannelPlan(entries=_expand_channel(items, model_ids, specs))
+
+
+def _check_merge_groups(specs: List['RewardSpec'], channel: str) -> None:
+    """A base id merges into one engine: it must carry a single kind and a single parallel layout.
+
+    Same-base mixed kind (a scalar RM beside a generative judge) is out of scope -- they need different
+    engines; same-base different layout is refused because a shared engine has one mesh.
+    """
+    kinds: Dict[Optional[str], List[str]] = {}
+    groups: Dict[Tuple[Optional[str], str], List[Optional[str]]] = {}
+    for spec in specs:
+        kinds.setdefault(spec.model_id, []).append(spec.kind)
+        groups.setdefault((spec.model_id, spec.kind), []).append(spec.parallel_spec)
+    for base, kind_list in kinds.items():
+        if len(set(kind_list)) > 1:
+            raise ValueError(f'--{channel} mixes reward kinds {sorted(set(kind_list))} on base {base!r}: one base '
+                             'merges into one engine, which scores one kind; use a different base id for the '
+                             'other kind.')
+    for (base, kind), layouts in groups.items():
+        if len(layouts) > 1 and len(set(layouts)) > 1:
+            raise ValueError(f'--{channel} merges {len(layouts)} adapters on base {base!r} ({kind}) into one '
+                             f'engine, but they declare different parallel_spec {layouts}: a shared engine has '
+                             'one mesh; give the group a single layout.')
 
 
 class RewardModel:
@@ -228,12 +392,16 @@ class RewardModel:
                  template: Any = None,
                  *,
                  disable_adapter: bool = False,
-                 display_name: Optional[str] = None):
+                 display_name: Optional[str] = None,
+                 adapter_name: Optional[str] = None):
         self.model = model
         self.template = template
         #: The metric-column label (the RewardSpec's display name); rules carry the registry's.
         self.display_name = display_name or 'reward'
         self.disable_adapter = disable_adapter
+        #: The multi-tenant routing key: a shared frozen model carries several LoRA tenants, and this
+        #: selects which adapter's head scores (None = the model's default group, a single-adapter RM).
+        self.adapter_name = adapter_name
 
     def score(self, rows: List[Dict[str, Any]]) -> List[float]:
         """Score message rows with the scalar head -> one float per row.
@@ -250,7 +418,9 @@ class RewardModel:
         features = [self.template.encode(copy.deepcopy(conversation(row)), intent=INFER) for row in rows]
         # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default
         # loss (cross-entropy) would crash on ``labels=None``; the score is the head's logits alone.
-        outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls', compute_loss=False)
+        tenant = {'adapter_name': self.adapter_name} if self.adapter_name else {}
+        outputs = self.model.forward_only(
+            inputs=features, return_logits=True, task='seq_cls', compute_loss=False, **tenant)
         # Under ray, forward_only hands back a LazyCollect Future; materialise BEFORE any tensor
         # conversion (torch.as_tensor probes len(), which fails on a remote 0-d tensor).
         logits = collect(outputs.get('logits'))

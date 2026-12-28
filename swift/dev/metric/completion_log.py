@@ -15,7 +15,7 @@ class CompletionLog:
     Each JSONL line holds the step, prompt, completion and reasoning, full messages, completion
     length, the ``truncated`` flag and reward accounting: the named ``rewards.orm`` column (the
     driver's ``scores`` rows when given, else the trajectory's own) plus every rollout-owned reward
-    key (``rewards.env``, ``rewards.check``, ...). The ``episode_end`` plugin output (defect census,
+    key (``rewards.env``, ...). The ``episode_end`` plugin output (defect census,
     and any artifacts the plugin chooses to return) is recorded verbatim for eval evidence.
     """
 
@@ -58,7 +58,6 @@ class CompletionLog:
                             'error': traj.get('error'),
                             'user_data': traj.get('user_data'),
                             'rewards': rewards,
-                            'check_report': traj.get('check_report'),
                             'episode_end': traj.get('episode_end'),
                         },
                         ensure_ascii=False,

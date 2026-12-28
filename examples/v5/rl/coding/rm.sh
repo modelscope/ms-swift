@@ -1,6 +1,7 @@
 # Step 3: train the screenshot reward model on the Twinkle Server (--mode remote).
 # A seq_cls regression head on the Qwen3.5-4B vision-language base learns human aesthetics
-# preferences; coding.sh folds its score into the GRPO reward (--sandbox_rewards true).
+# preferences; coding.sh serves it to the sandbox (--sandbox_rewards) and folds the score its
+# episode_end plugin returns into the GRPO reward.
 #
 # Data first: python make_rm_data.py  ->  rm_data/rm_data.jsonl (chosen=1.0 / rejected=0.0).
 # The server must host a seq_cls slot for Qwen/Qwen3.5-4B; the required slot settings are listed

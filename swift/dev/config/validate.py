@@ -490,16 +490,16 @@ def _check_rl_advanced(
     _check_policy_only_knobs(cfg)
     _check_distill_only_knobs(cfg)
     if reward_config is not None and reward_config.env_reward_weight < 0:
-        raise ValueError(f'env_reward_weight must be non-negative (1.0 folds the env-family rewards -- the env '
-                         'session reward plus the terminal checks column -- into the reward fold; 0.0 keeps them '
+        raise ValueError(f'env_reward_weight must be non-negative (1.0 folds the env reward -- the env session '
+                         'reward plus what the episode_end plugin returns -- into the reward fold; 0.0 keeps it '
                          f'recorded but out of training), got {reward_config.env_reward_weight}.')
-    # The env-family rewards exist only with the sandbox env (session reward + terminal checks run
+    # The env reward exists only with the sandbox env (the session and the episode_end plugin run
     # inside it); refused here rather than mid-training.
     if reward_config is not None and reward_config.env_reward_weight != 1.0 and not _env_channel(rollout_config):
         raise ValueError(f'env_reward_weight={reward_config.env_reward_weight} is read only with the sandbox env '
-                         '(--tools sandbox: the env session reward and the terminal checks column are what it '
-                         'weights); this run wires none, so nothing would read it. Wire the sandbox env or drop '
-                         'the knob.')
+                         '(--tools sandbox: the env session reward, which the episode_end plugin\'s scores fold '
+                         'into, is what it weights); this run wires none, so nothing would read it. Wire the '
+                         'sandbox env or drop the knob.')
     if cfg.rl_type in POLICY_RL_TYPES:
         _check_policy_recipe(cfg, train_config, reward_config, rollout_config, distributed_config)
     elif cfg.rl_type in DISTILL_RL_TYPES:
@@ -603,7 +603,7 @@ def _check_policy_recipe(
 
 
 def _env_channel(rollout_config: Optional['RolloutConfig']) -> bool:
-    """Whether the sandbox env is wired; its session reward and the terminal checks column are a channel."""
+    """Whether the sandbox env is wired; its session reward (with the episode_end plugin's scores) is a channel."""
     return bool(rollout_config is not None and 'sandbox' in (getattr(rollout_config, 'tools', None) or []))
 
 
@@ -616,10 +616,9 @@ def _check_reward_channel(cfg: 'RLConfig', reward_config: Optional['RewardConfig
         return
     consequence = ('the GAE anchors would all be zero'
                    if cfg.advantage_estimator == 'gae' else 'every group folds NaN into its advantage')
-    raise ValueError(
-        f'rl_type={cfg.rl_type} needs at least one reward channel or teacher: pass --orm (models or '
-        'rule plugins) or --prm, wire the sandbox env (--tools sandbox: the env session '
-        f"rewards plus the dataset's terminal checks column), or set --teacher_model. Without one {consequence}.")
+    raise ValueError(f'rl_type={cfg.rl_type} needs at least one reward channel or teacher: pass --orm (models or '
+                     'rule plugins) or --prm, wire the sandbox env (--tools sandbox: the env session '
+                     f"reward and the episode_end plugin), or set --teacher_model. Without one {consequence}.")
 
 
 # The f-divergences DPO can stand in for the KL; derived from F_DIVERGENCE_TYPE so the runtime check and
@@ -651,8 +650,14 @@ def _check_preference_reference(cfg: 'RLConfig') -> None:
 
 def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_config: Optional['RolloutConfig'],
                            rl_config: Optional['RLConfig']) -> None:
-    """Gate ``sandbox_rewards``, then narrow ``orm_weights`` to the entries the driver still scores."""
-    if rollout_config is None or not rollout_config.sandbox_rewards:
+    """Gate ``sandbox_rewards`` (a subset of the --orm slot service names), then narrow ``orm_weights`` past them."""
+    if rollout_config is None:
+        return
+    if rollout_config.sandbox_reward_weights is not None and not rollout_config.episode_end:
+        raise ValueError(
+            'sandbox_reward_weights weighs the score vector the episode_end plugin returns; this run sets no '
+            '--episode_end, so nothing would read the weights. Pass --episode_end or drop the knob.')
+    if not rollout_config.sandbox_rewards:
         return
     if rl_config is None or rl_config.rl_type not in POLICY_RL_TYPES:
         raise ValueError(
@@ -663,25 +668,27 @@ def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_conf
         raise ValueError(
             'sandbox_rewards serves the reward models of --orm to scripts running in the sandbox, so it needs '
             'the sandbox env: pass --tools sandbox, or leave sandbox_rewards off.')
-    from swift.dev.reward.scorer import split_channel
+    from swift.dev.reward.scorer import channel_entry_names, channel_service_names
 
-    rules, model_ids = split_channel(list(reward_config.orm if reward_config is not None else []))
-    if not model_ids:
-        raise ValueError('sandbox_rewards serves the reward models of --orm to the sandbox, but --orm names none: '
-                         'add a reward model id (with --orm_adapters for its adapter), or leave sandbox_rewards off.')
+    orm = list(reward_config.orm) if reward_config is not None else []
+    adapters = reward_config.orm_adapters if reward_config is not None else None
+    service_names = channel_service_names(orm, adapters, channel='orm')
+    unknown = [name for name in rollout_config.sandbox_rewards if name not in service_names]
+    if unknown:
+        raise ValueError(
+            f'sandbox_rewards names {unknown}, which --orm does not carry as reward slot service names (its '
+            f'slots: {service_names}). sandbox_rewards serves a subset of the --orm model slots to the sandbox '
+            '(an adapter slot by its directory basename, a bare RM by its model id); rule plugins always stay '
+            'on the driver.')
     weights = reward_config.orm_weights
-    if weights is None or len(weights) != len(reward_config.orm):
+    entry_names = channel_entry_names(orm, adapters, channel='orm')
+    if weights is None or len(weights) != len(entry_names):
         # None weighs nothing; a wrong length is the driver's channel's error to raise when it folds.
         return
-    # A served model's score is an env reward, which --env_reward_weight weights: its own entry
-    # leaves the channel with it, and may not have asked for another weight on the way out.
-    served = [(item, weight) for item, weight in zip(reward_config.orm, weights) if item not in rules]
-    if any(weight != 1.0 for _, weight in served):
-        raise ValueError(
-            f'--orm_weights gives a weight other than 1.0 to {[item for item, _ in served]}, which sandbox_rewards '
-            'serves to the sandbox: its scores are env rewards, weighted by --env_reward_weight. Give the '
-            'served model 1.0 in --orm_weights.')
-    reward_config.orm_weights = [weight for item, weight in zip(reward_config.orm, weights) if item in rules] or None
+    # A served slot's score comes back through the episode_end plugin as an env reward, which
+    # --env_reward_weight weights: its driver-side entry leaves the channel with it.
+    served = set(rollout_config.sandbox_rewards)
+    reward_config.orm_weights = [weight for name, weight in zip(entry_names, weights) if name not in served] or None
 
 
 def validate_multi_turn_config(rollout_config: Optional['RolloutConfig']) -> None:

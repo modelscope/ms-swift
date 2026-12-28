@@ -278,12 +278,64 @@ class TestResolveChannelCompanions:
         with pytest.raises(ValueError, match='model_type'):
             resolve_channel(['accuracy'], companions, channel='orm', sampler_model=None, backend='transformers')
 
-    def test_more_than_one_model_id_rejected(self):
+    def test_multiple_model_ids_resolve_with_per_model_specs(self):
+        """Several reward models resolve in one channel (http ids take the API path, no hub read);
+        the typed order survives and each spec carries its OWN positional parallel layout."""
         from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
 
-        with pytest.raises(ValueError, match='at most one reward model'):
-            resolve_channel(['accuracy', 'model/a', 'model/b'],
+        plan = resolve_channel(['accuracy', 'http://rm-a:8000/v1', 'http://rm-b:8000/v1'],
+                               ChannelCompanions(parallel_spec=['dp1', 'dp2']),
+                               channel='orm',
+                               sampler_model=None,
+                               backend='transformers')
+        assert plan.entries[0] == 'accuracy' and plan.rules == ['accuracy']
+        assert [spec.model_id for spec in plan.specs] == ['http://rm-a:8000/v1', 'http://rm-b:8000/v1']
+        assert [spec.parallel_spec for spec in plan.specs] == ['dp1', 'dp2']
+        assert all(spec.kind == 'api' for spec in plan.specs)
+
+    def test_duplicate_model_id_rejected(self):
+        """One (base, adapter) slot scores once per channel; a repeat would double-count its score."""
+        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+
+        with pytest.raises(ValueError, match=r'repeats a \(model, adapter\)'):
+            resolve_channel(['http://rm-a:8000/v1', 'http://rm-a:8000/v1'],
                             ChannelCompanions(),
+                            channel='orm',
+                            sampler_model=None,
+                            backend='transformers')
+
+    def test_multiple_bases_each_with_adapter_resolve(self):
+        """N base ids align 1:1 with N adapters -- several LoRA judges on DIFFERENT bases are legal
+        (each its own engine); the old single-base LoRA guard must not refuse this shape."""
+        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+
+        plan = resolve_channel(['http://rm-a:8000/v1', 'http://rm-b:8000/v1'],
+                               ChannelCompanions(adapters=['adapter-a', 'adapter-b']),
+                               channel='orm',
+                               sampler_model=None,
+                               backend='transformers')
+        assert [(s.model_id, s.adapter) for s in plan.specs] == [('http://rm-a:8000/v1', 'adapter-a'),
+                                                                 ('http://rm-b:8000/v1', 'adapter-b')]
+
+    def test_lora_adapter_with_one_model_still_resolves(self):
+        """The single-base guard must not widen to the supported shape: one model id + its adapter."""
+        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+
+        plan = resolve_channel(['http://rm-a:8000/v1'],
+                               ChannelCompanions(adapters=['adapter-a']),
+                               channel='orm',
+                               sampler_model=None,
+                               backend='transformers')
+        assert plan.specs[0].adapter == 'adapter-a'
+
+    def test_parallel_spec_length_mismatch_rejected(self):
+        """A layout list that neither broadcasts (one entry) nor aligns (one per model) is refused
+        rather than silently truncated."""
+        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+
+        with pytest.raises(ValueError, match='parallel_spec must carry'):
+            resolve_channel(['http://rm-a:8000/v1'],
+                            ChannelCompanions(parallel_spec=['dp1', 'dp2']),
                             channel='orm',
                             sampler_model=None,
                             backend='transformers')
@@ -299,3 +351,218 @@ class TestResolveChannelCompanions:
                                backend='transformers')
         assert plan.entries == ['format', 'accuracy']  # typed names preserved, in order
         assert plan.rules == plan.entries and plan.specs == []  # all rules, no model specs
+
+
+# aligned_parallel_specs: the broadcast/align helper every reward-model layout goes through
+@pytest.mark.parametrize(
+    'spec, n, expected',
+    [
+        (None, 2, [None, None]),  # all-default
+        ('dp2', 2, ['dp2', 'dp2']),  # legacy single-string spelling broadcasts
+        (['dp2'], 2, ['dp2', 'dp2']),  # the CLI's nargs='+' single value broadcasts too
+        (['dp1', 'dp2'], 2, ['dp1', 'dp2']),  # positional alignment
+        (['dp1', 'dp2'], 1, ValueError),  # 2 layouts, 1 model: neither broadcast nor align
+        (['dp1', 'dp2', 'dp3'], 2, ValueError),  # too many
+        ([], 2, ValueError),  # empty list is not None
+    ])
+def test_aligned_parallel_specs(spec, n, expected):
+    from swift.dev.reward.scorer import aligned_parallel_specs
+
+    if expected is ValueError:
+        with pytest.raises(ValueError, match='parallel_spec must carry'):
+            aligned_parallel_specs(spec, n)
+    else:
+        assert aligned_parallel_specs(spec, n) == expected
+
+
+# Single base broadcasting to N adapters: the adapter list defines the scoring slots.
+class TestMultiAdapterSlots:
+
+    def _resolve(self, items, adapters, **kw):
+        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+        companions = ChannelCompanions(adapters=adapters, **kw)
+        return resolve_channel(
+            items, companions, channel='orm', sampler_model='http://policy:8000/v1', backend='transformers')
+
+    def test_single_base_broadcasts_across_adapters(self):
+        """One base id + N adapters = N slots all on that base (the base is not repeated on the CLI)."""
+        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2', '/ckpts/a3'])
+        assert [(s.model_id, s.adapter) for s in plan.specs] == [('http://rm-a:8000/v1', '/ckpts/a1'),
+                                                                 ('http://rm-a:8000/v1', '/ckpts/a2'),
+                                                                 ('http://rm-a:8000/v1', '/ckpts/a3')]
+
+    def test_adapter_only_reuses_policy_for_every_slot(self):
+        """No base id: every adapter reuses the policy sampler base (the solo-adapter shape widens to N)."""
+        plan = self._resolve(['accuracy'], ['/ckpts/a1', '/ckpts/a2'])
+        assert [s.model_id for s in plan.specs] == ['http://policy:8000/v1'] * 2
+        assert [s.adapter for s in plan.specs] == ['/ckpts/a1', '/ckpts/a2']
+
+    def test_base_adapter_length_mismatch_refused(self):
+        """2 base ids with 3 adapters is neither 1:1 nor a single-base broadcast: refused, not guessed."""
+        with pytest.raises(ValueError, match='carries 2 model ids'):
+            self._resolve(['http://rm-a:8000/v1', 'http://rm-b:8000/v1'], ['/a1', '/a2', '/a3'])
+
+    def test_duplicate_base_adapter_slot_refused(self):
+        """The same adapter twice on one base is one scoring slot repeated: double-count, refused."""
+        with pytest.raises(ValueError, match=r'repeats a \(model, adapter\)'):
+            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a1'])
+
+    def test_companion_broadcasts_to_slots(self):
+        """A single model_type broadcasts to every adapter slot of the base."""
+        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], model_types=['mtype'])
+        assert [s.model_type for s in plan.specs] == ['mtype', 'mtype']
+
+    def test_companion_length_mismatch_refused(self):
+        """A companion list that neither broadcasts nor aligns to the slot count is refused."""
+        with pytest.raises(ValueError, match='model_type'):
+            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], model_types=['x', 'y', 'z'])
+
+    def test_merge_group_parallel_spec_must_agree(self):
+        """Adapters merged on one base share one engine (one mesh): differing layouts are refused."""
+        with pytest.raises(ValueError, match='different parallel_spec'):
+            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], parallel_spec=['dp1', 'dp2'])
+
+    def test_entries_expand_in_typed_order(self):
+        """A base entry expands to its adapter slots in place; rules keep their typed positions, so the
+        channel weights align positionally with the resolved scorers."""
+        plan = self._resolve(['accuracy', 'http://rm-a:8000/v1', 'format'], ['/ckpts/a1', '/ckpts/a2'])
+        assert plan.entries[0] == 'accuracy' and plan.entries[3] == 'format'
+        assert [s.adapter for s in plan.specs] == ['/ckpts/a1', '/ckpts/a2']
+        assert plan.entries[1] is plan.specs[0] and plan.entries[2] is plan.specs[1]
+
+    def test_service_name_is_adapter_basename(self):
+        """The slot's service name (metric column / sandbox endpoint) is the adapter directory name."""
+        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/rm_page', '/ckpts/rm_style'])
+        assert [s.display_name for s in plan.specs] == ['rm_page', 'rm_style']
+
+
+# Service-name derivation and the planning helpers (no hub: pure slot/name logic).
+class TestServiceNamesAndGroups:
+
+    def test_basename_collision_falls_back_to_full_path(self):
+        from swift.dev.reward.scorer import RewardSpec, _assign_service_names
+        specs = [
+            RewardSpec('scalar', model_id='base', adapter='/a/rm'),
+            RewardSpec('scalar', model_id='base', adapter='/b/rm')
+        ]
+        _assign_service_names(specs, 'orm')
+        assert [s.adapter_name for s in specs] == ['/a/rm', '/b/rm']
+
+    def test_service_name_collision_with_bare_id_refused(self):
+        from swift.dev.reward.scorer import RewardSpec, _assign_service_names
+        specs = [
+            RewardSpec('scalar', model_id='rm', adapter=None),
+            RewardSpec('scalar', model_id='base', adapter='/ckpts/rm')
+        ]
+        with pytest.raises(ValueError, match='share the service name'):
+            _assign_service_names(specs, 'orm')
+
+    def test_channel_service_names(self):
+        from swift.dev.reward.scorer import channel_service_names
+        assert channel_service_names(['http://rm-a:8000/v1'], ['/ckpts/rm_page']) == ['rm_page']
+        assert channel_service_names(['org/bare-rm'], None) == ['org/bare-rm']
+
+    def test_channel_slot_groups_one_per_base(self):
+        from swift.dev.reward.scorer import channel_slot_groups
+        groups = channel_slot_groups(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], 'dp1', channel='orm')
+        assert groups == [('http://rm-a:8000/v1', 'dp1')]  # two adapters, ONE engine group
+
+    def test_channel_entry_names_expand_for_narrowing(self):
+        from swift.dev.reward.scorer import channel_entry_names
+        names = channel_entry_names(['accuracy', 'http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], channel='orm')
+        assert names == ['accuracy', 'a1', 'a2']  # rule as typed, slots expanded by service name
+
+
+# build_reward_group: the kind x mode multi-adapter gates and the shared-engine grouping.
+class TestBuildRewardGroup:
+
+    def _specs(self, kind, n=2):
+        from swift.dev.reward.scorer import RewardSpec
+        return [RewardSpec(kind, model_id='base', adapter=f'/ckpts/a{i}') for i in range(n)]
+
+    def _kwargs(self, mode):
+        from types import SimpleNamespace
+        return dict(
+            remote_group='reward_0',
+            worker_group=None,
+            instance_prefix='reward0_',
+            distributed_config=SimpleNamespace(mode=mode),
+            model_config=None,
+            template_config=None,
+            rollout_config=None,
+            backend='vllm',
+            sampler=None,
+            judge_template=None,
+            quantize_config=None)
+
+    def test_local_scalar_multi_adapter_refused(self):
+        from swift.dev.builder.reward import build_reward_group
+        with pytest.raises(ValueError, match='need --mode remote'):
+            build_reward_group(self._specs('scalar'), **self._kwargs('local'))
+
+    def test_reuse_multi_adapter_refused(self):
+        from swift.dev.builder.reward import build_reward_group
+        with pytest.raises(ValueError, match='generative-reuse'):
+            build_reward_group(self._specs('generative_reuse'), **self._kwargs('remote'))
+
+    def test_remote_scalar_shares_one_base(self, monkeypatch):
+        import swift.dev.builder.reward as br
+        calls = {'base': 0, 'adapters': []}
+
+        class FakeModel:
+
+            def add_adapter_to_model(self, name, config, **kw):
+                calls['adapters'].append(name)
+
+            def load(self, adapter, adapter_name=None, load_optimizer=False):
+                pass
+
+            def set_template(self, template, adapter_name=None):
+                pass
+
+        info = type('Info', (), {'task_type': 'seq_cls'})()
+        monkeypatch.setattr(br, '_frozen_reward_setup', lambda spec, mc, tc: ('cfg', 'template', info))
+        monkeypatch.setattr(br, '_remote_adapter_config', lambda adapter: 'cfg')
+        monkeypatch.setattr('swift.dev.builder.remote.build_remote_model', lambda cfg, dist:
+                            (calls.__setitem__('base', calls['base'] + 1), FakeModel())[1])
+        monkeypatch.setattr('swift.dev.builder.remote._remote_task_head_kwargs', lambda *a: {})
+        scorers = br.build_reward_group(self._specs('scalar'), **self._kwargs('remote'))
+        assert calls['base'] == 1  # ONE base build for the whole group
+        assert calls['adapters'] == ['reward_slot_0', 'reward_slot_1']  # a head slot per adapter
+        assert len(scorers) == 2
+
+    def test_judge_shares_one_engine(self, monkeypatch):
+        import swift.dev.builder.reward as br
+        captured = {'calls': 0}
+
+        def fake_judge_sampler(spec, mc, tc, backend, engine_args, dist, quant, remote_group=None, adapters=None):
+            captured['calls'] += 1
+            captured['adapters'] = adapters
+            return 'sampler'
+
+        monkeypatch.setattr(br, '_build_judge_sampler', fake_judge_sampler)
+        scorers = br.build_reward_group(self._specs('generative_independent'), **self._kwargs('remote'))
+        assert captured['calls'] == 1 and captured['adapters'] == ['/ckpts/a0', '/ckpts/a1']
+        assert len(scorers) == 2
+
+
+def test_resolve_reward_scorers_names_follow_typed_entries(monkeypatch):
+    """resolve_reward_scorers assembles scorers/names in the typed entries order (rules interleaved with
+    expanded adapter slots), which is what the channel weights align against."""
+    import swift.dev.builder.reward as br
+    from swift.dev.config import DistributedConfig, ModelConfig, RewardConfig, RolloutConfig, TemplateConfig
+    from swift.dev.recipe.utils import resolve_reward_scorers
+
+    monkeypatch.setattr(br, 'build_reward_group', lambda specs, **kw: [f'scorer:{s.adapter}' for s in specs])
+    reward = RewardConfig(orm=['accuracy', 'http://rm-a:8000/v1'], orm_adapters=['/ckpts/x', '/ckpts/y'])
+    scorers, names = resolve_reward_scorers(
+        'orm',
+        reward_config=reward,
+        model_config=ModelConfig(model='http://policy:8000/v1'),
+        template_config=TemplateConfig(),
+        distributed_config=DistributedConfig(mode='local'),
+        rollout_config=RolloutConfig(),
+        backend='transformers',
+        sampler=None)
+    assert names == ['MathAccuracy', 'x', 'y']  # rule by registry display name, then the two adapter slots
+    assert len(scorers) == 3

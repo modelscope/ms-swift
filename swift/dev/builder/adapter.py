@@ -51,7 +51,8 @@ def _resolve_init_weights(cfg: TunerConfig):
     return init_weights
 
 
-def _lora_common_kwargs(cfg: TunerConfig, task_type: Optional[str] = None,
+def _lora_common_kwargs(cfg: TunerConfig,
+                        task_type: Optional[str] = None,
                         model_config: Optional['ModelConfig'] = None) -> dict:
     """The LoraConfig kwargs shared by every supported tuner here."""
     # A seq_cls / reranker run builds a fresh classification head; LoRA wraps target_modules only, so
@@ -94,7 +95,9 @@ def _lora_common_kwargs(cfg: TunerConfig, task_type: Optional[str] = None,
     return kwargs
 
 
-def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None,
+def _build_adapter_config(cfg: TunerConfig,
+                          *,
+                          task_type: Optional[str] = None,
                           model_config: Optional['ModelConfig'] = None):
     """Build the peft config for ``cfg.tuner``: lora -> LoraConfig (QLoRA/DoRA/rsLoRA are flags),
     trainable_tokens -> TrainableTokensConfig; anything else raises.
@@ -273,8 +276,8 @@ def add_trained_adapter(model: Any,
     """
     from .remote import _remote_task_head_kwargs
 
-    needs_attached = attached_head_checkpoint(adapter) or (
-        _adapter_carries_head_keys(adapter) and _headless_fallback_family(model_config))
+    needs_attached = attached_head_checkpoint(adapter) or (_adapter_carries_head_keys(adapter)
+                                                           and _headless_fallback_family(model_config))
     if not needs_attached:
         model.add_adapter_to_model(adapter_name, adapter, is_trainable=False)
         return
@@ -303,12 +306,14 @@ def configure_frozen_adapter(model: Any,
     from swift.dev.processor import InputProcessor, processor_kwargs
 
     if len(adapters) > 1:
-        raise ValueError(f'{role}_adapters currently supports exactly one adapter per auxiliary model.')
+        raise ValueError(f'{role}_adapters attaches exactly one adapter per auxiliary model in local mode; '
+                         'multiple LoRA adapters on one base merge into one multi-tenant engine under --mode '
+                         'remote (a head slot per adapter).')
     # Legacy sidecar, or the unified format on a headless-fallback family (no native classification
     # class): the head must be rebuilt and restored through the attached-head channel. A native-head
     # family keeps the plain peft load, which wraps the native head from its modules_to_save keys.
-    needs_attached = adapters and (attached_head_checkpoint(adapters[0]) or
-                                   (_adapter_carries_head_keys(adapters[0]) and _headless_fallback_family(model_config)))
+    needs_attached = adapters and (attached_head_checkpoint(
+        adapters[0]) or (_adapter_carries_head_keys(adapters[0]) and _headless_fallback_family(model_config)))
     if needs_attached:
         if task is None:
             raise ValueError(f'{role} adapter {adapters[0]!r} carries a trained readout head but no readout '

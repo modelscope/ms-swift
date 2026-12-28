@@ -8,10 +8,12 @@ closes:
 1. :func:`screenshot_score` is sent to the sandbox as source and run there: it opens index.html
    with Playwright, takes a screenshot and POSTs it to ``{TWINKLE_BASE_URL}/rewards/<name>``. The
    rollout hands those variables to every script it runs in the session; ``<name>`` is a reward
-   model of ``--orm`` (``TWINKLE_REWARDS`` lists the ones ``--sandbox_rewards true`` serves there).
-2. The rollout forwards the request to that reward model, answers the script with the score and
-   adds the score to the episode's reward. One request, one score, counted once.
-3. What the plugin returns lands in the rollout status of the finished episode.
+   model of ``--orm`` (``TWINKLE_REWARDS`` lists the ones ``--sandbox_rewards`` serves there).
+2. The endpoint answers the script with the score and tallies nothing; the script prints it.
+3. The plugin parses that printed float and returns ``{'scores': [score], 'evidence': ...}``; the
+   rollout folds the vector into the episode's ``rewards.env`` (``--sandbox_reward_weights`` weighs
+   the slots, ``--env_reward_weight`` the whole env reward). A failed run raises, and the rollout
+   drops the episode's env reward with a warning.
 
 Needs Playwright with Chromium where the sandbox runs: ``pip install playwright && playwright install chromium``.
 """
@@ -65,5 +67,9 @@ class ScorePage(EpisodeEndPlugin):
     def __call__(self, trajectory: Any, env: Any, episode_id: str) -> Any:
         code, output = env.run_script(episode_id, self.source, 'python')
         if code != 0:
-            return {'page_scored': False, 'page_score_error': output[-300:]}
-        return {'page_scored': True}
+            raise RuntimeError(f'screenshot scoring failed in the sandbox: {output[-300:]}')
+        try:
+            score = float(output.strip().splitlines()[-1])
+        except (ValueError, IndexError) as exc:
+            raise RuntimeError(f'screenshot scoring printed no score: {output[-300:]}') from exc
+        return {'scores': [score], 'evidence': {'page_scored': True}}

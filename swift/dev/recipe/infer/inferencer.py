@@ -1031,13 +1031,12 @@ def _emit_all(
         # only the first, so store every candidate's full trajectory rather than losing all but one.
         out['all_messages'] = [_candidate_messages(candidate) for candidate in candidates]
         # Record the rollout's per-episode evidence in the same shape RL's CompletionLog writes, so a
-        # frozen-policy eval reads check / truncation / census identically across the two entries.
+        # frozen-policy eval reads truncation / census identically across the two entries.
         primary = candidates[0]
         out['prompt'] = trajectory.get('messages')
         rewards = dict(named_orm[0]) if named_orm else {}
         rewards.update({k: v for k, v in (primary.get('rewards') or {}).items() if k not in ('orm', 'baseline')})
         out['rewards'] = rewards
-        out['check_report'] = primary.get('check_report')
         out['episode_end'] = primary.get('episode_end')
         out['truncated'] = bool(primary.get('truncated'))
         out['stop_reason'] = primary.get('stop_reason')

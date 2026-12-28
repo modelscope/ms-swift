@@ -186,6 +186,7 @@ def process_configs(
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
         _derive_vllm_lora(rollout_config, tuner_config, model_config)
+        _derive_sandbox_rewards(rollout_config, reward_config)
 
 
 def process_and_validate_configs(
@@ -787,6 +788,36 @@ def _derive_async_mode(rollout_config: 'RolloutConfig') -> None:
         rollout_config.async_mode = 'one_step_off'
 
 
+def _derive_sandbox_rewards(rollout_config: 'RolloutConfig', reward_config: Optional['RewardConfig']) -> None:
+    """Map the legacy ``sandbox_rewards`` bool spellings onto the served slot service-name list.
+
+    ``['true']`` (the old ``--sandbox_rewards true``) serves every --orm model slot (named by adapter
+    directory basename, or model id for a bare RM); ``['false']`` serves nothing. A real name list is
+    left to validate's subset check. Idempotent.
+    """
+    names = rollout_config.sandbox_rewards
+    if isinstance(names, bool):
+        names = ['true'] if names else None
+    if not names:
+        rollout_config.sandbox_rewards = None
+        return
+    lowered = [str(name).lower() for name in names]
+    if lowered == ['false']:
+        rollout_config.sandbox_rewards = None
+        return
+    if lowered == ['true']:
+        from swift.dev.reward.scorer import channel_service_names
+
+        orm = list(reward_config.orm) if reward_config is not None else []
+        adapters = reward_config.orm_adapters if reward_config is not None else None
+        service_names = channel_service_names(orm, adapters, channel='orm')
+        if not service_names:
+            raise ValueError('sandbox_rewards=true serves the reward models of --orm to the sandbox, but --orm '
+                             'names none: add a reward model id (with --orm_adapters for its adapter), or leave '
+                             'sandbox_rewards off.')
+        rollout_config.sandbox_rewards = service_names
+
+
 def _derive_colocate_sleep_level(rollout_config: 'RolloutConfig') -> None:
     """Colocate shares one device, so the engine must sleep unless the caller explicitly said not to.
 
@@ -847,8 +878,8 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
     from twinkle import DeviceMesh
 
     axes = DeviceMesh.parse_spec(distributed_config.replica_spec)
-    rollout_config.sampler_parallel_spec = ''.join(f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES
-                                                   if kwarg in axes) or f'dp{distributed_config.world_size}'
+    spec = ''.join(f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES if kwarg in axes)
+    rollout_config.sampler_parallel_spec = spec or f'dp{distributed_config.world_size}'
 
 
 def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any],

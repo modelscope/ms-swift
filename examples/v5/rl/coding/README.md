@@ -79,8 +79,8 @@ Load output/merged directly with vLLM or transformers.
 | `prompts.jsonl` | 8 ready-to-use requirement rows |
 | `make_rm_data.py` | build the RM regression dataset from human aesthetics preference pairs |
 | `rm.sh` | remote SFT of the screenshot reward model (seq_cls, LoRA) |
-| `coding.sh` | remote GRPO with the codex harness (`--harness codex`) + screenshot reward (`--sandbox_rewards true`) |
-| `score_page.py` | episode-end plugin: screenshot `index.html` in the sandbox, POST it to the served RM |
+| `coding.sh` | remote GRPO with the codex harness (`--harness codex`) + screenshot reward (`--sandbox_rewards "$(basename "$RM_ADAPTER")"`) |
+| `score_page.py` | episode-end plugin: screenshot `index.html` in the sandbox, POST it to the served RM, return the score as the episode's reward vector |
 | `infer.sh` | server-side inference, codex harness (`--sampler openai --harness codex`) generation (base or trained LoRA) |
 
 ## Troubleshooting

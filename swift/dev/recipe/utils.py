@@ -1984,9 +1984,9 @@ def resolve_reward_scorers(
     """
     from twinkle.reward import FunctionWorker
 
-    from swift.dev.builder import build_reward_model
+    from swift.dev.builder.reward import build_reward_group
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+    from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, resolve_channel
 
     plan = resolve_channel(
         list(getattr(reward_config, channel)),
@@ -2002,35 +2002,48 @@ def resolve_reward_scorers(
         sampler_model=model_config.model,
         backend=backend,
     )
-    funcs, names = get_reward_funcs(plan.rules, reward_config)
-    # instance_id per entry: ray names a worker after its call site, so one comprehension would
-    # give every handle the same actor name (ActorAlreadyExistsError).
-    scorers = [
-        FunctionWorker(func, remote_group=worker_group, instance_id=f'{channel}{index}')
-        for index, func in enumerate(funcs)
-    ]
-    names = list(names)
     prefix = 'reward' if channel == 'orm' else channel
-    for index, spec in enumerate(plan.specs):
+    for spec in plan.specs:
         if channel == 'prm' and spec.kind != 'scalar':
             raise ValueError(f'--prm model {spec.model_id!r} resolves to a {spec.kind!r} reward, but online RL '
                              'places only a SCALAR (seq_cls/reranker) frozen PRM today.')
-        scorers.append(
-            build_reward_model(
-                spec,
-                model_config=model_config,
-                template_config=template_config,
-                distributed_config=distributed_config,
-                rollout_config=rollout_config,
-                backend=backend,
-                sampler=sampler,
-                remote_group=f'{prefix}_{index}',
-                worker_group=worker_group,
-                judge_template=reward_config.judge_template,
-                quantize_config=quantize_config,
-                instance_id=f'{prefix}{index}',
-            ))
-        names.append(spec.display_name)
+    build_kwargs = dict(
+        model_config=model_config,
+        template_config=template_config,
+        distributed_config=distributed_config,
+        rollout_config=rollout_config,
+        backend=backend,
+        sampler=sampler,
+        judge_template=reward_config.judge_template,
+        quantize_config=quantize_config,
+    )
+    # One merge group per base id (resolve_channel guards a base carries one kind/layout): the group
+    # shares ONE engine, its slots register as tenants. Group order matches the resource plan's
+    # channel_slot_groups, so reward_<i> names the same engine here and in policy_group_requests.
+    groups = {}
+    for spec in plan.specs:
+        groups.setdefault(spec.model_id, []).append(spec)
+    scorer_by_spec = {}
+    for group_index, group_specs in enumerate(groups.values()):
+        group_scorers = build_reward_group(
+            group_specs,
+            remote_group=f'{prefix}_{group_index}',
+            worker_group=worker_group,
+            instance_prefix=f'{prefix}{group_index}_',
+            **build_kwargs)
+        for spec, scorer in zip(group_specs, group_scorers):
+            scorer_by_spec[id(spec)] = scorer
+    # Assemble in the typed entries order (rules and expanded model slots interleaved as typed) so the
+    # channel weights align positionally with the scorers; instance_id stays unique per ray call site.
+    scorers, names = [], []
+    for entry in plan.entries:
+        if isinstance(entry, RewardSpec):
+            scorers.append(scorer_by_spec[id(entry)])
+            names.append(entry.display_name)
+        else:
+            funcs, rule_names = get_reward_funcs([entry], reward_config)
+            scorers.append(FunctionWorker(funcs[0], remote_group=worker_group, instance_id=f'{channel}{len(names)}'))
+            names.append(rule_names[0])
     return scorers, names
 
 

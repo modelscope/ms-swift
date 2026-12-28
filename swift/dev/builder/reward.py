@@ -75,23 +75,15 @@ def build_reward_model(spec: 'RewardSpec',
         instance_id=instance_id)
 
 
-def _build_frozen_reward_model(spec: 'RewardSpec',
-                               model_config: 'ModelConfig',
-                               template_config: 'TemplateConfig',
-                               *,
-                               distributed_config: Optional['DistributedConfig'] = None,
-                               remote_group: Optional[str] = None):
-    """One frozen forward model plus its own template -> ``(model, template)`` (the scalar-RM pair).
+def _frozen_reward_setup(spec: 'RewardSpec', model_config: 'ModelConfig', template_config: 'TemplateConfig'):
+    """The base config + template for a frozen scalar RM (no model built, no adapter attached).
 
     The head is sized by the SPEC's ``task_type`` / ``num_labels`` (which ``resolve_reward_model`` forced
-    for a plain checkpoint reused as a scalar RM), falling back to the checkpoint's metadata for a real
-    seq_cls/reranker RM; ``template_name`` overrides the policy's template and ``max_length`` is cleared
-    so the frozen model is not truncated to the policy's budget; an optional frozen LoRA is attached.
+    for a plain checkpoint reused as a scalar RM); ``template_name`` overrides the policy's template and
+    ``max_length`` is cleared so the frozen model is not truncated to the policy's budget.
     """
-    from swift.dev.builder import build_model, build_template, load_model_processor
-    from swift.dev.builder.adapter import configure_frozen_adapter
-    from swift.dev.builder.model import derive_model_config, frozen_auxiliary_distributed_config
-    from swift.dev.config import DistributedConfig
+    from swift.dev.builder import build_template, load_model_processor
+    from swift.dev.builder.model import derive_model_config
     from swift.dev.model.loader import resolve_model_info
 
     # Re-resolve with the spec's OWN task_type/num_labels: re-inferring from checkpoint metadata
@@ -110,14 +102,46 @@ def _build_frozen_reward_model(spec: 'RewardSpec',
     # The policy's attn_impl is a TRAINING choice; a forward-only reward family may not support it
     # at all, so clear it and let transformers resolve this class's own safe default at load.
     reward_model_config.attn_impl = None
-
     _, processor = load_model_processor(reward_model_config)
     reward_template_config = copy.copy(template_config)
     reward_template_config.template = spec.template_name
     reward_template_config.max_length = None
     reward_template = build_template(reward_template_config, processor, task_type=reward_model_config.task_type)
     reward_template.max_length = None
+    return reward_model_config, reward_template, model_info
 
+
+def _remote_adapter_config(adapter: str):
+    """The LoRA config a remote frozen RM attaches: a ``twinkle://`` store URI gets a fresh config (the
+    server owns the weights), a readable checkpoint is read client-side to build the matching config."""
+    if adapter.startswith('twinkle://'):
+        from peft import LoraConfig
+
+        from swift.dev.builder.adapter import _lora_common_kwargs
+        from swift.dev.config import TunerConfig
+        return LoraConfig(**_lora_common_kwargs(TunerConfig(), task_type=None))
+    from peft import PeftConfig
+    try:
+        return PeftConfig.from_pretrained(adapter)
+    except Exception as e:
+        raise ValueError(f'reward adapter {adapter!r}: --mode remote cannot read the frozen adapter ({e}). '
+                         'The client must read the checkpoint to build the matching LoRA config: use a hub id, '
+                         'a client-visible path, or the server store\'s twinkle:// URI.') from e
+
+
+def _build_frozen_reward_model(spec: 'RewardSpec',
+                               model_config: 'ModelConfig',
+                               template_config: 'TemplateConfig',
+                               *,
+                               distributed_config: Optional['DistributedConfig'] = None,
+                               remote_group: Optional[str] = None):
+    """One frozen forward model plus its own template -> ``(model, template)`` (the scalar-RM pair)."""
+    from swift.dev.builder import build_model
+    from swift.dev.builder.adapter import configure_frozen_adapter
+    from swift.dev.builder.model import frozen_auxiliary_distributed_config
+    from swift.dev.config import DistributedConfig
+
+    reward_model_config, reward_template, model_info = _frozen_reward_setup(spec, model_config, template_config)
     from twinkle import DeviceMesh
 
     device_mesh = DeviceMesh.from_spec(spec.parallel_spec) if spec.parallel_spec else None
@@ -126,24 +150,7 @@ def _build_frozen_reward_model(spec: 'RewardSpec',
         from swift.dev.builder.remote import _remote_task_head_kwargs, build_remote_model
         reward_model = build_remote_model(reward_model_config, distributed_config)
         if spec.adapter:
-            if spec.adapter.startswith('twinkle://'):
-                from peft import LoraConfig
-
-                from swift.dev.builder.adapter import _lora_common_kwargs
-                from swift.dev.config import TunerConfig
-
-                adapter_config = LoraConfig(**_lora_common_kwargs(TunerConfig(), task_type=None))
-            else:
-                from peft import PeftConfig
-
-                try:
-                    adapter_config = PeftConfig.from_pretrained(spec.adapter)
-                except Exception as e:
-                    raise ValueError(f'reward model {spec.model_id!r}: --mode remote cannot read the frozen '
-                                     f'adapter {spec.adapter!r} ({e}). The client must read the checkpoint to '
-                                     'build the matching LoRA config: use a hub id, a client-visible path, or '
-                                     'the server store\'s twinkle:// URI.') from e
-            reward_model.add_adapter_to_model('reward', adapter_config,
+            reward_model.add_adapter_to_model('reward', _remote_adapter_config(spec.adapter),
                                               **_remote_task_head_kwargs(model_info.task_type, reward_model_config))
             reward_model.load(spec.adapter, load_optimizer=False)
         return reward_model, reward_template
@@ -176,7 +183,8 @@ def _build_judge_sampler(spec: 'RewardSpec',
                          engine_args: Optional[Dict[str, Any]],
                          distributed_config: Optional['DistributedConfig'],
                          quantize_config: Optional['QuantizeConfig'],
-                         remote_group: Optional[str] = None) -> Any:
+                         remote_group: Optional[str] = None,
+                         adapters: Optional[list] = None) -> Any:
     """Build a standalone generative judge engine for a judge that cannot reuse the sampler.
 
     A copy of the run's ModelConfig repointed at the judge's own model with a generation ``task_type``
@@ -212,7 +220,7 @@ def _build_judge_sampler(spec: 'RewardSpec',
         engine_args=judge_engine_args,
         device_mesh=judge_mesh,
         template=judge_template,
-        adapters=[spec.adapter] if spec.adapter else None,
+        adapters=adapters if adapters is not None else ([spec.adapter] if spec.adapter else None),
         remote_group=remote_group,
         quantize_config=quantize_config)
 
@@ -229,3 +237,109 @@ def _shaped_engine_args(backend: str, rollout_config: Any, engine_args: Optional
         shaped['data_parallel_size'] = 1
     shaped.update(engine_args or {})
     return shaped
+
+
+def _build_scalar_tenants_remote(specs, model_config, template_config, distributed_config, worker_group,
+                                 instance_prefix):
+    """One frozen remote base model carrying N LoRA tenants (a head slot each); a scorer per slot routes
+    its forward by ``adapter_name``. The base weights are built once from the first slot's config."""
+    from twinkle.reward import FunctionWorker
+
+    from swift.dev.builder.remote import _remote_task_head_kwargs, build_remote_model
+    from swift.dev.reward.scorer import RewardModel
+
+    base_config, _template, _info = _frozen_reward_setup(specs[0], model_config, template_config)
+    reward_model = build_remote_model(base_config, distributed_config)
+    scorers = []
+    for index, spec in enumerate(specs):
+        cfg, template, model_info = _frozen_reward_setup(spec, model_config, template_config)
+        tenant_key = f'reward_slot_{index}'
+        reward_model.add_adapter_to_model(tenant_key, _remote_adapter_config(spec.adapter),
+                                          **_remote_task_head_kwargs(model_info.task_type, cfg))
+        reward_model.load(spec.adapter, adapter_name=tenant_key, load_optimizer=False)
+        reward_model.set_template(template, adapter_name=tenant_key)
+        scorers.append(
+            FunctionWorker(
+                RewardModel(reward_model, template, display_name=spec.display_name, adapter_name=tenant_key),
+                remote_group=worker_group,
+                instance_id=f'{instance_prefix}{index}'))
+    return scorers
+
+
+def _build_judge_tenants(specs, model_config, template_config, backend, engine_args, distributed_config,
+                         quantize_config, remote_group, worker_group, judge_template, instance_prefix):
+    """One judge engine loading every slot's LoRA (``_enable_lora`` sizes ``max_loras`` for the list); a
+    ``GenerativeWorker`` per slot routes its generation by ``adapter_path``."""
+    import functools
+    from twinkle.reward import GenerativeWorker
+
+    from swift.dev.builder import to_sampling_params
+    from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, judge_trajectory, parse_judge_score
+
+    judge_sampler = _build_judge_sampler(
+        specs[0],
+        model_config,
+        template_config,
+        backend,
+        engine_args,
+        distributed_config,
+        quantize_config,
+        remote_group,
+        adapters=[spec.adapter for spec in specs if spec.adapter])
+    scorers = []
+    for index, spec in enumerate(specs):
+        scorers.append(
+            GenerativeWorker(
+                judge_sampler,
+                functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
+                parse_judge_score,
+                sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
+                adapter_path=spec.adapter,
+                remote_group=worker_group,
+                instance_id=f'{instance_prefix}{index}'))
+    return scorers
+
+
+def build_reward_group(specs, *, remote_group, worker_group, instance_prefix, **build_kwargs):
+    """One merge group (specs sharing a base id and kind) -> one scorer per spec, sharing ONE engine.
+
+    A single spec keeps the per-spec :func:`build_reward_model`. Multiple scalar specs on ``remote`` build
+    one frozen model with a head slot per adapter; multiple ``generative_independent`` specs build one judge
+    engine carrying all LoRA adapters. Local scalar and ``generative_reuse`` multi-adapter are refused --
+    their engines attach one adapter today, and silently building N base copies would defeat the merge.
+    """
+    if len(specs) == 1:
+        return [
+            build_reward_model(
+                specs[0],
+                remote_group=remote_group,
+                worker_group=worker_group,
+                instance_id=f'{instance_prefix}0',
+                **build_kwargs)
+        ]
+    kind = specs[0].kind
+    distributed_config = build_kwargs.get('distributed_config')
+    if kind == 'scalar':
+        if distributed_config is not None and distributed_config.mode == 'remote':
+            return _build_scalar_tenants_remote(specs, build_kwargs['model_config'], build_kwargs['template_config'],
+                                                distributed_config, worker_group, instance_prefix)
+        raise ValueError(f'{len(specs)} LoRA reward adapters on base {specs[0].model_id!r} need --mode remote: '
+                         'the local frozen forward attaches exactly one adapter per model; remote carries them '
+                         'as head slots on one base.')
+    if kind == 'generative_independent':
+        return _build_judge_tenants(specs, build_kwargs['model_config'], build_kwargs['template_config'],
+                                    build_kwargs['backend'], build_kwargs.get('engine_args'), distributed_config,
+                                    build_kwargs.get('quantize_config'), remote_group, worker_group,
+                                    build_kwargs.get('judge_template'), instance_prefix)
+    if kind == 'generative_reuse':
+        raise ValueError(f'{len(specs)} generative-reuse judges on base {specs[0].model_id!r} are not wired: the '
+                         'policy sampler carries only its own adapter today. Use a generative_independent judge '
+                         '(its own engine) or a scalar RM for multi-adapter reward.')
+    return [
+        build_reward_model(
+            spec,
+            remote_group=remote_group,
+            worker_group=worker_group,
+            instance_id=f'{instance_prefix}{index}',
+            **build_kwargs) for index, spec in enumerate(specs)
+    ]

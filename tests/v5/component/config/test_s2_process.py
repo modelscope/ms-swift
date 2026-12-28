@@ -9,17 +9,18 @@ import dataclasses
 import os
 import pytest
 
-from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, QuantizeConfig, RLConfig,
-                              RolloutConfig, TemplateConfig, TrainConfig, TunerConfig, process_configs)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, QuantizeConfig,
+                              RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig,
+                              process_configs)
 
 from swift.dev.config.process import (  # isort: skip
     _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
     _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
     _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale, _derive_rl_ref_model,
-    _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_split_dataset_ratio,
-    _derive_streaming_dataloader_workers, _derive_virtual_pipeline, _derive_vit_gradient_checkpointing,
-    _export_model_kwargs, _login_hub, _normalize_recompute_granularity, _prepare_output_dir, _resolve_adapters,
-    _resolve_model, split_served_name)
+    _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_sandbox_rewards,
+    _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
+    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
+    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -828,8 +829,10 @@ def test_megatron_shim_reads_a_bare_card_count_before_process_configs(monkeypatc
 
 
 def test_every_parallel_spec_field_is_normalized_by_process_configs():
-    """The other holders (sampler, critic, reward channels) are normalized where they are derived."""
+    """The other holders (sampler, critic, reward channels) are normalized where they are derived;
+    a reward channel's per-model LIST normalizes element-wise (a bare count inside a list too)."""
     rollout, rl = RolloutConfig(sampler_parallel_spec='2'), RLConfig(rl_type='grpo', critic_parallel_spec='4')
+    reward = RewardConfig(orm_parallel_spec=['2', 'dp1'], prm_parallel_spec=['4'])
     process_configs(
         ModelConfig(model='m'),
         TemplateConfig(),
@@ -838,9 +841,70 @@ def test_every_parallel_spec_field_is_normalized_by_process_configs():
         DistributedConfig(),
         rollout_config=rollout,
         rl_config=rl,
+        reward_config=reward,
     )
     assert rollout.sampler_parallel_spec == 'dp2'
     assert rl.critic_parallel_spec == 'dp4'
+    assert reward.orm_parallel_spec == ['dp2', 'dp1']
+    assert reward.prm_parallel_spec == ['dp4']
+    # Idempotent: a second pass leaves the normalized lists alone.
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(),
+        rollout_config=rollout,
+        rl_config=rl,
+        reward_config=reward,
+    )
+    assert reward.orm_parallel_spec == ['dp2', 'dp1']
+
+
+# --- sandbox_rewards legacy spellings ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'names, expected',
+    [
+        (['true'], ['org/rm-a', 'org/rm-b']),  # the old --sandbox_rewards true serves every model id
+        (['TRUE'], ['org/rm-a', 'org/rm-b']),  # case-insensitive, like the old bool parsing
+        (True, ['org/rm-a', 'org/rm-b']),  # a Python-built bool takes the same path
+        (['false'], None),  # the old off spelling serves nothing
+        ([], None),
+        (None, None),
+        (False, None),
+        (['org/rm-a'], ['org/rm-a']),  # a real subset list is left to validate's subset check
+    ])
+def test_derive_sandbox_rewards_maps_legacy_spellings(names, expected):
+    rollout = RolloutConfig()
+    rollout.sandbox_rewards = names
+    _derive_sandbox_rewards(rollout, RewardConfig(orm=['accuracy', 'org/rm-a', 'org/rm-b']))
+    assert rollout.sandbox_rewards == expected  # rules never enter the served list
+    _derive_sandbox_rewards(rollout, RewardConfig(orm=['accuracy', 'org/rm-a', 'org/rm-b']))
+    assert rollout.sandbox_rewards == expected  # idempotent
+
+
+def test_derive_sandbox_rewards_true_without_models_is_refused():
+    """true asks to serve the --orm models; a channel of rules alone has nothing to serve."""
+    rollout = RolloutConfig()
+    rollout.sandbox_rewards = ['true']
+    with pytest.raises(ValueError, match='names none'):
+        _derive_sandbox_rewards(rollout, RewardConfig(orm=['accuracy']))
+    with pytest.raises(ValueError, match='names none'):
+        _derive_sandbox_rewards(rollout, None)
+
+
+def test_derive_sandbox_rewards_true_maps_adapter_service_names():
+    """true serves every model SLOT by service name: an adapter slot by its directory basename (one base
+    broadcasting to N adapters yields N served names), a bare RM by its model id."""
+    reward = RewardConfig(orm=['accuracy', 'org/base'], orm_adapters=['/ckpts/rm_page', '/ckpts/rm_style'])
+    rollout = RolloutConfig()
+    rollout.sandbox_rewards = ['true']
+    _derive_sandbox_rewards(rollout, reward)
+    assert rollout.sandbox_rewards == ['rm_page', 'rm_style']  # rules never enter the served list
+    _derive_sandbox_rewards(rollout, reward)
+    assert rollout.sandbox_rewards == ['rm_page', 'rm_style']  # idempotent
 
 
 # --- sampler layout -------------------------------------------------------------------

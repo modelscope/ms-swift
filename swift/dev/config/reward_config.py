@@ -31,9 +31,10 @@ class RewardConfig(Config):
     orm_model_revision: Optional[List[str]] = None
     # A reward model often trains under a different template than the policy; wrong one = silent drift.
     orm_template: Optional[List[str]] = None
-    # Parallel layout for this channel's reward model, which plans its own DeviceGroup. None takes
-    # the trainer's layout under colocate and must be written without it.
-    orm_parallel_spec: Optional[str] = None
+    # Parallel layouts for this channel's reward models, positional with the MODEL ids (a single
+    # entry broadcasts to all of them). None takes the trainer's layout under colocate and must be
+    # written without it.
+    orm_parallel_spec: Optional[List[str]] = None
     # Process-reward channel, same grammar as orm: synthesis ranks with it as a second axis; GRPO
     # turns it into a per-token process reward blended by prm_orm_mix.
     prm: List[Any] = field(default_factory=list)
@@ -46,8 +47,9 @@ class RewardConfig(Config):
     prm_task_type: Optional[List[str]] = None
     prm_model_revision: Optional[List[str]] = None
     prm_template: Optional[List[str]] = None
-    # The PRM channel's layout, same grammar and same None rule as orm_parallel_spec.
-    prm_parallel_spec: Optional[str] = None
+    # The PRM channel's layouts, same grammar (single entry broadcasts) and same None rule as
+    # orm_parallel_spec.
+    prm_parallel_spec: Optional[List[str]] = None
     # Which plugin segments the PRM steps: 'turn' or 'delimiter' (prm_step_delimiter closes a segment).
     # None picks 'turn' for multi-turn (max_turns set), 'delimiter' otherwise; only read with a --prm channel.
     prm_scorer: Optional[Any] = None
@@ -56,8 +58,9 @@ class RewardConfig(Config):
     # PRM/ORM fusion on every response token: mix*process + (1-mix)*orm; 0 = standard GRPO, 1 = pure
     # process. Must be in [0, 1]; only read when a --prm channel is active for rl_type=grpo.
     prm_orm_mix: float = 0.5
-    # Weight of the env-family rewards (session ``rewards.env`` + terminal ``rewards.check``) in the
-    # reward fold. 1.0 adds them to training; 0.0 records them in metrics only. Non-negative.
+    # Weight of the env reward (session ``rewards.env``, which the episode_end plugin's score vector
+    # folds into) in the reward fold. 1.0 adds it to training; 0.0 records it in metrics only.
+    # Non-negative.
     env_reward_weight: float = 1.0
     # str.format judge prompt (prompt=/completion=); generative/api judges only, shared by RL and
     # synthesis so a judge renders verdicts identically wherever it scores.

@@ -78,8 +78,8 @@ swift merge \
 | `prompts.jsonl` | 8 条可直接用的需求 |
 | `make_rm_data.py` | 从人类美学偏好对构建 RM 回归数据集 |
 | `rm.sh` | 远端 SFT 训练截图奖励模型（seq_cls，LoRA） |
-| `coding.sh` | 远端 GRPO，codex harness（`--harness codex`）+ 截图奖励（`--sandbox_rewards true`） |
-| `score_page.py` | episode 结束插件：沙箱内对 `index.html` 截图，POST 给服务端 RM 打分 |
+| `coding.sh` | 远端 GRPO，codex harness（`--harness codex`）+ 截图奖励（`--sandbox_rewards "$(basename "$RM_ADAPTER")"`） |
+| `score_page.py` | episode 结束插件：沙箱内对 `index.html` 截图，POST 给服务端 RM 打分，把分数作为奖励向量返回 |
 | `infer.sh` | 服务端推理，codex harness（`--sampler openai --harness codex`）生成网页（基座或训好的 LoRA） |
 
 ## 常见问题

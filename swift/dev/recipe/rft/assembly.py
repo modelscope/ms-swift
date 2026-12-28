@@ -26,13 +26,14 @@ logger = get_logger()
 def rft_group_requests(reward_config: 'RewardConfig') -> List[Tuple[str, Optional[str]]]:
     """The disjoint DeviceGroups RFT's frozen reward models need -> ``[(name, spec)]``.
 
-    One ``reward_<i>`` group per orm MODEL, matching the names :func:`resolve_reward_scorers`
-    builds (both sides split the channel).
+    One ``reward_<i>`` group per orm base id (a base's adapters merge into one engine), matching the
+    names :func:`resolve_reward_scorers` builds (both sides group the channel by base).
     """
-    from swift.dev.reward.scorer import split_channel
+    from swift.dev.reward.scorer import channel_slot_groups
 
-    return [(f'reward_{index}', reward_config.orm_parallel_spec)
-            for index in range(len(split_channel(list(reward_config.orm))[1]))]
+    return [(f'reward_{index}', spec) for index, (_base, spec) in enumerate(
+        channel_slot_groups(
+            reward_config.orm, reward_config.orm_adapters, reward_config.orm_parallel_spec, channel='orm'))]
 
 
 def initialize_rft_cluster(

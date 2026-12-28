@@ -109,6 +109,7 @@ def build_rollout(sampler: Any,
         from swift.dev.utils.plugin import PluginRegistry
 
         kwargs['on_episode_end'] = PluginRegistry.resolve('episode_end', episode_end, config=rollout_config)
+        kwargs['episode_end_weights'] = getattr(rollout_config, 'sandbox_reward_weights', None)
     return MultiTurnRollout(
         sampler,
         template,
