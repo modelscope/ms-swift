@@ -89,5 +89,6 @@ swift merge \
 - RM 给好页面和坏页面的分数几乎一样：偏好数据太少，调大 --pairs 再重训 rm.sh。
 - episode 被丢弃报 "agent did not finish within 1800s"：codex harness 的 CliAgent 默认 timeout（1800s）对长轨迹太短，调大 --harness_timeout（coding.sh HARNESS_TIMEOUT 默认 7200）。harness 下 --max_turns 不界定 episode（agent 自己跑循环），界定的是 agent 退出、--max_trajectory_tokens 与 --max_length。
 - 长轨迹在 codex compaction 后丢了早期 token：保留 --segment_policy collect（默认 'drop' 只留最后一段 compaction 可训）。
+- 报 MaxLengthError "Current length of row(...) is larger than the max_length"：--segment_policy collect 把多段 compaction 累积成一条训练 row，长 episode 的总 token 可能超过 max_length。保留 --truncation_strategy left（左截断丢最早段、保留 prompt 尾部与 completion，episode 级 RM 奖励不受影响）；RL rollout 只接受 left/delete（right 会截掉 completion 所条件的 prompt 尾部，split 会把一条 prompt 拆成两条 rollout row），默认 None 会按 raise 处理而致命停驱。
 - "codex: command not found" 或 harness 构建报错：装好 codex CLI（>= 0.172.0）并在 PATH 上；--harness 下 --tools 只允许 sandbox（其余 tool 插件构建期被拒）。
 - 服务端 128K OOM：采样器 KV cache 随 max_model_len 涨，trainer 激活随序列长度涨。采样器扩 TP / 降 max_num_seqs / 调 gpu_memory_utilization；trainer 加 cp_size > 1 和/或 offload。若 128K 仍放不下，把 MAX_LENGTH 降到能跑通的最大值，报告哪个组件在哪个阶段 OOM 及实测显存。

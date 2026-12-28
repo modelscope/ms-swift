@@ -45,6 +45,7 @@ swift infer \
     --max_trajectory_tokens "$MAX_LENGTH" \
     --max_new_tokens "$COMPLETION_LENGTH" \
     --max_length "$MAX_LENGTH" \
+    --truncation_strategy left \
     --num_return_sequences 1 \
     --temperature 0.7 \
     --top_p 0.9 \

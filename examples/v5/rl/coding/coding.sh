@@ -40,6 +40,10 @@
 # --harness_timeout (default 7200s) raises the CliAgent episode bound (default 1800s) so a long 128K
 # trajectory is not killed mid-run. Do not shrink the completion cap: a trajectory cut off mid-page
 # never reaches score_page, no row gets a score, and loss/grad_norm stay 0.
+# --truncation_strategy left: with --segment_policy collect a long codex episode's collected compaction
+# segments can sum past max_length; left truncation drops the earliest segments (keeping the prompt tail
+# and completion the reward conditions on) instead of raising a fatal MaxLengthError. RL rollouts only
+# accept left/delete (right would cut the prompt tail; split would fork one prompt into two rollout rows).
 export USE_SWIFT_V5=1
 TWINKLE_SERVER_URL=${TWINKLE_SERVER_URL:-https://www.modelscope.cn/twinkle}
 TWINKLE_API_KEY=${TWINKLE_API_KEY:-${MODELSCOPE_TOKEN:-}}
@@ -80,6 +84,7 @@ swift rl \
     --max_trajectory_tokens "$MAX_LENGTH" \
     --max_completion_length "$COMPLETION_LENGTH" \
     --max_length "$MAX_LENGTH" \
+    --truncation_strategy left \
     --num_generations 4 \
     --enable_thinking false \
     --max_steps 100 \
