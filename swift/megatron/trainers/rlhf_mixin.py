@@ -28,7 +28,9 @@ class MegatronRLHFTrainer(BaseMegatronTrainer):
         super().prepare_model()
         args = self.args
         self.ref_models = []
-        if args.tuner_type == 'full' and args.rlhf_type not in ['rm', 'gkd']:
+        skip_ref_model = (
+            args.rlhf_type == 'grpo' and args.beta == 0.0 and args.ref_model is None and args.mcore_ref_model is None)
+        if args.tuner_type == 'full' and args.rlhf_type not in ['rm', 'gkd'] and not skip_ref_model:
             self.ref_models = get_mcore_model(args, self.template.config)
         for ref_model in self.ref_models:
             if not args.use_cpu_initialization:
