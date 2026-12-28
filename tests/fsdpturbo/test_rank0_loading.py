@@ -55,8 +55,10 @@ class TestRank0Loading(unittest.TestCase):
         # Transformers 5.22 uses model parameter names to decide whether
         # quantized companions remain parameters or must be dequantized.
         import inspect
+        model = nn.Module()
+        model.config = SimpleNamespace(model_type='qwen3_5_moe')
         options = {
-            'model': nn.Module()
+            'model': model
         } if 'model' in inspect.signature(quantizer.update_weight_conversions).parameters else {}
         with _fp8_checkpoint_conversion():
             converters = quantizer.update_weight_conversions([conversion], **options)

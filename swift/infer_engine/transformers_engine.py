@@ -550,9 +550,14 @@ class TransformersEngine(InferEngine):
                 raise item
             return item
 
-    # Ensure `template._post_encode` has no gradient.
-    @torch.inference_mode()
-    def _infer(
+    def _infer(self, *args, **kwargs):
+        # FSDP2 reuses unsharded storage in the next training forward. Tensors allocated
+        # during rollout must keep version counters so autograd can save them.
+        context = torch.no_grad if getattr(self.model, '_is_fsdp_managed_module', False) else torch.inference_mode
+        with context():
+            return self._infer_impl(*args, **kwargs)
+
+    def _infer_impl(
         self,
         infer_requests: List[InferRequest],
         request_config: RequestConfig,

@@ -7,12 +7,14 @@ if TYPE_CHECKING:
     from .arguments import FSDPTurboArguments, FSDPTurboSftArguments
     from .model_specs import FSDPTurboModelSpec, get_model_spec
     from .pipeline import FSDPTurboSft, fsdpturbo_sft_main
+    from .rlhf import FSDPTurboRLHF, FSDPTurboRLHFArguments, fsdpturbo_rlhf_main
     from .trainer import FSDPTurboTrainer
 else:
     _import_structure = {
         'arguments': ['FSDPTurboArguments', 'FSDPTurboSftArguments'],
         'model_specs': ['FSDPTurboModelSpec', 'get_model_spec'],
         'pipeline': ['FSDPTurboSft', 'fsdpturbo_sft_main'],
+        'rlhf': ['FSDPTurboRLHF', 'FSDPTurboRLHFArguments', 'fsdpturbo_rlhf_main'],
         'trainer': ['FSDPTurboTrainer'],
     }
 

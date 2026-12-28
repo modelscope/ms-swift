@@ -71,12 +71,59 @@ class FSDPTurboArguments:
         if self.vp_size is not None and world_size % self.vp_size:
             raise ValueError('world_size must be divisible by vp_size.')
 
+    def _init_swift_fsdp(self):
+        """Let Accelerate remap the optimizer after FSDPTurbo shards the trainable model."""
+        world = int(os.environ.get('WORLD_SIZE', '1'))
+        if self.model_type in ('deepseek_v4', 'deepseek_v41', 'deepseek_v41_1017'):
+            raise ValueError('DeepSeek native models require a dedicated FSDPTurbo model plan for SFT.')
+        if self.tuner_type not in ('full', 'lora') or (self.tuner_type == 'lora' and
+                                                       (self.tuner_backend != 'peft' or self.use_swift_lora)):
+            raise ValueError('The Swift trainer path supports full tuning or PEFT LoRA.')
+        if self.fsdp or self.deepspeed or self.enable_npu_model_patch:
+            raise ValueError('FSDPTurbo requires fsdp, deepspeed and enable_npu_model_patch to be disabled.')
+        if self.fsdp_size == 1:
+            self.fsdp_size = world
+        self.validate_fsdpturbo(world)
+        if (world < 2 or self.fsdp_size != world or self.fsdp_implementation != 'native'
+                or max(self.tp_size, self.cp_size, self.ep_size, self.vp_size or 1, self.sequence_parallel_size) > 1
+                or self.offload_params or self.offload_activations or self.cp_implementation != 'auto'
+                or self.ep_dispatcher != 'eager'):
+            raise ValueError(
+                'The Swift trainer path requires native full-world FSDP with at least two ranks and no offload.')
+        self.fsdp = 'full_shard'
+        self.fsdp_config = {
+            'fsdp_version': 2,
+            'auto_wrap_policy': 'NO_WRAP',
+            'cpu_ram_efficient_loading': False,
+            'activation_checkpointing': False,
+            'state_dict_type': 'FULL_STATE_DICT',
+        }
+        os.environ.update(
+            ACCELERATE_USE_FSDP='true',
+            FSDP_VERSION='2',
+            FSDP_CPU_RAM_EFFICIENT_LOADING='false',
+            FSDP_AUTO_WRAP_POLICY='NO_WRAP')
+        self._check_fsdp2_compatibility()
+
 
 @dataclass
 class FSDPTurboSftArguments(FSDPTurboArguments, SftArguments):
     tuner_type: Literal['full', 'lora'] = 'full'
     add_version: bool = False
     optim: str = 'adamw_torch'
+    enable_npu_model_patch: bool = False
+
+    @property
+    def use_swift_trainer(self) -> bool:
+        # SftArguments resolves the model type before _init_fsdp. Never fall back on a broken native plan.
+        from .model_specs import has_model_spec
+        return not has_model_spec(self.model_type)
+
+    def _init_fsdp(self):
+        if self.use_swift_trainer:
+            self._init_swift_fsdp()
+        else:
+            super()._init_fsdp()
 
     def _validate_model_scope(self):
         if self.model_type == 'deepseek_v4':
@@ -137,6 +184,9 @@ class FSDPTurboSftArguments(FSDPTurboArguments, SftArguments):
         if self.padding_free or self.packing:
             raise ValueError('FSDPTurbo padding-free and packing paths have not been validated yet.')
         super().__post_init__()
+        self._validate_model_scope()
+        if self.use_swift_trainer:
+            return
         if self.tuner_type == 'lora':
             if self.tuner_backend != 'peft' or self.use_swift_lora:
                 raise ValueError('FSDPTurbo LoRA uses the PEFT backend.')
@@ -146,7 +196,6 @@ class FSDPTurboSftArguments(FSDPTurboArguments, SftArguments):
                     or self.lora_bias != 'none' or self.init_weights not in (True, 'gaussian')):
                 raise ValueError('FSDPTurbo LoRA supports normally initialized linear adapters with bias=none; '
                                  'target_parameters, modules_to_save, DoRA and LoRA+ are not supported.')
-        self._validate_model_scope()
         self.validate_fsdpturbo()
         if self.task_type != 'causal_lm':
             raise ValueError('The initial FSDPTurbo backend supports causal-LM SFT only.')

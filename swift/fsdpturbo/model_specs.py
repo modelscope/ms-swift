@@ -138,6 +138,10 @@ _MODEL_SPECS = {
 }
 
 
+def has_model_spec(model_type: str) -> bool:
+    return model_type in _MODEL_SPECS
+
+
 def get_model_spec(model_or_type: Union[nn.Module, str]) -> FSDPTurboModelSpec:
     if isinstance(model_or_type, str):
         model_type = model_or_type

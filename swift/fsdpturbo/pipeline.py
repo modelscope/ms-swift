@@ -3,11 +3,10 @@ import torch
 import torch.distributed as dist
 from typing import List, Optional, Union
 
-from swift.pipelines import SwiftPipeline
 from swift.pipelines.train.sft import SwiftSft
 from swift.utils import append_to_jsonl, get_logger, is_master
 from .arguments import FSDPTurboSftArguments
-from .trainer import FSDPTurboTrainer
+from .bridge import turbo_prepare
 
 logger = get_logger()
 
@@ -16,9 +15,9 @@ class FSDPTurboSft(SwiftSft):
     args_class = FSDPTurboSftArguments
     args: args_class
 
-    def __init__(self, args: Optional[Union[List[str], FSDPTurboSftArguments]] = None) -> None:
-        SwiftPipeline.__init__(self, args)
-        self.train_msg = {}
+    def _prepare_model_tokenizer(self, **kwargs):
+        if self.args.use_swift_trainer:
+            return super()._prepare_model_tokenizer(**kwargs)
         template_cls = self.args.template_meta.template_cls
         if self.args.model_meta.is_multimodal and template_cls and template_cls.use_model:
             kwargs = {'return_dummy_model': True}
@@ -26,9 +25,15 @@ class FSDPTurboSft(SwiftSft):
             kwargs = {'load_model': False}
         with torch.device('meta'):
             self.model, self.processor = self.args.get_model_processor(**kwargs)
-        self._prepare_template()
 
     def run(self):
+        if self.args.use_swift_trainer:
+            import accelerate.accelerator as accelerator
+            with turbo_prepare(accelerator, self.args, pipeline=self):
+                return super().run()
+
+        from .trainer import FSDPTurboTrainer
+
         train_dataset, val_dataset = self._prepare_dataset()
         self.args.save_args()
         self.model = None

@@ -42,7 +42,8 @@ class TestFSDPTurboCli(unittest.TestCase):
         with mock.patch.object(fsdpturbo, 'swift_cli_main') as shared_cli_main:
             fsdpturbo.cli_main()
 
-        self.assertEqual(fsdpturbo.ROUTE_MAPPING, {'sft': 'swift.cli._fsdpturbo.sft'})
+        self.assertEqual(fsdpturbo.ROUTE_MAPPING['sft'], 'swift.cli._fsdpturbo.sft')
+        self.assertEqual(fsdpturbo.ROUTE_MAPPING['rlhf'], 'swift.cli._fsdpturbo.rlhf')
         shared_cli_main.assert_called_once_with(fsdpturbo.ROUTE_MAPPING, torchrun_all_methods=True)
 
     def test_worker_disables_swift_model_patches_before_import(self):
