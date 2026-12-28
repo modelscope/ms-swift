@@ -6,6 +6,8 @@ SWIFT 通过 `decision` task_type 支持**typed-decision（System-1）打分模�
 
 ## 环境准备
 
+训练音频模型 Qwen-Audio-Jev-Tiny 请直接使用下面的 [CPU 示例](#qwen-audio-jev-tiny)。
+
 ```shell
 pip install "transformers>=5.2.0" "qwen_vl_utils>=0.0.14" decord
 pip install "ms-swift>=4.6.0"
@@ -37,6 +39,7 @@ pip install "ms-swift>=4.6.0"
 
 | 模型         | `--model_type` | 底座                               | 头制品                                                                            | `--loss_type`  |
 | ---------- | -------------- | -------------------------------- | ------------------------------------------------------------------------------ | -------------- |
+| Qwen-Audio-3.1-Jev-Tiny | `qwen_audio_jev` | 音频编码器 + Qwen3.5 | 完整模型中的 `jev_decision_head` | `scoring` |
 | JEV-27B-VL | `jev`          | Qwen3-VL + PEFT adapter          | `decision_head.json` + `calibration.json`（24 槽 verbalizer bias）                | `distill_rps`  |
 | JEV-35B    | `jev`          | Qwen3.5 MoE（35B-A3B）+ PEFT adapter | `decision_head.json` + `calibration.json`（264 槽 verbalizer bias，wide256 布局）      | `distill_rps`  |
 | Clef       | `clef`         | 已合并 LoRA 的 Qwen3-VL              | `joint_head.safetensors` + `joint_head_config.json`                            | `smooth_brier` |
@@ -56,6 +59,30 @@ USE_SWIFT_V5=0 swift sft --task_type decision
 ```
 
 
+
+## Qwen-Audio-Jev-Tiny
+
+在包含此集成的 ms-swift 源码根目录执行。请先安装相互匹配的 PyTorch 和 TorchAudio，并确保命令行可用 FFmpeg。仅音频模型需要额外安装 Jev SDK。
+
+```bash
+git clone https://github.com/QwenAudio/Qwen-Audio-Jev.git
+export JEV_SOURCE="$PWD/Qwen-Audio-Jev"
+export JEV_CHECKPOINT="$PWD/jev-tiny"
+python -m pip install -e . "$JEV_SOURCE[hf]" pyarrow "datasets>=4.7"
+hf download FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny \
+    --revision 63057b786f90c0faf5a98ffaa285e05c9bb76a5d --local-dir "$JEV_CHECKPOINT"
+bash examples/v4/train/decision/qwen_audio_jev.sh
+```
+
+脚本使用 Jev 仓库的 6 条样音，训练与验证各 3 条。每条完整录音对应一道 Choice、Noul 或 Score 题。只训练 `jev_decision_head`，每轮结束时都会输出 `eval_loss` 并保存完整模型（每份约 3.8 GB）。最后用 SDK 重新加载 `checkpoint-2`，识别验证集的 “down” 录音。
+
+换成自己的数据时，按 [Jev 示例](https://github.com/QwenAudio/Qwen-Audio-Jev/tree/main/finetune/ms_swift/examples) 填写清单，保留选项顺序和音频路径。脚本调用 `prepare.py` 生成 `chat_template_kwargs.jev_request` 和 `target_probs`。此处仅支持完整音频监督微调，使用内置 `scoring` 损失，无需加载外部插件。
+
+训练自己的数据时，同时传入两份清单。两个集合使用不同的样本 ID 和录音，参考录音也要分开。脚本每轮保存一次并打印最终检查点路径。只有内置示例会执行 “down” 验证。
+
+```bash
+bash examples/v4/train/decision/qwen_audio_jev.sh train.jsonl validation.jsonl
+```
 
 ## 损失函数
 

@@ -6,6 +6,8 @@ This is useful for classification, yes/no, and ordered-scoring tasks where the m
 
 ## Environment Setup
 
+For Qwen-Audio-Jev-Tiny audio training, skip to the [CPU example](#qwen-audio-jev-tiny).
+
 ```shell
 pip install "transformers>=5.2.0" "qwen_vl_utils>=0.0.14" decord
 pip install "ms-swift>=4.6.0"
@@ -36,6 +38,7 @@ For video support (multimodal decision models), `ffmpeg` and `ffprobe` must also
 
 | Model | `--model_type` | Base | Head Artifacts | `--loss_type` |
 |-------|----------------|------|----------------|----------------|
+| Qwen-Audio-3.1-Jev-Tiny | `qwen_audio_jev` | Audio encoder + Qwen3.5 | `jev_decision_head` in the full checkpoint | `scoring` |
 | JEV-27B-VL | `jev` | Qwen3-VL + PEFT adapter | `decision_head.json` + `calibration.json` (24-slot verbalizer bias) | `distill_rps` |
 | JEV-35B | `jev` | Qwen3.5 MoE (35B-A3B) + PEFT adapter | `decision_head.json` + `calibration.json` (264-slot verbalizer bias, wide256 layout) | `distill_rps` |
 | Clef | `clef` | Merged Qwen3-VL (LoRA already merged) | `joint_head.safetensors` + `joint_head_config.json` | `smooth_brier` |
@@ -51,6 +54,30 @@ Developers can convert any CausalLM into a decision model by specifying:
 
 ```shell
 USE_SWIFT_V5=0 swift sft --task_type decision
+```
+
+## Qwen-Audio-Jev-Tiny
+
+Run from an ms-swift checkout containing this integration. Start with matching PyTorch and TorchAudio builds and FFmpeg on your PATH. Only this model needs the optional Jev SDK.
+
+```bash
+git clone https://github.com/QwenAudio/Qwen-Audio-Jev.git
+export JEV_SOURCE="$PWD/Qwen-Audio-Jev"
+export JEV_CHECKPOINT="$PWD/jev-tiny"
+python -m pip install -e . "$JEV_SOURCE[hf]" pyarrow "datasets>=4.7"
+hf download FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny \
+    --revision 63057b786f90c0faf5a98ffaa285e05c9bb76a5d --local-dir "$JEV_CHECKPOINT"
+bash examples/v4/train/decision/qwen_audio_jev.sh
+```
+
+The script uses six recordings from the Jev checkout, three for training and three for validation. Each complete clip has one Choice, Noul or Score question. Only `jev_decision_head` is trainable. Expect an `eval_loss` and a full checkpoint (about 3.8 GB each) after each of the two epochs. The SDK then reloads `checkpoint-2` and scores the validation recording of “down”.
+
+For your own recordings, follow the [sample manifests](https://github.com/QwenAudio/Qwen-Audio-Jev/tree/main/finetune/ms_swift/examples) and preserve option order and audio paths. The script runs `prepare.py` to create `chat_template_kwargs.jev_request` and `target_probs`. This path covers supervised training on complete audio with the built-in `scoring` loss. No external plugin is needed.
+
+Pass both manifests to train on your own data. Use distinct IDs and recordings across splits, including any reference audio. The script saves one checkpoint per epoch and prints the final path. Only the bundled example runs the “down” check.
+
+```bash
+bash examples/v4/train/decision/qwen_audio_jev.sh train.jsonl validation.jsonl
 ```
 
 ## Loss Functions

@@ -174,6 +174,7 @@ class MLLMTemplateType:
     wemm_embedding = 'wemm_embedding'
     wemm_video = 'wemm_video'
 
+    qwen_audio_jev = 'qwen_audio_jev'
     jev = 'jev'
     clef = 'clef'
     omnijev = 'omnijev'

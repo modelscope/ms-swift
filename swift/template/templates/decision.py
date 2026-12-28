@@ -135,6 +135,59 @@ class JevTemplate(DecisionTemplate, Qwen3_5Template):
 register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplate, default_system=None))
 
 
+class QwenAudioJevTemplate(Template):
+
+    def _decision_encode(self, inputs):
+        chosen = inputs.chosen
+        raw = (chosen.chat_template_kwargs or {}).get('jev_request')
+        if not raw:
+            raise ValueError('Use Jev finetune/ms_swift/prepare.py to create chat_template_kwargs.jev_request')
+        # The converter serializes ordered Choice keys as JSON to preserve them through Arrow.
+        request = json.loads(raw)
+        if request.get('streaming'):
+            raise ValueError('Qwen-Audio-Jev training requires complete audio, streaming is unsupported')
+        if not hasattr(self, '_audio_processor'):
+            from qwen_audio_jev.hf.processing_jev import JevProcessor
+            self._audio_processor = JevProcessor.from_pretrained(self.model_info.model_dir, max_length=self.max_length)
+        features = self._audio_processor(request)
+        task = request['task']
+        return {
+            'task': task,
+            'width': 2 if task == 'noul' else len(request['criteria']),
+            'features': dict(features),
+            'target_probs': chosen.extra_kwargs['target_probs'],
+            'length': features['input_ids'].shape[-1],
+        }
+
+    def data_collator(self, batch, *, padding_to=None):
+        import torch
+
+        records, targets = [], []
+        for row in batch:
+            width = row['width']
+            target = torch.as_tensor(row['target_probs'], dtype=torch.float32)
+            normalized = torch.isclose(target.sum(), target.new_tensor(1.))
+            if target.shape != (width, ) or (target < 0).any() or not normalized:
+                raise ValueError(f'Expected target_probs to be a probability distribution over {width} options')
+            # Each SDK record retains its own unpadded audio spans, even after Arrow serialization.
+            features = dict(row['features'])
+            features['input_ids'] = torch.as_tensor(features['input_ids'], dtype=torch.long)
+            features['speech'] = [torch.as_tensor(x, dtype=torch.float32) for x in features['speech']]
+            records.append((row['task'], width, features))
+            targets.append(target)
+        return {'records': records, 'labels': torch.nn.utils.rnn.pad_sequence(targets, batch_first=True)}
+
+
+register_template(
+    TemplateMeta(
+        MLLMTemplateType.qwen_audio_jev,
+        prefix=[],
+        prompt=['{{QUERY}}'],
+        chat_sep=None,
+        template_cls=QwenAudioJevTemplate,
+        default_system=None))
+
+
 class GenericDecisionTemplate(DecisionTemplate, Template):
 
     _error_prefix = 'Decision'
