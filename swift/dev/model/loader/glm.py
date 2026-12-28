@@ -582,7 +582,8 @@ class _GlmLoopMetaModel(torch.nn.Module):
     def from_pretrained(cls, *args, **kwargs):
         raise NotImplementedError(
             'GLM-5.4 (glm_loop) has no native transformers model class in this environment; use the '
-            'Megatron backend for training and export.')
+            'Megatron backend for training and export. To merge a Megatron LoRA adapter into HF weights, '
+            'run `swift export --to_hf true --mcore_adapter <adapter_dir>` instead of the HF merge path.')
 
     def forward(self, *args, **kwargs):
         raise NotImplementedError('GLM-5.4 (glm_loop) requires a native transformers implementation for forward.')
