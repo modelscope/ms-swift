@@ -44,10 +44,10 @@ class ModelConfig(Config):
                            'kaiming_normal', 'orthogonal', None] = None
 
     # === Multi-Token Prediction (Megatron only) ===
-    # Depths from the checkpoint; unset silently drops the MTP weights on load.
-    mtp_num_layers: Optional[int] = None
+    # 'auto' detects the depth from the checkpoint (v4's default); 0 or None disables MTP.
+    mtp_num_layers: Optional[Union[int, str]] = 'auto'
     # MTP loss weight against the main loss
-    mtp_loss_scaling_factor: Optional[float] = None
+    mtp_loss_scaling_factor: Optional[float] = 0.1
     mtp_freeze: bool = False
     # Stop the MTP gradient at the main hidden states: only the heads
     # learn; safer for RL -- the policy is provably unaffected.

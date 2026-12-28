@@ -42,7 +42,7 @@ class DataArguments:
         dataset_shuffle (bool): Whether to shuffle the training dataset. Defaults to True.
             Note: For CPT/SFT, shuffling occurs at both the dataset level (controlled by this flag) and the dataloader
             level.
-        val_dataset_shuffle (bool): Whether to shuffle the validation dataset. Defaults to False.
+        val_dataset_shuffle (bool): Whether to shuffle the validation dataset. Defaults to True.
         streaming (bool): Enables streaming to read and process the dataset on-the-fly. `--max_steps` must be set as the
             dataset length is unknown. This allows preprocessing to overlap with training but can become a bottleneck
             with a large `world_size` as preprocessing only runs on rank 0. Defaults to False.
@@ -94,7 +94,7 @@ class DataArguments:
     dataset_num_proc: int = 1
     load_from_cache_file: bool = False
     dataset_shuffle: bool = True
-    val_dataset_shuffle: bool = False
+    val_dataset_shuffle: bool = True
     streaming: bool = False
     interleave_prob: Optional[List[float]] = None
     stopping_strategy: Literal['first_exhausted', 'all_exhausted'] = 'first_exhausted'

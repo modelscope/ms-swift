@@ -27,6 +27,7 @@ def parse_merge_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
              'cli_config', 'runtime_config')
     result = dict(zip(names, configs))
     result['checkpoint_config']._output_dir_explicit = 'output_dir' in flag_names(effective_argv)
+    result['model_config']._torch_dtype_explicit = 'torch_dtype' in flag_names(effective_argv)
     return result
 
 
@@ -36,11 +37,16 @@ def merge_main(argv: Optional[List[str]] = None) -> str:
 
     configs = parse_merge_configs(argv)
     process_and_validate_configs(configs, add_version=False, create_output_dir=False)
+    model_config = configs['model_config']
+    if not getattr(model_config, '_torch_dtype_explicit', False):
+        # The adapter's args.json records the TRAINING compute dtype, and the restore would apply it
+        # to the export, downcasting state the checkpoint keeps in fp32. Only an explicit request does.
+        model_config.torch_dtype = None
     checkpoint = configs['checkpoint_config']
     if not checkpoint._output_dir_explicit and configs['tuner_config'].adapters:
         checkpoint.output_dir = f"{configs['tuner_config'].adapters[0]}-merged"
     return run_merge_lora(
-        configs['model_config'],
+        model_config,
         configs['tuner_config'],
         template_config=configs['template_config'],
         checkpoint_config=configs['checkpoint_config'],

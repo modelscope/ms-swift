@@ -158,6 +158,7 @@ class Merger(BaseWeightTransform):
         # merged into the base weights, and merge_and_unload returns the plain transformers model.
         for adapter in self.tuner_config.adapters:
             peft_model = PeftModel.from_pretrained(model, adapter)
+            self._check_adapter_mounted(peft_model, adapter)
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
 
@@ -291,6 +292,48 @@ class Merger(BaseWeightTransform):
         return template
 
     @staticmethod
+    def _check_adapter_mounted(peft_model, adapter_dir: str) -> None:
+        """Refuse a merge that would silently drop adapter weights.
+
+        peft only warns about keys it cannot place. A Megatron per-expert MoE adapter names
+        experts.<i>.<proj>, which a fused-HF base has no module for, so every expert delta would be
+        skipped while the merge still reported success.
+        """
+        import json
+        from peft.tuners.tuners_utils import BaseTunerLayer
+        from safetensors import safe_open
+
+        path = os.path.join(adapter_dir, 'adapter_model.safetensors')
+        if not os.path.isfile(path):
+            return
+        with safe_open(path, 'pt') as handle:
+            wanted = {k[:-len('.lora_A.weight')] for k in handle.keys() if k.endswith('.lora_A.weight')}
+        if not wanted:
+            return
+        modules = dict(peft_model.named_modules())
+        mounted = {name for name, module in modules.items() if isinstance(module, BaseTunerLayer)}
+        cfg_path = os.path.join(adapter_dir, 'adapter_config.json')
+        targets = json.load(open(cfg_path)).get('target_parameters') or [] if os.path.isfile(cfg_path) else []
+        # A parameter-target pair is declared on its OWNING module (experts.gate_up_proj), while the
+        # adapter prefix names either that module or a per-expert projection under it.
+        import re
+        owners = {t.rsplit('.', 1)[0] for t in targets}
+
+        def owner_of(prefix):
+            module = prefix.replace('base_model.model.', '', 1)
+            while module.endswith('.base_layer'):
+                module = module[:-len('.base_layer')]
+            return re.sub(r'\.\d+\.(gate_proj|up_proj|down_proj|gate_up_proj)$', '', module)
+
+        parameter_owned = {p for p in wanted if owners and owner_of(p) in owners}
+        missing = sorted(wanted - mounted - parameter_owned)
+        if missing:
+            raise ValueError(f'{len(missing)} LoRA targets in {adapter_dir} have no module in the base model, so '
+                             f'their trained deltas would be silently dropped: {missing[:8]}. A per-expert MoE '
+                             'adapter needs a base whose experts are per-expert modules, or the fused '
+                             'parameter-target form.')
+
+    @staticmethod
     def _check_tie_word_embeddings(model) -> None:
         """Untie word embeddings when only ONE side of the tie was actually trained.
 
@@ -385,6 +428,12 @@ class StreamingLoraMerge(StreamingWeightTransform):
             # checkpoint, which a writer streaming the base key set cannot reproduce.
             if getattr(config, 'modules_to_save', None):
                 return False
+            if getattr(config, 'target_parameters', None):
+                # A parameter target names a bare parameter (experts.down_proj), not a module's
+                # .weight/.bias, so stream_tensors passes it through and its delta is never folded.
+                logger.warning(f'`{adapter}` targets parameters directly: merging via the materialized path, '
+                               'which folds them through peft instead of dropping them.')
+                return False
             if getattr(config, 'use_dora', False):
                 # DoRA's magnitude vector is derived from the base weight and saved under a bare key
                 # the generic loader cannot place onto a meta base; fall back, do not special-case.
@@ -417,10 +466,12 @@ class StreamingLoraMerge(StreamingWeightTransform):
 
         first, *rest = self.adapters
         peft_model = PeftModel.from_pretrained(base, first, adapter_name='adapter_0', low_cpu_mem_usage=True)
+        Merger._check_adapter_mounted(peft_model, first)
         self._rematerialize_adapter(peft_model, first, 'adapter_0')
         for index, adapter in enumerate(rest, start=1):
             name = f'adapter_{index}'
             peft_model.load_adapter(adapter, adapter_name=name, low_cpu_mem_usage=True)
+            Merger._check_adapter_mounted(peft_model, adapter)
             self._rematerialize_adapter(peft_model, adapter, name)
         # Every adapter is merged by name per module: PeftModel.set_adapter takes one name, and
         # LoRA deltas are additive, so merging the list per module equals merge-one-then-next.
