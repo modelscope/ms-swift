@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import os
 import torch
 from transformers import PreTrainedModel
 from transformers.utils import strtobool
@@ -133,6 +134,33 @@ register_model(
         model_arch=ModelArch.minicpmv,
         requires=['timm', 'transformers>=4.36', 'decord'],
         tags=['vision', 'video'],
+    ))
+
+
+class MiniCPMO55Loader(ModelLoader):
+    # Keep the outer forward for media fusion and Canvas M-RoPE.
+    def get_model(self, model_dir, config, processor, model_kwargs):
+        from o55_toolkit.batch import validate_profile
+        from o55_toolkit.model import prepare_model
+        validate_profile(config, processor)
+        # TTS is an opt-in component because it adds several hundred million
+        # parameters.  The shared package checks the same flag before wiring
+        # teacher forcing into the outer forward.
+        config.init_tts = os.environ.get('O55_TTS') == '1'
+        model = super().get_model(model_dir, config, processor, model_kwargs)
+        return prepare_model(model, processor.tokenizer)
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.minicpmo5_5,
+        [ModelGroup([Model(None, 'openbmb/MiniCPM-o-5_5')])],
+        MiniCPMO55Loader,
+        template=TemplateType.minicpmo5_5,
+        model_arch=ModelArch.minicpmo,
+        requires=['transformers==5.27.0', 'o55_toolkit==0.2.0'],
+        tags=['vision', 'video', 'audio', 'omni'],
+        is_multimodal=True,
     ))
 
 

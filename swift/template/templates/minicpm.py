@@ -345,6 +345,57 @@ register_template(
     ))
 
 
+class MiniCPMO55Template(Template):
+    model_accepts_loss_kwargs = False
+    support_padding_free = False
+
+    def encode(self, inputs, return_template_inputs=False, return_length=False):
+        # A duplex manifest contains an already expanded SDK item. It must not
+        # be rendered a second time through the ordinary chat template.
+        if isinstance(inputs, dict) and 'agent_item' in inputs:
+            from pathlib import Path
+
+            if 'messages' in inputs or not isinstance(inputs['agent_item'], str) or not inputs['agent_item']:
+                raise ValueError('A duplex row requires agent_item and cannot contain messages.')
+            from o55_toolkit.agent import encode_agent
+
+            item = Path(inputs['agent_item'])
+            if not item.is_absolute() and inputs.get('source_file'):
+                item = Path(inputs['source_file']).resolve().parent / item
+            encoded = encode_agent(item.resolve(), self.max_length or 8192)
+            if return_length:
+                encoded['lengths'] = [encoded['labels'].shape[1]]
+            if return_template_inputs:
+                encoded['template_inputs'] = inputs
+            return encoded
+        return super().encode(inputs, return_template_inputs=return_template_inputs, return_length=return_length)
+
+    def _encode_truncated(self, inputs: StdTemplateInputs):
+        from o55_toolkit.data import encode_chat, make_row
+        if self.mode != 'train':
+            raise ValueError('Use the MiniCPM-o text generation example for inference.')
+        row = make_row(inputs.messages, inputs.images, inputs.videos, inputs.audios, inputs.system, inputs.tools)
+        batch = encode_chat(self.processor, row, max_length=self.max_length or 8192)
+        batch['length'] = batch['labels'].shape[1]
+        return batch
+
+    def data_collator(self, batch, *, padding_to=None):
+        from o55_toolkit.batch import single
+
+        # Expanded Agent records carry their own exact Canvas length.  Swift
+        # may pass a trainer-wide padding hint even when padding is disabled.
+        # Do not pad or truncate this protocol at the framework boundary.
+        return single(batch, padding_to=None)
+
+    def print_inputs(self, inputs):
+        from swift.utils import get_logger
+        get_logger().info('MiniCPM-o tokens=%d supervised=%d', inputs['data']['input_ids'].numel(),
+                          inputs['labels'].ne(-100).sum().item())
+
+
+register_template(ChatmlTemplateMeta(MLLMTemplateType.minicpmo5_5, template_cls=MiniCPMO55Template))
+
+
 class MiniCPMO4_5Template(MiniCPMV4_5Template):
     SAMPLING_RATE = 16000
     MAX_AUDIO_DURATION = 30  # seconds

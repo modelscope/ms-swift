@@ -116,6 +116,8 @@ swift sft \
     --output_dir output/sft
 ```
 
+For multimodal input and text answers, see the v4 [MiniCPM-o 5.5 LoRA](docs/v4/source_en/BestPractices/MiniCPMO55.md) example.
+
 </details>
 
 Choose an entry point:

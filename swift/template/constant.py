@@ -257,6 +257,7 @@ class MLLMTemplateType:
     minicpmv4_6 = 'minicpmv4_6'
     minicpmv4_7 = 'minicpmv4_7'
     minicpm_ocr = 'minicpm_ocr'
+    minicpmo5_5 = 'minicpmo5_5'
     minicpmo = 'minicpmo'
     minicpmo4_5 = 'minicpmo4_5'
 
