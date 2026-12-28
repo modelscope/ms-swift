@@ -6,7 +6,7 @@ from packaging import version
 from transformers import AutoConfig, AutoTokenizer, PretrainedConfig, PreTrainedModel, PreTrainedTokenizerBase
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 from transformers.models.auto.tokenization_auto import get_tokenizer_config
-from typing import Any, Dict, Type
+from typing import Any, Dict, Optional, Type
 
 from swift.template import TemplateType
 from swift.utils import Processor, get_device_count, get_dist_setting, get_logger, safe_snapshot_download
@@ -689,7 +689,7 @@ class GlmLoopTextConfig(PretrainedConfig):
 
 
 class GlmLoopVisionConfig(PretrainedConfig):
-    """GLM-5.4 vision config (``glm_loop_vision``); V1 does not build the vision tower."""
+    """GLM-5.4 vision config (``glm_loop_vision``)."""
     model_type = 'glm_loop_vision'
     base_config_key = 'vision_config'
     depth: int = 24
@@ -699,20 +699,25 @@ class GlmLoopVisionConfig(PretrainedConfig):
     attention_dropout: float = 0.0
     num_heads: int = 16
     in_channels: int = 3
-    image_size: int = 336
+    image_size: int = 448
     patch_size: int = 14
     rms_norm_eps: float = 1e-05
     spatial_merge_size: int = 2
     temporal_patch_size: int = 2
-    out_hidden_size: int = 1536
+    out_hidden_size: int = 6144
     intermediate_size: int = 4096
     initializer_range: float = 0.02
+    rope_parameters: Optional[dict] = None
     projection_intermediate_size: int = 10240
+    swiglu_limit: Optional[float] = None
 
     def __init__(self, **kwargs):
+        # GLM-5.4 vision MLP/merger are ordinary SwiGLU: legacy clamp values do not enable clamping.
         kwargs.pop('swiglu_limit', None)
         kwargs.pop('model_type', None)
+        kwargs.setdefault('rope_parameters', {'rope_type': 'axial', 'rope_theta': 10000.0})
         super().__init__(**kwargs)
+        self.swiglu_limit = None
 
 
 class GlmLoopConfig(PretrainedConfig):
@@ -767,7 +772,10 @@ class _GlmLoopMetaModel(torch.nn.Module):
 
 
 class GlmLoopLoader(ModelLoader):
-    """GLM-5.4 (``glm_loop``): trains the text tower on the Megatron backend (V1)."""
+    """GLM-5.4 (``glm_loop``): trains the multimodal (image/video + text) tower on the Megatron backend.
+
+    The BF16/FP32 checkpoint is supported; the default MXFP8 checkpoint is rejected by mcore-bridge.
+    """
 
     def get_model(self, model_dir: str, config, processor, model_kwargs) -> PreTrainedModel:
         if self.return_dummy_model:
@@ -790,4 +798,7 @@ register_model(
         template=TemplateType.glm5_4,
         mcore_model_type='glm_loop',
         architectures=['GlmLoopForConditionalGeneration'],
+        model_arch=ModelArch.glm4v,
+        is_multimodal=True,
+        tags=['vision', 'video'],
     ))

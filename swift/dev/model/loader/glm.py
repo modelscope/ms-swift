@@ -491,7 +491,7 @@ class GlmLoopTextConfig(PretrainedConfig):
 
 
 class GlmLoopVisionConfig(PretrainedConfig):
-    """GLM-5.4 vision config (``glm_loop_vision``); V1 does not build the vision tower."""
+    """GLM-5.4 vision config (``glm_loop_vision``)."""
     model_type = 'glm_loop_vision'
     base_config_key = 'vision_config'
     depth: int = 24
@@ -501,20 +501,25 @@ class GlmLoopVisionConfig(PretrainedConfig):
     attention_dropout: float = 0.0
     num_heads: int = 16
     in_channels: int = 3
-    image_size: int = 336
+    image_size: int = 448
     patch_size: int = 14
     rms_norm_eps: float = 1e-05
     spatial_merge_size: int = 2
     temporal_patch_size: int = 2
-    out_hidden_size: int = 1536
+    out_hidden_size: int = 6144
     intermediate_size: int = 4096
     initializer_range: float = 0.02
+    rope_parameters: Optional[dict] = None
     projection_intermediate_size: int = 10240
+    swiglu_limit: Optional[float] = None
 
     def __init__(self, **kwargs):
+        # GLM-5.4 vision MLP/merger are ordinary SwiGLU: legacy clamp values do not enable clamping.
         kwargs.pop('swiglu_limit', None)
         kwargs.pop('model_type', None)
+        kwargs.setdefault('rope_parameters', {'rope_type': 'axial', 'rope_theta': 10000.0})
         super().__init__(**kwargs)
+        self.swiglu_limit = None
 
 
 class GlmLoopConfig(PretrainedConfig):
@@ -585,13 +590,12 @@ class _GlmLoopMetaModel(torch.nn.Module):
 
 @register_model
 class GlmLoopLoader(ModelLoader):
-    """GLM-5.4 (``glm_loop``): looped DSA+MoE text tower over a composite checkpoint config.
+    """GLM-5.4 (``glm_loop``): looped DSA+MoE multimodal (vision + image/video) tower.
 
     Transformers has no ``glm_loop`` model class, so the local configs above register with
-    ``AutoConfig`` on import and the text tower trains on the Megatron backend
-    (``mcore_model_type='glm_loop'``). V1 covers BF16/FP32 text-tower weights only: use the
-    ``GLM-5.4-BF16`` release (the default ``GLM-5.4`` checkpoint is MXFP8, which mcore-bridge
-    does not dequantize for BF16 training yet). The vision tower and multi-step MTP are not built.
+    ``AutoConfig`` on import and the model trains on the Megatron backend
+    (``mcore_model_type='glm_loop'``). Use the BF16/FP32 release: the default MXFP8 checkpoint is
+    rejected by mcore-bridge. Use ``--language_model_only true`` for the text-only fast path.
     """
     model_type = 'glm_loop'
     model_cls = 'transformers:AutoModelForCausalLM'
@@ -599,6 +603,8 @@ class GlmLoopLoader(ModelLoader):
     template = 'glm5_4'
     mcore_model_type = 'glm_loop'
     is_moe = True
+    is_multimodal = True
+    tags = ['vision', 'video']
     models = [
         ('ZhipuAI/GLM-5.4', 'zai-org/GLM-5.4'),
         ('ZhipuAI/GLM-5.4-BF16', 'zai-org/GLM-5.4-BF16'),
@@ -606,7 +612,11 @@ class GlmLoopLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        return ModelArch(language_model=['model.language_model', 'lm_head'])
+        return ModelArch(
+            language_model=['model.language_model', 'lm_head'],
+            aligner=['model.visual.merger'],
+            vision_tower=['model.visual'],
+        )
 
     @classmethod
     def resolve_model_cls(cls, config=None) -> type:

@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
+import itertools
 import torch
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
@@ -11,6 +12,118 @@ from ..media import load_batch, load_video_cogvlm2, load_video_hf
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args
 from ..utils import Context, Prompt, Word, findall
+
+
+def _glm_loop_vision_position_ids(start_position, grid_thw, spatial_merge_size=2, device=None):
+    if torch.is_tensor(grid_thw):
+        grid = [int(value) for value in grid_thw[:3].tolist()]
+    else:
+        grid = [int(value) for value in grid_thw[:3]]
+    llm_grid_t = grid[0]
+    llm_grid_h = grid[1] // spatial_merge_size
+    llm_grid_w = grid[2] // spatial_merge_size
+    position_temporal = torch.arange(llm_grid_t, device=device)
+    position_height = torch.arange(llm_grid_h, device=device) + start_position
+    position_width = torch.arange(llm_grid_w, device=device) + start_position
+    grid_t, grid_h, grid_w = torch.meshgrid(position_temporal, position_height, position_width, indexing='ij')
+    vision_position_ids = torch.stack([grid_t, grid_h, grid_w], dim=0).reshape(3, -1)
+    vision_position_ids[0] += start_position
+    return vision_position_ids
+
+
+def _glm_loop_get_rope_index(input_ids,
+                             mm_token_type_ids,
+                             image_grid_thw=None,
+                             video_grid_thw=None,
+                             attention_mask=None,
+                             spatial_merge_size=2):
+    """Port of the HF PR GlmLoopModel.get_rope_index (multimodal 3-D MRoPE positions)."""
+    device = input_ids.device
+    if video_grid_thw is not None:
+        video_grid_thw = torch.as_tensor(video_grid_thw, dtype=torch.long).clone()
+        video_grid_thw = torch.repeat_interleave(video_grid_thw, video_grid_thw[:, 0], dim=0)
+        video_grid_thw[:, 0] = 1
+    if image_grid_thw is not None:
+        image_grid_thw = torch.as_tensor(image_grid_thw, dtype=torch.long)
+    grid_iters = {
+        1: iter(image_grid_thw) if image_grid_thw is not None else None,
+        2: iter(video_grid_thw) if video_grid_thw is not None else None,
+    }
+    position_ids = torch.zeros(3, input_ids.shape[0], input_ids.shape[1], dtype=input_ids.dtype, device=device)
+    deltas = []
+    for batch_idx in range(input_ids.shape[0]):
+        token_types = mm_token_type_ids[batch_idx]
+        current_input_ids = input_ids[batch_idx]
+        if attention_mask is not None:
+            mask = attention_mask[batch_idx].bool()
+            current_input_ids = current_input_ids[mask]
+            token_types = token_types[mask]
+        type_groups = []
+        for key, group in itertools.groupby(enumerate(token_types.tolist()), lambda item: item[1]):
+            group = list(group)
+            type_groups.append((key, group[0][0], group[-1][0] + 1))
+        current_pos = 0
+        pieces = []
+        for modality_type, start_idx, end_idx in type_groups:
+            if modality_type == 0:
+                text_len = end_idx - start_idx
+                pieces.append(torch.arange(text_len, device=device).view(1, -1).expand(3, -1) + current_pos)
+                current_pos += text_len
+            else:
+                if grid_iters.get(modality_type) is None:
+                    raise ValueError(f'GLM-5.4 input has modality type {modality_type} without matching grid_thw.')
+                try:
+                    grid_thw = next(grid_iters[modality_type])
+                except StopIteration as exc:
+                    raise ValueError(
+                        f'GLM-5.4 modality type {modality_type} placeholder count exceeds provided grid_thw.') from exc
+                vision_positions = _glm_loop_vision_position_ids(
+                    current_pos, grid_thw, spatial_merge_size, device=device)
+                pieces.append(vision_positions)
+                current_pos = int(vision_positions.max()) + 1
+        if pieces:
+            llm_positions = torch.cat(pieces, dim=1).reshape(3, -1)
+            deltas.append(llm_positions.max() + 1 - len(current_input_ids))
+        else:
+            llm_positions = torch.zeros(3, 0, dtype=input_ids.dtype, device=device)
+            deltas.append(torch.zeros((), dtype=input_ids.dtype, device=device))
+        if attention_mask is not None:
+            position_ids[:, batch_idx, attention_mask[batch_idx].bool()] = llm_positions.to(device)
+        else:
+            position_ids[:, batch_idx] = llm_positions.to(device)
+    return position_ids, torch.stack(deltas).unsqueeze(1)
+
+
+def _glm_loop_mm_token_type_ids(template, input_ids):
+    """GLM-5.4 modality markers: images 1, video-frame placeholders 2 (inside video start/end)."""
+    if torch.is_tensor(input_ids):
+        ids = input_ids.to(torch.long)
+    else:
+        ids = torch.tensor(input_ids, dtype=torch.long)
+    ids_2d = ids.unsqueeze(0) if ids.dim() == 1 else ids
+    processor = getattr(template, 'processor', None)
+    create = getattr(processor, 'create_mm_token_type_ids', None)
+    if callable(create):
+        created = create(ids_2d.tolist())
+        return torch.tensor(created, dtype=torch.long, device=ids.device).reshape_as(ids)
+    image_id = getattr(processor, 'image_token_id', None)
+    if image_id is None:
+        image_id = template._tokenize('<|image|>')[0]
+    video_start = getattr(processor, 'video_start_id', None) or getattr(processor, 'video_start_token_id', None)
+    if video_start is None:
+        video_start = template._tokenize('<|begin_of_video|>')[0]
+    video_end = getattr(processor, 'video_end_id', None) or getattr(processor, 'video_end_token_id', None)
+    if video_end is None:
+        video_end = template._tokenize('<|end_of_video|>')[0]
+    result = torch.zeros_like(ids_2d)
+    in_video = torch.zeros(ids_2d.shape[0], dtype=torch.bool, device=ids.device)
+    for idx in range(ids_2d.shape[1]):
+        col = ids_2d[:, idx]
+        in_video = in_video | (col == video_start)
+        is_image = col == image_id
+        result[:, idx] = torch.where(is_image, torch.where(in_video, 2, 1), 0)
+        in_video = in_video & ~(col == video_end)
+    return result.reshape_as(ids)
 
 
 @dataclass
@@ -484,29 +597,6 @@ register_template(
     ))
 
 
-class GLM5_4Template(GLM5_3Template):
-    """GLM-5.4 (``glm_loop``): GLM-5.3 chat semantics on the looped MRoPE text tower.
-
-    Checked against the official ``chat_template.jinja`` of ``ZhipuAI/GLM-5.4-BF16``: for
-    text-only messages the jinja is identical to GLM-5.3's (same reasoning-effort header, think
-    blocks and tool XML). The only official change is multi-modal content emission
-    (``<|begin_of_image|><|image|><|end_of_image|>`` etc.), which V1's text-only tower does not
-    use yet.
-    """
-    support_padding_free = True
-
-
-register_template(
-    GLM4_7TemplateMeta(
-        LLMTemplateType.glm5_4,
-        template_cls=GLM5_4Template,
-        agent_template='glm5_1',
-        non_thinking_prefix='<think></think>',
-        history_thinking_prefix='<think></think>',
-        force_thinking=True,
-    ))
-
-
 class GLM4_5VTemplate(GLM4vPackingTemplateMixin, GLM4_5Template):
     placeholder_tokens = ['<|image|>', '<|video|>']
 
@@ -624,6 +714,102 @@ register_template(
     GLM4_7TemplateMeta(
         MLLMTemplateType.glm5_next,
         template_cls=GLM5NextTemplate,
+        agent_template='glm5_1',
+        non_thinking_prefix='<think></think>',
+        history_thinking_prefix='<think></think>',
+        force_thinking=True,
+    ))
+
+
+class GLM5_4Template(GLM4_5VTemplate, GLM5_3Template):
+    """GLM-5.4 (``glm_loop``): GLM-5.3 chat semantics with image/video (MRoPE) inputs.
+
+    The text-only template is identical to GLM-5.3. Image/video inputs reuse the GLM-4.5V
+    placeholder expansion (``Glm5NextProcessor``) and build 3-D MRoPE positions locally
+    (``[text_pos, T, H, W]``; twinkle trims row 0 for the model and uses it for packed bounds).
+    """
+    support_padding_free = True
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        # GLM-4.5V prepends '<think></think>\n' to reasoning-free assistant turns; GLM-5.4 follows
+        # the GLM-5.3 jinja, which GLM4_7Template supplies.
+        return GLM4_7Template._swift_encode(self, inputs)
+
+    def init_processor(self, processor) -> None:
+        # Skip GLM4_5VTemplate's glm4v_moe causal-mask patch: GLM-5.4 has no native HF class here.
+        Template.init_processor(self, processor)
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        if not getattr(inputs, 'images', None) and not getattr(inputs, 'videos', None):
+            # Text-only samples keep the plain template path (the media expansion probes
+            # placeholder ids that a text-only tokenizer call does not need to resolve).
+            return Template._encode(self, inputs)
+        encoded = super()._encode(inputs)
+        input_ids = encoded['input_ids']
+        if encoded.get('pixel_values') is not None or encoded.get('pixel_values_videos') is not None:
+            encoded['mm_token_type_ids'] = _glm_loop_mm_token_type_ids(self, input_ids)
+        else:
+            encoded.pop('mm_token_type_ids', None)
+        return encoded
+
+    def _get_position_ids(self, inputs: Dict[str, Any]):
+        input_ids = inputs.get('input_ids')
+        if input_ids is None:
+            return {}
+        if not torch.is_tensor(input_ids):
+            input_ids = torch.tensor(input_ids, dtype=torch.long)
+        if input_ids.dim() == 1:
+            input_ids = input_ids.unsqueeze(0)
+        image_grid_thw = inputs.get('image_grid_thw')
+        video_grid_thw = inputs.get('video_grid_thw')
+        mm_types = inputs.get('mm_token_type_ids')
+        if mm_types is None:
+            if image_grid_thw is None and video_grid_thw is None:
+                mm_types = torch.zeros_like(input_ids)
+            else:
+                mm_types = _glm_loop_mm_token_type_ids(self, input_ids)
+        else:
+            mm_types = torch.as_tensor(mm_types, dtype=torch.long, device=input_ids.device)
+            if mm_types.dim() == 1:
+                mm_types = mm_types.unsqueeze(0)
+            if mm_types.shape != input_ids.shape:
+                if mm_types.numel() == input_ids.numel():
+                    mm_types = mm_types.reshape_as(input_ids)
+                else:
+                    raise ValueError(f'mm_token_type_ids shape {tuple(mm_types.shape)} does not match '
+                                     f'input_ids {tuple(input_ids.shape)}.')
+        if image_grid_thw is not None and not torch.is_tensor(image_grid_thw):
+            image_grid_thw = torch.as_tensor(image_grid_thw, dtype=torch.long)
+        if video_grid_thw is not None and not torch.is_tensor(video_grid_thw):
+            video_grid_thw = torch.as_tensor(video_grid_thw, dtype=torch.long)
+        attention_mask = inputs.get('attention_mask_2d')
+        if attention_mask is None:
+            attention_mask = inputs.get('attention_mask')
+        if attention_mask is not None:
+            attention_mask = torch.as_tensor(attention_mask, device=input_ids.device)
+            if attention_mask.dim() == 3 and attention_mask.shape[0] == 1:
+                attention_mask = attention_mask[0]
+            if attention_mask.dim() == 1:
+                attention_mask = attention_mask.unsqueeze(0)
+        spatial_merge_size = 2
+        config = getattr(self, 'config', None)
+        vision_config = getattr(config, 'vision_config', None) if config is not None else None
+        if vision_config is not None and getattr(vision_config, 'spatial_merge_size', None) is not None:
+            spatial_merge_size = int(vision_config.spatial_merge_size)
+        position_ids, _ = _glm_loop_get_rope_index(
+            input_ids,
+            mm_types,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=video_grid_thw,
+            attention_mask=attention_mask,
+            spatial_merge_size=spatial_merge_size)
+        return {'position_ids': self._concat_text_position_ids(position_ids)}
+
+
+register_template(
+    GLM4_7TemplateMeta(
+        LLMTemplateType.glm5_4,
+        template_cls=GLM5_4Template,
         agent_template='glm5_1',
         non_thinking_prefix='<think></think>',
         history_thinking_prefix='<think></think>',

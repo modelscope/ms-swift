@@ -5,8 +5,12 @@ export USE_SWIFT_V5=1
 # (mcore-bridge rejects quantized checkpoints for BF16 training).
 # NOTE: ~0.75T params (~1.5TB BF16 weights) need multi-node EP (e.g. EP32/EP64); scale
 # --expert_model_parallel_size and the node count, this single-node layout is a template.
-# Prerequisites: a megatron-core build + mcore-bridge registering `glm_loop`; GLM-5.4 V1
-# trains the text tower only (vision tower ignored with a warning).
+# Prerequisites: a megatron-core build + mcore-bridge registering `glm_loop` (multimodal:
+# image + video). LoRA freezes the vision tower and adapts the text tower only; full-parameter
+# training updates the vision tower unless `--freeze_vit true` / `--freeze_aligner true`. Add
+# `--language_model_only true` to train the text tower only (vision weights ignored with a warning).
+# For image/video data pass a multimodal dataset (e.g. AI-ModelScope/LaTeX_OCR or a jsonl with
+# `messages` containing image/video paths plus `images`/`videos`).
 # V1 layout guards: pipeline_model_parallel_size=1 (loop regions and cross-cycle KV banks do not
 # cross ranks); context_parallel_size>1 needs --cp_comm_type allgather (zigzag layout); TP>1 needs
 # sequence_parallel (AbsorbedMLA).
