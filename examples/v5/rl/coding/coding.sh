@@ -50,6 +50,10 @@
 # routes attention through the variable-length sparse kernel (linear memory); it also covers the beta>0
 # KL reference forward, which reuses the same path. For very long packed micro-batches that still OOM on
 # activations, add --recompute_granularity full --recompute_method uniform --recompute_num_layers 1.
+# --backend megatron: the policy slot runs Megatron, so declare it explicitly -- it is the authority for
+# the megatron-only knobs above (padding_free / recompute). Auto-detection from the server capabilities
+# works on a ready hosted server but can 404 on a freshly started self-hosted server whose gateway routes
+# deploy last; the explicit flag removes that timing dependency.
 export USE_SWIFT_V5=1
 TWINKLE_SERVER_URL=${TWINKLE_SERVER_URL:-https://www.modelscope.cn/twinkle}
 TWINKLE_API_KEY=${TWINKLE_API_KEY:-${MODELSCOPE_TOKEN:-}}
@@ -63,6 +67,7 @@ COMPLETION_LENGTH=${COMPLETION_LENGTH:-12288}
 
 swift rl \
     --mode remote \
+    --backend megatron \
     --server_base_url "$TWINKLE_SERVER_URL" \
     --server_api_key "$TWINKLE_API_KEY" \
     --rlhf_type grpo \
