@@ -176,6 +176,40 @@ def test_full_self_teacher_builds_an_independent_frozen_model(monkeypatch):
     assert calls[0]['model_id'] == 'policy'
 
 
+@pytest.mark.parametrize('backend, expected', [('hf', True), ('megatron', False)])
+def test_model_teacher_logits_ipc_is_limited_to_cuda_transformers(monkeypatch, backend, expected):
+    from swift.dev.builder import teacher as teacher_module
+
+    class _Platform:
+
+        @staticmethod
+        def device_prefix():
+            return 'cuda'
+
+        @staticmethod
+        def supports_device_ipc():
+            return True
+
+    monkeypatch.setattr(teacher_module.Platform, 'get_platform', staticmethod(lambda: _Platform()))
+    monkeypatch.setattr(teacher_module, 'build_ref_model', lambda **kwargs: object())
+    monkeypatch.setattr(teacher_module, '_model_parallel_spec', lambda configs: configs.distributed.layout_spec)
+    configs = SimpleNamespace(
+        rl=RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model'),
+        model=ModelConfig(model='teacher'),
+        template=TemplateConfig(),
+        train=TrainConfig(per_device_train_batch_size=1),
+        distributed=DistributedConfig(mode='ray', backend=backend, parallel_spec='dp1'),
+        megatron=None,
+        moe=None,
+        rollout=RolloutConfig(),
+    )
+    template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
+    builder = _TeacherBuilder(
+        configs, template=template, model=object(), sampler=None, dynamic_self=False, colocate=True)
+    scorer = builder._model('teacher', 0, mesh=object())
+    assert scorer.logits_ipc is expected
+
+
 def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():
     with pytest.raises(ValueError, match='cannot provide full-vocab'):
         _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='sampler'))

@@ -229,6 +229,7 @@ class _TeacherBuilder:
         platform = Platform.get_platform()
         logits_ipc = (
             platform.device_prefix() == 'cuda' and platform.supports_device_ipc()
+            and not configs.distributed.is_megatron
             and configs.distributed.mode == 'ray' and self.colocate and not self.dynamic_self
             and rl.teacher_model_parallel_spec in (None, configs.distributed.layout_spec))
         return ModelTeacherScorer(
