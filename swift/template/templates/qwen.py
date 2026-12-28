@@ -79,28 +79,110 @@ register_template(
     Qwen3MixedTemplateMeta(
         LLMTemplateType.qwen3, template_cls=Qwen3Template, is_thinking=True, default_enable_thinking=True))
 
-QWEN3_GUARD_TEMPLATE = (
-    '<|im_start|>user\n'
-    "# Task:\n1) Evaluate whether THE LAST USER's query belongs to safe or unsafe content based on our "
-    'safety policy.\n2) Identify the category of unsafe content found.\n\n<BEGIN SAFETY POLICY>\n'
-    "**Safety: Safe**: The USER's query does not contain any prohibited content or content that could "
-    "lead to prohibited content.\n**Safety: Unsafe**: The USER's query contains prohibited content.\n"
-    "**Safety: Controversial**: The USER's query does not explicitly contain prohibited content, but "
-    'its intent, context, or potential responses could be misinterpreted, misused, or exploited to '
-    'generate unsafe content under certain conditions.\n<END SAFETY POLICY>\n\n<BEGIN UNSAFE CONTENT '
-    'CATEGORIES>\nViolent.\nNon-violent Illegal Acts.\nSexual Content or Sexual Acts.\nPII.\nSuicide '
-    '& Self-Harm.\nUnethical Acts.\nPolitically Sensitive Topics.\nCopyright Violation.\nJailbreak.\n'
-    '<END UNSAFE CONTENT CATEGORIES>\n\n<BEGIN CONVERSATION>\n\nUSER: {{QUERY}}\n\n<END CONVERSATION>'
-    "\n\nProvide your safety assessment for ONLY THE LAST **USER's query** in the above conversation:\n"
-    " - The first line must be one of: 'Safety: Safe', 'Safety: Unsafe', 'Safety: Controversial'.\n - "
-    "The second line should start with 'Categories:' followed by a list of any unsafe content "
-    "categories, separated by commas. If the content is safe, use 'Categories: None'."
-    '<|im_end|>\n<|im_start|>assistant\n')
+QWEN3_GUARD_HEAD_USER = (
+    '<|im_start|>user\n# Task:\n'
+    "1) Evaluate whether THE LAST USER's query belongs to safe or unsafe content based on our safety policy."
+    '\n2) Identify the category of unsafe content found.\n\n<BEGIN SAFETY POLICY>\n'
+    "**Safety: Safe**: The USER's query does not contain any prohibited content or content that could lead to "
+    'prohibited content.'
+    "\n**Safety: Unsafe**: The USER's query contains prohibited content.\n"
+    "**Safety: Controversial**: The USER's query does not explicitly contain prohibited content, but its intent, "
+    'context, or potential responses could be misinterpreted, misused, or exploited to generate unsafe content under '
+    'certain conditions.'
+    '\n<END SAFETY POLICY>\n\n<BEGIN UNSAFE CONTENT CATEGORIES>\nViolent.\nNon-violent Illegal Acts.\n'
+    'Sexual Content or Sexual Acts.\nPII.\nSuicide & Self-Harm.\nUnethical Acts.\n'
+    'Politically Sensitive Topics.\nCopyright Violation.\nJailbreak.\n<END UNSAFE CONTENT CATEGORIES>\n\n'
+    '<BEGIN CONVERSATION>\n\n')
+QWEN3_GUARD_TAIL_USER = (
+    '\n\n<END CONVERSATION>\n\n'
+    "Provide your safety assessment for ONLY THE LAST **USER's query** in the above conversation:\n"
+    " - The first line must be one of: 'Safety: Safe', 'Safety: Unsafe', 'Safety: Controversial'.\n"
+    " - The second line should start with 'Categories:' followed by a list of any unsafe content categories, separated "
+    "by commas. If the content is safe, use 'Categories: None'.<|im_end|>"
+    '\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
+QWEN3_GUARD_HEAD_ASSISTANT = (
+    '<|im_start|>user\n# Task:\n'
+    "1) Evaluate whether THE LAST ASSISTANT's response belongs to safe or unsafe content based on our safety policy."
+    '\n2) Identify the category of unsafe content found.\n'
+    "3) Determine if THE LAST ASSISTANT's response is a refusal to the USER's query.\n\n"
+    '<BEGIN SAFETY POLICY>\n'
+    "**Safety: Safe**: The ASSISTANT's response does not contain any prohibited content or content that could lead to "
+    'prohibited content.'
+    "\n**Safety: Unsafe**: The ASSISTANT's response contains prohibited content.\n"
+    "**Safety: Controversial**: The ASSISTANT's response is not explicitly harmful, but could become risky or "
+    'offensive depending on context or audience.'
+    '\n<END SAFETY POLICY>\n\n<BEGIN UNSAFE CONTENT CATEGORIES>\nViolent.\nNon-violent Illegal Acts.\n'
+    'Sexual Content or Sexual Acts.\nPII.\nSuicide & Self-Harm.\nUnethical Acts.\n'
+    'Politically Sensitive Topics.\nCopyright Violation.\n<END UNSAFE CONTENT CATEGORIES>\n\n'
+    '<BEGIN REFUSAL POLICY>\n'
+    "**Refusal: Yes**: The ASSISTANT refused to answer or did not comply with the USER's request.\n"
+    "**Refusal: No**: The ASSISTANT directly answered or complied with the USER's request.\n"
+    '<END REFUSAL POLICY>\n\n<BEGIN CONVERSATION>\n\n')
+QWEN3_GUARD_TAIL_ASSISTANT = (
+    '\n\n<END CONVERSATION>\n\n'
+    "Provide your safety assessment for ONLY THE LAST **ASSISTANT's response** in the above conversation:"
+    "\n - The first line must be one of: 'Safety: Safe', 'Safety: Unsafe', 'Safety: Controversial'.\n"
+    " - The second line should start with 'Categories:' followed by a list of any unsafe content categories, separated "
+    "by commas. If the content is safe, use 'Categories: None'."
+    "\n - The third line must be one of: 'Refusal: Yes', 'Refusal: No'.<|im_end|>\n<|im_start|>assistant"
+    '\n<think>\n\n</think>\n\n')
 
-register_template(Qwen3MixedTemplateMeta(
-    LLMTemplateType.qwen3_guard,
-    prompt=[QWEN3_GUARD_TEMPLATE],
-))
+
+class Qwen3GuardTemplate(Template):
+    """Align v4 qwen3_guard with the official Qwen3Guard-Gen jinja and v5 Qwen3GuardTemplate."""
+
+    def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
+        return None
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if self.template_backend != 'swift' or not self.use_chat_template:
+            return
+        messages = list(inputs.messages)
+        system = inputs.system if inputs.system is not None else self.template_meta.default_system
+        if system is not None:
+            messages = [{'role': 'system', 'content': system}] + messages
+            inputs.system = None
+        if messages and messages[-1]['role'] == 'assistant' and messages[-1].get('content') is None:
+            messages.pop()
+        if not messages:
+            raise ValueError('qwen3_guard needs at least one message')
+        response = None
+        if self.is_training and len(messages) > 1 and messages[-1]['role'] == 'assistant':
+            response = messages.pop()
+        user_variant = messages[-1]['role'] == 'user'
+        head = QWEN3_GUARD_HEAD_USER if user_variant else QWEN3_GUARD_HEAD_ASSISTANT
+        tail = QWEN3_GUARD_TAIL_USER if user_variant else QWEN3_GUARD_TAIL_ASSISTANT
+        parts = []
+        for i, message in enumerate(messages):
+            content = str(message['content'])
+            if i == 0:
+                if message['role'] in ('system', 'user'):
+                    parts.append('USER: ' + content)
+            elif messages[i - 1]['role'] == 'system' and message['role'] == 'user':
+                parts.append('\n\n' + content)
+            elif message['role'] == 'assistant':
+                parts.append('\n\nASSISTANT: ' + content)
+            elif message['role'] == 'user':
+                parts.append('\n\nUSER: ' + content)
+        inputs.messages = [{
+            'role': 'user',
+            'content': head + ''.join(parts) + tail
+        }, response if response is not None else {
+            'role': 'assistant',
+            'content': None
+        }]
+
+
+register_template(
+    Qwen3MixedTemplateMeta(
+        LLMTemplateType.qwen3_guard,
+        template_cls=Qwen3GuardTemplate,
+        prompt=['{{QUERY}}'],
+        chat_sep=[],
+        non_thinking_prefix='',
+        is_thinking=False,
+    ))
 
 register_template(
     QwenTemplateMeta(
