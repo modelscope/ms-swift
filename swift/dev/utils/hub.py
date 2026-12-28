@@ -413,6 +413,19 @@ def split_hub_scheme(value: str) -> tuple:
     return None, value
 
 
+# Training state inside an object-store checkpoint dir that building a model never reads.
+_CHECKPOINT_STATE_PATTERNS = (
+    'optimizer.pt',
+    'scheduler.pt',
+    'rng_state_rank_*.pt',
+    'iter_*/*',
+    'global_step*/*',
+    'latest',
+    'zero_to_fp32.py',
+    'zero_to_torch.py',
+)
+
+
 def safe_snapshot_download(model_id_or_path: str,
                            revision: Optional[str] = None,
                            download_model: bool = True,
@@ -443,15 +456,21 @@ def safe_snapshot_download(model_id_or_path: str,
     from twinkle.utils import processing_lock
     from twinkle.utils.storage import is_remote_url, to_local
 
-    if is_remote_url(model_id_or_path):
-        # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder):
-        # materialize it into the local cache, which every model consumer then reads.
-        return to_local(model_id_or_path)
     # The hub-choice schemes are understood here too, so every entry point (model / adapter /
     # resume) accepts them whether or not the caller pre-split them.
     scheme_hf, model_id_or_path = split_hub_scheme(model_id_or_path)
     if scheme_hf is not None:
         use_hf = scheme_hf
+    if is_remote_url(model_id_or_path):
+        # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder): materialize it into
+        # the local cache, which every model consumer then reads. It is a directory like a local one, so the
+        # hub's auxiliary-file excludes do not apply (a scoring head's *.pt is part of the model); only the
+        # caller's own excludes, the weights of a config-only resolve, and the training state no model build
+        # reads (resume fetches that itself) are skipped.
+        ignore = [*(ignore_patterns or ()), *_CHECKPOINT_STATE_PATTERNS]
+        if not download_model:
+            ignore += ['*.bin', '*.safetensors']
+        return to_local(model_id_or_path, ignore_patterns=ignore)
     scheme, sep, _ = model_id_or_path.partition('://')
     if sep:
         # A scheme left at this point has no resolver here. Falling through would send it to the

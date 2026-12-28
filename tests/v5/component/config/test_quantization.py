@@ -144,6 +144,6 @@ def test_bnb_compute_dtype_is_derived_from_model_dtype():
         DatasetConfig(),
         TrainConfig(),
         DistributedConfig(),
-        TunerConfig(tuner='lora'),
+        tuner_config=TunerConfig(tuner='lora'),
         quantize_config=quant)
     assert quant.bnb_4bit_compute_dtype == 'bfloat16'

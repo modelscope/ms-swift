@@ -2,7 +2,11 @@ expecttest
 flake8
 isort>=4.3.21
 modelscope
+moto[server]>=5  # serves the local mock S3 tests/v5/test_object_storage.py runs against
 pre-commit
 pytest
+# the s3:// filesystem of tests/v5/test_object_storage.py; the floor matters: unbounded, pip backtracks to the
+# 2019 s3fs 0.4.2 (no async API) to fit the newest boto3
+s3fs>=2023.1.0
 scikit-learn
 yapf==0.30.0 # use fix version to ensure consistent auto-styling
