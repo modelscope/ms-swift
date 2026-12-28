@@ -257,7 +257,8 @@ def _build_scalar_tenants_remote(specs, model_config, template_config, distribut
         reward_model.add_adapter_to_model(tenant_key, _remote_adapter_config(spec.adapter),
                                           **_remote_task_head_kwargs(model_info.task_type, cfg))
         reward_model.load(spec.adapter, adapter_name=tenant_key, load_optimizer=False)
-        reward_model.set_template(template, adapter_name=tenant_key)
+        # No remote set_template: the scorer encodes locally with `template` (as in the single-adapter
+        # path); the remote base template is built from base_config, and a group shares one base/template.
         scorers.append(
             FunctionWorker(
                 RewardModel(reward_model, template, display_name=spec.display_name, adapter_name=tenant_key),
