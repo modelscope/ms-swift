@@ -120,6 +120,46 @@ def _patch_awq_compat(model_info):
         pass
 
 
+def _patch_fp8_fused_experts_compat(model_info):
+    # B-003: replace_with_fp8_linear iterates model.named_modules() lazily. Swapping a `.experts`
+    # module for the fused FP8Experts removes its integer-indexed children, yet the generator still
+    # yields stale `experts.<i>` names; set_submodule then raises AttributeError "FP8Experts has no
+    # attribute `0`". The fused module already covers every expert (incl. MXFP4 store_dtype), so skip
+    # its descendants from the iteration. Filter named_modules (startswith on the fused prefixes)
+    # rather than growing modules_to_not_convert: should_convert_module regex-matches every pattern
+    # per module, so a large MoE (48 layers x 256 experts) would turn that list into an O(N^2) scan.
+    if model_info.quant_method != 'fp8':
+        return
+    try:
+        import transformers.integrations.finegrained_fp8 as fp8_module
+        orig = fp8_module.replace_with_fp8_linear
+        if getattr(orig, '_swift_fused_experts_guard', False):
+            return
+
+        def replace_with_fp8_linear(model, modules_to_not_convert=None, quantization_config=None, pre_quantized=False):
+            fused_prefixes = tuple(n + '.' for n, _ in model.named_modules() if n.endswith('.experts'))
+            if not fused_prefixes:
+                return orig(model, modules_to_not_convert, quantization_config, pre_quantized)
+            orig_named_modules = model.named_modules
+
+            def filtered_named_modules(*args, **kwargs):
+                for name, module in orig_named_modules(*args, **kwargs):
+                    if name.startswith(fused_prefixes):
+                        continue
+                    yield name, module
+
+            model.named_modules = filtered_named_modules
+            try:
+                return orig(model, modules_to_not_convert, quantization_config, pre_quantized)
+            finally:
+                model.named_modules = orig_named_modules
+
+        replace_with_fp8_linear._swift_fused_experts_guard = True
+        fp8_module.replace_with_fp8_linear = replace_with_fp8_linear
+    except Exception:
+        pass
+
+
 def _set_property(model, key):
     if not hasattr(model, 'model'):
         return
@@ -224,6 +264,7 @@ class ModelLoader(BaseModelLoader):
             except (ImportError, AttributeError):
                 model_kwargs['use_kernels'] = False
         _patch_awq_compat(model_info)
+        _patch_fp8_fused_experts_compat(model_info)
 
     def _postprocess_config(self, config):
         # fix prediction_step (internvl2, ovis, ...)
