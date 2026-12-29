@@ -2190,9 +2190,23 @@ class Qwen3TTSTemplate(Template):
             if audio_path:
                 tts_tokenizer = self.processor.tts_tokenizer
                 enc_res = tts_tokenizer.encode([audio_path])
-                audio_codes = enc_res.audio_codes[0].cpu().tolist()
-        assert audio_codes is not None, "Either 'audio_codes' or 'audio'/'audios' must be provided in the dataset."
-        audio_codes = torch.tensor(audio_codes, dtype=torch.long)  # [t, 16]
+                audio_codes = enc_res.audio_codes[0].cpu()
+        if audio_codes is None:
+            raise ValueError("Either 'audio_codes' or 'audio'/'audios' must be provided in the dataset.")
+        # Check before casting or collation: floats truncate and a single column broadcasts to all 16 codebooks.
+        try:
+            codes = np.asarray(audio_codes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('audio_codes must be a rectangular array of integers') from exc
+        if codes.ndim != 2 or codes.shape[0] == 0 or codes.shape[1] != 16:
+            raise ValueError(f'audio_codes must have shape [frames, 16] with at least one frame, got {codes.shape}')
+        if not np.issubdtype(codes.dtype, np.integer):
+            raise ValueError(f'audio_codes must contain integer IDs, got {codes.dtype}')
+        # The 12 Hz codec uses the same codebook size for all groups. The Talker vocabulary also has special tokens.
+        codebook_size = self.config.talker_config.code_predictor_config.vocab_size
+        if codes.min() < 0 or codes.max() >= codebook_size:
+            raise ValueError(f'audio_codes must be in [0, {codebook_size})')
+        audio_codes = torch.tensor(codes, dtype=torch.long)
 
         # Extract mel spectrogram from reference audio
         ref_audios = inputs.extra_kwargs.get('ref_audios')
