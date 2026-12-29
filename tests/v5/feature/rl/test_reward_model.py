@@ -93,6 +93,24 @@ def test_parse_judge_score(text, expected):
     assert parse_judge_score(text) == expected
 
 
+@pytest.mark.parametrize('text, expected', [
+    ('For example: Reward: 0.85\nAnalysis: answer is wrong.\nReward: 0.2', 0.2),
+    ('Step 1: fine. Step 2: wrong.\n**Reward:** 0.2', 0.2),
+    ('Step 1: fine.\n**Reward**: 0.2', 0.2),
+    ('Step 1: fine.\nReward: **0.2**', 0.2),
+    ('Step 1: fine.\n**Reward: 0.2**', 0.2),
+    ('Step 1: fine.\nReward: `0.2`', 0.2),
+    ('Step 1: bad.\nReward: -0.5', -0.5),
+    ('Reward: 10', 10.0),
+    ('Step 1: great.\nReward: 10', 10.0),
+    ('Reward:\nStep 1: good.\nReward: 0.2', 0.2),
+])
+def test_parse_judge_score_last_match_markdown_and_scale(text, expected):
+    from swift.dev.reward.scorer import parse_judge_score
+
+    assert parse_judge_score(text) == expected
+
+
 def test_render_conversation_flattens_and_skips_incomplete():
     """Messages flatten to ``Role: content`` lines; contentless or non-dict entries skip."""
     from swift.dev.reward.scorer import render_conversation

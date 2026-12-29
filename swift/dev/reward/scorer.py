@@ -300,15 +300,16 @@ def render_conversation(messages: Optional[List[Dict[str, Any]]]) -> str:
 def parse_judge_score(text: Optional[str]) -> Optional[float]:
     """Read a judge's numeric verdict out of its free-form output.
 
-    Prefers the prompted ``Reward: <score>`` convention; falls back to the first bare number.
-    Returns ``None`` (recorded as ``nan``) when nothing numeric is found, rather than guessing 0 --
-    a silent 0 would rank an unparseable verdict as a genuinely bad candidate.
+    Prefers the last prompted ``Reward: <score>`` convention (tolerating optional Markdown
+    emphasis such as ``**Reward:** 0.85`` or ``Reward: **0.85**``); falls back to the first
+    bare number. Returns ``None`` (recorded as ``nan``) when nothing numeric is found, rather
+    than guessing 0 -- a silent 0 would rank an unparseable verdict as a genuinely bad candidate.
     """
     if not text:
         return None
-    match = re.search(r'Reward:\s*([0-1](?:\.\d+)?)', text, flags=re.IGNORECASE)
-    if match:
-        return float(match.group(1))
+    matches = re.findall(r'\bReward[*_`]*[ \t]*:[ \t*`_]*(-?\d+(?:\.\d+)?)', text, flags=re.IGNORECASE)
+    if matches:
+        return float(matches[-1])
     match = re.search(r'-?\d+(?:\.\d+)?', text)
     if match:
         return float(match.group(0))
