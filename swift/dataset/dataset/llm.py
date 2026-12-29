@@ -10,7 +10,8 @@ from swift.template import split_str_parts_by
 from ..preprocessor import (AlpacaPreprocessor, ClsGenerationPreprocessor, ClsPreprocessor, MessagesPreprocessor,
                             ResponsePreprocessor, RowPreprocessor, TextGenerationPreprocessor)
 from ..preprocessor.decision import (ClefPreprocessor, DecisionAugmentConfig, JevPreprocessor, KevPreprocessor,
-                                     LayaPreprocessor, OmniJevPreprocessor, ScoringPreprocessor, StartLuxPreprocessor)
+                                     LayaPreprocessor, OmniJevPreprocessor, ScoringPreprocessor, StartLuxPreprocessor,
+                                     SweDecisionPreprocessor)
 from ..register import DatasetMeta, SubsetDataset, register_dataset
 
 
@@ -1130,3 +1131,30 @@ for _model, _delegate in _open_jev_delegates.items():
                 split=['train'],
                 preprocess_func=OpenJevPreprocessor(_delegate()),
                 tags=['decision', _model]))
+
+# SWE-Decision: one hub config, so the `routing` / `programming` subsets filter the `task` column.
+for _name, _split in [('swe_decision', ['train']), ('swe_decision_val', ['validation']),
+                      ('swe_decision_test', ['test'])]:
+    register_dataset(
+        DatasetMeta(
+            dataset_name=_name,
+            ms_dataset_id='uchicagobooth/SWE-Decision',
+            hf_dataset_id='uchicagobooth/SWE-Decision',
+            subsets=[
+                SubsetDataset('default', split=_split),
+                SubsetDataset(
+                    'routing',
+                    split=_split,
+                    preprocess_func=SweDecisionPreprocessor(task='routing'),
+                    is_weak_subset=True),
+                SubsetDataset(
+                    'programming',
+                    split=_split,
+                    preprocess_func=SweDecisionPreprocessor(task='programming'),
+                    is_weak_subset=True),
+            ],
+            split=_split,
+            preprocess_func=SweDecisionPreprocessor(),
+            tags=['decision'],
+            help='15 GiB compressed: prefer --streaming true, or bound a run with a #N row budget.',
+            huge_dataset=True))
