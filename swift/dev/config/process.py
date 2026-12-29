@@ -611,7 +611,11 @@ def _derive_mtp(model_config: 'ModelConfig',
                 download_model=False,
                 use_hf=dataset_config.use_hf if dataset_config is not None else None,
                 hub_token=dataset_config.hub_token if dataset_config is not None else None)
-            hf_config = AutoConfig.from_pretrained(model_dir, trust_remote_code=model_config.trust_remote_code)
+            # None means "keep the family declaration", which is not resolvable before this read;
+            # passing it through reaches transformers' interactive confirmation and EOFs in a batch run.
+            hf_config = AutoConfig.from_pretrained(
+                model_dir,
+                trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code)
             mcore_type = get_mcore_model_type(hf_config.model_type)
             model_meta = get_model_meta(mcore_type) if mcore_type else None
             if model_meta is None:
