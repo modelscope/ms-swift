@@ -433,4 +433,15 @@ class TunerMixin:
                 args.galore_target_modules += find_embedding(model)
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
-        return apply_model_prepare_hooks(args, model)
+        model = apply_model_prepare_hooks(args, model)
+        # B-001: partition a model whose zero.Init was deferred during load so the PLE host table could be
+        # placed first (prepare_qwen4_ple_model). Partitioning here gives the parameters a DeepSpeed id so
+        # deepspeed.initialize skips its full module.to(device), avoiding the full-model materialization OOM.
+        # Mirrors the v5/twinkle wrap_model partition step; the host table is invisible to the partitioner.
+        from peft import PeftModel
+
+        from swift.model.utils import partition_deferred_zero3_model
+        base_model = model.get_base_model() if isinstance(model, PeftModel) else model
+        if getattr(base_model, '_swift_deferred_zero3_load', False) and is_deepspeed_zero3_enabled():
+            partition_deferred_zero3_model(model, device=args.device)
+        return model

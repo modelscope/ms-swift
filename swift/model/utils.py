@@ -4,6 +4,7 @@ import shutil
 import torch
 import torch.nn.functional as F
 from accelerate.utils import find_device
+from contextlib import contextmanager
 from functools import wraps
 from packaging import version
 from peft import PeftModel
@@ -362,3 +363,53 @@ def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:
             ckpt_dir = model_dir
             break
     return ckpt_dir
+
+
+@contextmanager
+def deferred_zero3_load_context():
+    """Suppress transformers' own ``zero.Init`` during ``from_pretrained`` so a frozen host table
+    (e.g. the Qwen4 PLE n-gram embedding) stays 2-D and can be offloaded before partitioning.
+
+    Under ZeRO-3 transformers wraps model construction in ``deepspeed.zero.Init`` (driven by the
+    ``hf_deepspeed_config`` weakref), which flattens the table to 1-D before the tuner can offload it.
+    Temporarily clearing the weakref lets ``from_pretrained`` materialize full parameters; partitioning
+    is deferred to :func:`partition_deferred_zero3_model`. Mirrors twinkle's ``_deferred_zero3_context``.
+    """
+    from transformers.integrations import deepspeed as hf_deepspeed
+
+    previous = hf_deepspeed._hf_deepspeed_config_weak_ref
+    hf_deepspeed.unset_hf_deepspeed_config()
+    try:
+        yield
+    finally:
+        hf_deepspeed._hf_deepspeed_config_weak_ref = previous
+
+
+def partition_deferred_zero3_model(model: PreTrainedModel, device=None) -> None:
+    """Partition a model whose ``zero.Init`` was deferred during load, after frozen host tables are placed.
+
+    Giving the parameters a DeepSpeed id makes ``deepspeed.initialize`` skip its full ``module.to(device)``
+    (which would otherwise materialize the whole model on every rank and OOM). Mirrors transformers' own
+    construction-time ``zero.Init(config_dict_or_path=deepspeed_config())``: the active HfTrainerDeepSpeedConfig
+    weakref supplies the resolved config (``auto`` batch sizes already filled by ``trainer_config_process``
+    during TrainingArguments creation), not the raw ``args.deepspeed`` dict whose ``auto`` strings would fail
+    DeepSpeedConfig's batch assertion. Host-resident tables are invisible to the partitioner.
+
+    Cast to the compute dtype first: ``zero.Init`` freezes each parameter's real data into ``ds_tensor``,
+    which ``deepspeed.initialize``'s later ``module.bfloat16()`` (an ``_apply`` over ``param.data``) cannot
+    reach. PEFT upcasts adapters to fp32 (``autocast_adapter_dtype``); partitioning them while still fp32
+    would leave fp32 shards beside bf16 base shards and break the uniform-dtype weight-sync all_gather.
+    In the normal path ``initialize`` casts the still-unpartitioned adapters before sharding them; do the
+    same here, before ``zero.Init``.
+    """
+    import deepspeed
+    from transformers.integrations import deepspeed_config
+
+    cfg = deepspeed_config()
+    if cfg.get('bf16', {}).get('enabled'):
+        model.bfloat16()
+    elif cfg.get('fp16', {}).get('enabled'):
+        model.half()
+    deepspeed.zero.Init(module=model, config_dict_or_path=cfg)
+    if device is not None:
+        model.to(device)
