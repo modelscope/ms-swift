@@ -304,16 +304,11 @@ class RowPreprocessor:
     def _patch_arrow_writer(self):
         # fix AI-ModelScope/ms_agent_for_agentfabric:all
         from datasets.arrow_writer import ArrowWriter
-        try:
-            from datasets.features import Json, List
-        except ImportError:
-            # datasets 4.1 uses Arrow schema inference and does not expose Json.
-            yield
-            return
 
         def _new_init(_self, schema=None, features=None, *args, **kwargs):
 
             if features is not None:
+                from datasets.features import Json, List
                 messages_feature = List(Json())
                 for key in ['messages', 'rejected_messages', 'positive_messages', 'negative_messages']:
                     features[key] = messages_feature

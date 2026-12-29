@@ -10,7 +10,7 @@ Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with ms-
 
 ## 1. Install dependencies
 
-Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.0](https://pypi.org/project/o55-toolkit/0.2.0/) processes media, builds training labels and supplies the dependency list for this example.
+Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/) processes media, builds training labels and supplies the dependency list for this example.
 
 ```bash
 REPO="$PWD"
@@ -18,11 +18,13 @@ MODEL_DIR="/absolute/path/to/MiniCPM-o-5_5"
 mkdir -p work
 RUN=$(mktemp -d "$REPO/work/minicpmo55.XXXXXXXX")
 echo "Run directory: $RUN"
-python -m pip install 'o55_toolkit==0.2.0'
+python -m pip install 'o55_toolkit==0.2.1'
 python -c 'import sys, o55_toolkit as o; o.export_framework("swift", sys.argv[1])' "$RUN/requirements"
 python -m pip install -r "$RUN/requirements/swift.txt" -e .
 python -m pip check
 ```
+
+This recipe uses Transformers 5.24.0 and datasets 4.8.4. For reproducibility, use a clean environment without flash-linear-attention. Each process loads the JSONL manifest into memory and decodes media on demand. Paths are relative to the manifest. Keep `--lazy_tokenize true` and disable packing and `--use_logits_to_keep`.
 
 ## 2. Prepare the model and data
 
@@ -51,6 +53,8 @@ Stay in `$RUN/demo`. The example trains for one epoch with one conversation per 
 ```bash
 bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "$MODEL" mixed.jsonl "$PWD/out" --save_steps 4
 ```
+
+An ordinary conversation can begin with a `system` message. Append `--system "Answer briefly"` to the training command to supply a default for rows without one. Omit `--system` for duplex records because the labels are already aligned. To hold out a quarter of the training examples for language loss evaluation, append `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2`. This changes the step count. For generation, see step 4.
 
 ## 4. Compare answers
 
@@ -88,6 +92,7 @@ Start again at step 1 from the repository root to create a fresh run directory. 
 | `<video_audio>` | `videos` | Video frames and audio |
 
 - Put markers in user messages only. For each media type, list local files in marker order. Relative paths start at the JSONL directory. Do not mix `<video>` and `<video_audio>` in the same row.
+- Use short video clips and 0.09–30 seconds per recording. All assistant turns are supervised. Omit per-message `loss` and `loss_scale`. Media settings are fixed, so omit `chat_template_kwargs` from the row.
 - Keep each conversation within 8,192 tokens after media expansion. Keep the batch size at one per GPU and packing disabled.
 - In step 4, use the checkpoint you actually saved and replace `evaluation.jsonl` with separate conversations that include reference answers.
 

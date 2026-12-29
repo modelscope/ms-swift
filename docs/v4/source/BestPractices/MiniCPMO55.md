@@ -10,7 +10,7 @@
 
 ## 1. 安装依赖
 
-从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 [o55_toolkit 0.2.0](https://pypi.org/project/o55-toolkit/0.2.0/) 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
+从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/) 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
 
 ```bash
 REPO="$PWD"
@@ -18,11 +18,13 @@ MODEL_DIR="/absolute/path/to/MiniCPM-o-5_5"
 mkdir -p work
 RUN=$(mktemp -d "$REPO/work/minicpmo55.XXXXXXXX")
 echo "Run directory: $RUN"
-python -m pip install 'o55_toolkit==0.2.0'
+python -m pip install 'o55_toolkit==0.2.1'
 python -c 'import sys, o55_toolkit as o; o.export_framework("swift", sys.argv[1])' "$RUN/requirements"
 python -m pip install -r "$RUN/requirements/swift.txt" -e .
 python -m pip check
 ```
+
+本例使用 Transformers 5.24.0 和 datasets 4.8.4。为复现实验，请使用未安装 flash-linear-attention 的独立环境。每个进程都会把 JSONL 清单读入内存，训练时再按需解码媒体。文件路径相对于清单所在目录。请保持 `--lazy_tokenize true`，关闭 packing 和 `--use_logits_to_keep`。
 
 ## 2. 准备模型和数据
 
@@ -51,6 +53,8 @@ python -c 'import os, o55_toolkit as o; print(o.validate_data(os.environ["MODEL"
 ```bash
 bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "$MODEL" mixed.jsonl "$PWD/out" --save_steps 4
 ```
+
+普通对话可在第一条 `user` 消息前加一条 `system` 消息。也可在训练命令末尾加 `--system "请简短回答"`，只对没有系统消息的样本生效。双工记录的标签已经对齐，请勿传入 `--system`。如需留出四分之一的训练样本评估语言损失，在命令末尾加 `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2`。这会改变训练步数。生成回答请参考第 4 步。
 
 ## 4. 对比微调前后的回答
 
@@ -88,6 +92,7 @@ PY
 | `<video_audio>` | `videos` | 视频画面和声音 |
 
 - 媒体标记只放在用户消息中。同类文件按标记出现的顺序填写，路径相对于 JSONL 所在目录。同一行不能混用 `<video>` 和 `<video_audio>`。
+- 请先把长视频切成短片，每段录音为 0.09 至 30 秒。每轮助手回答都参与训练，消息中请省略 `loss` 和 `loss_scale`。媒体处理参数固定，请勿在样本中添加 `chat_template_kwargs`。
 - 图片、音频和视频转换成模型输入后，每条对话的总长度不能超过 8192 个 token。保持每卡一条样本，关闭样本拼接。
 - 第 4 步改用实际保存的检查点，并把 `evaluation.jsonl` 换成带参考答案的独立对话。
 

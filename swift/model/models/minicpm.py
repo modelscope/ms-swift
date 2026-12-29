@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-import os
 import torch
 from transformers import PreTrainedModel
 from transformers.utils import strtobool
@@ -138,15 +137,30 @@ register_model(
 
 
 class MiniCPMO55Loader(ModelLoader):
-    # Keep the outer forward for media fusion and Canvas M-RoPE.
-    def get_model(self, model_dir, config, processor, model_kwargs):
+
+    @staticmethod
+    def check_sft_args(args) -> None:
+        if args.template != TemplateType.minicpmo5_5:
+            raise ValueError('MiniCPM-o 5.5 requires --template minicpmo5_5.')
+        if args.tuner_backend != 'peft':
+            raise ValueError('Use --tuner_backend peft to load the MiniCPM-o 5.5 training model.')
+
+    def get_config(self, model_dir: str):
+        from transformers.utils.versions import require_version
+        for requirement in self.model_meta.requires:
+            require_version(requirement, f"Run `pip install '{requirement}'` for MiniCPM-o 5.5.")
+
+        from o55_toolkit.training import modes
+        _, train_tts = modes()
+        config = super().get_config(model_dir)
+        config.init_tts = train_tts
+        return config
+
+    def get_model(self, model_dir: str, config, processor, model_kwargs) -> PreTrainedModel:
         from o55_toolkit.batch import validate_profile
         from o55_toolkit.model import prepare_model
         validate_profile(config, processor)
-        # TTS is an opt-in component because it adds several hundred million
-        # parameters.  The shared package checks the same flag before wiring
-        # teacher forcing into the outer forward.
-        config.init_tts = os.environ.get('O55_TTS') == '1'
+        # Keep the outer forward for media fusion and Canvas M-RoPE.
         model = super().get_model(model_dir, config, processor, model_kwargs)
         return prepare_model(model, processor.tokenizer)
 
@@ -158,7 +172,7 @@ register_model(
         MiniCPMO55Loader,
         template=TemplateType.minicpmo5_5,
         model_arch=ModelArch.minicpmo,
-        requires=['transformers==5.27.0', 'o55_toolkit==0.2.0'],
+        requires=['o55_toolkit==0.2.1', 'transformers>=5.24.0,<=5.27.0'],
         tags=['vision', 'video', 'audio', 'omni'],
         is_multimodal=True,
     ))

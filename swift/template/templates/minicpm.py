@@ -349,43 +349,61 @@ class MiniCPMO55Template(Template):
     model_accepts_loss_kwargs = False
     support_padding_free = False
 
-    def encode(self, inputs, return_template_inputs=False, return_length=False):
-        # A duplex manifest contains an already expanded SDK item. It must not
-        # be rendered a second time through the ordinary chat template.
-        if isinstance(inputs, dict) and 'agent_item' in inputs:
-            from pathlib import Path
+    @staticmethod
+    def check_sft_args(args) -> None:
+        from swift.arguments import PretrainArguments, RLHFArguments
+        if (args.model_type != 'minicpmo5_5' or args.task_type != 'causal_lm'
+                or isinstance(args, (PretrainArguments, RLHFArguments))):
+            raise ValueError('Use --model_type minicpmo5_5 --template minicpmo5_5 for causal LM SFT.')
+        if args.per_device_train_batch_size != 1:
+            raise ValueError('MiniCPM-o 5.5 requires --per_device_train_batch_size 1.')
+        evaluation = args.eval_on_start or (args.eval_strategy or args.save_strategy) != 'no'
+        if evaluation and args._val_dataset_exists and args.per_device_eval_batch_size != 1:
+            raise ValueError('MiniCPM-o 5.5 requires --per_device_eval_batch_size 1.')
+        if args.predict_with_generate or args.eval_use_evalscope:
+            raise ValueError('Disable --predict_with_generate and --eval_use_evalscope. Use o55_toolkit.predict.')
+        if not args.use_chat_template or args.truncation_strategy != 'delete' or args.max_pixels is not None:
+            raise ValueError('Use --use_chat_template true --truncation_strategy delete without --max_pixels. '
+                             'MiniCPM-o 5.5 checks length after media expansion and cannot truncate aligned labels.')
+        if args.group_by_length or getattr(args, 'train_sampling_strategy',
+                                           None) in ('group_by_length', 'batch_rebalance'):
+            raise ValueError('MiniCPM-o 5.5 cannot group samples by length before media expansion.')
+        if not args.lazy_tokenize or args.sequence_parallel_size != 1:
+            raise ValueError('MiniCPM-o 5.5 requires lazy_tokenize without sequence parallelism.')
+        if args.use_logits_to_keep:
+            raise ValueError('Disable --use_logits_to_keep. The SDK selects the supervised token positions.')
+        args.use_logits_to_keep = False
+        if (args.loss_scale != 'default' or args.loss_type or args.enable_dft_loss or args.enable_channel_loss
+                or args.label_smoothing_factor):
+            raise ValueError('MiniCPM-o 5.5 requires the default loss without label smoothing, DFT or channel loss.')
 
-            if 'messages' in inputs or not isinstance(inputs['agent_item'], str) or not inputs['agent_item']:
-                raise ValueError('A duplex row requires agent_item and cannot contain messages.')
-            from o55_toolkit.agent import encode_agent
+    def encode(self, inputs, return_template_inputs: bool = False, return_length: bool = False) -> Dict[str, Any]:
+        if self.mode != 'train' or self.task_type != 'causal_lm':
+            raise ValueError('MiniCPM-o 5.5 only supports SFT. Use o55_toolkit.predict for generation.')
+        if not isinstance(inputs, dict) or ('record' not in inputs and 'agent_item' not in inputs):
+            return super().encode(inputs, return_template_inputs=return_template_inputs, return_length=return_length)
 
-            item = Path(inputs['agent_item'])
-            if not item.is_absolute() and inputs.get('source_file'):
-                item = Path(inputs['source_file']).resolve().parent / item
-            encoded = encode_agent(item.resolve(), self.max_length or 8192)
-            if return_length:
-                encoded['lengths'] = [encoded['labels'].shape[1]]
-            if return_template_inputs:
-                encoded['template_inputs'] = inputs
-            return encoded
-        return super().encode(inputs, return_template_inputs=return_template_inputs, return_length=return_length)
+        from o55_toolkit.data import encode_row
+        encoded = encode_row(self.processor, inputs, self.max_length, default_system=self.template_meta.default_system)
+        if return_length:
+            encoded['lengths'] = [encoded['labels'].shape[1]]
+        if return_template_inputs:
+            encoded['template_inputs'] = inputs
+        return encoded
 
-    def _encode_truncated(self, inputs: StdTemplateInputs):
+    def _encode_truncated(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         from o55_toolkit.data import encode_chat, make_row
-        if self.mode != 'train':
-            raise ValueError('Use the MiniCPM-o text generation example for inference.')
-        row = make_row(inputs.messages, inputs.images, inputs.videos, inputs.audios, inputs.system, inputs.tools)
-        batch = encode_chat(self.processor, row, max_length=self.max_length or 8192)
+        if inputs.chat_template_kwargs:
+            raise ValueError('MiniCPM-o 5.5 uses fixed media settings. Remove chat_template_kwargs.')
+        system = inputs.system if inputs.system is not None else self.template_meta.default_system
+        row = make_row(inputs.messages, inputs.images, inputs.videos, inputs.audios, system, inputs.tools)
+        batch = encode_chat(self.processor, row, max_length=self.max_length)
         batch['length'] = batch['labels'].shape[1]
         return batch
 
-    def data_collator(self, batch, *, padding_to=None):
+    def data_collator(self, batch, *, padding_to=None) -> Dict[str, Any]:
         from o55_toolkit.batch import single
-
-        # Expanded Agent records carry their own exact Canvas length.  Swift
-        # may pass a trainer-wide padding hint even when padding is disabled.
-        # Do not pad or truncate this protocol at the framework boundary.
-        return single(batch, padding_to=None)
+        return single(batch, padding_to=padding_to)
 
     def print_inputs(self, inputs):
         from swift.utils import get_logger

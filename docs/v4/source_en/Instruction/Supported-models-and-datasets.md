@@ -1138,7 +1138,7 @@ The table below introduces the models integrated with ms-swift:
 |[OpenBMB/MiniCPM-OCR-1.0](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0)|minicpm_ocr|minicpm_ocr||transformers>=5.21.0|&#x2718;|vision, video|[openbmb/MiniCPM-OCR-1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0)|
 |[OpenBMB/MiniCPM-o-2_6](https://modelscope.cn/models/OpenBMB/MiniCPM-o-2_6)|minicpmo|minicpmo|hermes|timm, transformers>=4.36, decord, soundfile|&#x2718;|vision, video, omni, audio|[openbmb/MiniCPM-o-2_6](https://huggingface.co/openbmb/MiniCPM-o-2_6)|
 |[OpenBMB/MiniCPM-o-4_5](https://modelscope.cn/models/OpenBMB/MiniCPM-o-4_5)|minicpmo|minicpmo4_5|hermes|timm, transformers==4.51.3, decord, soundfile, minicpmo-utils==1.0.6|&#x2718;|vision, video, omni, audio|[openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5)|
-|[MiniCPM-o 5.5 (SFT)](../BestPractices/MiniCPMO55.md)|minicpmo5_5|minicpmo5_5||transformers==5.27.0, o55_toolkit==0.2.0|&#x2718;|vision, video, audio, omni|-|
+|[MiniCPM-o 5.5 (SFT)](../BestPractices/MiniCPMO55.md)|minicpmo5_5|minicpmo5_5||o55_toolkit==0.2.1, transformers>=5.24.0,<=5.27.0|&#x2718;|vision, video, audio, omni|-|
 |[MiniMax/MiniMax-VL-01](https://modelscope.cn/models/MiniMax/MiniMax-VL-01)|minimax_vl|minimax_vl||-|&#x2718;|vision|[MiniMaxAI/MiniMax-VL-01](https://huggingface.co/MiniMaxAI/MiniMax-VL-01)|
 |[MiniMax/MiniMax-M3](https://modelscope.cn/models/MiniMax/MiniMax-M3)|minimax_m3_vl|minimax_m3_vl|minimax_m3|-|&#x2718;|vision, video|[MiniMaxAI/MiniMax-M3](https://huggingface.co/MiniMaxAI/MiniMax-M3)|
 |[iic/mPLUG-Owl2](https://modelscope.cn/models/iic/mPLUG-Owl2)|mplug_owl2|mplug_owl2||transformers<4.35, icecream|&#x2718;|vision|[MAGAer13/mplug-owl2-llama2-7b](https://huggingface.co/MAGAer13/mplug-owl2-llama2-7b)|

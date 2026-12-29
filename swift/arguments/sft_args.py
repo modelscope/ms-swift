@@ -213,6 +213,10 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
                 else:
                     self.adapters = [self.resume_from_checkpoint]
         BaseArguments.__post_init__(self)
+        for component in (self.model_meta.loader, self.template_meta.template_cls):
+            check_sft_args = getattr(component, 'check_sft_args', None)
+            if check_sft_args is not None:
+                check_sft_args(self)
         self._init_decision_callbacks()
         self._init_override()
         TunerArguments.__post_init__(self)
