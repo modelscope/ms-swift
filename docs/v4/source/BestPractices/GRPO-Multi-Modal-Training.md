@@ -312,3 +312,90 @@ User:
 Assistant:
 "<think>\nThe image provided shows a color-coded map of the USA indicating different ranges of lot percentages across various states. According to the legend at the bottom, the lowest percentage range (6.0% - 6.5%) is represented by white. In the image, Alabama (AL) is shaded in white, which corresponds to the 6.0% - 6.5% category. Therefore, based on the map, the state that falls into the lowest percentage range of lots is Alabama, with the percentage range of 6.0% - 6.5%.\nTherefore, the answer is 6.0% - 6.5%.\n</think>\n<answer>Alabama</answer>"
 ```
+
+## Grounding 任务
+### 任务与数据集定义
+给定图像和一段指代表述，模型输出目标框。奖励函数已经内置（`--reward_funcs grounding_iou`），不需要写plugin。数据集要提供的是数值框形式的`solution`列，而不是把期望回答的文本抄一份。
+
+JSONL样本如下，框写作`[x1, y1, x2, y2]`：
+
+```json
+{
+    "images": ["/path/to/image.jpg"],
+    "messages": [
+        {
+            "role": "user",
+            "content": "<image>Locate the red car. Answer with a JSON list, each item having a bbox_2d field."
+        }
+    ],
+    "solution": "[[84, 48, 420, 238]]"
+}
+```
+
+图中没有所指目标时，填`"solution": "[]"`。
+
+### 奖励函数
+`grounding_iou`从生成结果中解析出框，与`solution`做最优一对一匹配，返回`sum(匹配上的IoU) / max(预测框数, 真实框数)`。多预测和漏预测都要扣分，多输出框不会提高奖励。打分细节与边界情况见[reward_function.md](../Instruction/GRPO/DeveloperGuide/reward_function.md#6-grounding_iou)。
+
+### 框坐标系
+该函数不做单位换算，`solution`必须与模型回答所用的坐标系一致：
+
+| 模型 | norm_bbox | 框坐标 |
+|------|-----------|--------|
+| Qwen2.5-VL | none | template缩放后图像的像素坐标 |
+| Qwen3-VL / Qwen3.5 | norm1000 | 0-1000的整数 |
+
+norm1000的换算就是按原图尺寸取比例：
+
+```python
+solution = [[round(x1 / width * 1000), round(y1 / height * 1000), round(x2 / width * 1000), round(y2 / height * 1000)]]
+```
+
+Qwen2.5-VL看到的是缩放后的图像，直接填原图像素标注对不上。按template的两步缩放复现一遍，再按比例换算：
+
+```python
+from PIL import Image
+from qwen_vl_utils import fetch_image
+from swift.template.vision_utils import rescale_image
+
+max_pixels = 401408  # 与--max_pixels传入的值一致，未设置则为None
+original = Image.open(image_path)
+resized = fetch_image({'image': rescale_image(original, max_pixels)})
+scale_x, scale_y = resized.width / original.width, resized.height / original.height
+solution = [[round(x1 * scale_x), round(y1 * scale_y), round(x2 * scale_x), round(y2 * scale_y)]]
+```
+
+换算要在与训练相同的环境变量下做，`fetch_image`会从环境读取Qwen2.5-VL的`MAX_PIXELS`预算。`smart_resize`把宽高都取到patch因子的整数倍，因此也可能把图像略微放大：640x480会变成644x476。
+
+### 训练命令
+
+```shell
+NPROC_PER_NODE=8 \
+swift rlhf \
+    --rlhf_type grpo \
+    --model Qwen/Qwen2.5-VL-7B-Instruct \
+    --tuner_type lora \
+    --dataset grounding.jsonl \
+    --reward_funcs grounding_iou \
+    --max_pixels 401408 \
+    --use_vllm true \
+    --vllm_mode colocate \
+    --vllm_gpu_memory_utilization 0.5 \
+    --vllm_tensor_parallel_size 4 \
+    --torch_dtype bfloat16 \
+    --num_train_epochs 1 \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 1 \
+    --learning_rate 1e-6 \
+    --max_completion_length 512 \
+    --num_generations 8 \
+    --sleep_level 1 \
+    --temperature 1.0 \
+    --logging_steps 5 \
+    --save_total_limit 2 \
+    --dataloader_num_workers 4 \
+    --log_completions true \
+    --output_dir output/GRPO_GROUNDING
+```
+
+`--max_pixels`要与构造`solution`时用的值一致。
