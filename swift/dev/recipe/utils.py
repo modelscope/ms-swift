@@ -2597,36 +2597,6 @@ def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int
     return num_micro_batches // ga
 
 
-def backend_owns_gradient_accumulation(model) -> bool:
-    """True when ``forward_backward`` slices the update batch into micro-batches itself.
-
-    The recipes hand the whole batch to ``forward_backward`` with ``gradient_accumulation_steps=1``
-    on every backend and never ask. The WebUI training node slices the batch itself for the other
-    backends and submits one micro-batch per call; a Megatron model (local or remote) takes the whole
-    batch, with ``micro_batch_size`` naming the slice width.
-    """
-    from swift.dev.builder.remote import RemoteModel
-
-    if isinstance(model, RemoteModel):
-        config = model.distributed_config
-        return config is not None and config.is_megatron
-    try:
-        from twinkle.model.megatron import MegatronModel
-    except Exception:
-        return False
-    return isinstance(model, MegatronModel)
-
-
-def is_grad_sync_boundary(micro_step: int, gradient_accumulation_steps: int) -> bool:
-    """Whether ``micro_step`` is an optimizer-update boundary, computed driver-side.
-
-    Replicates twinkle's ``OptimizerGroup.do_grad_sync`` (boundary when ga==1, else every complete
-    window); module-level because under Ray the driver-side model is a proxy with no optimizer.
-    """
-    ga = gradient_accumulation_steps
-    return ga == 1 or (micro_step > 0 and micro_step % ga == 0)
-
-
 def start_manual_gc(enabled: bool) -> Optional[bool]:
     """Disable automatic GC for a training loop and perform one full collection."""
     if not enabled:

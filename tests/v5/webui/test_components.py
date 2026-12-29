@@ -74,7 +74,8 @@ def test_remote_megatron_train_step_accumulates_inside_one_backward():
     result = stage.invoke({'model': model, 'loss': RemoteLossSpec('CrossEntropyLoss', {}), 'batch': features}, [])
 
     handle.forward_backward.assert_called_once_with(
-        inputs=features, loss_key='train:train', micro_batch_size=1, return_outputs=False)
+        inputs=features, loss_key='train:train', micro_batch_size=1, gradient_accumulation_steps=1,
+        return_outputs=False)
     handle.clip_grad_and_step.assert_called_once_with(
         max_grad_norm=1.0, gradient_accumulation_steps=1, return_metrics=True)
     assert result['optimizer_steps'] == 1

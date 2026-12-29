@@ -98,8 +98,6 @@ class TestLanes:
         calls = []
         monkeypatch.setattr(training.TrainStepStage, '_configure_optimizer', lambda self, model: None)
         monkeypatch.setattr(training.TrainStepStage, '_register_metrics', lambda self, model: None)
-        monkeypatch.setattr('swift.dev.recipe.utils.backend_owns_gradient_accumulation', lambda model: False)
-        monkeypatch.setattr('swift.dev.recipe.utils.is_grad_sync_boundary', lambda step, ga: True)
 
         class FakeModel:
 
@@ -126,6 +124,40 @@ class TestLanes:
             }, features)
         assert len(calls) == 1 and calls[0]['inputs'] == features
         assert calls[0]['ref_logps'] == ('projection', 'ref', 'logps')
+
+    @pytest.mark.parametrize('rows, units', [(16, 1), (32, 2)])
+    def test_train_step_submits_one_whole_group_per_update(self, monkeypatch, rows, units):
+        """ga>1 is ONE whole-group call per update, the recipe contract: twinkle normalizes over the
+        unit, so ga separately submitted slices cannot each renormalize to 1 and sum to ga."""
+        import swift.dev.webui.components.training as training
+        calls, clips = [], []
+        monkeypatch.setattr(training.TrainStepStage, '_configure_optimizer', lambda self, model: None)
+        monkeypatch.setattr(training.TrainStepStage, '_register_metrics', lambda self, model: None)
+
+        class FakeModel:
+
+            def set_loss(self, *args, **kwargs):
+                pass
+
+            def add_metric(self, *args, **kwargs):
+                pass
+
+            def forward_backward(self, **kwargs):
+                calls.append(kwargs)
+
+            def clip_grad_and_step(self, **kwargs):
+                clips.append(kwargs)
+
+        features = [{'input_ids': [index], 'labels': [index]} for index in range(rows)]
+        stage = TrainStepStage('train', {'micro_batch_size': '2', 'gradient_accumulation_steps': '8'})
+        receipt = stage.invoke({'model': FakeModel(), 'loss': object(), 'batch': features}, features)
+        assert len(calls) == units and len(clips) == units
+        assert receipt['optimizer_steps'] == units
+        for index, call in enumerate(calls):
+            assert call['inputs'] == features[index * 16:(index + 1) * 16]
+            assert call['gradient_accumulation_steps'] == 1
+            assert call['micro_batch_size'] == 2
+        assert all(clip['gradient_accumulation_steps'] == 1 for clip in clips)
 
     def test_awaiting_a_lane_waits_for_its_handle(self, monkeypatch):
         import swift.dev.webui.dag as dag
