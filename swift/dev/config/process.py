@@ -177,7 +177,7 @@ def process_configs(
     _derive_virtual_pipeline(distributed_config, is_megatron)
     _derive_grad_accum_dtype(model_config, train_config, is_megatron)
     _derive_per_token_loss(model_config, train_config, rl_config, is_megatron)
-    _derive_mtp(model_config, is_megatron, distributed_config, dataset_config)
+    _derive_mtp(model_config, is_megatron, distributed_config)
     if rollout_config is not None:
         # Both entry points run this function (CLI and initialize_rl_devices); a derivation kept
         # only in the CLI path would be a no-op for recipes built in Python.
@@ -576,8 +576,7 @@ def _derive_per_token_loss(model_config: 'ModelConfig', train_config: 'TrainConf
 
 def _derive_mtp(model_config: 'ModelConfig',
                 is_megatron: bool,
-                distributed_config: 'DistributedConfig',
-                dataset_config: Optional['DatasetConfig'] = None) -> None:
+                distributed_config: 'DistributedConfig') -> None:
     """Settle MTP depth once here so the bridge config only ever sees a concrete int or None.
 
     v4 spells "disabled" as 0 and "detect from the checkpoint" as 'auto'; mcore-bridge's ModelConfig
@@ -598,21 +597,35 @@ def _derive_mtp(model_config: 'ModelConfig',
             logger.warning("mtp_num_layers='auto' is not supported with bridge_backend='megatron-bridge'; "
                            'MTP is disabled.')
         elif is_megatron:
-            from mcore_bridge.model import get_mcore_model_type, get_model_meta, resolve_mtp_config
-            from transformers import AutoConfig
+            # Keep the sentinel: detecting the depth reads the checkpoint, which belongs after the model
+            # directory is resolved, not in config processing (v4 resolves it in get_mcore_model_config).
+            num_layers = 'auto'
+    model_config.mtp_num_layers = num_layers
+    if num_layers is None:
+        # No MTP block means the factor scales nothing; validate_configs refuses the pair.
+        model_config.mtp_loss_scaling_factor = None
 
-            from swift.dev.utils.hub import safe_snapshot_download
 
-            # This runs before bootstrap_run resolves --model, and remote mode never resolves it on the
-            # client, so a hub id must go through swift's own resolver (metadata only) instead of HF.
-            model_dir = safe_snapshot_download(
-                model_config.model,
-                revision=model_config.model_revision,
-                download_model=False,
-                use_hf=dataset_config.use_hf if dataset_config is not None else None,
-                hub_token=dataset_config.hub_token if dataset_config is not None else None)
-            # None means "keep the family declaration", which is not resolvable before this read;
-            # passing it through reaches transformers' interactive confirmation and EOFs in a batch run.
+def resolve_mtp_auto(model_config: 'ModelConfig') -> None:
+    """Settle ``mtp_num_layers='auto'`` from the checkpoint once its directory is local.
+
+    Config processing must not reach the hub, and a served id is only probeable on the backend, so an
+    unresolvable model degrades loudly here instead of downloading or silently dropping MTP.
+    """
+    if model_config.mtp_num_layers != 'auto':
+        return
+    model_dir = model_config.model
+    num_layers = None
+    if not model_dir or not os.path.isdir(model_dir):
+        logger.warning(f"mtp_num_layers='auto' needs a resolved local checkpoint directory, but --model is "
+                       f'{model_dir!r} (a served id, or an id the client never resolves). MTP is disabled; '
+                       'pass --mtp_num_layers to set the depth explicitly.')
+    else:
+        from mcore_bridge.model import get_mcore_model_type, get_model_meta, resolve_mtp_config
+        from transformers import AutoConfig
+        try:
+            # None means "keep the family declaration"; passing it through reaches transformers'
+            # interactive confirmation and EOFs in a batch run.
             hf_config = AutoConfig.from_pretrained(
                 model_dir,
                 trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code)
@@ -624,9 +637,11 @@ def _derive_mtp(model_config: 'ModelConfig',
             else:
                 num_layers, _ = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
                                                    model_config.mtp_shared_weights)
+        except Exception as exc:  # noqa: BLE001 - checkpoint read is a boundary; degrade loudly, never silently
+            logger.warning(f"mtp_num_layers='auto' could not read the checkpoint at {model_dir!r} ({exc}). "
+                           'MTP is disabled; pass --mtp_num_layers to set the depth explicitly.')
     model_config.mtp_num_layers = num_layers
     if num_layers is None:
-        # No MTP block means the factor scales nothing; validate_configs refuses the pair.
         model_config.mtp_loss_scaling_factor = None
 
 

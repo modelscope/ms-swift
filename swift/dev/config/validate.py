@@ -2229,7 +2229,8 @@ def _check_mtp(model_config: 'ModelConfig', is_megatron: bool, tuner_config: Opt
         raise ValueError('ModelConfig.mtp_num_layers is only implemented by the megatron backend, but the active '
                          'backend is transformers. MTP lives in mcore-bridge; the HF path has no equivalent.')
 
-    if model_config.mtp_num_layers < 1:
+    # 'auto' is the deferred sentinel: its depth is read from the checkpoint at build time.
+    if model_config.mtp_num_layers != 'auto' and model_config.mtp_num_layers < 1:
         raise ValueError(
             f'ModelConfig.mtp_num_layers={model_config.mtp_num_layers} must be >= 1, or None to disable MTP entirely.')
 
@@ -2327,7 +2328,8 @@ def _check_mtp_rollout(
                        "model updates: the draft keeps the checkpoint's weights, so the acceptance rate decays "
                        'over the run.')
     depths = spec.get('num_speculative_tokens')
-    if isinstance(depths, int) and depths > model_config.mtp_num_layers:
+    if (isinstance(depths, int) and model_config.mtp_num_layers != 'auto'
+            and depths > model_config.mtp_num_layers):
         logger.warning(
             'vllm_speculative_config.num_speculative_tokens=%d exceeds mtp_num_layers=%d: the engine '
             'can only draft as deep as the heads exist, and rejects deeper configs at startup.',

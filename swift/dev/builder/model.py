@@ -1577,6 +1577,9 @@ def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
     field (forwarding it into the config is a TypeError). ``mtp_num_layers`` gates the rest; each
     knob is forwarded only when set so unset values keep mcore's own defaults.
     """
+    # 'auto' survives config processing on purpose; the model directory is local by now.
+    from swift.dev.config.process import resolve_mtp_auto
+    resolve_mtp_auto(model_config)
     if model_config.mtp_num_layers is None:
         return
     values = {

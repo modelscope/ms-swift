@@ -20,7 +20,7 @@ from swift.dev.config.process import (  # isort: skip
     _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_sandbox_rewards,
     _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
     _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
+    _derive_mtp, _prepare_output_dir, _resolve_adapters, _resolve_model, resolve_mtp_auto, split_served_name)
 
 
 def _explicit(config, *names):
@@ -1069,3 +1069,40 @@ def test_learning_rate_default_follows_the_family_and_the_tuner():
     # infer / eval / deploy / export / merge train nothing: no rate is derived, not even the adapter's
     assert run(tuner=TunerConfig(), training=False) == TrainConfig().learning_rate == 1e-5
     assert run(rl=RLConfig(rl_type='grpo'), training=False) == TrainConfig().learning_rate == 1e-5
+
+
+# --- MTP depth: config stage must not reach the hub --------------------------------------
+
+
+def test_mtp_auto_defers_past_config_processing(monkeypatch):
+    """'auto' reads the checkpoint, so config processing keeps the sentinel instead of downloading:
+    a hub id on a cold cache must not be resolved here (v4 resolves it in get_mcore_model_config)."""
+    def refuse(*args, **kwargs):
+        raise AssertionError('config processing reached the hub resolver')
+
+    monkeypatch.setattr('swift.dev.utils.hub.safe_snapshot_download', refuse)
+    model = ModelConfig(model='some-org/some-mtp-model', mtp_num_layers='auto')
+    _derive_mtp(model, True, DistributedConfig(backend='megatron'))
+    assert model.mtp_num_layers == 'auto'
+    # The factor stays until the depth is known; clearing it here would mute a detected head.
+    assert model.mtp_loss_scaling_factor == 0.1
+
+
+def test_mtp_auto_degrades_loudly_without_a_local_dir(caplog):
+    """A served id is only probeable on the backend: say MTP is off and why, never silently."""
+    model = ModelConfig(model='served-model-id', mtp_num_layers='auto')
+    with caplog.at_level('WARNING'):
+        resolve_mtp_auto(model)
+    assert model.mtp_num_layers is None and model.mtp_loss_scaling_factor is None
+    assert 'needs a resolved local checkpoint directory' in caplog.text
+
+
+def test_explicit_mtp_depth_is_untouched(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError('an explicit depth must not resolve anything')
+
+    monkeypatch.setattr('swift.dev.utils.hub.safe_snapshot_download', refuse)
+    model = ModelConfig(model='some-org/some-mtp-model', mtp_num_layers=2)
+    _derive_mtp(model, True, DistributedConfig(backend='megatron'))
+    resolve_mtp_auto(model)
+    assert model.mtp_num_layers == 2 and model.mtp_loss_scaling_factor == 0.1
