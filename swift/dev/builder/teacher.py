@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import os
 from transformers import AutoProcessor, AutoTokenizer
-from twinkle import DeviceMesh
+from twinkle import DeviceMesh, Platform
 from twinkle.processor import PrivilegedView
 from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherCluster
 from typing import Any, Dict, List, Optional, Tuple
@@ -223,11 +223,20 @@ class _TeacherBuilder:
             moe_config=configs.moe,
             train_config=configs.train,
         )
+        # Full-vocab GKD logits are huge; when colocate overlays teacher and policy on the same
+        # physical GPU ranks with the same layout, they travel as CUDA IPC handles instead of
+        # copying through host memory. Any other platform or layout keeps the CPU transport path.
+        platform = Platform.get_platform()
+        logits_ipc = (
+            platform.device_prefix() == 'cuda' and platform.supports_device_ipc() and configs.distributed.mode == 'ray'
+            and self.colocate and not self.dynamic_self
+            and rl.teacher_model_parallel_spec in (None, configs.distributed.layout_spec))
         return ModelTeacherScorer(
             teacher,
             micro_batch_size=micro_batch_size,
             offload=rl.offload_teacher_model,
             vocab_size=self.vocab_size,
+            logits_ipc=logits_ipc,
         )
 
     def _sampler(self, model_id: str, index: int) -> SamplerTeacherScorer:
