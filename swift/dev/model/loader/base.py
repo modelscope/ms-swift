@@ -1114,6 +1114,20 @@ class ModelLoader:
         from swift.dev.builder.model import _hub_kernels_load_kwargs, _patch_tp_plan
 
         apply_awq_compat(config)
+        # B-003: same fp8 fused-experts lazy-iterator guard as the v4 loader (register.py). The v5
+        # model_info.quant_method may still be None at build_model, so derive fp8 from the checkpoint
+        # config (the authoritative source the fp8 quantizer itself reads) rather than model_info.
+        from swift.model.register import _patch_fp8_fused_experts_compat
+        quant_method = getattr(self.model_info, 'quant_method', None)
+        if quant_method is None:
+            quant_config = getattr(config, 'quantization_config', None)
+            if isinstance(quant_config, dict):
+                quant_method = quant_config.get('quant_method')
+            else:
+                quant_method = getattr(quant_config, 'quant_method', None)
+        if quant_method == 'fp8':
+            from types import SimpleNamespace
+            _patch_fp8_fused_experts_compat(SimpleNamespace(quant_method='fp8'))
         self._apply_trust_remote_code(kwargs)
         self.compat_meta_model(config, model_dir)
         kwargs.update(_hub_kernels_load_kwargs())
