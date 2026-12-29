@@ -8,7 +8,7 @@ on:
       - ".github/workflows/citest_npu.yaml"
       - ".github/ci_npu.sh"
       - ".github/ci_pytest.sh"
-      - "swift/dev/**"
+      - "swift/**"
       - "tests/v5/**"
       - "tests/general/test_npu_rng_state.py"
       - "tests/utils/test_npu_optimizer_checkpoint.py"
@@ -38,7 +38,7 @@ concurrency:
 jobs:
   sft:
     runs-on: linux-aarch64-a2-1
-    timeout-minutes: 45
+    timeout-minutes: 120
     # Ascend's runner injects the allocated device into the job container.
     container:
       image: quay.io/ascend/ms-swift:v4.6.1-cann9.2.0-torch_npu2.10.0.post7-910b-ubuntu22.04-py3.12
