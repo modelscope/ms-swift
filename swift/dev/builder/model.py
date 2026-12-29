@@ -1705,13 +1705,16 @@ def _build_megatron_model(
     """
     from twinkle import Platform
 
+    from swift.dev.config.process import _load_megatron_adaptor
+
     adaptor = distributed_config.megatron_adaptor_config
-    use_adaptor = adaptor is not None or Platform.device_prefix() == 'npu'
-    defer_mcore = use_adaptor and distributed_config.mode == 'ray'
-    if use_adaptor and distributed_config.mode == 'local':
+    runtime = None
+    if adaptor is not None or Platform.device_prefix() == 'npu':
+        runtime = _load_megatron_adaptor(required=adaptor is not None)
+    defer_mcore = runtime is not None and distributed_config.mode == 'ray'
+    if runtime is not None and distributed_config.mode == 'local':
         # Direct build_model callers can bypass process_configs.
-        from twinkle.utils.megatron_adaptor import initialize_megatron_adaptor
-        initialize_megatron_adaptor(adaptor)
+        runtime.initialize_megatron_adaptor(adaptor)
     from twinkle.model.megatron import MegatronModel
 
     if not model_config.model:

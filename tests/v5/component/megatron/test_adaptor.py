@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 import pytest
-from twinkle.utils import megatron_adaptor
 from twinkle.utils.loader import WORKER_SETUP_HOOK_ENV, run_worker_setup_hook
 from unittest.mock import Mock, patch
 
@@ -9,7 +8,40 @@ from swift.dev.cli.sft import parse_sft_configs
 from swift.dev.config import DistributedConfig, process
 
 
-def test_local_adaptor_cli(monkeypatch):
+@pytest.fixture
+def megatron_adaptor():
+    module = process._load_megatron_adaptor(required=False)
+    if module is None:
+        pytest.skip('Requires Twinkle with Megatron adaptor support')
+    return module
+
+
+@pytest.mark.parametrize('mode', ['local', 'ray'])
+def test_legacy_twinkle(monkeypatch, tmp_path, mode):
+    from megatron.core.transformer.enums import AttnBackend
+
+    from swift.dev.builder.model import build_model
+    from swift.dev.config import ModelConfig
+
+    missing = ModuleNotFoundError(name='twinkle.utils.megatron_adaptor')
+    monkeypatch.setattr(process, 'importlib', Mock(import_module=Mock(side_effect=missing)))
+    monkeypatch.setenv(WORKER_SETUP_HOOK_ENV, '')
+    cfg = DistributedConfig(backend='megatron', mode=mode, parallel_spec='dp1')
+    process._prepare_megatron_adaptor(cfg, True)
+    assert not os.environ[WORKER_SETUP_HOOK_ENV]
+    with patch('twinkle.Platform.device_prefix', return_value='npu'), \
+            patch('swift.dev.builder.model._resolve_model_loader', return_value=None), \
+            patch('swift.dev.builder.model._build_hf_config', return_value=Mock()), \
+            patch('twinkle.model.megatron.MegatronModel') as model:
+        build_model(ModelConfig(model=str(tmp_path), attn_impl='fused'), cfg)
+    assert model.call_args.kwargs['attention_backend'] is AttnBackend.fused
+    assert 'megatron_adaptor_config' not in model.call_args.kwargs
+    cfg.megatron_adaptor_config = {'provider': 'ma'}
+    with pytest.raises(ImportError, match='twinkle-kit'):
+        process._prepare_megatron_adaptor(cfg, True)
+
+
+def test_local_adaptor_cli(monkeypatch, megatron_adaptor):
     config = parse_sft_configs([
         '--backend', 'megatron', '--mode', 'local', '--megatron_adaptor_config',
         '{"provider":"ma","gdn_backend":"torch"}'
@@ -20,7 +52,7 @@ def test_local_adaptor_cli(monkeypatch):
     init.assert_called_once_with({'provider': 'ma', 'gdn_backend': 'torch'})
 
 
-def test_ray_adaptor_only_on_megatron_workers(monkeypatch):
+def test_ray_adaptor_only_on_megatron_workers(monkeypatch, megatron_adaptor):
     cfg = DistributedConfig(backend='megatron', mode='ray', megatron_adaptor_config={'provider': 'none'})
     init = Mock()
     monkeypatch.setattr(megatron_adaptor, 'initialize_megatron_adaptor', init)
@@ -45,7 +77,7 @@ def test_reject_unsupported_adaptor(backend, mode):
         process._prepare_megatron_adaptor(cfg, True)
 
 
-def test_ray_defers_bridge_and_enum_to_worker(tmp_path):
+def test_ray_defers_bridge_and_enum_to_worker(tmp_path, megatron_adaptor):
     from swift.dev.builder.model import build_model
     from swift.dev.config import ModelConfig
 
