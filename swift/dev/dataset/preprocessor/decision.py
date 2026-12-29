@@ -1336,6 +1336,9 @@ class OpenJevPreprocessor(ScoringPreprocessor):
     def _normalize_noul(self, options: List[str],
                         gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
         """Render noul on the fixed ``NOUL_OPTIONS`` slots, each option's probability following its slot"""
+        if gold is not None and len(gold) != len(options):
+            raise ValueError(f'{self.MODEL_NAME} target must have one probability per option; got {len(gold)} for '
+                             f'{options!r}')
         probs = {self._NOUL_SYNONYMS.get(o.strip().lower()): p for o, p in zip(options, gold or [0.0] * len(options))}
         if len(options) != len(self.NOUL_OPTIONS) or set(probs) != set(self.NOUL_OPTIONS):
             raise ValueError(f'{self.MODEL_NAME} noul options must be one true/yes and one false/no wording; '

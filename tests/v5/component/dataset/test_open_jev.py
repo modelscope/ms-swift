@@ -47,6 +47,10 @@ class OpenJevPreprocessorTests(unittest.TestCase):
         content = self.pp.preprocess(_row(state_json='free-form state text'))['messages'][0]['content']
         self.assertEqual(content, 'free-form state text')
 
+    def test_json_encoded_string_state_is_unquoted(self):
+        content = self.pp.preprocess(_row(state_json=json.dumps('plain state')))['messages'][0]['content']
+        self.assertEqual(content, 'plain state')
+
     def test_kind_alias_and_option_objects(self):
         out = self.pp.preprocess(
             _row(kind='mcq', options=[{
@@ -77,6 +81,10 @@ class OpenJevPreprocessorTests(unittest.TestCase):
     def test_noul_options_outside_true_false_are_rejected(self):
         with self.assertRaises(ValueError):
             self.pp.preprocess(_row(kind='noul', options=['maybe', 'no'], target=[1.0, 0.0]))
+
+    def test_noul_target_longer_than_options_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.pp.preprocess(_row(kind='noul', options=['no', 'yes'], target=[1.0, 0.0, 0.0]))
 
     def test_unlabeled_row_has_no_target_probs(self):
         row = _row()
