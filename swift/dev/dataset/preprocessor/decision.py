@@ -1290,3 +1290,48 @@ class D3Preprocessor(ScoringPreprocessor):
         if not isinstance(criteria, list) or not criteria:
             raise ValueError(f'{self.MODEL_NAME} score criteria must be an ordered list of levels.')
         return [str(i) for i in range(len(criteria))], [self._describe(level) for level in criteria]
+
+
+class OpenJevPreprocessor(ScoringPreprocessor):
+    """Open-Jev: the hub ships one question per row as flat columns, so one record -> one row."""
+
+    STATE_KEYS = ('state_json', 'state')
+    KIND_KEYS = ('kind', 'type')
+    QUESTION_KEYS = ('question', 'prompt')
+    OPTION_KEYS = ('options', 'opts', 'choices')
+    GOLD_KEYS = ('target', 'target_probs', 'gold')
+
+    MODEL_NAME = 'Open-Jev'
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        raw_state = self._first(row, self.STATE_KEYS, default=None)
+        state = self._decode_state(raw_state) if raw_state is not None else ''
+        kind = self._normalize_kind(self._first(row, self.KIND_KEYS, default=None))
+        question = self._first(row, self.QUESTION_KEYS, default=None)
+        options = self._first(row, self.OPTION_KEYS, default=None)
+        if question is None or not options:
+            raise ValueError(f'{self.MODEL_NAME} record needs a question text and its options; got {row!r}')
+        out: Dict[str, Any] = {'kind': kind, 'question': question, 'options': [self._option_text(o) for o in options]}
+        gold = self._first(row, self.GOLD_KEYS, default=None)
+        if gold is not None:
+            out['gold'] = list(gold)
+        return state, [out]
+
+    @staticmethod
+    def _decode_state(raw: Any) -> Any:
+        """``state_json`` is a JSON encoding of the state: decode it back (string or object)."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+
+    @staticmethod
+    def _state_to_text(state: Any) -> str:
+        """A structured state is rendered as compact JSON so its field names reach the prompt."""
+        if isinstance(state, str):
+            return state
+        if state is None:
+            return ''
+        return json.dumps(state, ensure_ascii=False)
