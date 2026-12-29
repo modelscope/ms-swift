@@ -87,34 +87,34 @@ def _initialize_megatron_worker() -> None:
     cluster = os.environ.get('CLUSTER_NAME', '')
     name = os.environ.get('WORKER_NAME', '')
     if cluster and name.startswith((f'{cluster}-MegatronModel-', f'{cluster}-MultiLoraMegatronModel-')):
-        adaptor = _load_megatron_adaptor(required=True)
-        adaptor.initialize_megatron_adaptor(json.loads(os.environ[_ADAPTOR_ENV]))
+        adaptor_module = _load_megatron_adaptor(required=True)
+        adaptor_module.initialize_megatron_adaptor(json.loads(os.environ[_ADAPTOR_ENV]))
 
 
 def _prepare_megatron_adaptor(distributed_config: 'DistributedConfig', is_npu: bool) -> None:
-    config = distributed_config.megatron_adaptor_config
+    adaptor_config = distributed_config.megatron_adaptor_config
     if not distributed_config.is_megatron or distributed_config.mode == 'remote':
-        if config is not None:
+        if adaptor_config is not None:
             raise ValueError('megatron_adaptor_config requires --backend megatron and --mode local or ray.')
         return
-    if not is_npu and config is None:
+    if not is_npu and adaptor_config is None:
         return
-    adaptor = _load_megatron_adaptor(required=config is not None)
-    if adaptor is None:
+    adaptor_module = _load_megatron_adaptor(required=adaptor_config is not None)
+    if adaptor_module is None:
         return
 
     # Validate the schema here. In Ray the installed packages and device belong to the worker.
-    adaptor.MegatronAdaptorConfig.parse(config)
+    adaptor_module.MegatronAdaptorConfig.parse(adaptor_config)
     if distributed_config.mode == 'ray':
         from swift.dev.utils.plugin import publish_worker_setup_hook
 
         # Explicit pipeline layouts need MCore's parser on the driver during config processing.
         if is_npu and distributed_config.pipeline_model_parallel_layout:
-            adaptor.initialize_megatron_adaptor(config)
-        os.environ[_ADAPTOR_ENV] = json.dumps(config)
+            adaptor_module.initialize_megatron_adaptor(adaptor_config)
+        os.environ[_ADAPTOR_ENV] = json.dumps(adaptor_config)
         publish_worker_setup_hook(f'{__name__}:_initialize_megatron_worker')
     else:
-        adaptor.initialize_megatron_adaptor(config)
+        adaptor_module.initialize_megatron_adaptor(adaptor_config)
 
 
 def process_configs(

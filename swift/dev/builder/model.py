@@ -1707,14 +1707,14 @@ def _build_megatron_model(
 
     from swift.dev.config.process import _load_megatron_adaptor
 
-    adaptor = distributed_config.megatron_adaptor_config
-    runtime = None
-    if adaptor is not None or Platform.device_prefix() == 'npu':
-        runtime = _load_megatron_adaptor(required=adaptor is not None)
-    defer_mcore = runtime is not None and distributed_config.mode == 'ray'
-    if runtime is not None and distributed_config.mode == 'local':
+    adaptor_config = distributed_config.megatron_adaptor_config
+    adaptor_module = None
+    if adaptor_config is not None or Platform.device_prefix() == 'npu':
+        adaptor_module = _load_megatron_adaptor(required=adaptor_config is not None)
+    defer_mcore = adaptor_module is not None and distributed_config.mode == 'ray'
+    if adaptor_module is not None and distributed_config.mode == 'local':
         # Direct build_model callers can bypass process_configs.
-        runtime.initialize_megatron_adaptor(adaptor)
+        adaptor_module.initialize_megatron_adaptor(adaptor_config)
     from twinkle.model.megatron import MegatronModel
 
     if not model_config.model:
@@ -1807,8 +1807,8 @@ def _build_megatron_model(
 
     resolve_backend = megatron_attn_backend_name if defer_mcore else resolve_megatron_attn_backend
     extra_kwargs['attention_backend'] = resolve_backend(model_config.attn_impl, mixed_precision=mixed_precision)
-    if adaptor is not None:
-        extra_kwargs['megatron_adaptor_config'] = adaptor
+    if adaptor_config is not None:
+        extra_kwargs['megatron_adaptor_config'] = adaptor_config
     if _field_was_requested(model_config, 'attn_impl'):
         strict_model_kwargs.add('attention_backend')
     # A flash_N value also pins the FA VERSION by mutating transformer_engine module globals -- a
