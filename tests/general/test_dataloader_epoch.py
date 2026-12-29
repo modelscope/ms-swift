@@ -2,11 +2,36 @@
 import unittest
 from accelerate.data_loader import SkipBatchSampler
 from torch.utils.data import DistributedSampler
+from unittest.mock import patch
 
 from swift.dataloader import BatchSamplerShard, DataLoaderShard
 
 
 class TestDataLoaderEpoch(unittest.TestCase):
+
+    @patch('swift.dataloader.shard.dist')
+    def test_grouped_sampler_shards_the_same_number_of_samples(self, dist):
+        dist.is_initialized.return_value = True
+        dist.get_world_size.return_value = 2
+        cases = [(9, False, [2, 2]), (7, True, [2]), (11, False, [2, 2, 1]), (1, False, []), (0, False, [])]
+        for total, drop_last, sizes in cases:
+            with self.subTest(total=total, drop_last=drop_last):
+                sampler = BatchSamplerShard(
+                    total,
+                    batch_size=2,
+                    shuffle=True,
+                    drop_last=drop_last,
+                    data_seed=42,
+                    group_by_length=True,
+                    lengths=list(range(1, total + 1)))
+                seen = set()
+                for rank in range(2):
+                    dist.get_rank.return_value = rank
+                    batches = list(sampler)
+                    self.assertEqual(len(batches), len(sampler))
+                    self.assertEqual([len(batch) for batch in batches], sizes)
+                    seen.update(index for batch in batches for index in batch)
+                self.assertEqual(len(seen), 2 * sum(sizes))
 
     def test_ordinary_sampler_reshuffles(self):
         dataset = list(range(16))

@@ -62,18 +62,22 @@ class BatchSamplerShard:
         return self._global_total_samples // self.world_size
 
     def __iter__(self):
+        world_size = self.world_size
+        total_size = self.total_samples * world_size
+        if total_size == 0:
+            return
         if self.shuffle:
             generator = torch.Generator()
             generator.manual_seed(self.curr_seed)
             if self.group_by_length:
                 from transformers.trainer_pt_utils import get_length_grouped_indices
-                total_idx = get_length_grouped_indices(
-                    self.lengths, self.batch_size * self.world_size, generator=generator)
+                total_idx = get_length_grouped_indices(self.lengths, self.batch_size * world_size, generator=generator)
             else:
-                total_idx = torch.randperm(self.total_samples * self.world_size, generator=generator).tolist()
-            total_idx = total_idx[self.rank::self.world_size]
+                total_idx = torch.randperm(total_size, generator=generator).tolist()
+            # Length grouping orders the full dataset. Shard only the evenly divisible prefix.
+            total_idx = total_idx[self.rank:total_size:world_size]
         else:
-            total_idx = range(self.rank, self.total_samples * self.world_size, self.world_size)
+            total_idx = range(self.rank, total_size, world_size)
 
         batch = []
         # Last batch if not complete will be dropped.
