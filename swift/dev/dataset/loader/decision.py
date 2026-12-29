@@ -2,10 +2,12 @@
 """Decision-corpus loaders: each family pairs its data source with the matching ScoringPreprocessor;
 the ``<family>_decision`` loaders read offline mini corpora shipped with swift (no network needed)."""
 import os
+from datasets import IterableDataset as HfIterableDataset
+from typing import Dict
 
 from ..preprocessor import (ClefPreprocessor, D3Preprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor,
-                            OmniJevPreprocessor, StartLuxPreprocessor, Thx02Preprocessor)
-from .base import DatasetLoader, register_dataset
+                            OmniJevPreprocessor, StartLuxPreprocessor, SweDecisionPreprocessor, Thx02Preprocessor)
+from .base import DATASET_TYPE, DatasetLoader, SubsetMeta, register_dataset
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'decision_data')
 
@@ -157,3 +159,57 @@ class OpenJevStartluxV11Loader(DatasetLoader):
     subsets = ['community-hard-mix-v2-redistributable']
     preprocessor = StartLuxPreprocessor
     tags = ['decision', 'startlux']
+
+
+class SweDecisionLoader(DatasetLoader):
+    """SWE-Decision: both tasks share the hub's single config, so the ``routing`` / ``programming``
+    subsets filter the ``task`` column of one load instead of naming hub configs."""
+
+    dataset_type = 'swe_decision'
+    datasets = [('uchicagobooth/SWE-Decision', 'uchicagobooth/SWE-Decision')]
+    subsets = [
+        SubsetMeta('default'),
+        SubsetMeta('routing', is_weak_subset=True),
+        SubsetMeta('programming', is_weak_subset=True),
+    ]
+    preprocessor = SweDecisionPreprocessor
+    tags = ['decision']
+    help = '15 GiB compressed: use --streaming true; a #N budget bounds the rows kept only in streaming mode.'
+    huge_dataset = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._raw_splits: Dict[str, DATASET_TYPE] = {}
+
+    def load_split(self, subset: SubsetMeta, split: str, **kwargs) -> DATASET_TYPE:
+        task = subset.subset
+        if task == 'default':
+            return super().load_split(subset, split, **kwargs)
+        raw = self._raw_splits.get(split)
+        if raw is None:
+            # Every subset reads the same hub config; a materialised split is loaded once and shared, while a
+            # stream is opened per subset so that each filter starts from the first shard.
+            raw = super().load_split(SubsetMeta('default'), split, **kwargs)
+            if not isinstance(raw, HfIterableDataset):
+                self._raw_splits[split] = raw
+        if isinstance(raw, HfIterableDataset):
+            return raw.filter(lambda row: row['task'] == task)
+        # The filter writes a fingerprinted cache file, so one rank does the scan and the rest reuse it.
+        with self.serialised(f'{self._dataset_info.dataset}/{task}/{split}/filter', sticky=True):
+            return raw.filter(lambda batch: [t == task for t in batch['task']], batched=True)
+
+
+@register_dataset
+class SweDecisionValLoader(SweDecisionLoader):
+    dataset_type = 'swe_decision_val'
+    split = ('validation', )
+
+
+@register_dataset
+class SweDecisionTestLoader(SweDecisionLoader):
+    dataset_type = 'swe_decision_test'
+    split = ('test', )
+
+
+# The hub id resolves to the family registered last for it, and that must be the train split.
+register_dataset(SweDecisionLoader)
