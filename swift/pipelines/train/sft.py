@@ -163,6 +163,11 @@ class SwiftSft(SwiftPipeline, TunerMixin):
     @RayHelper.function(group='default')
     def run(self):
         args = self.args
+        # B-005: torch inductor defaults to 32 subprocess compile workers; on MoE models the vLLM
+        # grouped_topk_router dynamo compile exhausts memory and a worker dies -> subproc_pool
+        # "Attempting to use a closed pool" -> BackendCompilerFailed at engine init. Cap the pool to
+        # one worker by default (mirrors twinkle infra _torch_setup.apply_in_worker); env still overrides.
+        os.environ.setdefault('TORCHINDUCTOR_COMPILE_THREADS', '1')
         train_dataset, val_dataset = self._prepare_dataset()
 
         if args.task_type == 'seq_cls':
@@ -266,6 +271,12 @@ class SwiftSft(SwiftPipeline, TunerMixin):
             if self.args.use_flash_ckpt and hasattr(trainer, 'flash_checkpointer'):
                 trainer.wait_latest_checkpoint(trainer.FLASH_CKPT_WAIT_TIMEOUT, trainer.state.global_step)
 
+        # B-006: synchronize all ranks after training + checkpoint cleanup before exit. Otherwise rank 0
+        # returns first and the torch elastic agent SIGTERMs peers still finishing cleanup (exitcode -15
+        # -> ChildFailedError -> EXIT=1 despite a green run).
+        import torch.distributed as dist
+        if dist.is_available() and dist.is_initialized():
+            dist.barrier()
         return res
 
     @staticmethod
