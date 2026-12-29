@@ -212,8 +212,8 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
 @pytest.mark.parametrize('offload_optimizer', [False, True])
 @pytest.mark.parametrize('sleep_level', [0, 1, 2])
 @pytest.mark.parametrize('skip_base_sync', [False, True])
-def test_colocate_sync_skips_allocator_handoff_only_for_resident_sleep0(
-        offload_model, offload_optimizer, sleep_level, skip_base_sync):
+def test_colocate_sync_skips_allocator_handoff_only_for_resident_sleep0(offload_model, offload_optimizer, sleep_level,
+                                                                        skip_base_sync):
     from swift.dev.recipe.offload import sync_weights_on_shared_devices
 
     calls = []
@@ -245,7 +245,12 @@ def test_colocate_sync_skips_allocator_handoff_only_for_resident_sleep0(
 
     offload_kwargs = {'offload_model': offload_model, 'offload_optimizer': offload_optimizer}
     result = sync_weights_on_shared_devices(
-        _Engine(), _Model(), _Sampler(), offload_kwargs=offload_kwargs, sleep_level=sleep_level, skip_base_sync=skip_base_sync)
+        _Engine(),
+        _Model(),
+        _Sampler(),
+        offload_kwargs=offload_kwargs,
+        sleep_level=sleep_level,
+        skip_base_sync=skip_base_sync)
 
     resident = not offload_model and not offload_optimizer
     assert result == 'synced'

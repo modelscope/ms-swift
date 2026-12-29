@@ -48,8 +48,7 @@ def sync_weights_on_shared_devices(engine: Any,
     """
     from twinkle.utils import collect
 
-    resident = not offload_kwargs.get('offload_model', True) and not offload_kwargs.get(
-        'offload_optimizer', True)
+    resident = not offload_kwargs.get('offload_model', True) and not offload_kwargs.get('offload_optimizer', True)
     # Backward's freed blocks are still reserved by the trainer's allocator; the sampler is
     # another process and needs them back before it restores its weights. A sleep-0 sampler keeps
     # its KV cache, so nothing needs those blocks back.
