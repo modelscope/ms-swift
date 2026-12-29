@@ -140,7 +140,9 @@ def build_checkpoint_manager(model: Any,
                              *,
                              remote: bool = False,
                              colocate: bool = False) -> Any:
-    """The policy -> sampler weight sync: colocate wakes / offloads around it, standalone pauses generation.
+    """The policy -> sampler weight sync. ``colocate`` picks the ``ipc`` transport for actors that share
+    GPUs; otherwise the platform's channel transport (NCCL/HCCL) for actors on separate devices. Offloading
+    the trainer and sleeping the sampler around the sync are the training loop's business, not the manager's.
 
     ``colocate`` is :func:`effective_colocate` for the run; every recipe resolves it once and hands it
     to each builder that follows the placement.
@@ -150,10 +152,8 @@ def build_checkpoint_manager(model: Any,
     return CheckpointEngineManager(
         model=model,
         sampler=sampler,
-        mode=('colocate' if colocate else 'standalone'),
+        transport=('ipc' if colocate else 'channel'),
         sync_backend=rollout_config.weight_sync_backend,
-        sleep_level=(rollout_config.sleep_level if colocate else 0),
-        offload_kwargs=(offload_kwargs(rollout_config) if colocate else None),
         rpc_timeout=rollout_config.weight_sync_timeout,
         **({
             'remote_group': CONTROL_GROUP

@@ -5,7 +5,9 @@ import json
 import math
 import os
 import sys
+import threading
 import time
+import traceback
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -73,12 +75,29 @@ def finalize_rl_resources(
         auxiliary_closers = (*auxiliary_closers, *resources.closers())
     orig = sys.exc_info()
     errors = []
+    teardown_timeout = float(os.environ.get('SWIFT_TEARDOWN_TIMEOUT_S', '120'))
 
     def _guard(label, fn):
-        try:
-            fn()
-        except BaseException as e:
-            logger.warning('%s cleanup %s failed: %s', recipe, label, e, exc_info=True)
+        # A cleanup call can block forever on a peer that died inside a collective, which would
+        # swallow the in-flight training exception and keep the devices reserved. Bound each call
+        # and carry on; the worker is a daemon so a stuck one cannot block interpreter exit.
+        box = []
+
+        def _run():
+            try:
+                fn()
+            except BaseException as e:
+                box.append((e, traceback.format_exc()))
+
+        worker = threading.Thread(target=_run, name=f'teardown-{label}', daemon=True)
+        worker.start()
+        worker.join(teardown_timeout)
+        if worker.is_alive():
+            logger.warning('%s cleanup %s timed out after %ss; continuing teardown', recipe, label, teardown_timeout)
+            errors.append(TimeoutError(f'{label} cleanup timed out after {teardown_timeout}s'))
+        elif box:
+            e, tb = box[0]
+            logger.warning('%s cleanup %s failed: %s\n%s', recipe, label, e, tb)
             errors.append(e)
 
     closed = set()
@@ -708,18 +727,6 @@ def _log_line(record: dict, loss: float) -> str:
     return f"step {record.get('step')}  loss={loss:.4f}{lr_str}{gn_str}{mtp_str}{channel_str}{correction_str}"
 
 
-def _mtp_metrics(model: Any) -> Dict[str, float]:
-    """Per-depth MTP loss (and acceptance rate, on megatron >= 0.19) for this step, or {}.
-
-    megatron accumulates the MTP loss in its own module-level tracker; it must be drained each
-    step or the reported value grows without bound. Absent on transformers and when MTP is off.
-    """
-    pop = getattr(model, 'pop_mtp_metrics', None)
-    if pop is None:
-        return {}
-    return {key: float(value) for key, value in (pop() or {}).items()}
-
-
 class StepState:
     """The training loop's step cadence, shared by EVERY recipe family (online and offline).
 
@@ -738,6 +745,7 @@ class StepState:
         logging_config: Optional['LoggingConfig'],
         output_dir: str,
         save_steps: Optional[int] = None,
+        save_on_epoch_end: bool = False,
         eval_steps: Optional[int] = None,
         eval_delay: int = 0,
         manual_gc: bool = False,
@@ -761,6 +769,7 @@ class StepState:
         self.max_steps = max_steps
         self.max_grad_norm = max_grad_norm
         self.save_steps = save_steps
+        self.save_on_epoch_end = save_on_epoch_end
         self.eval_steps = eval_steps
         self.eval_delay = int(eval_delay or 0)
         self.manual_gc = manual_gc
@@ -788,6 +797,10 @@ class StepState:
             logger.info(f'Run logs for {output_dir} are written locally to {self._output_dir}.')
         self.tracker = RunTracker(logging_config, self._output_dir)
         self.handler = CallbackHandler(build_callbacks(train_config), output_dir=output_dir)
+        from swift.dev.utils.console import ConsoleDisplay
+
+        # The live panel and the training.log mirror; a no-op off the console.
+        self.display = ConsoleDisplay(self._output_dir, train_config=train_config, max_steps=max_steps)
 
     def reached_max(self) -> bool:
         return self.max_steps > 0 and self.global_step >= self.max_steps
@@ -818,12 +831,15 @@ class StepState:
             parts.append(f'eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}')
         return '  ' + '  '.join(parts)
 
-    def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
+    def record(self,
+               *,
+               metrics: Optional[Dict[str, Any]] = None,
+               extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
 
-        Reads the NORMALIZED per-token loss via ``model.calculate_metric`` (the raw
-        ``forward_backward`` loss under ``reduction='sum'`` is a token-sum). The save/eval tail
-        is :meth:`step_tail`'s.
+        ``metrics`` may be returned by the optimizer call; otherwise the NORMALIZED per-token loss
+        is read via ``model.calculate_metric`` (the raw ``forward_backward`` loss under
+        ``reduction='sum'`` is a token-sum). The save/eval tail is :meth:`step_tail`'s.
         """
 
         from twinkle.perf import Perf
@@ -833,7 +849,10 @@ class StepState:
         collect_empty_cache(self.model, self.empty_cache_steps, self.global_step)
         # Tick every registered actor's profiler step counter once per optimizer step (non-blocking).
         Perf.advance_step()
-        metrics = self.model.calculate_metric(is_training=True)
+        if callable(getattr(metrics, 'result', None)):
+            metrics = metrics.result()
+        if metrics is None:
+            metrics = self.model.calculate_metric(is_training=True)
         loss = float(metrics['loss']) if metrics.get('loss') is not None else float('nan')
         if self._logging_config is not None:
             due = self.tracker.should_log(self.global_step)
@@ -845,7 +864,6 @@ class StepState:
         record = {'step': self.global_step}
         record.update(normalize_metric_values(metrics))
         record['loss'] = loss
-        record.update(_mtp_metrics(self.model))
         extra: Dict[str, Any] = {}
         if self._extra_metrics_fn is not None:
             extra = normalize_metric_values(self._extra_metrics_fn())
@@ -874,9 +892,11 @@ class StepState:
             if should_log:
                 # A recipe's own head signal (PPO's value_loss / reward / explained_variance line).
                 line = self._log_formatter(record, loss) if self._log_formatter is not None else _log_line(record, loss)
-                logger.info(f'{line}{self._progress_suffix()}')
+                self.display.step_line(f'{line}{self._progress_suffix()}')
                 self.handler.on_log(logs=record)
                 self._write_metrics_jsonl(record)
+            # The panel shows every step, logged or not; the log file only gets the logged ones.
+            self.display.update(self.global_step, record)
         return record
 
     def _write_metrics_jsonl(self, record: Dict[str, Any]) -> None:
@@ -978,6 +998,7 @@ class StepState:
                     'loop_status': status
                 },
             ))
+        self.display.finish(status)
 
 
 class RolloutStepState(StepState):
@@ -1225,6 +1246,7 @@ class RolloutStepState(StepState):
                     'loop_status': status
                 },
             ))
+        self.display.finish(status)
 
 
 # Optimizer updates each derived rollout batch covers; colocate pays a sleep/wake + weight-sync
@@ -1405,14 +1427,25 @@ def rollout_batch_geometry(
 
 def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: str) -> int:
     """Explicit ``--max_steps`` wins; a non-positive budget fails loudly instead of a 0-step run."""
-    if explicit_max_steps and explicit_max_steps > 0:
-        return explicit_max_steps
+    # The budget guard must precede the explicit override: a non-positive budget means no optimizer
+    # update can ever be formed, so an explicit --max_steps is unreachable too. Honouring it first
+    # does not hang -- the run exits 0 reporting status=completed and saves a checkpoint, having
+    # handed zero batches and trained zero steps. Colocate rounds the delivery up to lcm(gbs, ng),
+    # which can exceed the rows the prompt pool can ever supply.
     if budget <= 0:
-        raise ValueError(
-            f'{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer '
-            'update under the configured training batch size and gradient accumulation policy. '
-            'Enlarge the dataset, generation batch or num_generations, lower the training batch size or GA, or set '
-            '--max_steps explicitly.')
+        raise ValueError(f'{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer '
+                         'update under the configured training batch size and gradient accumulation policy. '
+                         'Enlarge the dataset or num_generations, or lower the training batch size or GA.')
+    if explicit_max_steps and explicit_max_steps > 0:
+        if explicit_max_steps > budget:
+            # The driver stops when the prompt pool is exhausted, so the run trains only `budget`
+            # updates and still reports status=completed. Say so at config time rather than leaving
+            # the shortfall to a single end-of-run streaming warning.
+            logger.warning(
+                f'{recipe}: --max_steps {explicit_max_steps} exceeds the {budget} optimizer updates the rollout data '
+                f'can supply (prompt pool x num_train_epochs); the run will stop at {budget} and still report '
+                'status=completed. Enlarge the dataset or num_train_epochs to reach the requested steps.')
+        return explicit_max_steps
     return budget
 
 
@@ -1837,6 +1870,7 @@ def build_rl_sampler(
     router_replay_mode: str = 'disabled',
     distributed_config: Optional['DistributedConfig'] = None,
     template_config: Optional['TemplateConfig'] = None,
+    tuner_config: Optional['TunerConfig'] = None,
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
@@ -1866,6 +1900,7 @@ def build_rl_sampler(
     from twinkle import DeviceMesh
 
     from swift.dev.builder import build_engine_args, build_sampler
+    from swift.dev.builder.sampler import enable_synced_lora, supports_synced_lora
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
@@ -1902,6 +1937,11 @@ def build_rl_sampler(
                 loaders.append(LOADER_FQN)
             sampler_engine_args['custom_weight_loader'] = loaders
             sampler_engine_args.setdefault('enable_memory_saver', True)
+    if supports_synced_lora(backend, tuner_config):
+        # The policy trains its adapter in process and publishes it over the weight-sync channel, so
+        # the engine has to accept LoRA before its first request; the protocol half of the same
+        # decision (merge_and_sync) is taken where the run publishes.
+        enable_synced_lora(sampler_engine_args, backend, tuner_config)
     if resource_plan is not None:
         return build_sampler(
             model_config,
@@ -2223,7 +2263,9 @@ def resolve_step_intervals(train_config: 'TrainConfig', checkpoint_config: Optio
                            total_steps: int) -> None:
     """Resolve the eval/save intervals into the concrete optimizer-step counts the loop uses."""
     train_config.eval_steps = _resolve_eval_steps(train_config, total_steps)
-    if checkpoint_config is not None:
+    # Only 'steps' keeps an interval cadence; process_configs already nulled save_steps for
+    # epoch/no/best (epoch boundary / never / eval improvement).
+    if checkpoint_config is not None and checkpoint_config.save_strategy == 'steps':
         checkpoint_config.save_steps = _resolve_step_interval(checkpoint_config.save_steps, total_steps, 'save_steps')
 
 
@@ -2302,6 +2344,7 @@ def build_generative_eval(
     from twinkle.checkpoint_engine import CheckpointEngineManager
 
     from swift.dev.builder import build_dp_mesh, build_sampler
+    from swift.dev.recipe.offload import reclaim_shared_devices, sync_weights_on_shared_devices
 
     # The hand-over sleeps the engine to free the GPU for the trainer, which each backend permits
     # only with its own memory-saver flag on (vLLM: enable_sleep_mode, sglang: enable_memory_saver).
@@ -2316,23 +2359,17 @@ def build_generative_eval(
         device_mesh=build_dp_mesh(distributed_config, template_config.sequence_parallel_size),
         remote_group='model',
     )
-    # Eval has no RolloutConfig; sleep level 1 gives the device back, and the manager's colocate
-    # sync follows the RL rollout's own wake/push/offload sequence.
-    manager = CheckpointEngineManager(
-        model=model,
-        sampler=sampler,
-        mode='colocate',
-        sleep_level=1,
-        offload_kwargs={
-            'offload_model': True,
-            'offload_optimizer': True
-        },
-    )
+    # Eval has no RolloutConfig: the trainer and the sampler share the trainer's devices, sleep level 1
+    # gives the device back, and every eval entry runs the same wake/push/offload hand-off as RL.
+    manager = CheckpointEngineManager(model=model, sampler=sampler, transport='ipc')
+    offload_kwargs = {'offload_model': True, 'offload_optimizer': True}
+
+    def enter_eval() -> Any:
+        return sync_weights_on_shared_devices(manager, model, sampler, offload_kwargs=offload_kwargs, sleep_level=1)
 
     def exit_eval() -> None:
         """Take the device back for the trainer: sleep the engine, then reload the trainer."""
-        sampler.sleep(level=1)
-        model.reload_to_gpu()
+        reclaim_shared_devices(model, sampler, sleep_level=1)
 
     return GenerativeEval(
         sampler=sampler,
@@ -2340,7 +2377,7 @@ def build_generative_eval(
         datasets=eval_datasets,
         model_id=eval_model_id,
         task_config=task_config,
-        enter=manager.sync_weights,
+        enter=enter_eval,
         exit=exit_eval,
     )
 

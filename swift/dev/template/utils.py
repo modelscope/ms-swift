@@ -8,6 +8,15 @@ from .runtime import get_logger
 
 logger = get_logger()
 
+# DeepSeek-V4.1 template-generated control markers. They are private-use sentinel chars so the
+# literal token boundary encoder can distinguish template controls from same-named message text.
+V41_TOKEN_SENTINELS = {
+    '\ue000': '<think>',
+    '\ue001': '</think>',
+    '\ue002': '\uff5cDSML\uff5c',
+}
+V41_SENTINEL_BY_TOKEN = {value: key for key, value in V41_TOKEN_SENTINELS.items()}
+
 Tool = Dict[str, Union[str, Dict]]
 History = List[Union[Tuple[str, str], List[str]]]
 Message = Dict[str, Union[str, List[Dict[str, Any]], List[int], None]]
@@ -15,6 +24,33 @@ Messages = List[Message]
 Prompt = List[Union[str, List[int], List[str]]]
 Word = Union[str, List[int]]
 Context = Word
+
+
+class ResponseTokens(list):
+    """Exact rollout IDs, marked before a template can turn ordinary text into IDs."""
+
+    __slots__ = ()
+
+    @classmethod
+    def mark_responses(cls, messages: Messages) -> None:
+        for message in messages:
+            if message['role'] != 'assistant':
+                continue
+            content = message['content']
+            if isinstance(content, list) and content and isinstance(content[0], int):
+                message['content'] = cls(content)
+                continue
+            # Consecutive assistant messages can merge into a list of text and weighted ID blocks.
+            for part in content if isinstance(content, list) else [content]:
+                if isinstance(part, dict) and 'token_ids' in part:
+                    part['token_ids'] = cls(part['token_ids'])
+
+    @classmethod
+    def trailing_ids(cls, response):
+        if isinstance(response, list) and response and isinstance(response[-1], dict):
+            response = response[-1]
+        ids = response.get('token_ids') if isinstance(response, dict) else response
+        return ids if isinstance(ids, cls) else None
 
 
 class ContextType:
@@ -276,9 +312,10 @@ def normalize_messages(messages: 'Messages') -> 'Messages':
     ``content`` at encode time (``Template._fold_reasoning_content``). The conversion is idempotent;
     a message may also carry swift's per-message ``loss`` / ``loss_scale``.
     """
+    messages = list(messages)
     normalized: List[Dict[str, Any]] = []
     call_names: Dict[str, str] = {}
-    for message in messages:
+    for index, message in enumerate(messages):
         if message.get('role') != 'assistant':
             # the tool name is only implied by `tool_call_id`; resolve what the agent templates render
             if message.get('role') in {'tool', 'tool_response'} and not message.get('name'):
@@ -291,6 +328,17 @@ def normalize_messages(messages: 'Messages') -> 'Messages':
         if not tool_calls:
             normalized.append(message)
             continue
+        # Canonical tool responses are positional, so align a complete parallel result batch
+        # before the call IDs are discarded. Keep incomplete or ID-less batches as-is.
+        call_order = {call.get('id'): i for i, call in enumerate(tool_calls)}
+        end = index + 1
+        while end < len(messages) and messages[end].get('role') in {'tool', 'tool_response'}:
+            end += 1
+        responses = messages[index + 1:end]
+        if (None not in call_order and len(call_order) == len(tool_calls) == len(responses)
+                and set(call_order) == {response.get('tool_call_id')
+                                        for response in responses}):
+            messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
         for call in tool_calls:
             function = call.get('function', call)
             if call.get('id') and function.get('name'):

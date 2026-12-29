@@ -63,7 +63,7 @@ $$
 --kl_in_reward true
 ```
 
-训练可以参考该[脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/internal/reinforce_plus_plus.sh)
+训练可以参考该[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/reinforce_plus_plus.sh)
 
 ### 重要参数说明
 

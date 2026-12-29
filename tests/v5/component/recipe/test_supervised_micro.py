@@ -215,3 +215,17 @@ def test_15f5_ppo_critic_plans_its_own_device_group():
     grpo = policy_group_requests(
         _configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'])))
     assert 'critic' not in [name for name, _ in grpo]
+
+
+def test_ppo_reference_follows_kl_coef_not_the_critic():
+    """A critic does not force a reference model: only a non-zero KL coefficient does."""
+    from swift.dev.recipe.policy.assembly import policy_group_requests
+
+    with_ref = policy_group_requests(
+        _configs(tuner=None, rl=RLConfig(rl_type='ppo', num_generations=4), reward=RewardConfig(orm=['a'])))
+    without_ref = policy_group_requests(
+        _configs(
+            tuner=None, rl=RLConfig(rl_type='ppo', num_generations=4, kl_coef=0.0), reward=RewardConfig(orm=['a'])))
+    assert 'ref' in [name for name, _ in with_ref]
+    assert 'critic' in [name for name, _ in without_ref]
+    assert 'ref' not in [name for name, _ in without_ref]

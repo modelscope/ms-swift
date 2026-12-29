@@ -104,6 +104,7 @@ def initialize_rft_cluster(
         router_replay_mode=rl_config.router_replay_mode,
         distributed_config=distributed_config,
         template_config=template_config,
+        tuner_config=tuner_config,
     )
     params = rollout_sampling_params(rl_config.max_completion_length, generation_config)
     # One rollout for every generation; under ray an actor on the CPU rollout group, remotely an

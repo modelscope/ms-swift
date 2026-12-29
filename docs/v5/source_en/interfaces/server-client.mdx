@@ -406,15 +406,33 @@ Production deployments need `persistence.mode: redis`, API key authentication, T
 
 ## Efficiency and results: remote versus local
 
-The same training objective does not guarantee the same wall-clock time. HTTP round trips, queuing, server-side shard coordination and checkpoint saving all add overhead. The effective batch of the training service is accounted from actual data distribution and gradient accumulation: after the client-submitted batch is sharded by server dp, the client's `gradient_accumulation_steps` must equal the local dp count times ga to stay aligned, so client parameter values alone cannot be compared. The data in the table below is measured: a 30-step steady-state window for SFT and 15 steps for GRPO.
+**In these single-host tests, Remote and local Ray delivered similar speeds for LoRA training on both 35B models and for sampling on Qwen3.5-4B and Qwen4-35B-A3B.** Both modes used the same hardware model and identical inputs. Both tables show mean times after warm-up. Remote timings include client-server round trips.
 
-| Task | Local ray s/it | remote s/it | Source of overhead |
-|---|---|---|---|
-| Qwen3.5-35B-A3B SFT, LoRA r8α32, 2 GPUs DP | 6.56 | 11.36 | HTTP round trips and server dp2 shard coordination, about 1.65x |
-| Qwen3.5-35B-A3B GRPO, sampler TP2 + trainer FSDP2, 4 GPUs | 19.92 | 27.08 | HTTP round trips for rollout and training requests, about 1.36x |
-| Qwen3.5-4B GRPO, trainer compute segment | 1.12 | 2.25 | This measurement excludes rollout; wall-clock time is dominated by sampling and HTTP waiting |
-| Qwen3.5-35B-A3B router replay, 4 GPUs | 23.77 (R2) | 41.8 (R3, sample 15.46 + forward_only 16.74 + forward_backward 9.24) | R3 exports routing from the sampler; server-side computation measurement |
+### Training speed
 
-Training results are not affected by the speed difference. The final loss of 35B SFT is 0.9624 / 0.9520 under local ray and remote respectively, the median step-by-step relative difference between remote and local is 1.424% and 1.071% at the end, and the final difference between remote and local for 4B SFT is 0.898% after aligning with ga16. The reward of 35B GRPO goes from 0.5625 → 0.95 under local ray and from 0.5875 → 0.9875 under remote, both approaching the 1.0 plateau. The remote reward of 4B GRPO goes from 0.525 → 0.9. The supervised loss of JEV decision drops to the 1e-4 order of magnitude in both forms; for remote only the total wall-clock time was recorded (about 305 seconds for 30 steps, including loading and saving).
+Each test ran one LoRA training session at a time. Step times include the forward and backward passes, optimizer update and metric retrieval. The table shows input per step as `tokens per sample × samples`.
 
-The overhead of the training service comes from the number of round trips of training requests. The more work inside a single request, the smaller the overhead share: larger micro-batches or more samples within `max_steps` amortize it, while token-level or sample-level fine-grained loops do not suit the training service form. See [Performance](../get-started/performance.mdx) and [performance charts](../get-started/performance.mdx) for the curves and their sources.
+| Model | Input per step | Local Ray (s/step) | Remote (s/step) |
+|---|---|---:|---:|
+| Qwen3.5-35B-A3B | 24–125 × 16 | 8.148 | 7.896 |
+| Qwen4-35B-A3B | 2048 × 4 | 3.569 | 3.597 |
+| Qwen3.5-4B | 256 × 4 | 0.447 | 0.496 |
+| Qwen3.5-4B | 1024 × 4 | 0.903 | 0.966 |
+| Qwen3.5-4B | 2048 × 4 | 1.800 | 1.848 |
+
+### Sampling speed
+
+We used vLLM to sample from the base models. Batch timing starts when the client submits the pretokenized inputs and ends when it receives all results. The table shows each batch as `(input tokens → output tokens) × samples`.
+
+| Model | Batch | Local Ray (s/batch) | Remote (s/batch) |
+|---|---|---:|---:|
+| Qwen3.5-4B | (2048 → 2048) × 1 | 12.46 | 12.45 |
+| Qwen3.5-4B | (2048 → 2048) × 4 | 15.74 | 15.83 |
+| Qwen4-35B-A3B | (2048 → 2048) × 1 | 15.14 | 15.16 |
+| Qwen4-35B-A3B | (2048 → 2048) × 4 | 21.36 | 21.49 |
+
+### Training results and usage tips
+
+With matching effective batch sizes and training settings, Remote and local Ray showed similar SFT loss in previous tests. GRPO training rewards increased in both modes. See [Performance and Stability](../get-started/performance.mdx) for details.
+
+When comparing the two modes, use the same number of samples per optimizer update. For short sequences, send more samples per request to reduce round trips if memory permits. Network latency and queueing can affect training speed across hosts or when sharing a server. For tasks that involve sampling, such as GRPO, the sampling engine and generation length also affect overall speed.

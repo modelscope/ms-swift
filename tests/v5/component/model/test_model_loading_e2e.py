@@ -388,6 +388,8 @@ def _asr_loader_directory(tmp_path):
         return _ASR_DIR
     import json
 
+    # Callers pass either tmp_path itself or a subdirectory of it; create it before writing.
+    os.makedirs(tmp_path, exist_ok=True)
     (tmp_path / 'config.json').write_text(json.dumps({'model_type': 'qwen3_asr'}))
     return str(tmp_path)
 

@@ -16,7 +16,7 @@ RM和DPO类算法如ORPO，CPO，SimPO，则需要 $(x,y_w,y_l)$ 格式的数据
 ## GRPO
 [论文arvix](https://arxiv.org/abs/2402.03300)
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/grpo).
 
 ## DPO
 [论文arvix](https://arxiv.org/abs/2305.18290)
@@ -39,8 +39,8 @@ Swift 的 `DPOTrainer` 暂不支持预计算参考模型的 log probabilities。
 
 训练脚本参考
 
-- [DPO脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/dpo).
-- [MPO脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/mpo.sh).
+- [DPO脚本](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/dpo).
+- [MPO脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/mpo.sh).
 
 ## RM
 [论文arvix](https://arxiv.org/abs/2203.02155)
@@ -63,7 +63,7 @@ $
 - $m$: margin项，鼓励模型根据不同难度的样本进行区分，需要数据集中提供`margin`列，默认为0，来自[论文](https://arxiv.org/pdf/2307.09288)
 
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/rm).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/rm).
 
 ## PPO
 [论文arvix](https://arxiv.org/abs/2203.02155)
@@ -106,7 +106,7 @@ RLHF中的PPO(proximal policy optimization)阶段, 涉及到四个模型
 训练脚本
 使用 $(x,y,\text{label})$ 格式数据训练
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/kto.sh).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/kto.sh).
 
 ## CPO
 [论文arvix](https://arxiv.org/abs/2401.08417)
@@ -115,7 +115,7 @@ RLHF中的PPO(proximal policy optimization)阶段, 涉及到四个模型
 - beta：隐含奖励前的系数，默认为0.1
 - cpo_alpha: nll loss系数, 默认为1.0
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/cpo.sh).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/cpo.sh).
 
 ## ORPO
 [论文arvix](https://arxiv.org/abs/2403.07691)
@@ -126,7 +126,7 @@ RLHF中的PPO(proximal policy optimization)阶段, 涉及到四个模型
 
 注意：ORPO使用参数`--beta`传入超参`lambda`
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/orpo.sh).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/orpo.sh).
 
 ## SimPO
 [论文arvix](https://arxiv.org/abs/2405.14734)
@@ -136,4 +136,4 @@ RLHF中的PPO(proximal policy optimization)阶段, 涉及到四个模型
 - simpo_gamma：reward margin项，默认为1.0
 - cpo_alpha: 混合CPO nll loss提高训练稳定性, 默认为1.0, 设置0.0使用原始SimPO算法
 
-训练脚本参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/simpo.sh).
+训练脚本参考[这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/simpo.sh).

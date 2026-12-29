@@ -120,4 +120,19 @@ def patch_nemotron_omni_media(model):
     if not hasattr(model, '_nemotron_omni_original_expand_inputs_for_generation'):
         model._nemotron_omni_original_expand_inputs_for_generation = model._expand_inputs_for_generation
         model._expand_inputs_for_generation = MethodType(_nemotron_omni_expand_inputs_for_generation, model)
+    _coerce_vision_torch_dtype(model)
     return model
+
+
+def _coerce_vision_torch_dtype(model):
+    """The 4.x-era vendored projector does ``pixel_values.to(dtype=vision_model.config.torch_dtype)``.
+
+    transformers 5.x returns ``torch_dtype`` as a string, which ``Tensor.to`` rejects; its setter
+    still accepts a real ``torch.dtype``. Normalize the vision config so the remote code keeps working.
+    """
+    vcfg = getattr(getattr(model, 'vision_model', None), 'config', None)
+    if vcfg is None:
+        return
+    dtype = getattr(vcfg, 'dtype', None)
+    if isinstance(dtype, str):
+        vcfg.torch_dtype = getattr(torch, dtype)

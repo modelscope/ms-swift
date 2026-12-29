@@ -63,4 +63,4 @@ Other hyperparameters in the paper
     --beta 0 # zero kl regularization https://github.com/volcengine/verl/pull/2775#issuecomment-3131807306
 ```
 
-For training, you can refer to [this script](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/internal/gspo.sh).
+For training, you can refer to [this script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/gspo.sh).

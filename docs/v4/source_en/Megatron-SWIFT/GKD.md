@@ -44,6 +44,6 @@ Same as Megatron SFT, use the following parameters to control batch size:
 
 For more parameters, please refer to [Command-line Parameters](./Command-line-parameters.md)
 
-For training scripts, please refer to [Megatron GKD Scripts](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/rlhf/gkd)
+For training scripts, please refer to [Megatron GKD Scripts](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/gkd)
 
-Training script using Teacher Server reference [here](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/rlhf/gkd/teacher_server.sh)
+Training script using Teacher Server reference [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/rlhf/gkd/teacher_server.sh)

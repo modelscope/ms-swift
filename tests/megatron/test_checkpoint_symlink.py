@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import inspect
 import os
 import tempfile
 import types
@@ -35,8 +36,11 @@ class TestAsyncStrategyFallback(unittest.TestCase):
         self.assertEqual(megatron_lm_utils._get_async_strategy_kwargs(False), {})
 
     def test_falls_back_to_mcore_without_nvrx(self):
+        legacy_async_strategy = 'async_strategy' in inspect.signature(
+            megatron_lm_utils.dist_checkpointing.save).parameters
+        expected = {'async_strategy': 'mcore'} if legacy_async_strategy else {}
         with mock.patch('megatron.core.dist_checkpointing.strategies.torch.HAVE_NVRX', False):
-            self.assertEqual(megatron_lm_utils._get_async_strategy_kwargs(True), {'async_strategy': 'mcore'})
+            self.assertEqual(megatron_lm_utils._get_async_strategy_kwargs(True), expected)
 
     def test_keeps_the_default_with_nvrx(self):
         with mock.patch('megatron.core.dist_checkpointing.strategies.torch.HAVE_NVRX', True):
@@ -56,7 +60,8 @@ class TestAsyncSaveSymlink(unittest.TestCase):
         args = types.SimpleNamespace(output_dir=root, async_save=async_save, data_parallel_random_init=False)
 
         dist_checkpointing = mock.MagicMock()
-        dist_checkpointing.save.return_value = request if async_save else None
+        async_save_supported = async_save and M.HAVE_ASYNC_UTILS
+        dist_checkpointing.save.return_value = request if async_save_supported else None
         with mock.patch.object(M, 'unwrap_model', lambda model: model), \
              mock.patch.object(M, '_get_rng_state', dict), \
              mock.patch.object(M, 'get_sharded_sd_metadata', lambda args: {}), \
@@ -76,6 +81,8 @@ class TestAsyncSaveSymlink(unittest.TestCase):
                 async_finalize_fn=partial(update_last_checkpoint_symlink, checkpoint_dir))
         return deferred, request, os.path.join(root, LAST_CHECKPOINT_SYMLINK)
 
+    @unittest.skipUnless(MEGATRON_UNAVAILABLE is None and megatron_lm_utils.HAVE_ASYNC_UTILS,
+                         'async_utils was removed in megatron-core 0.20; async_save is ignored')
     def test_symlink_waits_for_the_asynchronous_save(self):
         deferred, request, link_path = self._save(True)
         self.assertTrue(deferred)
@@ -85,6 +92,14 @@ class TestAsyncSaveSymlink(unittest.TestCase):
         for fn in request.finalize_fns:
             fn()
         self.assertEqual(os.readlink(link_path), 'checkpoint-2')
+
+    @unittest.skipIf(MEGATRON_UNAVAILABLE is None and megatron_lm_utils.HAVE_ASYNC_UTILS,
+                     'async_utils exists; async_save is not downgraded')
+    def test_async_save_without_async_utils_is_synchronous(self):
+        deferred, request, link_path = self._save(True)
+        self.assertFalse(deferred)
+        self.assertEqual(request.finalize_fns, [])
+        self.assertFalse(os.path.lexists(link_path))
 
     def test_synchronous_save_leaves_the_symlink_to_the_caller(self):
         deferred, request, link_path = self._save(False)

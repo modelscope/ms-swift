@@ -13,8 +13,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from swift.infer_engine.protocol import RequestConfig, RolloutOutput
 from swift.megatron.arguments import MegatronArguments
 from swift.megatron.utils import RouterReplayHelper, get_padding_to, set_router_replay_data
-from swift.rl_core.advantage import (compute_advantages, compute_reward_metrics, compute_teacher_kl_per_token,
-                                     expand_advantage_to_per_token, get_local_rollout_values)
+from swift.rl_core.advantage import (compute_advantages, compute_reference_kl_per_token, compute_reward_metrics,
+                                     compute_teacher_kl_per_token, expand_advantage_to_per_token,
+                                     get_local_rollout_values)
 from swift.rl_core.data import GRPOBatch, GRPOSample
 from swift.rl_core.grpo_algorithm import score_completions
 from swift.rl_core.resample import resample_encode_failed_inputs
@@ -1000,8 +1001,7 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         # Only compute KL for loss if kl_in_reward=False (GRPO style)
         # When kl_in_reward=True, KL penalty is already applied to rewards in _compute_advantages
         if self.beta != 0.0 and ref_per_token_logps is not None and not self.kl_in_reward:
-            safe_ratio = torch.clamp(ref_per_token_logps - per_token_logps, min=-20, max=20)
-            per_token_kl = torch.clamp(torch.exp(safe_ratio) - safe_ratio - 1, min=-10, max=10)
+            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
         else:
             per_token_kl = None
 

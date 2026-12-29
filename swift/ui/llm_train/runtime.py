@@ -561,8 +561,7 @@ class Runtime(BaseUI):
     @classmethod
     def start_tb(cls, logging_dir):
         if not is_tensorboard_available():
-            gr.Error(cls.locale('tb_not_found', cls.lang)['value'])
-            return ''
+            raise gr.Error(cls.locale('tb_not_found', cls.lang)['value'])
 
         validated = cls._validate_logging_dir(logging_dir)
         if validated is None:

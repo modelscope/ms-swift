@@ -1206,3 +1206,207 @@ class StartLuxPreprocessor(ScoringPreprocessor):
             if 0 <= idx < len(option_ids):
                 return idx
         raise ValueError(f'{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option id {option_ids}.')
+
+
+class D3Preprocessor(ScoringPreprocessor):
+    """Expand a D3 request into one standard decision row per question (one question per prompt)."""
+
+    fan_out = True
+    MODEL_NAME = 'D3'
+    GOLD_KEYS = ('gold', 'answer', 'label', 'target', 'target_probs')
+    # D3 renders noul options as words, not the base class's bare booleans.
+    NOUL_OPTIONS = ['No / false', 'Yes / true']
+
+    @staticmethod
+    def _describe(value: Any) -> str:
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+    @classmethod
+    def _state_to_text(cls, state: Any) -> str:
+        return '' if state is None else cls._describe(state)
+
+    def preprocess(self, row: Dict[str, Any]) -> List[Dict[str, Any]]:
+        if row.get('messages') is not None and row.get('kinds') is not None:  # Standard decision format.
+            return [row]
+        return super().preprocess(row)
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        raw_questions = row.get('questions')
+        items = self._question_items(raw_questions)
+        if isinstance(raw_questions, dict):
+            # Arrow fills absent question IDs with null when merging object schemas across rows.
+            items = [(qid, q) for qid, q in items if q is not None]
+        if not items:
+            raise ValueError(f'{self.MODEL_NAME} requires a nonempty questions object or list.')
+        questions = []
+        for qid, question in items:
+            if not isinstance(question, dict):
+                raise ValueError(f'{self.MODEL_NAME} question {qid!r} must be an object.')
+            kind = self._normalize_kind(self._first(question, ('type', 'kind')))
+            keys, options = self._options(kind, question)
+            gold = self._lookup_gold(question, row.get('answers'), qid)
+            if isinstance(gold, str) and gold in keys:
+                gold = keys.index(gold)
+            elif isinstance(gold, str) and gold.isdecimal():
+                gold = int(gold)
+            elif isinstance(gold, bool) and kind != 'noul':
+                raise ValueError(f'{self.MODEL_NAME} question {qid!r} only accepts boolean labels for noul.')
+            elif gold is not None and not isinstance(gold, (int, list, tuple)):
+                raise ValueError(f'{self.MODEL_NAME} question {qid!r} has invalid gold {gold!r}.')
+            instruction = self._first(question, ('instructions', 'question'))
+            questions.append({
+                'kind': kind,
+                'question': self._describe(instruction) if instruction else 'Choose the best matching option.',
+                'options': options,
+                'gold': gold,
+            })
+        return row.get('state'), questions
+
+    def _options(self, kind: str, question: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+        criteria = question.get('criteria')
+        if criteria is None and question.get('options') is not None:  # Unified decision schema, in display order.
+            options = question['options']
+            if not isinstance(options, list) or not options:
+                raise ValueError(f'{self.MODEL_NAME} options must be a nonempty list.')
+            texts = [self._option_text(option) for option in options]
+            if kind == 'noul':
+                if options != ['false', 'true']:
+                    raise ValueError(f'{self.MODEL_NAME} noul options must be omitted or exactly ["false", "true"].')
+                return ['false', 'true'], texts
+            if kind == 'score':
+                return [str(i) for i in range(len(texts))], texts
+            return [self._option_key(option, i) for i, option in enumerate(options)], texts
+        if kind == 'choice':
+            if not isinstance(criteria, dict) or not criteria or not all(isinstance(k, str) and k for k in criteria):
+                raise ValueError(f'{self.MODEL_NAME} choice criteria must map nonempty option keys to descriptions.')
+            return list(criteria), [k if v is None else f'{k}: {self._describe(v)}' for k, v in criteria.items()]
+        if kind == 'noul':
+            keys = ['false', 'true']
+            if criteria is None:
+                return keys, self.NOUL_OPTIONS
+            if not isinstance(criteria, dict) or set(criteria).difference(keys):
+                raise ValueError(f'{self.MODEL_NAME} noul criteria may only describe false and true.')
+            return keys, [self._describe(criteria.get(k) or fallback) for k, fallback in zip(keys, self.NOUL_OPTIONS)]
+        if not isinstance(criteria, list) or not criteria:
+            raise ValueError(f'{self.MODEL_NAME} score criteria must be an ordered list of levels.')
+        return [str(i) for i in range(len(criteria))], [self._describe(level) for level in criteria]
+
+
+class OpenJevPreprocessor(ScoringPreprocessor):
+    """Open-Jev: the hub ships one question per row as flat columns, so one record -> one row."""
+
+    STATE_KEYS = ('state_json', 'state')
+    KIND_KEYS = ('kind', 'type')
+    QUESTION_KEYS = ('question', 'prompt')
+    OPTION_KEYS = ('options', 'opts', 'choices')
+    GOLD_KEYS = ('target', 'target_probs', 'gold')
+
+    MODEL_NAME = 'Open-Jev'
+
+    # Every wording a noul option may carry, mapped onto its fixed slot in ``NOUL_OPTIONS``.
+    _NOUL_SYNONYMS = {
+        'true': 'true',
+        'yes': 'true',
+        'y': 'true',
+        '1': 'true',
+        'false': 'false',
+        'no': 'false',
+        'n': 'false',
+        '0': 'false',
+    }
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        raw_state = self._first(row, self.STATE_KEYS, default=None)
+        state = self._decode_state(raw_state) if raw_state is not None else ''
+        kind = self._normalize_kind(self._first(row, self.KIND_KEYS, default=None))
+        question = self._first(row, self.QUESTION_KEYS, default=None)
+        options = self._first(row, self.OPTION_KEYS, default=None)
+        if question is None or not options:
+            raise ValueError(f'{self.MODEL_NAME} record needs a question text and its options; got {row!r}')
+        option_texts = [self._option_text(o) for o in options]
+        gold = self._first(row, self.GOLD_KEYS, default=None)
+        gold = list(gold) if gold is not None else None
+        if kind == 'noul':
+            option_texts, gold = self._normalize_noul(option_texts, gold)
+        out: Dict[str, Any] = {'kind': kind, 'question': question, 'options': option_texts}
+        if gold is not None:
+            out['gold'] = gold
+        return state, [out]
+
+    def _normalize_noul(self,
+                       options: List[str],
+                       gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
+        """Render noul on the fixed ``NOUL_OPTIONS`` slots, each option's probability following its slot"""
+        if gold is not None and len(gold) != len(options):
+            raise ValueError(f'{self.MODEL_NAME} target must have one probability per option; got {len(gold)} for '
+                             f'{options!r}')
+        probs = {self._NOUL_SYNONYMS.get(o.strip().lower()): p for o, p in zip(options, gold or [0.0] * len(options))}
+        if len(options) != len(self.NOUL_OPTIONS) or set(probs) != set(self.NOUL_OPTIONS):
+            raise ValueError(f'{self.MODEL_NAME} noul options must be one true/yes and one false/no wording; '
+                             f'got {options!r}')
+        target = [probs[slot] for slot in self.NOUL_OPTIONS] if gold is not None else None
+        return list(self.NOUL_OPTIONS), target
+
+    @staticmethod
+    def _decode_state(raw: Any) -> Any:
+        """``state_json`` is a JSON encoding of the state: decode it back (string or object)."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+
+    @staticmethod
+    def _state_to_text(state: Any) -> str:
+        """A structured state is rendered as compact JSON so its field names reach the prompt."""
+        if isinstance(state, str):
+            return state
+        if state is None:
+            return ''
+        return json.dumps(state, ensure_ascii=False)
+
+
+class SweDecisionPreprocessor(ScoringPreprocessor):
+    """SWE-Decision: one record -> one choice question whose options keep the record's display order,
+    labelled with the ensemble's per-option probability distribution."""
+
+    MODEL_NAME = 'SWE-Decision'
+    TASKS = ('routing', 'programming')
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        task = row.get('task')
+        if task not in self.TASKS:
+            raise ValueError(f'{self.MODEL_NAME} task must be one of {self.TASKS}, got {task!r}.')
+        env, objective = row.get('env'), row.get('objective')
+        if not isinstance(env, str) or not isinstance(objective, str):
+            raise ValueError(
+                f'{self.MODEL_NAME} requires string env and objective columns, got env={type(env).__name__}, '
+                f'objective={type(objective).__name__}.')
+        options = row.get('options')
+        if not isinstance(options, (list, tuple)) or not options:
+            raise ValueError(f'{self.MODEL_NAME} options must be a nonempty list of {{id, text}} objects.')
+        ids, texts = [], []
+        for option in options:
+            if not isinstance(option, dict) or option.get('id') is None or option.get('text') is None:
+                raise ValueError(f'{self.MODEL_NAME} option {option!r} needs an id and a text.')
+            ids.append(str(option['id']))
+            texts.append(str(option['text']))
+
+        target = row.get('target')
+        gold = None
+        if target is not None:
+            # The Arrow JSON column arrives decoded as a dict, or as its JSON text.
+            if isinstance(target, str):
+                target = json.loads(target)
+            missing = [option_id for option_id in ids if option_id not in target]
+            if missing:
+                raise ValueError(f'{self.MODEL_NAME} target {target!r} has no probability for option(s) {missing}.')
+            # The target is keyed by option id: follow the option order, not the dict's.
+            gold = [float(target[option_id]) for option_id in ids]
+        return env, [{
+            'kind': 'choice',
+            'question': objective,
+            'options': texts,
+            'gold': gold,
+        }]

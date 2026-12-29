@@ -40,6 +40,7 @@ class PreferenceConverter(ResponseConverter):
 
     def convert(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.apply_aliases(row)
+        has_chosen = 'chosen' in row
         chosen = self._recover_message_list(row.pop('chosen', None))
         rejected = self._recover_message_list(row.pop('rejected', None))
 
@@ -59,7 +60,9 @@ class PreferenceConverter(ResponseConverter):
             return self._messages_side().convert(row)
         # chosen is a bare reply: the response converter (this class's own base) assembles it with
         # the shared query turn and folds a rejected_response string into place.
-        row['response'] = chosen
+        # A rejected column alone also selects this converter. Keep the existing response in that case.
+        if has_chosen:
+            row['response'] = chosen
         return super().convert(row)
 
     def _messages_side(self) -> OpenAIConverter:
@@ -86,8 +89,7 @@ class PreferenceConverter(ResponseConverter):
                 return list(parsed)
         return value
 
-    @classmethod
-    def _is_message_list(cls, value: Any) -> bool:
-        """Whether ``value`` is a list of role/from-bearing message dicts rather than a bare reply."""
+    def _is_message_list(self, value: Any) -> bool:
+        """Whether ``value`` is a dialogue using the configured role keys rather than a bare reply."""
         return (isinstance(value, (list, tuple)) and len(value) > 0 and all(isinstance(m, dict) for m in value)
-                and any(key in value[0] for key in OpenAIConverter.ROLE_KEYS))
+                and any(key in value[0] for key in self._messages_side().role_keys))

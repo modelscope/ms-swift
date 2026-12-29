@@ -9,6 +9,7 @@ from swift.dev.webui.component import ComponentError
 from swift.dev.webui.components.data import DataloaderComponent, StreamingDriverComponent
 from swift.dev.webui.components.resources import ApiEndpointComponent
 from swift.dev.webui.components.training import CheckpointStage, WeightSyncStage
+from tests.v5.webui import webui_dir
 
 
 def test_api_endpoint_reads_its_key_from_the_named_env_var(monkeypatch):
@@ -129,14 +130,14 @@ def test_checkpoint_default_location_is_one_spelling_shared_with_the_presets(tmp
     assert 'model_id' not in CheckpointStage('ck', {}).invoke({'model': bare}, [])['artifact']
 
     # the frontend presets spell no path for the merge: it reads the wired checkpoint artifact
-    presets = Path(__file__).resolve().parents[4] / 'ms-webui' / 'webui' / 'src' / 'pages' / 'workflow' / 'presets.ts'
+    presets = webui_dir() / 'src' / 'pages' / 'workflow' / 'presets.ts'
     if presets.is_file():  # not a skip: a sibling checkout is not something this test may stay silent about
         import re
 
         text = presets.read_text()
         assert 'output/checkpoints' not in text, 'presets.ts spells the checkpoint path by hand again'
         assert "'merge_config'" not in text, 'presets.ts spells the merge inputs by hand again'
-        # ms-webui 3c00b4e folded the inline merge nodes into one shared helper
+        # trainbench folded the inline merge nodes into one shared helper
         # (`const merge = (id) => ({ id, type: 'merge' })`, no params); check the merge nodes
         # semantically: one helper spells them all, and every preset reaches it exactly once.
         helper = re.search(r'const merge\s*=\s*\([^)]*\)\s*(?::\s*Spec\s*)?=>\s*\(\{(.*?)\}\)', text, re.S)

@@ -192,9 +192,23 @@ def test_set_load_kwarg_rejects_disagreement():
 
 
 def _fake_loader_returning(config):
-    """A ModelLoader stand-in whose build hooks hand back a real HF config object."""
-    loader = SimpleNamespace(build_config=lambda model, **kw: config, process_config=lambda cfg: cfg)
-    return loader
+    """A ModelLoader stand-in whose build hooks hand back a real HF config object.
+
+    It subclasses ModelLoader rather than duck-typing it: ``_build_hf_config`` calls
+    ``type(loader)._compat_rope_scaling``, a family hook the base class carries, so a bare
+    namespace would not have it.
+    """
+    from swift.dev.model.loader.base import ModelLoader
+
+    class _FakeLoader(ModelLoader):
+
+        def build_config(self, model_dir, **kwargs):
+            return config
+
+        def process_config(self, cfg):
+            return cfg
+
+    return _FakeLoader(None)  # model_info describes a checkpoint; these hooks never read it
 
 
 def test_rope_scaling_name_maps_to_type_dict():

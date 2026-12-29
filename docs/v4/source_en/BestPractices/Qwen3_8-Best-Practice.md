@@ -232,7 +232,7 @@ print()
 # I am an artificial intelligence assistant named swift-robot, trained by swift. I am designed to understand and generate natural language text in order to provide information, answer questions, and engage in conversation with humans. How can I assist you?
 ```
 
-For an example of training MoE using the transformers backend, refer to: https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/transformers.sh
+For an example of training MoE using the transformers backend, refer to: https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/transformers.sh
 
 ### MoE Models
 
@@ -314,13 +314,13 @@ USE_SWIFT_V5=0 swift infer \
 ```
 
 Tips for training Qwen3.5 with Megatron-SWIFT:
-- Full parameter training: Refer to [this example](https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/packing.sh).
+- Full parameter training: Refer to [this example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/packing.sh).
 - CP support: CP training for GDN is supported. Additionally, the megatron-core [dev branch](https://github.com/NVIDIA/Megatron-LM/tree/dev) needs to be installed (mcore-bridge does not track `main`).
 - Transformers/FSDP packing validation: Qwen3.5-4B has completed 300 training steps on 8 Atlas 900 A2 cards with LoRA, BF16, `alpaca-gpt4-data-zh`, `packing=true`, `max_length=512`, per-device batch size 1, and gradient accumulation 1. Loss and grad norm remained finite throughout, and a checkpoint was saved successfully. Under the same configuration, the NPU loss trend aligned with the GPU reference.
-- Support for padding_free/packing: Packing can improve training speed. Refer to [this example](https://github.com/modelscope/ms-swift/tree/main/examples/models/qwen3_5/packing.sh).
+- Support for padding_free/packing: Packing can improve training speed. Refer to [this example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/packing.sh).
   - Qwen3-Next Megatron GatedDeltaNet support originates from [this PR](https://github.com/modelscope/mcore-bridge/pull/76).
 - apply_wd_to_qk_layernorm: Apply weight decay to qk layernorm. Default is False.
-- Regarding FP8 training: refer to [this example](https://github.com/modelscope/ms-swift/blob/main/examples/models/qwen3_5/fp8.sh), and set the parameter `--linear_decoupled_in_proj true` to decouple `in_proj` into `in_proj_qkvz` and `in_proj_ba`, where `in_proj_ba` is still trained in original precision.
+- Regarding FP8 training: refer to [this example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/models/qwen3_5/fp8.sh), and set the parameter `--linear_decoupled_in_proj true` to decouple `in_proj` into `in_proj_qkvz` and `in_proj_ba`, where `in_proj_ba` is still trained in original precision.
 
 
 ## Reinforcement Learning (RL)
@@ -330,7 +330,7 @@ Using Qwen3.5-2B as an example, we demonstrate GRPO and GKD training on the [GSM
 ### GRPO
 
 #### Dense Model
-Full-parameter training with GRPO, using `gsm8k_accuracy` and `gsm8k_format` as reward functions. See [gsm8k_plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/gsm8k/gsm8k_plugin.py) for the reward implementation.
+Full-parameter training with GRPO, using `gsm8k_accuracy` and `gsm8k_format` as reward functions. See [gsm8k_plugin.py](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/gsm8k/gsm8k_plugin.py) for the reward implementation.
 
 ```shell
 SYSTEM_PROMPT="""You are a helpful math assistant. Solve the problem step by step and put your final answer within \\boxed{}."""

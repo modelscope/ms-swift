@@ -399,6 +399,8 @@ D3-Flash 使用通用 JSONL 加载器。每行包含一个 `state` 和一个 `qu
 
 ms-swift 为每个已接入模型提供训练脚本 `examples/v4/train/decision/<model_type>.sh`（使用**本地 mini 数据集**，无需联网下载），通过 `--external_plugins examples/v4/train/decision/dataset.py --dataset <model_type>_decision` 加载本地数据；同时支持使用**远程数据集**（`--dataset open_jev_<model_type>:all`，需在线下载 Open-Jev 语料）。两种方式仅数据来源不同，其余参数完全一致，详见[数据集](#数据集)章节。各模型的完整可运行命令（含 `--adapters` 路径获取、头制品环境变量导出等）见对应脚本。
 
+通用数据集不绑定模型：[SWE-Decision](https://modelscope.cn/datasets/uchicagobooth/SWE-Decision)（17.26M 条、压缩后 15 GiB，`routing` 与 `programming` 两个任务）以 `--dataset swe_decision:programming` 或 `--dataset swe_decision:routing` 加载，`swe_decision_val` / `swe_decision_test` 为其 validation / test 切分；每条记录转为一道 `choice` 题，标签是多模型集成给出的逐选项概率。配套脚本 `examples/v4/train/decision/swe_decision.sh` 以 `--model_type generic_decision` 在任意因果 LM 上训练；请用 `--streaming true` 读取，`#N` 只在流式模式下限制保留的行数；hub 上所有分片都以 `programming` 命名，`routing` 行靠 `task` 列过滤得到，流式取前几条 `routing` 也要先扫过大量 `programming` 行。
+
 ### 命令骨架
 
 所有 decision 模型共用同一条命令骨架——`--model` / `--model_type` / `--loss_type` 的取值见[支持模型](#支持模型)表格：

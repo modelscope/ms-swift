@@ -1,6 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import numpy as np
+import torch
 from transformers import EvalPrediction
+from transformers.trainer_pt_utils import nested_numpify
 from typing import Dict
 
 from swift.utils import get_logger
@@ -20,8 +22,8 @@ class RerankerMetrics(EvalMetrics, Metric):
         self.add_state('labels', default_factory=list)
 
     def update(self, logits, labels):
-        self.logits.append(logits.cpu().numpy())
-        self.labels.append(labels.cpu().numpy())
+        self.logits.append(nested_numpify(logits))
+        self.labels.append(nested_numpify(labels))
 
     def compute(self):
         predictions = np.concatenate(self.logits) if self.logits else np.array([])
@@ -62,11 +64,11 @@ class RerankerMetrics(EvalMetrics, Metric):
         Returns:
             dict: Dictionary containing per-query MRR and NDCG scores
         """
-        # Convert to numpy if needed
-        if hasattr(logits, 'numpy'):
-            logits = logits.numpy()
-        if hasattr(labels, 'numpy'):
-            labels = labels.numpy()
+        # Match Trainer's CPU conversion, including its bfloat16 to float32 promotion.
+        if isinstance(logits, torch.Tensor):
+            logits = nested_numpify(logits)
+        if isinstance(labels, torch.Tensor):
+            labels = nested_numpify(labels)
 
         logits = np.array(logits).flatten()
         labels = np.array(labels).flatten()

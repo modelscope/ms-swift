@@ -302,11 +302,18 @@ class TrainStepStage(StageComponent):
             # ``sampling_params.temperature``); the graph validator keeps it equal to the sampler's.
             task_kwargs['temperature'] = temperature
         optimizer_steps = 0
+        metrics = None
         if backend_owns_gradient_accumulation(model):
             # Megatron slices one update batch and accumulates its gradients in forward_backward.
             model.forward_backward(
-                inputs=features, loss_key=loss_key, micro_batch_size=micro or None, **task_kwargs, **loss_kwargs)
-            model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=1)
+                inputs=features,
+                loss_key=loss_key,
+                micro_batch_size=micro or None,
+                return_outputs=False,
+                **task_kwargs,
+                **loss_kwargs)
+            metrics = model.clip_grad_and_step(
+                max_grad_norm=max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
             optimizer_steps = 1
         else:
             bounds = [(start, min(start + micro, len(features))) for start in range(0, len(features), micro)]
@@ -320,14 +327,22 @@ class TrainStepStage(StageComponent):
                     inputs=features[start:stop],
                     loss_key=loss_key,
                     gradient_accumulation_steps=ga,
+                    return_outputs=False,
                     **task_kwargs,
                     **mini_kwargs)
-                model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga)
                 if is_grad_sync_boundary(self._micro_step, ga):
                     optimizer_steps += 1
+                    metrics = model.clip_grad_and_step(
+                        max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga, return_metrics=True)
+                else:
+                    model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga)
         metric_row = None
+        if metrics is not None:
+            # The clip result carries the step's failure (including a failed forward/backward
+            # dependency); surface it instead of mistaking it for a metric read error.
+            metric_row = metrics.result() if callable(getattr(metrics, 'result', None)) else metrics
         metric = getattr(model, 'calculate_metric', None)
-        if callable(metric):
+        if metric_row is None and callable(metric):
             try:
                 metric_row = metric(True)
             except Exception as exc:  # noqa

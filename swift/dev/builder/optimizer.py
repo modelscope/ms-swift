@@ -255,6 +255,10 @@ def configure_optimizer(model: TrainableModel,
         opt_kwargs['eps'] = cfg.adam_epsilon
     # Name-specific constructor args (fused / Adafactor flags) -- see naming._OPTIM_EXTRA_KWARGS.
     opt_kwargs.update(extra_kwargs)
+    # FSDP2 parameters are DTensors: the fused CUDA AdamW kernel falls into per-child sharding propagation,
+    # superlinear on many-expert MoE (~16k tensors). Drop fused so foreach runs; an explicit fused still wins.
+    if distributed_config is not None and distributed_config.fsdp and opt_kwargs.get('fused'):
+        opt_kwargs['fused'] = False
     # MuonClip/GaLore read their knobs off the param groups, which would override constructor args;
     # merge optim_args into the config instead (Galore maps by constructor key, not field name).
     parsed_optim_args = parse_optim_args(cfg.optim_args)

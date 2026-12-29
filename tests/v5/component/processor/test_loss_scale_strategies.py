@@ -107,3 +107,35 @@ class TestFamilyStrategies:
             get_loss_scale('bogus')
         with pytest.raises(ValueError, match='Unknown loss_scale segment'):
             get_loss_scale('default+')  # trailing '+': an empty segment is unknown too
+
+
+class TestStartAnchoredRegex:
+    """Start-anchored patterns (e.g. ``ignore_empty_think``) only apply to the first response segment."""
+
+    def test_non_initial_think_close_is_not_masked(self):
+        body = [[101, 102], '</think>', [103]]
+        contexts = ['<think>', body]
+        types = [ContextType.OTHER, ContextType.RESPONSE]
+        messages = [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': body}]
+        out_ctx, out_scale = get_loss_scale('default+ignore_empty_think')(contexts, types, messages)
+        assert out_scale[out_ctx.index('</think>')] == 1.0
+        assert out_scale[out_ctx.index([103])] == 1.0
+
+    def test_initial_empty_think_is_still_masked(self):
+        body = ['</think>', [103]]
+        contexts = ['<think>', body]
+        types = [ContextType.OTHER, ContextType.RESPONSE]
+        messages = [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': body}]
+        out_ctx, out_scale = get_loss_scale('default+ignore_empty_think')(contexts, types, messages)
+        assert out_scale[out_ctx.index('</think>')] == 0.0
+        assert out_scale[out_ctx.index([103])] == 1.0
+
+    def test_concat_respects_initial_boundary(self):
+        out_ctx, out_scale = get_loss_scale('hermes+ignore_empty_think').get_loss_scale(
+            '<tool_call>foo</tool_call></think>')
+        assert out_ctx == ['<tool_call>foo</tool_call>', '</think>']
+        assert out_scale == [2.0, 1.0]
+        out_ctx, out_scale = get_loss_scale('hermes+ignore_empty_think').get_loss_scale(
+            '</think><tool_call>foo</tool_call>')
+        assert out_ctx == ['</think>', '<tool_call>foo</tool_call>']
+        assert out_scale == [0.0, 2.0]

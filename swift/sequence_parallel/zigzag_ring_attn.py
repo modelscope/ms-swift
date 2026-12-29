@@ -38,7 +38,6 @@ def get_half_index(cu_seqlens, *, front: bool):
     return index
 
 
-@torch.jit.script
 def get_half_lse(lse, cu_seqlens, *, front: bool):
     """Get half of the lse
 
@@ -51,8 +50,7 @@ def get_half_lse(lse, cu_seqlens, *, front: bool):
         The filtered lse with the same shape as lse
     """
     # Vector index construction has fixed overhead; use it only for sufficiently packed inputs.
-    _LSE_VEC_PATH_MIN_NUMEL = torch.jit.annotate(int, 9)
-    if cu_seqlens.numel() >= _LSE_VEC_PATH_MIN_NUMEL:
+    if cu_seqlens.numel() >= 9:
         cu_seqlens = cu_seqlens.to(device=lse.device, dtype=torch.long)
         lengths = cu_seqlens[1:] - cu_seqlens[:-1]
         half_lengths = lengths // 2
@@ -81,6 +79,13 @@ def get_half_lse(lse, cu_seqlens, *, front: bool):
             start += (end - start) // 2
         new_lse[:, new_start:new_end] = lse[:, start:end]
     return new_lse
+
+
+# TorchScript is unavailable on newer PyTorch versions. Keep the compiled
+# helper on versions that still expose it, and let compilation errors surface.
+_jit_script = getattr(getattr(torch, 'jit', None), 'script', None)
+if _jit_script is not None:
+    get_half_lse = _jit_script(get_half_lse)
 
 
 def update_out_and_lse(out, lse, block_out, block_lse):

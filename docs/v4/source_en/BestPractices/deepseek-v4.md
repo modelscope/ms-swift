@@ -1,9 +1,11 @@
 # DeepSeek-V4 Training Support
 
 
-Megatron-SWIFT currently supports fine-tuning and RL for DeepSeek-V4, including features such as MTP and FP8. (FP4 blockwise training is not yet supported; FP4 weights are automatically converted to FP8/BF16 when loaded.)
+Megatron-SWIFT currently supports fine-tuning and RL for DeepSeek-V4, including FP8. (FP4 blockwise training is not yet supported; FP4 weights are automatically converted to FP8/BF16 when loaded.)
 
-You need the Megatron-Core `dev` branch or the 0.20 release, together with the latest `mcore-bridge` and `ms-swift`.
+The DeepSeek-V4 backbone supports the Megatron-Core `dev` branch or the 0.20 release; standard mHC MTP requires the `dev` branch. V4-Flash stores a DSpark draft stack under `mtp.*`, not standard MTP weights, so do not set `mtp_num_layers` for it.
+
+You need the latest `mcore-bridge` and `ms-swift`.
 
 ```shell
 pip install git+https://github.com/NVIDIA/Megatron-LM.git@dev
@@ -108,7 +110,6 @@ if __name__ == '__main__':
             pipeline_model_parallel_layout='Et*3|t*1mL',
             pipeline_model_parallel_size=2,
             expert_model_parallel_size=2,
-            mtp_num_layers=1,
             test_convert_precision=True,
         ))
 ```
@@ -202,7 +203,7 @@ Tips:
 --cp_partition_mode contiguous \
 ```
 - TP is not supported for now, pending support from Megatron-Core.
-- FP8 training: you can enable FP8 training and save the weights in FP8 by setting the parameters below. Full-parameter training is recommended. If you want to use LoRA + FP8, you should save only the LoRA weights (set `--merge_lora false`) and perform Merge-LoRA against the BF16 weights (FP8 has limited precision and the LoRA delta would be rounded to 0). See [this example](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/fp8/lora.sh).
+- FP8 training: you can enable FP8 training and save the weights in FP8 by setting the parameters below. Full-parameter training is recommended. If you want to use LoRA + FP8, you should save only the LoRA weights (set `--merge_lora false`) and perform Merge-LoRA against the BF16 weights (FP8 has limited precision and the LoRA delta would be rounded to 0). See [this example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/fp8/lora.sh).
 ```
 --fp8_recipe blockwise \
 --fp8_format e4m3 \

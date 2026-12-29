@@ -54,7 +54,7 @@ register_template(
         is_thinking=True,
         thinking_prefix='<think>',
         non_thinking_prefix='<think></think>',
-        train_final_think_block='',
+        train_final_think_block='<think></think>',
         default_enable_thinking=True,
         agent_template='ling3',
     ))

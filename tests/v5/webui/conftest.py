@@ -9,11 +9,13 @@ import pytest
 import sys
 from pathlib import Path
 
+from tests.v5.webui import webui_dir
+
 #: The nested twinkle checkout this repo carries (sibling of swift/).
 _TWINKLE_SRC = Path(__file__).resolve().parents[3] / 'twinkle' / 'src'
 
 #: The webui frontend package whose node_modules holds esbuild.
-_WEBUI_DIR = Path(__file__).resolve().parents[4] / 'web-ui-v5' / 'webui'
+_WEBUI_DIR = webui_dir()
 
 
 def _twinkle_resolves() -> bool:

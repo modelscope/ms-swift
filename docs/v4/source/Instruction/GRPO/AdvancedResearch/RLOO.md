@@ -72,7 +72,7 @@ $$
 --kl_in_reward true         # 将 KL 散度项整合到奖励中（RLOO 默认方式）
 ```
 
-训练可以参考该[脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/internal/rloo.sh)
+训练可以参考该[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/rloo.sh)
 
 ### 重要参数说明
 

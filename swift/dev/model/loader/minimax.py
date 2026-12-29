@@ -14,7 +14,7 @@ class MinimaxM2Loader(ModelLoader):
     model_cls = 'transformers:AutoModelForCausalLM'
     architectures = ['MiniMaxM2ForCausalLM']
     template = 'minimax_m2'
-    requires = ['transformers==4.57.1']
+    requires = ['transformers>=4.57.1']
     models = [('MiniMax/MiniMax-M2', 'MiniMaxAI/MiniMax-M2')]
 
 
@@ -85,6 +85,7 @@ class MiniMaxVLLoader(ModelLoader):
     trust_remote_code = True
     architectures = ['MiniMaxVL01ForConditionalGeneration']
     template = 'minimax_vl'
+    requires = ['transformers<5']
     tags = ['vision']
     is_multimodal = True
     is_moe = True
@@ -99,8 +100,62 @@ class MiniMaxVLLoader(ModelLoader):
         )
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
+        # Remote MiniMaxVL01ForConditionalGeneration.__init__(self, config) takes no dtype kwarg (4.x forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
         with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
+
+    def process_model(self, model):
+        model = super().process_model(model)
+        self._patch_lightning_attention_training(model)
+        return model
+
+    @staticmethod
+    def _patch_lightning_attention_training(model):
+        # Two remote-code training gaps: LightningAttention.forward returns None in training (route it through
+        # inference()'s differentiable block-decay path), and the checkpointing call drops slope_rate (restore it).
+        import torch
+        import types
+
+        text_model = next((m for m in model.modules() if type(m).__name__ == 'MiniMaxText01Model'), None)
+        slopes = getattr(text_model, 'slopes', None)
+        if text_model is not None and isinstance(slopes, torch.Tensor):
+            layers = text_model.layers
+            n = len(layers)
+            for idx, layer in enumerate(layers):
+                factor = (1 - idx / (n - 1) + 1e-5) if n > 1 else 1.0
+                attn = getattr(layer, 'self_attn', None)
+                if attn is not None:
+                    attn._slope_rate_override = (slopes.to(torch.float32) * factor).detach()
+
+        for module in model.modules():
+            if type(module).__name__ != 'MiniMaxText01LightningAttention':
+                continue
+
+            def _forward(self,
+                         hidden_states,
+                         attn_mask=None,
+                         output_attentions=False,
+                         past_key_value=None,
+                         use_cache=False,
+                         slope_rate=None,
+                         **kwargs):
+                if slope_rate is None:
+                    slope_rate = getattr(self, '_slope_rate_override', None)
+                    if slope_rate is not None:
+                        slope_rate = slope_rate.to(hidden_states.device)
+                return self.inference(hidden_states, attn_mask, output_attentions, past_key_value, use_cache,
+                                      slope_rate)
+
+            module.forward = types.MethodType(_forward, module)
+
+    def process_config(self, config):
+        config = super().process_config(config)
+        # The remote _supports_sdpa property reads self.language_model, unset during 5.x __init__'s attn probe;
+        # eager skips that probe, and an explicit flash request still wins (written after this).
+        if getattr(config, '_attn_implementation', None) in (None, 'sdpa'):
+            config._attn_implementation = 'eager'
+        return config
 
     def build_processor(self, model_dir: str, config, **kwargs):
         from transformers.dynamic_module_utils import get_class_from_dynamic_module

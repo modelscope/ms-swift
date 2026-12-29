@@ -13,7 +13,7 @@ def test_single_image_train_grid_count(tpl):
     pytest.importorskip(
         'keye_vl_utils',
         reason='ENV: keye_vl_utils absent (ModuleNotFoundError at mllm.py:307 / kwai.py:31); '
-        'no install allowed. Registered BLOCKED in VERDICT.md.',
+        'no install allowed in this environment.',
     )
     from PIL import Image
 

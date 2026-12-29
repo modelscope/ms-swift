@@ -74,6 +74,21 @@ def _distributed_worker(rank, rendezvous):
 
 class TestRerankerMetrics(unittest.TestCase):
 
+    def test_bfloat16_scores(self):
+        metric = RerankerMetrics(None, None)
+        logits = torch.tensor([0.125, 0.875, 0.25, 0.75, 0.375], dtype=torch.bfloat16)
+        labels = torch.tensor([1, 0, 0, 1, 0])
+        prediction = EvalPrediction(predictions=logits, label_ids=labels)
+        with self.subTest(path='update'):
+            metric.update(logits, labels)
+            result = metric.compute()
+            self.assertAlmostEqual(result['mrr'], 2 / 3)
+            self.assertAlmostEqual(result['ndcg'], 0.75)
+        with self.subTest(path='compute_metrics'):
+            result = metric.compute_metrics(prediction)
+            self.assertAlmostEqual(result['mrr'], 2 / 3)
+            self.assertAlmostEqual(result['ndcg'], 0.75)
+
     def test_local_metrics_and_reset(self):
         metric = RerankerMetrics(None, None)
         _update_ranks(metric, [2, 3, 1])

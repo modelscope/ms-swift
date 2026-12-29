@@ -30,11 +30,11 @@ def test_arrow_store_honours_streaming(tmp_path):
     loader = _StoreOnly(DatasetInfo(dataset=str(store), source='path'))
     subset = SimpleNamespace(subset='main')
 
-    streamed = loader.build_dataset(subset, 'train', streaming=True)
+    streamed = loader.load_split(subset, 'train', streaming=True)
     assert isinstance(streamed, IterableDataset)
     assert [row['messages'][0]['content'] for row in streamed] == ['q0', 'q1', 'q2']
     # without the flag the same store is still a table
-    assert isinstance(loader.build_dataset(subset, 'train'), HfDataset)
+    assert isinstance(loader.load_split(subset, 'train'), HfDataset)
 
 
 # --- import_cls lazy 'module:attr' spec -------------------------------------------------------

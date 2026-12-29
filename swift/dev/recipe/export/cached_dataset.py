@@ -93,7 +93,7 @@ class CachedDatasetExporter(Recipe):
                            'their vision tensors. Leave store_fields=None (keep all columns) for a safe cache.')
 
     def _load_raw(self) -> tuple:
-        """Load train (+val) exactly as build_dataset does (same kwargs, same split semantics)."""
+        """Load train (+val) exactly as build_dataloaders does (same kwargs, same split semantics)."""
         from swift.dev.builder.dataset import _load_kwargs
         from swift.dev.dataset import load_dataset
 
@@ -147,7 +147,7 @@ class CachedDatasetExporter(Recipe):
             mode=encode_mode,
             num_proc=self.dataset_config.dataset_num_proc,
             strict=self.dataset_config.strict,
-            materialize=self.store_encoded,
+            measure_only=not self.store_encoded,
             data_seed=self.dataset_config.data_seed)
         path = store_path(os.path.join(self.output_dir, name), self.store_format)
         write_dataset_store(enc, path, backend=self.store_format, fields=self.store_fields)

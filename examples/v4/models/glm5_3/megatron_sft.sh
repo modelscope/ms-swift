@@ -2,12 +2,14 @@ export USE_SWIFT_V5=0
 # transformers >= 5.16.1
 # pip install -U transformers
 
-# megatron dev
-# pip install git+https://github.com/NVIDIA/Megatron-LM.git@dev
+# megatron-core 0.21
+# pip install "megatron-core>=0.21,<0.22"
 
 # mcore-bridge main
 # pip install git+https://github.com/modelscope/mcore-bridge.git
 #
+# Apply the GLM-5.3 compatibility patch to the installed megatron-core 0.21 before training
+# (the command below is idempotent).
 # To train the checkpoint's MTP head, change `--mtp_num_layers 0` below to
 # `--mtp_num_layers 1` and add `--mtp_loss_scaling_factor 0.1`.
 

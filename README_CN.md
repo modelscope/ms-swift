@@ -260,6 +260,8 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 
 下面的表格与命令模板涵盖训练、推理、部署和导出。每条命令都以 `USE_SWIFT_V5=1` 开头，无需执行 `export`。将模型与数据集 ID 替换为受支持的资源，并在 `...` 处补充任务参数。完整脚本见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
 
+v5 和 v4 的 GPU/NPU 采集配置见[训练性能采集](docs/v5/source_zh/interfaces/profiling.mdx)。
+
 ### 训练
 
 按下表选择训练方法。后端、并行与启动选项见[命令行指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/cli/)。
@@ -467,6 +469,11 @@ swift export \
 ```
 
 ## 🤝 参与贡献
+
+ms-swift 5.0 的开发与维护得益于不同开源技术团队成员组成的**开源协作小组（Open Workshop）**与社区开发者的共同支持，核心参与方包括：
+- [ModelScope](https://modelscope.cn/home) 开源社区项目组
+- [招商银行](https://www.cmbchina.com/) 开源技术团队
+- 各算力硬件团队技术人员
 
 欢迎参与贡献。开发环境、issue 要求与测试流程见 [CONTRIBUTING_CN.md](CONTRIBUTING_CN.md)。AI 辅助贡献还须遵守 [`AGENTS.md`](AGENTS.md)，由贡献者本人审阅改动并提交 PR。
 

@@ -1,14 +1,15 @@
 import os
+import pytest
 
 os.environ['SWIFT_DEBUG'] = '1'
 
-MODEL = 'meta-models/Muse-Glimmer-30B'
+MODELS = ['meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-1.5-30B']
 
 
-def _get_processor_template():
+def _get_processor_template(model_id):
     from swift.model import get_model_processor
     from swift.template import get_template
-    _, processor = get_model_processor(MODEL, load_model=False)
+    _, processor = get_model_processor(model_id, load_model=False)
     return processor, get_template(processor)
 
 
@@ -16,10 +17,11 @@ def _hf_text(processor, messages):
     return processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
 
 
-def test_text():
+@pytest.mark.parametrize('model_id', MODELS)
+def test_text(model_id):
     """The rendered text must match chat_template.jinja byte for byte."""
     from swift import InferRequest
-    processor, template = _get_processor_template()
+    processor, template = _get_processor_template(model_id)
     cases = [
         [{
             'role': 'user',
@@ -48,12 +50,13 @@ def test_text():
         assert processor.tokenizer.decode(encoded['input_ids']) == _hf_text(processor, messages)
 
 
-def test_image():
+@pytest.mark.parametrize('model_id', MODELS)
+def test_image(model_id):
     """`<|patch|>` expansion, pixel_values and image_grid_thw must match the HF processor."""
     from PIL import Image
 
     from swift import InferRequest
-    processor, template = _get_processor_template()
+    processor, template = _get_processor_template(model_id)
     images = [Image.new('RGB', (112, 112), (255, 0, 0)), Image.new('RGB', (224, 168), (0, 128, 255))]
     for n in (1, 2):
         imgs = images[:n]
@@ -71,12 +74,13 @@ def test_image():
         assert (ref['image_grid_thw'] == encoded['image_grid_thw']).all()
 
 
-def test_video():
+@pytest.mark.parametrize('model_id', MODELS)
+def test_video(model_id):
     """Videos interleave per-frame timestamps and separators; metadata must not leak downstream."""
     import numpy as np
 
     from swift import InferRequest
-    processor, template = _get_processor_template()
+    processor, template = _get_processor_template(model_id)
     video = np.stack([np.full((112, 112, 3), t * 30, dtype=np.uint8) for t in range(8)])
     content = [{'type': 'video', 'video': video}, {'type': 'text', 'text': 'Describe'}]
     text = _hf_text(processor, [{'role': 'user', 'content': content}])
@@ -87,6 +91,7 @@ def test_video():
 
 
 if __name__ == '__main__':
-    test_text()
-    test_image()
-    test_video()
+    for _model_id in MODELS:
+        test_text(_model_id)
+        test_image(_model_id)
+        test_video(_model_id)

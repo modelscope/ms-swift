@@ -3,6 +3,7 @@ import math
 import numpy as np
 import torch
 import transformers
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import partial
 from packaging import version
@@ -512,14 +513,26 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
         return encoded
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        # Vision embeddings
-        inputs_embeds, _ = model.get_vllm_embedding(inputs)
-        # Audio embeddings — scatter audio features into the embedding
-        inputs_embeds = model.get_omni_embedding(
-            inputs,
-            input_embeddings=inputs_embeds,
-            chunk_length=getattr(self.config, 'audio_chunk_length', 1.0),
-        )
+        # Checkpointing marks the frozen embedding output as a requires-grad leaf, which the remote in-place media
+        # scatter cannot touch; lift the embedding hooks for the scatter, then mark the result requiring grad.
+        embed = model.llm.model.embed_tokens
+        saved_hooks = embed._forward_hooks
+        embed._forward_hooks = OrderedDict()
+        try:
+            inputs_embeds, _ = model.get_vllm_embedding(inputs)
+            # The remote get_omni_embedding always runs the audio tower with dummy audio; skip it for audio-free
+            # batches, whose frozen fp32 autocast path would mismatch its bf16 weights and needs no dummy grad.
+            audio_features = inputs.get('audio_features')
+            if audio_features is not None and len(audio_features) > 0:
+                inputs_embeds = model.get_omni_embedding(
+                    inputs,
+                    input_embeddings=inputs_embeds,
+                    chunk_length=getattr(self.config, 'audio_chunk_length', 1.0),
+                )
+        finally:
+            embed._forward_hooks = saved_hooks
+        if self.is_training and not inputs_embeds.requires_grad:
+            inputs_embeds.requires_grad_(True)
         return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:

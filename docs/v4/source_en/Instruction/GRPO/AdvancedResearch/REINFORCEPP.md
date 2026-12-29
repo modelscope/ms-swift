@@ -62,7 +62,7 @@ We can implement REINFORCE++ Baseline training by configuring the following para
 --kl_in_reward true
 ```
 
-For training examples, please refer to this [script](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/internal/reinforce_plus_plus.sh)
+For training examples, please refer to this [script](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/reinforce_plus_plus.sh)
 
 ### Key Parameter Descriptions
 

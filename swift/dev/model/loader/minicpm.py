@@ -27,6 +27,9 @@ class MiniCPMVLoader(ModelLoader):
     def build_model(self, model_dir, config, processor, **kwargs):
         model = super().build_model(model_dir, config, processor, **kwargs)
         model.resampler.to(model.dtype)
+        # The navit Siglip tower emits fp32 last_hidden_state while the resampler is aligned to the model dtype;
+        # cast its input to the resampler weight dtype so kv_proj does not mix fp32 activations with bf16 weights.
+        self.compat_cast_module_inputs([model.resampler], next(model.resampler.parameters()).dtype)
         self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
         if hasattr(model, 'get_slice_image_placeholder'):
             from types import MethodType
@@ -59,6 +62,9 @@ class MiniCPMV2_6Loader(MiniCPMVLoader):
 class MiniCPMV4Loader(MiniCPMVLoader):
     model_type = 'minicpmv4'
     template = 'minicpmv4'
+    # The remote model instantiates native LlamaForCausalLM; its 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
     requires = ['timm', 'transformers>=4.36', 'decord']
     tags = ['vision', 'video']
     models = [('OpenBMB/MiniCPM-V-4', 'openbmb/MiniCPM-V-4')]
@@ -68,9 +74,17 @@ class MiniCPMV4Loader(MiniCPMVLoader):
 class MiniCPMV4_5Loader(MiniCPMVLoader):
     model_type = 'minicpmv4_5'
     template = 'minicpmv4_5'
-    requires = ['timm', 'transformers>=4.36', 'decord']
+    # The remote model instantiates native Qwen3ForCausalLM; its 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
+    requires = ['timm', 'transformers>=4.50,<5', 'decord']
     tags = ['vision', 'video']
     models = [('OpenBMB/MiniCPM-V-4_5', 'openbmb/MiniCPM-V-4_5')]
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote MiniCPMV.__init__(self, config) takes no dtype kwarg (4.x forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
 
 
 @register_model
@@ -115,6 +129,11 @@ class MiniCPMOLoader(MiniCPMVLoader):
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model='llm', aligner='resampler', vision_tower=['vpm', 'apm'])
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # Remote MiniCPMO.__init__(self, config) takes no dtype kwarg (transformers 4.51 forwards it).
+        self.compat_carry_dtype_on_config(config, kwargs)
+        return super().build_model(model_dir, config, processor, **kwargs)
+
     def process_config(self, config):
         from transformers.utils import strtobool
 
@@ -130,15 +149,15 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
     """MiniCPM-o-4_5: same remote-code ``MiniCPMO`` class and layout as 2_6, but its own chat template
     (``architectures=[]``; 2_6 owns the class name for reverse-lookup).
 
-    **Not usable on transformers 5.5.** The ``transformers==4.51.3`` / ``minicpmo-utils==1.0.6`` pins
-    are deliberate: registering lets id matching resolve and the version check report the real
-    conflict; do not widen the pins without evidence of what they guard.
+    **Not usable on transformers 5.x.** The ``transformers<5`` pin is deliberate: registering lets id
+    matching resolve and the version check report the real conflict; ``minicpmo-utils==1.0.6`` is
+    the package version the checkpoint's remote code was released against.
     """
 
     model_type = 'minicpmo4_5'
     architectures = []
     template = 'minicpmo4_5'
-    requires = ['timm', 'transformers==4.51.3', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
+    requires = ['timm', 'transformers>=4.50,<5', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
     models = [('OpenBMB/MiniCPM-o-4_5', 'openbmb/MiniCPM-o-4_5')]
 
 

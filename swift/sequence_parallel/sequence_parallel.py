@@ -407,7 +407,8 @@ class SequenceParallel:
                 tensor = torch.cat([tensor, pad], dim=dim)
             else:
                 # For embeddings
-                tensor = torch.cat([tensor, padding_value.unsqueeze(0).repeat(tensor.shape[0], pad_num, 1)], dim=dim)
+                pad = padding_value.to(device=tensor.device, dtype=tensor.dtype)
+                tensor = torch.cat([tensor, pad.unsqueeze(0).repeat(tensor.shape[0], pad_num, 1)], dim=dim)
             return tensor
 
         if position_ids is not None and self.rp_world_size > 1:
@@ -589,8 +590,7 @@ class SequenceParallel:
             input_ids = self.pad(input_ids, padding_value=tokenizer.pad_token_id, position_ids=real_position_ids)
             self.extra_kwargs['input_ids'] = input_ids.clone()
         if input_embeds is not None:
-            pad_emb = torch.zeros(
-                (1, embed_tokens.weight.shape[-1])).to(embed_tokens.weight.device).to(embed_tokens.weight.dtype)
+            pad_emb = torch.zeros((1, input_embeds.shape[-1]), dtype=input_embeds.dtype, device=input_embeds.device)
             input_embeds = self.pad(input_embeds, padding_value=pad_emb, position_ids=real_position_ids)
         batch_size = input_ids.shape[
             0] if input_ids is not None else input_embeds.shape[0] if input_embeds is not None else 1

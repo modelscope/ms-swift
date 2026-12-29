@@ -4,42 +4,6 @@ import os
 import pytest
 
 
-def test_g3_compat_is_idempotent_and_accepts_both_spellings():
-    import transformers.utils.generic as generic
-
-    from swift.dev.model.loader.base import ModelLoader
-
-    ModelLoader.compat_check_model_inputs()
-    first = generic.check_model_inputs
-    assert getattr(first, '_swift_compat', False) is True
-    ModelLoader.compat_check_model_inputs()  # idempotent: no double wrap
-    assert generic.check_model_inputs is first
-
-    def original(self, x=None):
-        return x
-
-    bare = generic.check_model_inputs(original)  # 5.x spelling
-    factory = generic.check_model_inputs()(original)  # 4.57 spelling
-    for decorated in (bare, factory):
-        assert callable(decorated)
-        assert decorated.__wrapped__ is original
-
-
-def test_g3_asr_build_config_runs_compat_first(tmp_path):
-    import transformers.utils.generic as generic
-
-    from swift.dev.model.loader.qwen import Qwen3ASRLoader
-
-    loader = Qwen3ASRLoader(model_info=None)
-    try:
-        loader.build_config(str(tmp_path))
-    except Exception:
-        # the downstream config build needs the qwen_asr package / a real config; the compat
-        # side effect under test happens BEFORE that (it is the first statement of build_config).
-        pass
-    assert getattr(generic.check_model_inputs, '_swift_compat', False) is True
-
-
 @pytest.mark.parametrize(
     'auto_map,rope_scaling,rope_theta,expected_scaling,expected_theta',
     [
@@ -73,8 +37,8 @@ def test_g3_asr_build_config_runs_compat_first(tmp_path):
             'factor': 2.0,
             'rope_type': 'linear'
         }, None),
-        # native (no auto_map) default dict stays a dict: kills the qwen2 rope_parameters['rope_type']
-        # NoneType-subscript regression (transformers-native rope init needs the dict).
+        # native (no auto_map) default dict stays a dict: guards the qwen2 rope_parameters['rope_type']
+        # NoneType subscript (transformers-native rope init needs the dict).
         (None, {
             'rope_type': 'default',
             'rope_theta': 1000000.0
@@ -99,7 +63,13 @@ def test_rope_scaling_compat_remote_code_only(auto_map, rope_scaling, rope_theta
     if rope_theta is not None:
         config.rope_theta = rope_theta
     ModelLoader._compat_rope_scaling(config, remote_code=True)
-    assert config.rope_scaling == expected_scaling
+    if expected_scaling is None:
+        assert config.rope_scaling is None
+    else:
+        # Newer transformers' rope_scaling setter adds keys of its own (e.g. 'rope_theta': None), so
+        # compare the entries the compat owns rather than the whole dict.
+        for key, value in expected_scaling.items():
+            assert config.rope_scaling.get(key) == value
     if expected_theta is not None:
         assert config.rope_theta == expected_theta
 

@@ -281,10 +281,10 @@ For the full scheduler interface and customisation, see the [GRPO multi-turn doc
 
 **Reference scripts**
 
-- Basic training: [examples/train/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/gkd/)
-- Multi-turn training: [examples/train/rlhf/gkd/multi_turn.sh](https://github.com/modelscope/ms-swift/blob/main/examples/train/rlhf/gkd/multi_turn.sh)
-- Multimodal: [examples/train/multimodal/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/multimodal/rlhf/gkd/)
-- Megatron: [examples/megatron/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/gkd/)
+- Basic training: [examples/v4/train/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/gkd/)
+- Multi-turn training: [examples/v4/train/rlhf/gkd/multi_turn.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rlhf/gkd/multi_turn.sh)
+- Multimodal: [examples/v4/train/multimodal/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multimodal/rlhf/gkd/)
+- Megatron: [examples/v4/megatron/rlhf/gkd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/gkd/)
 
 ---
 
@@ -318,9 +318,9 @@ $$
 
 **Reference scripts**
 
-- HF: [examples/train/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/opd_rl.sh)
-- Megatron: [examples/megatron/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/grpo/opd_rl.sh)
-- Ray: [examples/ray/grpo/run_opd.sh](https://github.com/modelscope/ms-swift/tree/main/examples/ray/grpo/run_opd.sh)
+- HF: [examples/v4/train/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/opd_rl.sh)
+- Megatron: [examples/v4/megatron/grpo/opd_rl.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/grpo/opd_rl.sh)
+- Ray: [examples/v4/ray/grpo/run_opd.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/ray/grpo/run_opd.sh)
 
 ---
 
@@ -377,8 +377,8 @@ register_dataset(DatasetMeta(
 
 **Reference scripts**
 
-- HF: [examples/train/rlhf/opsd/](https://github.com/modelscope/ms-swift/tree/main/examples/train/rlhf/opsd/)
-- Megatron: [examples/megatron/rlhf/gkd/opsd.sh](https://github.com/modelscope/ms-swift/tree/main/examples/megatron/rlhf/gkd/opsd.sh)
+- HF: [examples/v4/train/rlhf/opsd/](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/rlhf/opsd/)
+- Megatron: [examples/v4/megatron/rlhf/gkd/opsd.sh](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/rlhf/gkd/opsd.sh)
 
 ---
 

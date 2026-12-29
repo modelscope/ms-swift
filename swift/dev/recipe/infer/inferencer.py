@@ -540,11 +540,12 @@ class Inferencer(Recipe):
 
         Pooling tasks route by backend: vLLM/SGLang via ``sampler.encode``, transformers via
         ``build_model`` + ``forward_only``. ``generative_reranker`` is generation-scored on
-        vLLM/SGLang. ``decision`` models use the SGLang decision pooler for the kev/clef families,
-        else the transformers forward. Label comes from the row's ``label`` column.
+        vLLM/SGLang. ``decision`` models use the sampler's native decision pooler (vLLM: d3/clef,
+        SGLang: kev/clef), refuse a wrong-engine pick, and fall back to the transformers forward
+        when no sampler serves the family at all. Label comes from the row's ``label`` column.
         """
         from swift.dev.builder import build_template_spec
-        from swift.dev.recipe.infer.sglang_decision import is_sglang_decision_template
+        from swift.dev.recipe.infer.decision_serving import is_sglang_decision_template, is_vllm_decision_template
 
         rows = _forward_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio, self.distributed_config)
         reranker_use_activation = self.infer_config.reranker_use_activation
@@ -553,7 +554,9 @@ class Inferencer(Recipe):
             # Route on the resolved family (an unset --template falls back to the loader's default),
             # the same name the template is built under.
             decision_family = build_template_spec(self.template_config, self.model_config).template_type
-            if self.backend == 'sglang' and is_sglang_decision_template(decision_family):
+            if (self.backend in ('sglang', 'vllm')
+                    and ((self.backend == 'sglang' and is_sglang_decision_template(decision_family)) or
+                         (self.backend == 'vllm' and is_vllm_decision_template(decision_family)))):
                 per_row = _decision_via_sampler(
                     self.model_config,
                     self.template_config,
@@ -562,12 +565,27 @@ class Inferencer(Recipe):
                     decision_family,
                     self.engine_args,
                     self.shutdown,
-                    self.adapters,
+                    backend=self.backend,
+                    adapters=self.adapters,
                 )
                 return _finalize_forward_results(rows, per_row, task_type, self.backend, self.output_path,
                                                  self.infer_config.metric)
             elif self.backend in ('vllm', 'sglang'):
-                logger.info(f'run_infer: sampler={self.backend!r} has no pooling head for the decision '
+                from swift.dev.recipe.infer.decision_serving import SGLANG_DECISION_TEMPLATES, VLLM_DECISION_TEMPLATES
+
+                supported = [
+                    name for name in ('sglang', 'vllm')
+                    if decision_family in (SGLANG_DECISION_TEMPLATES if name == 'sglang' else VLLM_DECISION_TEMPLATES)
+                ]
+                if supported:
+                    # The family IS sampler-scorable and the user picked the wrong engine: refusing
+                    # beats a fallback that would silently ignore the engine knobs they set.
+                    raise ValueError(f'sampler={self.backend!r} has no native decision pooler for the '
+                                     f'{decision_family!r} family: use --sampler {" / ".join(supported)} for it, '
+                                     'or drop --sampler to score it on the transformers forward.')
+                # No sampler serves this family at all (e.g. jev): the transformers forward is the
+                # family's own scoring path, so falling back is its normal route, not a downgrade.
+                logger.info(f'run_infer: sampler={self.backend!r} has no pooling head for the {decision_family!r} '
                             'scoring_head; running the transformers forward instead.')
             per_row = _decision_via_transformers(
                 self.model_config,
@@ -1465,6 +1483,21 @@ def _rows_slice(rows, start: int, width: int) -> List[Dict[str, Any]]:
     return [rows[i] for i in range(start, min(start + width, len(rows)))]
 
 
+#: Row keys with trajectory/engine semantics: never re-forwarded onto a decision trajectory. They
+#: are either consumed by ``to_trajectory`` or would hijack the engine's request handling.
+_DECISION_ROW_SKIP_KEYS = frozenset({
+    'messages',
+    'input_ids',
+    'response_token_ids',
+    'prompt_token_ids',
+    'label',
+    'loss',
+    'loss_scale',
+    'request_id',
+    'request_ids',
+})
+
+
 def _decision_via_sampler(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -1473,9 +1506,10 @@ def _decision_via_sampler(
     decision_family: str,
     engine_args: Optional[Dict[str, Any]],
     shutdown: bool,
+    backend: str,
     adapters: Optional[List[str]] = None,
 ) -> List[Any]:
-    """Score the decision rows on the SGLang sampler's decision pooler, one prediction list per row.
+    """Score the decision rows on the sampler's native decision pooler, one prediction list per row.
 
     Rows go in chunks of ``max_batch_size``; the engine scores the checkpoint weights it loaded,
     so an adapter is refused rather than silently ignored.
@@ -1483,13 +1517,15 @@ def _decision_via_sampler(
     from twinkle.data_format import PoolingParams
 
     from swift.dev.builder import to_trajectory
-    from swift.dev.recipe.infer.sglang_decision import row_predictions, validate_sglang_decision_checkpoint
+    from swift.dev.recipe.infer.decision_serving import (row_predictions, validate_sglang_decision_checkpoint,
+                                                         validate_vllm_decision_checkpoint)
 
     if adapters:
-        raise ValueError(f'sampler=sglang with a decision checkpoint takes no adapter, got {adapters!r}: the engine '
-                         'scores the checkpoint weights it loaded and serves no per-request LoRA on this route. '
-                         'Merge the adapter first, or use the transformers forward.')
-    validate_sglang_decision_checkpoint(model_config.model, decision_family)
+        raise ValueError(f'sampler={backend} with a decision checkpoint takes no adapter, got {adapters!r}: the '
+                         'engine scores the checkpoint weights it loaded and serves no per-request LoRA on this '
+                         'route. Merge the adapter first, or use the transformers forward.')
+    validate = validate_vllm_decision_checkpoint if backend == 'vllm' else validate_sglang_decision_checkpoint
+    validate(model_config.model, decision_family)
     engine_args = dict(engine_args or {})
     engine_args.setdefault('tensor_parallel_size', 1)
     width = engine_args.get('max_batch_size') or len(rows) or 1
@@ -1501,16 +1537,31 @@ def _decision_via_sampler(
             distributed_config,
             None,
             None,
-            'sglang',
+            backend,
             engine_args,
             shutdown,
             task_type='decision') as (sampler, _processor, _adapter):
         for start in range(0, len(rows), width):
-            trajectories = [
-                to_trajectory(row, list(row['messages']), template_config) for row in _rows_slice(rows, start, width)
-            ]
-            responses = sampler.encode(trajectories, params)
-            per_row.extend(row_predictions(response.data, response.meta['n_options']) for response in responses)
+            trajectories = []
+            for row in _rows_slice(rows, start, width):
+                trajectory = to_trajectory(row, list(row['messages']), template_config)
+                # Decision templates read their raw record columns (d3's questions/kinds/options,
+                # clef's question_ids/kinds/questions/criteria/state) off the inputs' extra_kwargs,
+                # which collect every non-standard key of the trajectory dict: forward the rest.
+                for key, value in row.items():
+                    if key not in _DECISION_ROW_SKIP_KEYS:
+                        trajectory.setdefault(key, value)
+                trajectories.append(trajectory)
+            for response in sampler.encode(trajectories, params):
+                n_options = response.meta['n_options']
+                # d3's classify head returns the raw logits of every answer code, of which the
+                # record's own codes are a prefix; clef scores exactly the options already.
+                logits = response.data
+                if backend == 'vllm' and len(logits) > sum(n_options):
+                    logits = logits[:sum(n_options)]
+                # One list of per-question predictions per row, matching decode_decision's
+                # transformers-side output shape.
+                per_row.append(row_predictions(logits, n_options))
     return per_row
 
 

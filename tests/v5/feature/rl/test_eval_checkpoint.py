@@ -53,13 +53,17 @@ def test_offline_preference_honours_periodic_eval(tiny_qwen2_5, rl_data, tmp_pat
         dataset=rl_data.preference(n=8),
         out_dir=str(tmp_path / 'out_eval_honour'),
         max_steps=2,
-        dataset_over={'split_dataset_ratio': 0.5},
+        dataset_over={
+            'split_dataset_ratio': 0.5,
+            'streaming': False
+        },
         ckpt_over={'save_steps': 1},
     )
     with _captured_eval_results() as eval_results:
         history = run_rl(configs)
 
-    assert history, 'the preference run produced no optimizer steps (it should train, not refuse)'
+    assert [row['step'] for row in history] == [1, 2], 'training must continue after periodic evaluation'
+    assert any(result.get('step') == 1 for result in eval_results), 'periodic eval did not run after step 1'
     assert eval_results, ('periodic eval never ran: evaluate_loss was never called, so the val split was '
                           'silently dropped instead of scored (the offline eval path regressed, or a W24-style '
                           'refusal was reinstated)')

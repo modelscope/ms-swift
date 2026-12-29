@@ -968,7 +968,7 @@ def _get_batch_on_this_cp_rank(batch: Dict[str, Any],
     """
     from mcore_bridge import split_cp_inputs
     from megatron.core import mpu
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     cp_size = mpu.get_context_parallel_world_size()
     if cp_size > 1:
@@ -987,7 +987,7 @@ def _get_batch_on_this_cp_rank(batch: Dict[str, Any],
             if val is not None:
                 batch[key] = split_cp_inputs(val, None, -1, **kwargs)
         attention_mask = batch.get('attention_mask')
-        if is_torch_npu_available() and attention_mask is not None and attention_mask.ndim >= 4:
+        if torch_util.is_npu_available() and attention_mask is not None and attention_mask.ndim >= 4:
             batch['attention_mask'] = split_cp_inputs(attention_mask, None, -2, **kwargs)
 
     return batch

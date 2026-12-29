@@ -18,12 +18,13 @@ from swift.dev.config.validate import (  # isort: skip
     _check_dynamic_sampling, _check_eval_generation, _check_eval_iters, _check_galore, _check_group_by_length,
     _check_grpo_cached_dataset, _check_grpo_controls, _check_grpo_truncation_strategy, _check_lazy_tokenize,
     _check_logging, _check_megatron_attn_backend, _check_megatron_fsdp, _check_megatron_recompute, _check_muon,
-    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_reference, _check_prm, _check_quantization,
-    _check_reference_sync, _check_remote_rl, _check_rl_advanced, _check_rl_padding_free, _check_rl_padding_side,
-    _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay, _check_sampling_replay, _check_save_total_limit,
-    _check_selective_recompute, _check_sequence_parallel_tp, _check_streaming_publication, _check_tp_comm_overlap,
-    _check_unsloth_eval, _check_unsloth_strategy, _streams_under_none, _sync_only_feature, validate_convert_config,
-    validate_infer_config, validate_multi_turn_config, validate_rollout_config)
+    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_data_mode, _check_preference_reference,
+    _check_prm, _check_quantization, _check_reference_sync, _check_remote_rl, _check_rl_advanced,
+    _check_rl_padding_free, _check_rl_padding_side, _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay,
+    _check_sampling_replay, _check_save_total_limit, _check_selective_recompute, _check_sequence_parallel_tp,
+    _check_streaming_publication, _check_tp_comm_overlap, _check_unsloth_eval, _check_unsloth_strategy,
+    _streams_under_none, _sync_only_feature, validate_convert_config, validate_infer_config, validate_multi_turn_config,
+    validate_rollout_config)
 
 
 def _explicit(config, *names):
@@ -633,6 +634,20 @@ def test_data_knob_conflicts():
         _check_streaming(DatasetConfig(streaming=True, cached_dataset=['c']))
 
 
+def test_preference_packing_is_refused_by_validation():
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        with pytest.raises(ValueError, match='streaming packing'):
+            _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), RLConfig(rl_type=rl_type))
+    with pytest.raises(ValueError, match='does not support packing'):
+        _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='kto'))
+    for rl_type in ('dpo', 'cpo', 'orpo', 'simpo', 'rm'):
+        _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
+    _check_preference_data_mode(DatasetConfig(packing=True), RLConfig(rl_type='grpo'))
+    for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        _check_preference_data_mode(DatasetConfig(streaming=True, packing=False), RLConfig(rl_type=rl_type))
+    _check_preference_data_mode(DatasetConfig(streaming=True, packing=True), None)
+
+
 def test_optimizer_knob_gates():
     """GaLore refuses an adapter tuner and the unimplemented legacy knobs; LoRA+ needs a
     lora-family tuner; the megatron-only ``optimizer`` on transformers is refused with the
@@ -659,37 +674,57 @@ def test_optimizer_knob_gates():
 
 
 def test_checkpoint_runtime_gates():
-    """save_strategy must be steps; resume_only_model=false without a resume point would
-    silently start from scratch; async_save refuses push_to_hub; transformers refuses the
-    megatron-only selective save/load knobs; megatron pins safetensors; ppo needs limit>=2."""
+    """save_strategy 'best' is offline-only (the online RL family runs no eval pass) and needs an
+    eval to run; resume_only_model=false without a resume point would silently start from scratch;
+    async_save refuses push_to_hub; transformers refuses the megatron-only selective save/load
+    knobs; megatron pins safetensors; ppo needs limit>=2."""
     training = {'training': True}
+    online = RLConfig(rl_type='grpo')
 
-    with pytest.raises(NotImplementedError, match='save_strategy'):
+    # Offline: every strategy is accepted (epoch saves from the epoch loop, best from the eval).
+    for strategy in ('steps', 'epoch', 'no', 'best'):
         _check_checkpoint_runtime(
-            CheckpointConfig(save_strategy='epoch'), DistributedConfig(), None, None, False, **training)
+            TrainConfig(eval_strategy='steps'), CheckpointConfig(save_strategy=strategy), DistributedConfig(), None,
+            None, False, **training)
+
+    # Online: epoch saves at the delivery boundary, steps/no as before; only best is refused.
+    for strategy in ('steps', 'epoch', 'no'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy=strategy), DistributedConfig(), None,
+            online, False, **training)
+    with pytest.raises(ValueError, match='runs no evaluation pass'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy='best'), DistributedConfig(), None, online,
+            False, **training)
+
+    # best with no eval to improve on would never save anything.
+    with pytest.raises(ValueError, match='nothing would ever be saved'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy='best'), DistributedConfig(), None, None,
+            False, **training)
 
     checkpoint = _explicit(CheckpointConfig(resume_only_model=False), 'resume_only_model')
     with pytest.raises(ValueError, match='silently start from scratch'):
-        _check_checkpoint_runtime(checkpoint, DistributedConfig(), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), checkpoint, DistributedConfig(), None, None, False, **training)
 
     with pytest.raises(ValueError, match='push_to_hub'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(async_save=True, push_to_hub=True), DistributedConfig(), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(async_save=True, push_to_hub=True),
+                                  DistributedConfig(), None, None, False, **training)
 
     checkpoint = _explicit(CheckpointConfig(no_save_rng=True), 'no_save_rng')
     with pytest.raises(NotImplementedError, match='selectively omit'):
-        _check_checkpoint_runtime(checkpoint, DistributedConfig(backend='hf'), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), checkpoint, DistributedConfig(backend='hf'), None, None, False,
+                                  **training)
 
     with pytest.raises(NotImplementedError, match='safetensors'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(save_safetensors=False), DistributedConfig(backend='megatron'), None, None, True,
-            **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(save_safetensors=False),
+                                  DistributedConfig(backend='megatron'), None, None, True, **training)
 
     with pytest.raises(ValueError, match='save_total_limit >= 2'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'), None, RLConfig(rl_type='ppo'), False,
-            **training)
-    _check_checkpoint_runtime(CheckpointConfig(), DistributedConfig(backend='hf'), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'),
+                                  None, RLConfig(rl_type='ppo'), False, **training)
+    _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(), DistributedConfig(backend='hf'), None, None, False,
+                              **training)
 
 
 def test_save_total_limit_bounds():

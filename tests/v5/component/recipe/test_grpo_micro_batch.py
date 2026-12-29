@@ -48,11 +48,16 @@ def make_state(ga=4, dp=2, max_steps=100):
         on_optimizer_step=lambda: None,
     )
     state.publish_state = lambda **kwargs: None
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
 
     # The RL loop publishes the loop position onto the callback state before on_step_begin; the
     # stub carries the same no-op face the real StepState method has.
 
-    def record(*, extra_metrics=None):
+    def record(*, metrics=None, extra_metrics=None):
         state.global_step += 1
         state.balance_metrics.append(extra_metrics)
 
@@ -201,6 +206,11 @@ def test_balance_metrics_reach_tracker_and_jsonl_without_leaking_to_next_step(tm
     from swift.dev.recipe.utils import StepState
 
     state = StepState.__new__(StepState)
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {'loss': 1.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None
@@ -231,6 +241,11 @@ def _granularity_state(tmp_path, granularity, extra_fn):
     from swift.dev.recipe.utils import StepState
 
     state = StepState.__new__(StepState)
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {'loss': 1.0, 'grad_norm': 2.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None
@@ -313,6 +328,42 @@ def test_full_update_keeps_input_order_and_all_auxiliary_fields_aligned():
     assert state.model.steps == state.global_step == 1
     assert state.micro_step == 4
     assert state.saved == ['1']
+
+
+def test_prepare_policy_batch_replays_r3_on_old_and_reference_scoring_lanes():
+    from swift.dev.recipe.policy.run_policy import prepare_policy_batch
+
+    class RecordingModel:
+
+        def __init__(self):
+            self.device_mesh = SimpleNamespace(data_world_size=1)
+            self.calls = []
+
+        def forward_only(self, **kwargs):
+            self.calls.append(kwargs)
+            return {'logps': [[0.0]]}
+
+    model, reference = RecordingModel(), RecordingModel()
+    rows = [{'episode_id': 0, 'input_ids': [1], 'response_token_ids': [1]}]
+    resources = SimpleNamespace(
+        model=model,
+        critic=None,
+        reference=reference,
+        teacher=None,
+        sampling_params={'temperature': 0.8},
+        advantage=lambda *args, **kwargs: (rows, {}),
+        routing=SimpleNamespace(verify=lambda trajs: None),
+        traj_filter=None,
+    )
+    state = SimpleNamespace(global_step=0)
+    configs = SimpleNamespace(rl=RLConfig(rl_type='grpo', router_replay_mode='R3', log_rollout_offpolicy_metrics=True))
+    batching = {'micro_batch_size': 1}
+
+    prepare_policy_batch(resources, configs, state, rows, {'scores': [{}]}, train_batch_size=1, batching=batching)
+
+    assert model.calls[0]['router_replay_mode'] == 'R3'
+    assert 'router_replay_mode' not in reference.calls[0]
+    assert model.calls[0]['output_fields'] == ('logps', )
 
 
 def test_replays_share_update_windows_and_drop_only_the_final_tail():

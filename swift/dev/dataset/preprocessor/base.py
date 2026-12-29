@@ -268,9 +268,13 @@ class Preprocessor:
         for row, index in zip(rows, indices):
             try:
                 self.random_state.seed(derive_seed(self.seed, int(index)) % 2**32)
+                has_solution, solution = 'solution' in row, row.get('solution')
                 out = self.preprocess(row)
                 out = [] if out is None else ([out] if isinstance(out, dict) else out)
                 for standard_row in out:
+                    # `solution` is a response alias; restore it as the reward reference legacy kept.
+                    if has_solution and 'solution' not in standard_row:
+                        standard_row['solution'] = solution
                     self.check_messages(standard_row)
                     self.check_objects(standard_row)
                     self.cast_mm_data(standard_row)

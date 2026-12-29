@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from typing import TYPE_CHECKING, Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from swift.dev.recipe.utils import RolloutStepState, close_driver_preserving_error, streaming_driver_state
 
@@ -59,23 +59,50 @@ def build_policy_stream(
 
 
 def publish_policy(
-        engine: WeightSync,
-        rollout_config: RolloutConfig,
-        *,
-        colocate: bool,
-        companion_models: Sequence[TrainingModel] = (),
-        on_lend: Optional[Callable[[], None]] = None,
+    engine: WeightSync,
+    rollout_config: RolloutConfig,
+    model: TrainingModel,
+    sampler: RolloutSampler,
+    *,
+    colocate: bool,
+    companion_models: Sequence[TrainingModel] = (),
+    on_lend: Optional[Callable[[], None]] = None,
+    merge_and_sync: bool = True,
 ) -> None:
-    """Offload companion models before publishing only the policy's weights."""
-    from swift.dev.builder.streaming import offload_kwargs
+    """Hand the policy's weights to the sampler; under colocate, swap the shared devices around it.
 
-    if colocate and companion_models:
-        for model in companion_models:
-            model.offload_to_cpu(**offload_kwargs(rollout_config))
-        if on_lend is not None:
-            on_lend()
-    engine.sync_weights()
-    if colocate and on_lend is not None:
+    The sync engine only moves weights. The device hand-off lives in the training loop, next to the
+    half it already owns after the rollout (:func:`reclaim_training_devices`):
+    :func:`~swift.dev.recipe.offload.sync_weights_on_shared_devices` runs the transfer between the
+    trainer coming back on the device and leaving it again. Companion models are offloaded first
+    so only the policy holds the shared devices while it publishes. ``merge_and_sync`` selects the
+    publication protocol: False publishes the base once and the adapter alone after that, which is
+    what an adapter run wants; True folds the adapter into the base and publishes the whole model.
+    A vLLM engine serving LoRA loaded the base checkpoint itself, so the base is not shipped to it.
+    """
+    from swift.dev.builder.streaming import offload_kwargs
+    from swift.dev.recipe.offload import sync_weights_on_shared_devices
+
+    # merge_and_sync=False already means the builder turned the engine's LoRA machinery on, whether
+    # enable_lora came from engine_kwargs or from the tuner; reading only engine_kwargs misses the
+    # latter and ships a base the engine loaded from disk itself.
+    skip_base_sync = not merge_and_sync and rollout_config.rollout_sampler == 'vllm'
+    if not colocate:
+        engine.sync_weights(merge_and_sync=merge_and_sync, skip_base_sync=skip_base_sync)
+        return
+    for companion in companion_models:
+        companion.offload_to_cpu(**offload_kwargs(rollout_config))
+    if companion_models and on_lend is not None:
+        on_lend()
+    sync_weights_on_shared_devices(
+        engine,
+        model,
+        sampler,
+        offload_kwargs=offload_kwargs(rollout_config),
+        sleep_level=rollout_config.sleep_level,
+        merge_and_sync=merge_and_sync,
+        skip_base_sync=skip_base_sync)
+    if on_lend is not None:
         on_lend()
 
 
@@ -87,27 +114,31 @@ def reclaim_training_devices(
         companion_models: Sequence[TrainingModel] = (),
 ) -> None:
     """Sleep the sampler before restoring the policy and its trainable companions."""
-    from swift.dev.recipe.offload import sleep_for_rollout
+    from swift.dev.recipe.offload import reclaim_shared_devices
 
-    sleep_for_rollout(sampler, rollout_config.sleep_level)
-    model.reload_to_gpu()
-    for companion in companion_models:
-        companion.reload_to_gpu()
+    reclaim_shared_devices(model, sampler, sleep_level=rollout_config.sleep_level, companion_models=companion_models)
 
 
 def fit_rollout(  # noqa: C901
-        state: RolloutStepState,
-        driver: StreamingDriver,
-        sampler: RolloutSampler,
-        engine: WeightSync,
-        rollout_config: RolloutConfig,
-        *,
-        colocate: bool,
-        train_batch: Callable[[TrainingRows, dict], None],
-        companion_models: Sequence[TrainingModel] = (),
-        before_rollout: Optional[Callable[[], bool]] = None,
+    state: RolloutStepState,
+    driver: StreamingDriver,
+    sampler: RolloutSampler,
+    engine: WeightSync,
+    rollout_config: RolloutConfig,
+    *,
+    colocate: bool,
+    train_batch: Callable[[TrainingRows, dict], None],
+    companion_models: Sequence[TrainingModel] = (),
+    before_rollout: Optional[Callable[[], bool]] = None,
+    save: Optional[Callable[[str], Any]] = None,
+    merge_and_sync: bool = True,
 ) -> None:
-    """Train delivered batches and publish by delivery count, not optimizer-step count."""
+    """Train delivered batches and publish by delivery count, not optimizer-step count.
+
+    With ``save_strategy='epoch'`` the driver marks the delivery that hands out the last group
+    of an epoch (``facts['epoch_end']``); the save fires there, so it is bounded late by one
+    delivery and never early, whatever the driver dropped or regenerated along the way.
+    """
     from twinkle.perf import span as perf_span
 
     # A plain StepState would silently restart the prompt stream on resume and leave the final
@@ -126,9 +157,12 @@ def fit_rollout(  # noqa: C901
             publish_policy(
                 engine,
                 rollout_config,
+                state.model,
+                sampler,
                 colocate=colocate,
                 companion_models=companion_models,
                 on_lend=mark_lent,
+                merge_and_sync=merge_and_sync,
             )
 
     def reclaim() -> None:
@@ -162,6 +196,11 @@ def fit_rollout(  # noqa: C901
             state.observe_rollout_batch(facts)
             train_batch(rows, facts)
             batches += 1
+            if (state.save_on_epoch_end and save is not None and facts.get('epoch_end') is not None
+                    and not (state.reached_max() or state.should_stop())):
+                # A run ending here is covered by the final save (same weights, no best-model
+                # reload in this family), so only an epoch completed before the end saves.
+                save(f'checkpoint-{state.global_step}')
             if before_rollout is not None and not before_rollout():
                 break
             finished = state.reached_max() or state.should_stop()

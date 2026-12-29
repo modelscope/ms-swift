@@ -4,7 +4,6 @@ import json
 import numpy as np
 import os
 import re
-import shutil
 import sys
 import torch
 import torch.nn.functional as F
@@ -142,7 +141,9 @@ QWEN3_GUARD_TAIL_ASSISTANT = (
 
 class Qwen3GuardTemplate(Template):
     """The official jinja folds the conversation into one assessment block, picking the variant
-    from the last message's role and ending with the assistant opener plus an empty think block."""
+    from the last message's role and ending with the assistant opener plus an empty think block.
+    The jinja is generation-only: in SFT the last assistant turn is the assessment target and
+    must stay the response, so only the preceding conversation folds into the prompt."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
@@ -152,6 +153,10 @@ class Qwen3GuardTemplate(Template):
             inputs.system = None
         if not messages:
             raise ValueError('qwen3_guard needs at least one message')
+        response = None
+        if self.is_training and len(messages) > 1 and messages[-1]['role'] == 'assistant':
+            # Folding the training target into the prompt would mask every label (zero loss).
+            response = messages.pop()
         user_variant = messages[-1]['role'] == 'user'
         head = QWEN3_GUARD_HEAD_USER if user_variant else QWEN3_GUARD_HEAD_ASSISTANT
         tail = QWEN3_GUARD_TAIL_USER if user_variant else QWEN3_GUARD_TAIL_ASSISTANT
@@ -170,7 +175,7 @@ class Qwen3GuardTemplate(Template):
         inputs.messages = [{
             'role': 'user',
             'content': head + ''.join(parts) + tail
-        }, {
+        }, response if response is not None else {
             'role': 'assistant',
             'content': ''
         }]
@@ -782,6 +787,10 @@ class Qwen3_5Template(Qwen3VLTemplate):
         if any(inputs.get(key) is not None
                for key in ('image_grid_thw', 'video_grid_thw')) or (mm_types is not None and torch.any(mm_types != 0)):
             return super()._get_position_ids(inputs)
+        # Text-only checkpoints (qwen3_5_moe_text, no vision tower) use ordinary RoPE, not mRoPE;
+        # emitting the 3-axis mRoPE layout would fail the packed-RoPE batch-1 position_ids contract.
+        if getattr(self.config, 'vision_config', None) is None:
+            return {}
         # With no media all three mRoPE axes are ordinary token positions.
         mask = inputs.get('attention_mask_2d')
         if mask is None:
@@ -1138,7 +1147,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         return merged
 
     def _assistant_parts(self, message: Dict[str, Any], *, is_history: bool, preserve_thinking: bool,
-                         thinking_off: bool) -> tuple:
+                         thinking_off: bool, is_last: bool, add_eos: bool) -> tuple:
         """Return ``(head, body, tail)``: the untrained opener, the response, the separator.
 
         Only ``body`` becomes the engine's response context, so the opener stays untrained and
@@ -1147,6 +1156,7 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         content = message.get('content')
         tool_calls = message.get('tool_calls') or []
         token_ids, mask = self._token_backed(content)
+        end = IM_END if add_eos or (not is_last and token_ids is None) else None
         head: List[Context] = [f'{IM_START}assistant\n', THINK_O]
         if token_ids is not None:
             # The rollout prompt ends with the think opener, so a masked copy may be prepended;
@@ -1155,10 +1165,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
             if token_ids[:len(opener)] == opener:
                 token_ids = token_ids[len(opener):]
                 mask = mask[len(opener):] if mask is not None else None
-            # Sampled ids may or may not carry the turn's closing <|im_end|>.
+            # A sampled end token keeps its weight, even when it follows structured tool calls.
             if token_ids and token_ids[-1] == self._im_end_id:
-                token_ids = token_ids[:-1]
-                mask = mask[:-1] if mask is not None else None
+                eos_id = token_ids.pop()
+                end = IM_END if mask is None else {'token_ids': [eos_id], 'loss_scale': [mask.pop()]}
             if thinking_off:
                 head.append(THINK_C)
             body: List[Context] = [{'token_ids': token_ids, 'loss_scale': mask} if mask is not None else token_ids]
@@ -1183,7 +1193,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
             body += self._to_contexts(self._trim_outer(self._content_parts(content)))
         for tool_call in tool_calls:
             body += self._tool_call_parts(tool_call)
-        body.append(IM_END)
+        if end is None:
+            # Only intermediate turns need a separator. Keep it outside the sampled response.
+            return head, body, [] if is_last else [IM_END, '\n']
+        body.append(end)
         return head, body, ['\n']
 
     def _turn_parts(self, role: str, content) -> List[Context]:
@@ -1205,6 +1218,10 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         if (not self.is_training and messages and messages[-1]['role'] == 'assistant'
                 and messages[-1].get('content') is None):
             messages.pop()
+        add_eos = inputs.extra_kwargs.get('add_eos')
+        if add_eos is None:
+            # During causal LM inference the last assistant message may be a prefix to continue.
+            add_eos = self.is_training or self.task_type != 'causal_lm'
         last_user = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
         for i, message in enumerate(messages):
             role = 'system' if message['role'] == 'developer' else message['role']
@@ -1215,7 +1232,9 @@ class Qwen4MoeTemplate(Qwen3_8Template):
                     message,
                     is_history=i < last_user,
                     preserve_thinking=preserve_thinking,
-                    thinking_off=effort == 'off')
+                    thinking_off=effort == 'off',
+                    is_last=i == len(messages) - 1,
+                    add_eos=bool(add_eos))
                 message.update(content=body, _head=head, _tail=tail)
             else:
                 message['content'] = self._turn_parts(role, message.get('content'))
@@ -1394,6 +1413,20 @@ register_template(
         # shipping a jinja get their own default via _resolve_thinking_default_from_jinja.
         default_enable_thinking=False,
         detect_thinking_default_from_jinja=True,
+    ))
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_nothinking,
+        template_cls=Qwen3_5Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        agent_template='qwen3_5',
+        is_thinking=True,
+        # Qwen3.5-0.8B/2B (and their Base models) default to non-thinking, matching
+        # their own chat template; the larger Qwen3.5 models default to thinking.
+        default_enable_thinking=False,
     ))
 
 register_template(
@@ -2094,7 +2127,6 @@ register_template(
 
 class Qwen3TTSTemplate(Template):
     # ref: https://github.com/QwenLM/Qwen3-TTS/tree/main/finetuning
-    unsupported_capabilities = frozenset({TemplateCapability.CUSTOM_COLLATOR, TemplateCapability.CUSTOM_SFT_LOSS})
     support_padding_free = False
     media_requires_text = True
     use_model = True
@@ -2103,7 +2135,6 @@ class Qwen3TTSTemplate(Template):
     def init_env_args(self) -> None:
         super().init_env_args()
         self._config_initialized = False
-        self.target_speaker_embedding = None
         # Cache TTS config values for data collation
         config = self.config
         self._tts_pad_token_id = config.tts_pad_token_id
@@ -2176,61 +2207,12 @@ class Qwen3TTSTemplate(Template):
             'tts_ref_mel': ref_mel,  # [1, mel_len, 128]
         }
 
-    def compute_sft_loss(self, model, inputs, num_items_in_batch=None, trainer=None):
-        """Compute the TTS-native loss."""
-        self.require_capabilities(TemplateCapability.CUSTOM_SFT_LOSS)
-        # Extract speaker_embedding from ref_mels and cache for checkpoint post-processing
-        if 'ref_mels' in inputs:
-            base_model = model.module if hasattr(model, 'module') else model
-            with torch.no_grad():
-                speaker_embedding = base_model.speaker_encoder(inputs['ref_mels'].to(base_model.device).to(
-                    base_model.dtype)).detach()
-            if self.target_speaker_embedding is None:
-                self.target_speaker_embedding = speaker_embedding.cpu()
-            inputs.pop('ref_mels')
-            inputs['speaker_embedding'] = speaker_embedding
-        outputs = model(**inputs)
-        return outputs
-
-    def save_callback(self, model, output_dir):
-        """Custom save: drop speaker_encoder weights and inject target_speaker_embedding
-        into codec_embedding.weight[3000]."""
-        shutil.copytree(model.config.name_or_path, output_dir, dirs_exist_ok=True)
-        with open(os.path.join(model.config.name_or_path, 'config.json'), 'r', encoding='utf-8') as f:
-            config_dict = json.load(f)
-        speaker_name = get_env_args('speaker_name', str, 'speaker_test')
-        config_dict['tts_model_type'] = 'custom_voice'
-        config_dict['talker_config']['spk_id'] = {speaker_name: 3000}
-        config_dict['talker_config']['spk_is_dialect'] = {speaker_name: False}
-        from safetensors.torch import save_file
-        from transformers.modeling_utils import unwrap_model
-
-        base_model = unwrap_model(model)
-        state_dict = {k: v.detach().cpu() for k, v in base_model.state_dict().items()}
-
-        # 1. Drop speaker_encoder keys
-        keys_to_drop = [k for k in state_dict if k.startswith('speaker_encoder')]
-        for k in keys_to_drop:
-            del state_dict[k]
-
-        # 2. Inject target_speaker_embedding into codec_embedding.weight[3000]
-        emb_key = 'talker.model.codec_embedding.weight'
-        if self.target_speaker_embedding is not None and emb_key in state_dict:
-            weight = state_dict[emb_key]
-            state_dict[emb_key][3000] = self.target_speaker_embedding[0].to(weight.dtype)
-
-        save_file(state_dict, os.path.join(output_dir, 'model.safetensors'))
-        # Save config
-        with open(os.path.join(output_dir, 'config.json'), 'w', encoding='utf-8') as f:
-            json.dump(config_dict, f, indent=2, ensure_ascii=False)
-
     @staticmethod
     def _prepare_media_row(row: Dict[str, Any], media: Dict[str, Any]) -> None:
         media['_text_input_ids'] = list(row['input_ids'])
 
     def data_collator(self, batch: List[Dict[str, Any]], *, padding_to=None) -> Dict[str, Any]:
         """Build the TTS dual-channel batch."""
-        self.require_capabilities(TemplateCapability.CUSTOM_COLLATOR)
         item_length = [len(b['input_ids']) + b['tts_audio_codes'].shape[0] for b in batch]
         max_length = max(item_length) + 8
         b_size, t = len(batch), max_length

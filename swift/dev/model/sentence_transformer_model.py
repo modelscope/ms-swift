@@ -94,6 +94,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
         self.sp_strategy = None
         self._model_wrapped = False
+        # The parent ctor (skipped above) sets this; _prepare_model_for_training reads it.
+        self._model_prepared = False
         self.optimizer_group = {_default_adapter_name: self._construct_default_optimizer_group()}
         self.optimizer_group[_default_adapter_name].adapter_name = _default_adapter_name
         self.active_group = _default_adapter_name

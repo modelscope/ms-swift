@@ -167,6 +167,7 @@ class MLLMModelType:
     qwen3_5_moe = 'qwen3_5_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
     qwen4_exp = 'qwen4_exp'
     qwen4_moe = 'qwen4_moe'
 
@@ -301,6 +302,7 @@ class MLLMModelType:
     hunyuan_ocr = 'hunyuan_ocr'
     step3_vl = 'step3_vl'
     muse_glimmer = 'muse_glimmer'
+    muse_glimmer_1_5 = 'muse_glimmer_1_5'
 
     jina_reranker_m0 = 'jina_reranker_m0'
     monkeyocrv2 = 'monkeyocrv2'

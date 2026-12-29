@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -158,6 +159,10 @@ class LoaderModelInfo:
     task_type: Optional[str] = None
     num_labels: Optional[int] = None
     problem_type: Optional[str] = None
+    #: Loss name the family requires (its model patch either computes the objective in the forward
+    #: or publishes the terms that loss combines); the SFT recipe defaults ``--loss`` to it and
+    #: refuses another choice.
+    loss_type: Optional[str] = None
 
     # -- declared by the family ----------------------------------------------------------------
     template: Optional[str] = None
@@ -325,9 +330,13 @@ def _read_args_json_model_type(model_dir: str) -> Optional[str]:
 
 
 def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> None:
-    """Warn (not raise) when a declared version constraint or quant backend is missing; a missing
-    dependency degrades one optional feature and the eventual failure names it at its use site.
-    A quantized checkpoint adds its dequantization backend to the check."""
+    """Refuse a transformers version the family does not support; warn on a missing optional package.
+
+    A missing optional dependency degrades one feature and the eventual failure names it at its use site,
+    but a transformers version outside the family's declared range is a load-time error: the user must
+    install the declared version. A quantized checkpoint adds its dequantization backend to the check.
+    """
+    import transformers
     from transformers.utils.versions import require_version
 
     extra_requires = {'bnb': ['bitsandbytes'], 'awq': ['autoawq'], 'gptq': ['auto_gptq'], 'aqlm': ['aqlm']}
@@ -335,7 +344,10 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
     for require in list(requires) + extra_requires.get(quant_method, []):
         try:
             require_version(require)
-        except ImportError:
+        except ImportError as error:
+            if require.startswith('transformers'):
+                raise ValueError(f'This model requires {require!r}; found transformers {transformers.__version__}. '
+                                 'Install the declared transformers version in a dedicated environment.') from error
             missing.append(f'"{require}"')
     if missing:
         logger.warning('Please install the package: `pip install %s -U`.', ' '.join(missing))
@@ -344,17 +356,17 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
 def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype:
     """The compute dtype when neither the caller nor the checkpoint chose one: bf16 on accelerators
     that support it, else fp16 on accelerators, fp32 on CPU."""
-    from transformers.utils import is_torch_npu_available
+    from twinkle.utils import torch_util
 
     if checkpoint_dtype is not None:
         return checkpoint_dtype
     try:
         bf16_available = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
-        if is_torch_npu_available():
+        if torch_util.is_npu_available():
             bf16_available = bf16_available or torch.npu.is_bf16_supported()
     except Exception:  # noqa: BLE001 -- probing unsupported devices must not fail the load
         bf16_available = False
-    if torch.cuda.is_available() or is_torch_npu_available():
+    if torch.cuda.is_available() or torch_util.is_npu_available():
         return torch.bfloat16 if bf16_available else torch.float16
     return torch.float32
 
@@ -621,6 +633,9 @@ class ModelLoader:
     # ``(attn_impl, torch_dtype)`` pairs known NOT to train correctly on transformers; config validation
     # refuses a matching run. ``attn_impl=None`` also matches an unset config value; Megatron ignores this.
     unsupported_attn_dtypes: Sequence[Tuple[Optional[str], str]] = ()
+    # ``module:attr`` worker-startup hooks: the process-local Auto* registrations build_config performs on the
+    # driver, run once in every worker before the pickled config is deserialised (published before Ray starts).
+    worker_setup_hooks: Sequence[str] = ()
 
     # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
     # Each may be an ordered spec sequence: the first that resolves wins (see `_import_candidates`).
@@ -646,6 +661,7 @@ class ModelLoader:
         # being a per-family constant.
         self._model_info = model_info
         self._kwargs = kwargs
+        self._carried_dtype = None
 
     @property
     def model_arch(self) -> ModelArch:
@@ -678,9 +694,24 @@ class ModelLoader:
                 type(self).__name__,
             )
         if kwargs.get('trust_remote_code'):
+            # Auto-fallback hub kernels verify publisher trust over the network; propagate trust so trusted
+            # remote-code families can load them. allow_all_kernels is 5.x-only: 4.x ships the hub_kernels
+            # module too but its from_pretrained/__init__ reject the flag, so gate on the major version.
+            import transformers
+            if int(transformers.__version__.split('.')[0]) >= 5:
+                kwargs.setdefault('allow_all_kernels', True)
             self.compat_torch_fx_flag()
             self.compat_tied_weights_keys_read()
+            self.compat_all_tied_weights_keys_default()
             self.compat_rope_init_default()
+
+    @classmethod
+    def compat_meta_model(cls, config, model_dir) -> None:
+        """Compat shims a remote-code family needs before transformers imports any of its modules.
+
+        Runs once on every build path (config, processor, model; the template's meta model calls it
+        too). ``config`` is None on the config path, where it does not exist yet. Default: no-op."""
+        return None
 
     @staticmethod
     def compat_rope_init_default() -> None:
@@ -699,6 +730,8 @@ class ModelLoader:
             rope_parameters = getattr(config, 'rope_parameters', None) or {}
             base = getattr(config, 'rope_theta', None) or rope_parameters.get('rope_theta', 10000.0)
             partial_rotary_factor = getattr(config, 'partial_rotary_factor', None)
+            if partial_rotary_factor is None:
+                partial_rotary_factor = rope_parameters.get('partial_rotary_factor')
             partial_rotary_factor = 1.0 if partial_rotary_factor is None else partial_rotary_factor
             dim = getattr(config, 'head_dim', None) or config.hidden_size // config.num_attention_heads
             dim = int(dim * partial_rotary_factor)
@@ -716,13 +749,23 @@ class ModelLoader:
         # from the instance's own input embeddings rather than guessing a parameter path.
         from transformers.modeling_utils import PreTrainedModel
 
-        origin = PreTrainedModel.get_expanded_tied_weights_keys
+        # Only newer 5.x reads _tied_weights_keys as a dict via this method; versions without it
+        # (e.g. 5.16.1) keep the 4.x list behavior, so there is nothing to coerce.
+        origin = getattr(PreTrainedModel, 'get_expanded_tied_weights_keys', None)
+        if origin is None:
+            return
         if getattr(origin, '_swift_tied_list_compat', False):
             return
 
         def get_expanded_tied_weights_keys(self, all_submodels: bool = False):
             if isinstance(self._tied_weights_keys, list):
-                embedding = self.get_input_embeddings()
+                try:
+                    embedding = self.get_input_embeddings()
+                except TypeError:
+                    # Remote code may override get_input_embeddings with a non-standard signature (Step3VL takes
+                    # input_ids); fall back to the embed_tokens module so tied-weight source derivation works.
+                    embedding = next(
+                        (m for name, m in self.named_modules() if name.rsplit('.', 1)[-1] == 'embed_tokens'), None)
                 weight = getattr(embedding, 'weight', None)
                 source = next(
                     (name for name, param in self.named_parameters(remove_duplicate=False) if param is weight), None)
@@ -731,6 +774,33 @@ class ModelLoader:
 
         get_expanded_tied_weights_keys._swift_tied_list_compat = True
         PreTrainedModel.get_expanded_tied_weights_keys = get_expanded_tied_weights_keys
+
+    @staticmethod
+    def compat_tie_weights(config, model_dir, refs: Sequence[str] = ()) -> None:
+        # 4.x remote tie_weights(self) predates 5.x's missing_keys/recompute_mapping args, which post_init passes;
+        # widen the signature on the classes named by ``refs`` (``module.Class``), default the auto-map model class.
+        auto_map = getattr(config, 'auto_map', None) or {}
+        refs = list(refs) or [
+            auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModelForImageTextToText')
+            or auto_map.get('AutoModel')
+        ]
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+        for ref in refs:
+            if not ref:
+                continue
+            if isinstance(ref, (tuple, list)):
+                ref = ref[-1]
+            cls = get_class_from_dynamic_module(ref, model_dir)
+            origin = cls.tie_weights
+            if getattr(origin, '_swift_tie_compat', False):
+                continue
+
+            def tie_weights(self, missing_keys=None, recompute_mapping=True, _origin=origin):
+                return _origin(self)
+
+            tie_weights._swift_tie_compat = True
+            cls.tie_weights = tie_weights
 
     @staticmethod
     def compat_torch_fx_flag() -> None:
@@ -742,10 +812,89 @@ class ModelLoader:
         if not hasattr(import_utils, 'is_torch_fx_available'):
             import_utils.is_torch_fx_available = lambda: True
 
+    @staticmethod
+    def compat_all_tied_weights_keys_default() -> None:
+        # transformers 5.x reads all_tied_weights_keys unguarded, but remote classes skipping super().__init__
+        # never get the instance attribute; an empty class default reads as "no tied weights" at every site.
+        if not hasattr(PreTrainedModel, 'all_tied_weights_keys'):
+            PreTrainedModel.all_tied_weights_keys = {}
+
+    def compat_carry_dtype_on_config(self, config: PretrainedConfig, kwargs: Dict[str, Any]) -> None:
+        # Remote ``__init__(self, config)`` constructors take no dtype kwarg, but from_pretrained forwards
+        # one (either spelling) and the constructor raises TypeError. Carry the dtype on the config instead.
+        dtype = kwargs.pop('dtype', None)
+        if dtype is None:
+            dtype = kwargs.pop('torch_dtype', None)
+        else:
+            kwargs.pop('torch_dtype', None)
+        if dtype is not None:
+            config.torch_dtype = dtype
+            self._carried_dtype = dtype
+
+    def _apply_carried_dtype(self, model: PreTrainedModel) -> PreTrainedModel:
+        # transformers 4.x builds the model in fp32 when from_pretrained gets no dtype kwarg, whatever
+        # config.torch_dtype says, so a family that must drop the kwarg would silently train in fp32.
+        import torch
+
+        dtype, self._carried_dtype = self._carried_dtype, None
+        dtype = getattr(torch, dtype, None) if isinstance(dtype, str) else dtype
+        if not isinstance(dtype, torch.dtype):
+            return model
+        for param in model.parameters():
+            if param.is_floating_point() and param.dtype != dtype:
+                param.data = param.data.to(dtype)
+        return model
+
+    @staticmethod
+    def compat_cast_module_inputs(modules, dtype) -> None:
+        """Forward pre-hooks casting the modules' floating tensor arguments to ``dtype``.
+
+        Remote submodules that sit outside the transformers cast path (a fused MoE block, a resampler,
+        a LoRA base layer) receive activations in another dtype than their weights and raise.
+        """
+        import torch
+
+        def pre_hook(module, args, kwargs=None):
+            cast = (lambda arg: arg.to(dtype)
+                    if torch.is_tensor(arg) and arg.is_floating_point() and arg.dtype != dtype else arg)
+            return tuple(cast(arg) for arg in args), kwargs or {}
+
+        for module in modules:
+            module.register_forward_pre_hook(pre_hook, with_kwargs=True)
+
+    @staticmethod
+    def compat_legacy_flash_attn_flag(model_dir: str, config: PretrainedConfig) -> None:
+        # transformers 5.16 reads only _supports_flash_attn, so remote checkpoints declaring just the legacy
+        # _supports_flash_attn_2 are refused FA2; mirror the declaration onto the new name, never invent support.
+        import sys
+
+        auto_map = getattr(config, 'auto_map', None) or {}
+        reference = auto_map.get('AutoModelForCausalLM') or auto_map.get('AutoModel')
+        if not reference:
+            return
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        try:
+            model_cls = get_class_from_dynamic_module(reference, model_dir, local_files_only=True)
+        except Exception:  # noqa: BLE001
+            # Best effort: the real load below fails on the same cause and reports it.
+            return
+        candidates = list(model_cls.__mro__)
+        module = sys.modules.get(model_cls.__module__)
+        if module is not None:
+            candidates += [v for v in vars(module).values() if isinstance(v, type) and issubclass(v, PreTrainedModel)]
+        for klass in candidates:
+            if not klass.__module__.startswith('transformers_modules'):
+                continue
+            if klass.__dict__.get('_supports_flash_attn_2',
+                                  False) and not klass.__dict__.get('_supports_flash_attn', False):
+                klass._supports_flash_attn = True
+
     def build_config(self, model_dir: str, **kwargs) -> PretrainedConfig:
         from swift.dev.utils.hf_config import make_remote_code_config_picklable
 
         self._apply_trust_remote_code(kwargs)
+        # Shims the remote code needs before any of its modules import; the config does not exist yet.
+        self.compat_meta_model(None, model_dir)
         if self.config_cls:
             config = _import_candidates(self.config_cls, type(self), 'config_cls').from_pretrained(model_dir, **kwargs)
         else:
@@ -761,6 +910,7 @@ class ModelLoader:
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
         self._apply_trust_remote_code(kwargs)
+        self.compat_meta_model(config, model_dir)
         if self.processor_cls:
             processor_cls = _import_candidates(self.processor_cls, type(self), 'processor_cls')
         elif os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
@@ -784,10 +934,10 @@ class ModelLoader:
         assert cls.model_cls is not None, f'{cls.__name__} must declare `model_cls`.'
         return _import_candidates(cls.model_cls, cls, 'model_cls')
 
-    def _resolve_load_model_cls(self) -> type:
+    def _resolve_load_model_cls(self, config=None) -> type:
         if self._load_model_cls is not None:
             return _import_candidates(self._load_model_cls, type(self), 'model_cls')
-        return self.resolve_model_cls()
+        return self.resolve_model_cls(config)
 
     @classmethod
     def from_model_dir(cls, model_dir: str):
@@ -866,7 +1016,6 @@ class ModelLoader:
         apply_awq_compat(config)
         cls._compat_rope_scaling(config, remote_code=trust_remote_code)
         if getattr(config, 'auto_map', None):
-            ModelLoader.compat_dynamic_cache_legacy()
             # Some 4.x remote-code configs never declare pad_token_id but their modeling reads it in
             # __init__; 5.x raises instead of returning None. Default it to eos; native configs carry it.
             if getattr(config, 'pad_token_id', None) is None:
@@ -955,102 +1104,6 @@ class ModelLoader:
                 generation_config.top_p = 1.0
                 generation_config.top_k = 50
 
-    @staticmethod
-    def compat_check_model_inputs():
-        """Let ``check_model_inputs`` accept both the 4.x ``@deco()`` factory and the 5.x plain decorator.
-
-        Idempotent. Patching ``transformers.utils.generic`` is sufficient (the only module holding
-        the symbol on 5.5) and must run before third-party code binds the name via
-        ``from ... import check_model_inputs``.
-        """
-        import transformers.utils.generic as generic
-
-        origin = getattr(generic, 'check_model_inputs', None)
-        if origin is None or getattr(origin, '_swift_compat', False):
-            return
-
-        def check_model_inputs(*args, **kwargs):
-            if len(args) == 1 and not kwargs and callable(args[0]):
-                return origin(args[0])  # bare @check_model_inputs
-            return lambda func: origin(func)  # @check_model_inputs(...)
-
-        check_model_inputs._swift_compat = True
-        generic.check_model_inputs = check_model_inputs
-
-    @staticmethod
-    def compat_dynamic_cache_legacy() -> None:
-        """Restore the legacy ``DynamicCache`` tuple API for transformers 4.x remote-code models.
-
-        5.x removed ``from_legacy_cache`` / ``to_legacy_cache``, which 4.x remote-code modeling calls
-        on the forward path. Re-add them via the surviving ``update(key, value, layer_idx)`` API and
-        the 5.x ``layers[*].keys/values`` storage. ``from_legacy_cache(None)`` returns an empty cache
-        (not None) so ``to_legacy_cache()`` always has a Cache to call. Idempotent; native 5.x models
-        never call either method.
-        """
-        from transformers.cache_utils import DynamicCache
-
-        if not hasattr(DynamicCache, 'from_legacy_cache'):
-
-            @classmethod
-            def from_legacy_cache(cls, past_key_values):
-                cache = cls()
-                if past_key_values is None:
-                    return cache
-                for layer_idx, layer in enumerate(past_key_values):
-                    cache.update(layer[0], layer[1], layer_idx)
-                return cache
-
-            DynamicCache.from_legacy_cache = from_legacy_cache
-
-        if not hasattr(DynamicCache, 'to_legacy_cache'):
-
-            def to_legacy_cache(self):
-                legacy = tuple((layer.keys, layer.values) for layer in self.layers if layer.is_initialized)
-                return legacy or None
-
-            DynamicCache.to_legacy_cache = to_legacy_cache
-
-        if not hasattr(DynamicCache, 'get_usable_length'):
-
-            def get_usable_length(self, new_seq_length, layer_idx=0):
-                return self.get_seq_length(layer_idx)
-
-            DynamicCache.get_usable_length = get_usable_length
-
-        if not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
-            origin_get_max_length = DynamicCache.get_max_length
-
-            def get_max_length(self, *args, **kwargs):
-                # Same -1 -> None contract as get_max_cache_shape below, on the accessor 4.x remote
-                # code actually calls: it treats any non-None cap as real and crops the mask with
-                # attention_mask[:, -max_cache_length:], so -1 slices off the FIRST token and the
-                # mask ends up one narrower than input_ids. Only DynamicCache is overridden; the
-                # native callers that do arithmetic on the result are all StaticCache-guarded.
-                length = origin_get_max_length(self, *args, **kwargs)
-                return None if length == -1 else length
-
-            get_max_length._swift_unbounded_none = True
-            DynamicCache.get_max_length = get_max_length
-
-        if not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False):
-            origin_get_max_cache_shape = DynamicCache.get_max_cache_shape
-
-            def get_max_cache_shape(self, *args, **kwargs):
-                # 5.x reports "unbounded" as -1 where 4.x returned None. 4.x remote code treats any
-                # non-None value as a real cap: torch.tensor(-1) is 0-dim, so torch.min(that, past_len)
-                # binds past_len to the `dim` overload and returns a namedtuple, which then fails
-                # `cache_length + input_ids.shape[1]`. Restore the None contract.
-                shape = origin_get_max_cache_shape(self, *args, **kwargs)
-                return None if shape == -1 else shape
-
-            get_max_cache_shape._swift_unbounded_none = True
-            DynamicCache.get_max_cache_shape = get_max_cache_shape
-
-        if not hasattr(DynamicCache, 'seen_tokens'):
-            # 4.x remote code reads cache.seen_tokens for the past length; 5.x dropped the attribute
-            # in favour of get_seq_length().
-            DynamicCache.seen_tokens = property(lambda self: self.get_seq_length())
-
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from twinkle.patch.awq import apply_awq_compat
 
@@ -1058,6 +1111,7 @@ class ModelLoader:
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
+        self.compat_meta_model(config, model_dir)
         import transformers
         from packaging.version import Version
         if Version(transformers.__version__) >= Version('5.25'):
@@ -1075,13 +1129,24 @@ class ModelLoader:
         if experts_impl is not None:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
-        model_cls = self._resolve_load_model_cls()
+        model_cls = self._resolve_load_model_cls(config)
+        self.compat_legacy_flash_attn_flag(model_dir, config)
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
         if hasattr(model_cls, '_tp_plan'):
             model_cls._tp_plan = model_cls._tp_plan or {}
-        with _patch_tp_plan():
+        # from_pretrained forwards unknown kwargs to the remote model's __init__; enter hub-kernel trust
+        # via context (as build_model_from_config does) rather than passing the 5.x-only flag through.
+        allow_all_kernels = kwargs.pop('allow_all_kernels', False)
+        if allow_all_kernels:
+            from transformers.integrations.hub_kernels import allow_all_hub_kernels
+
+            kernel_trust = allow_all_hub_kernels()
+        else:
+            kernel_trust = contextlib.nullcontext()
+        with _patch_tp_plan(), kernel_trust:
             model = model_cls.from_pretrained(model_dir, config=config, **kwargs)
+        model = self._apply_carried_dtype(model)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
@@ -1092,12 +1157,24 @@ class ModelLoader:
                 and type(self).build_model_from_config is ModelLoader.build_model_from_config):
             raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
                              'with the same construction adaptations before enabling memory_efficient_init.')
-        model_cls = self._resolve_load_model_cls()
+        model_cls = self._resolve_load_model_cls(config)
         self._apply_trust_remote_code(kwargs)
-        if hasattr(model_cls, 'from_config'):
-            model = model_cls.from_config(config, **kwargs)
+        # _from_config only READS allow_all_kernels and never pops it, so the flag would also reach the
+        # remote model's __init__, which rejects unknown kwargs. Enter the hub-kernel trust here instead.
+        allow_all_kernels = kwargs.pop('allow_all_kernels', False)
+        if allow_all_kernels:
+            from transformers.integrations.hub_kernels import allow_all_hub_kernels
+
+            kernel_trust = allow_all_hub_kernels()
         else:
-            model = model_cls._from_config(config, **kwargs)
+            kernel_trust = contextlib.nullcontext()
+        if self._model_info is not None:
+            self.compat_legacy_flash_attn_flag(self._model_info.model_dir, config)
+        with kernel_trust:
+            if hasattr(model_cls, 'from_config'):
+                model = model_cls.from_config(config, **kwargs)
+            else:
+                model = model_cls._from_config(config, **kwargs)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
@@ -1147,102 +1224,7 @@ class ModelLoader:
         # has already succeeded.
         self.init_generation_config(model, getattr(model.config, '_name_or_path', '') or '')
         self.compat_tied_weights_keys(model)
-        self.compat_non_persistent_buffers(model)
-        self.compat_remote_prepare_position_ids(model)
         return model
-
-    @staticmethod
-    def compat_remote_prepare_position_ids(model) -> None:
-        """Let 4.x remote code own ``position_ids`` during generation, as it did before 5.x.
-
-        5.x ``generate`` pre-computes a full-width ``position_ids`` and relies on
-        ``prepare_inputs_for_generation`` to slice it to the unprocessed tokens (the default
-        implementation does). Remote code written for 4.x only slices the ``position_ids`` it
-        computes itself, so the injected tensor reaches the rotary embedding at full width and
-        broadcasts the query/key states back up to the whole sequence. InternLM2 additionally
-        derives ``cache_position`` from ``position_ids.shape[-1]``, so one stale width corrupts both.
-
-        Only a 2D tensor wider than the unprocessed tokens is dropped -- that is exactly the broken
-        case. 3D (mrope) positions carry layout the remote code cannot recompute, and prefill already
-        matches, so both are left alone. Native models use the default prepare, which slices.
-        """
-        from transformers.generation.utils import GenerationMixin
-
-        config = getattr(model, 'config', None)
-        if not getattr(config, 'auto_map', None) or getattr(config, 'is_encoder_decoder', False):
-            return
-        prepare = getattr(model, 'prepare_inputs_for_generation', None)
-        if prepare is None or getattr(prepare, '_swift_pos_ids_restored', False):
-            return
-        if getattr(prepare, '__func__', None) is GenerationMixin.prepare_inputs_for_generation:
-            return
-
-        def wrapper(*args, **kwargs):
-            pos = kwargs.get('position_ids')
-            ids = kwargs.get('input_ids', args[0] if args else None)
-            cache = kwargs.get('past_key_values')
-            get_seq_length = getattr(cache, 'get_seq_length', None)
-            if pos is not None and pos.dim() == 2 and ids is not None and get_seq_length is not None:
-                unprocessed = ids.shape[-1] - get_seq_length()
-                if 0 < unprocessed < pos.shape[-1]:
-                    kwargs = {k: v for k, v in kwargs.items() if k != 'position_ids'}
-            return prepare(*args, **kwargs)
-
-        wrapper._swift_pos_ids_restored = True
-        model.prepare_inputs_for_generation = wrapper
-
-    @staticmethod
-    def compat_non_persistent_buffers(model) -> None:
-        """Recompute rotary ``inv_freq`` buffers that 5.x meta loading left uninitialized.
-
-        ``modeling_utils._load_state_dict_into_meta_model`` refills every non-persistent buffer with
-        ``torch.empty_like`` and relies on ``_initialize_missing_keys`` -> ``_init_weights`` to give
-        it a real value. Remote code written for 4.x only initializes Linear/Embedding there, so the
-        rotary ``inv_freq`` keeps whatever was in that memory: sometimes NaN (loss goes NaN while the
-        run still exits 0), sometimes finite garbage (silently wrong positions). Native 5.x models
-        recompute it themselves, so only ``auto_map`` checkpoints are touched.
-
-        The formula is the one these remote rotary classes use in ``__init__``; the linear/dynamic
-        subclasses inherit it and only override ``forward``, so recomputing is exact for them.
-        """
-        import torch
-
-        if not getattr(getattr(model, 'config', None), 'auto_map', None):
-            return
-        for module in model.modules():
-            if 'inv_freq' not in getattr(module, '_non_persistent_buffers_set', set()):
-                continue
-            buf = getattr(module, 'inv_freq', None)
-            if buf is None or buf.device.type == 'meta':
-                continue
-            rope_init_fn = getattr(module, 'rope_init_fn', None)
-            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
-            if rope_init_fn is not None and getattr(module, 'config', None) is not None:
-                # The module's own initializer carries the scaling semantics (a linear/dynamic
-                # subclass overrides forward only); the dim/base formula below is the unscaled one.
-                inv_freq, _ = rope_init_fn(module.config, buf.device)
-            elif dim is not None and base is not None:
-                inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
-            else:
-                continue
-            module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)
-            # 4.x-style rotary classes cache cos/sin from inv_freq. Rebuild through the module's own
-            # setter so the scaling subclass's formula is used, not a re-derivation here.
-            cached = getattr(module, 'cos_cached', None)
-            setter = getattr(module, '_set_cos_sin_cache', None)
-            if cached is None or setter is None or cached.device.type == 'meta':
-                continue
-            seq_len = getattr(module, 'max_seq_len_cached', None) or getattr(module, 'max_position_embeddings',
-                                                                             None) or cached.shape[0]
-            setter(seq_len=seq_len, device=cached.device, dtype=cached.dtype)
-        left = [
-            name for name, buf in model.named_buffers()
-            if buf.is_floating_point() and buf.device.type != 'meta' and not torch.isfinite(buf).all()
-        ]
-        if left:
-            raise ValueError(
-                f'Non-finite buffers remain after load: {left[:8]} ({len(left)} total). The checkpoint\'s remote '
-                'code does not initialize them and training would silently produce NaN losses.')
 
     @staticmethod
     def compat_tied_weights_keys(model) -> None:

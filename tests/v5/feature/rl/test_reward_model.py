@@ -7,7 +7,7 @@ class _StubTemplate:
     def __init__(self):
         self.rows = []
 
-    def encode(self, row):
+    def encode(self, row, *, intent=None, **kwargs):
         self.rows.append(row)
         return {'input_ids': [len(row['messages'])]}
 
@@ -140,7 +140,7 @@ class _StubTokenModel:
 
 class _RowsTemplate:
 
-    def encode(self, row):
+    def encode(self, row, *, intent=None, **kwargs):
         return {'input_ids': [1, 2, 3]}
 
 
@@ -158,7 +158,7 @@ def _twinkle_pool(logits, masks):
     return outputs['logits']
 
 
-def test_defect123_token_level_multiclass_pooled_by_twinkle_then_reduced():
+def test_token_level_multiclass_pooled_by_twinkle_then_reduced():
     import torch
 
     from swift.dev.reward.scorer import RewardModel
@@ -183,7 +183,7 @@ def test_unpooled_token_level_logits_are_refused():
         rm.score(_prm_rows(2))
 
 
-def test_defect123_pooled_sequence_rm_path_unchanged():
+def test_pooled_sequence_rm_path_unchanged():
     import torch
 
     from swift.dev.reward.scorer import RewardModel
@@ -193,7 +193,7 @@ def test_defect123_pooled_sequence_rm_path_unchanged():
     assert rm.score(_prm_rows(3)) == [0.25, 0.75, 1.5]
 
 
-def test_defect123_twinkle_pooled_multiclass_reduces_to_positive_class():
+def test_twinkle_pooled_multiclass_reduces_to_positive_class():
     """twinkle's _postprocess_seq_cls pools [B,T,C] -> [B,C] BEFORE score sees it; a C>1 head
     must still yield ONE score per row (the positive-class softmax probability), not C logits."""
     import torch

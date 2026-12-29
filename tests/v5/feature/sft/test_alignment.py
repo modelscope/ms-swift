@@ -428,7 +428,7 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_pat
             }]
         } for i in range(8)])
         enc = _encode(raw, tpl, mode='lazy', num_proc=1, strict=False)
-        # Same loader dev builds in production (build_dataset's _build_split_loader): twinkle's
+        # Same loader dev builds in production (build_dataloaders' _build_split_dataloader): twinkle's
         # DataLoader, which is resumable by construction (skip_consumed_samples / get_state).
         return TwinkleDataLoader(enc, batch_size=1, collate_fn=_identity_collate, shuffle=False)
 
@@ -575,7 +575,7 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, t
             }]
         } for i in range(8)])
         enc = _encode(raw, tpl, mode='lazy', num_proc=1, strict=False)
-        # Same loader dev builds in production (build_dataset's _build_split_loader): twinkle's
+        # Same loader dev builds in production (build_dataloaders' _build_split_dataloader): twinkle's
         # DataLoader, which is resumable by construction (skip_consumed_samples / get_state).
         return TwinkleDataLoader(enc, batch_size=1, collate_fn=_identity_collate, shuffle=False)
 

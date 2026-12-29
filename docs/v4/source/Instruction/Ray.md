@@ -6,8 +6,8 @@ Megatron 后端支持通过 Ray 进行 GRPO 和 GKD 训练：
 
 | 功能 | 例子 | 可分配角色 |
 |------|------|-----------|
-| megatron grpo | https://github.com/modelscope/ms-swift/tree/main/examples/ray/grpo | train/rollout |
-| megatron gkd  | https://github.com/modelscope/ms-swift/tree/main/examples/ray/gkd  | train/rollout/teacher |
+| megatron grpo | https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/grpo | train/rollout |
+| megatron gkd  | https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray/gkd  | train/rollout/teacher |
 
 ### 何时使用
 
@@ -85,7 +85,7 @@ rollout:
 - **Megatron 训练参数**：[命令行参数文档](../Megatron-SWIFT/Command-line-parameters.md)
 - **Megatron 快速开始**：[Quick Start](../Megatron-SWIFT/Quick-start.md)
 
-详细配置说明和示例见 [examples](https://github.com/modelscope/ms-swift/tree/main/examples/ray)。
+详细配置说明和示例见 [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/ray)。
 
 ## Swift Ray
 
@@ -93,12 +93,12 @@ SWIFT 的 HF Trainer 侧也支持使用 ray 来进行多卡或多节点训练：
 
 | 功能       | 支持ray | 例子                                                                             | 可分配角色           |
 |----------|-------|--------------------------------------------------------------------------------|-----------------|
-| pt/sft   | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/train/multi-node/ray | default         |
+| pt/sft   | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/multi-node/ray | default         |
 | dpo      | ❎     |                                                                                |                 |
 | grpo     | ❎     |                                                                                |                 |
 | ppo      | ❎     |                                                                                |                 |
-| sampling | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/sampler/distill      | sampler/prm/orm |
-| distill  | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/sampler/sample       | sampler/prm/orm |
+| sampling | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/v4/sampler/distill      | sampler/prm/orm |
+| distill  | ✅     | https://github.com/modelscope/ms-swift/tree/main/examples/v4/sampler/sample       | sampler/prm/orm |
 
 ### 技术细节
 

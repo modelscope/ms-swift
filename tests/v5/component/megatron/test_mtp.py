@@ -318,7 +318,7 @@ def test_freeze_drops_the_heads_out_of_the_optimizer_but_keeps_them():
 
 
 class _FakeModel:
-    """A model exposing only what record_step touches, with a drainable MTP tracker."""
+    """A model whose metric call drains MTP on the actor, with a call counter for the recipe."""
 
     def __init__(self, mtp=None):
         self._mtp = mtp
@@ -337,7 +337,10 @@ class _FakeModel:
         return result
 
     def calculate_metric(self, is_training):
-        return {'loss': 1.5, 'grad_norm': 0.25}
+        metrics = {'loss': 1.5, 'grad_norm': 0.25}
+        if self._mtp is not None:
+            metrics.update(self._pop())
+        return metrics
 
 
 def _recorder_with(model):
@@ -388,7 +391,7 @@ def test_an_empty_drain_adds_no_keys():
 
 
 def test_each_step_drains_exactly_once():
-    """Two reads per step would double-count; zero would report a tracker that grows forever."""
+    """The actor drains once per step; an additional recipe-side pop would double the RPC count."""
     model = _FakeModel({'mtp_loss': 1.0})
     recorder = _recorder_with(model)
     recorder.record()

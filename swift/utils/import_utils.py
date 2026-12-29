@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # Copyright 2023-present the HuggingFace Inc. team.
 
+import importlib
 import importlib.util
 import os
 from itertools import chain
@@ -18,6 +19,22 @@ def is_vllm_ascend_available():
 
 def is_vllm_metax_available():
     return importlib.util.find_spec('vllm_metax') is not None
+
+
+_vllm_metax_patch_applied = False
+
+
+def ensure_vllm_metax_patch() -> None:
+    global _vllm_metax_patch_applied
+    if _vllm_metax_patch_applied or not is_vllm_metax_available():
+        return
+    vllm_metax = importlib.import_module('vllm_metax')
+    register_out_of_tree = getattr(vllm_metax, 'register_out_of_tree', None)
+    if callable(register_out_of_tree):
+        register_out_of_tree()
+    else:
+        importlib.import_module('vllm_metax.patch')
+    _vllm_metax_patch_applied = True
 
 
 def is_vllm_kunlun_available():

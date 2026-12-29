@@ -4,15 +4,32 @@ from __future__ import annotations
 import numpy as np
 import torch
 from twinkle.data_format import InputFeature, ModelOutput
-from twinkle.metric import Metric
+from twinkle.metric import LossMetric, Metric
 from typing import Any, Dict, List, Union
 
 from swift.dev.model.decision_head import masked_argmax, masked_softmax
 from swift.dev.utils.scoring import ece_score
 
-__all__ = ['DecisionScoringMetric']
+__all__ = ['DecisionEvalLossMetric', 'DecisionScoringMetric']
 
 ECE_BINS = 15
+
+
+class DecisionEvalLossMetric(LossMetric):
+    """Weight each Transformers batch mean by its number of labeled questions."""
+
+    def __init__(self, device_mesh, process_group, **kwargs):
+        super().__init__(device_mesh, process_group, is_training=False, **kwargs)
+
+    def accumulate(self, inputs, outputs, **kwargs):
+        # Megatron already reduced its microbatch means and does not support decision packing.
+        if isinstance(inputs, list) or 'loss' not in outputs:
+            return super().accumulate(inputs, outputs, **kwargs)
+        count = int((inputs['labels'].sum(dim=-1) > 0).sum())
+        if count:
+            kwargs['loss_reduction'] = 'sum'
+            weighted = {**outputs, 'loss': float(outputs['loss']) * count, 'num_tokens': count}
+            super().accumulate(inputs, weighted, **kwargs)
 
 
 class DecisionScoringMetric(Metric):

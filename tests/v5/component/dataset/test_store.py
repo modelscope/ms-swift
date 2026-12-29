@@ -134,6 +134,22 @@ def test_arrow_fields_restriction_rejects_unknown_column(tmp_path):
 # --- write/load: jsonl backend --------------------------------------------------------
 
 
+def test_jsonl_iter_rows_keeps_complete_rows_before_torn_utf8(tmp_path):
+    from swift.dev.dataset.storage import JsonlStorage
+
+    path = tmp_path / 'cache.jsonl'
+    path.write_bytes('{"text":"你好"}\n{"text":"世'.encode('utf-8')[:-1])
+    assert list(JsonlStorage().iter_rows(str(path))) == [{'text': '你好'}]
+
+
+def test_jsonl_iter_rows_skips_only_corrupt_lines(tmp_path):
+    from swift.dev.dataset.storage import JsonlStorage
+
+    path = tmp_path / 'cache.jsonl'
+    path.write_bytes(b'{"id":1}\r\n{"text":"\xff"}\n\n{"id":\n{"id":2}')
+    assert list(JsonlStorage().iter_rows(str(path))) == [{'id': 1}, {'id': 2}]
+
+
 def test_jsonl_roundtrip_from_list_of_dicts(tmp_path):
     path = str(tmp_path / 'store.jsonl')
     returned = write_dataset_store(_rows(), path, backend='jsonl')

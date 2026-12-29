@@ -51,7 +51,8 @@ def chord_forward_backward(
         mu = valley
     else:
         mu = valley + (peak - valley) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / decay))
-    model.forward_backward(**forward_kwargs, loss_key='grpo', loss_weight=1.0 - mu, finalize_gradients=False)
+    model.forward_backward(
+        **forward_kwargs, loss_key='grpo', loss_weight=1.0 - mu, finalize_gradients=False, return_outputs=False)
     sft_inputs = chord_fn()
     sft_micro_batch_size = len(sft_inputs) // model.device_mesh.data_world_size
     for _ in range(num_micro_batches - 1):
@@ -64,6 +65,7 @@ def chord_forward_backward(
         loss_key='sft',
         loss_weight=mu,
         finalize_gradients=True,
+        return_outputs=False,
         **{
             key: forward_kwargs[key]
             for key in ('dynamic_batching', 'max_tokens_per_micro_batch', 'packing_algorithm', 'micro_batch_order')

@@ -220,6 +220,7 @@ class _ScriptedJudgeSampler:
 _ScriptedJudgeSampler.sample._enable_continous_work = True
 
 
+@pytest.mark.accel(1)  # run_infer's device plan needs a Ray node reporting a GPU; cpu legs skip
 def test_generative_judge_scores_candidates_through_run_infer(template, monkeypatch, tmp_path):
     """An ``--orm`` naming the sampler's model resolves to ``generative_reuse``: the judge scores
     through the (scripted) sampler and its parsed verdicts are emitted per candidate as exact scores."""

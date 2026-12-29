@@ -111,8 +111,7 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
         ('kev', None, 'sglang', True),
         ('clef', None, 'sglang', True),
         ('kev', 'kev', 'sglang', True),
-        ('jev', None, 'sglang', False),  # no native SGLang pooler -> transformers forward
-        ('kev', None, 'vllm', False),  # the right family, the wrong engine
+        ('jev', None, 'sglang', False),  # no sampler serves jev -> transformers forward
     ],
 )
 def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model_type, template, backend, sglang):
@@ -146,3 +145,31 @@ def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model
 
     assert recipe._forward_pass('decision') == 'FINAL'
     assert routed == ['sglang' if sglang else 'transformers']
+
+
+def test_decision_wrong_engine_refuses(monkeypatch):
+    """A family another sampler CAN score, picked on the wrong engine, is refused -- not silently
+    rerouted onto a transformers forward that would ignore the engine knobs the user set."""
+    import pytest
+
+    import swift.dev.recipe.infer.inferencer as inferencer
+
+    monkeypatch.setattr(inferencer, '_forward_rows', lambda *args, **kwargs: [{'label': 0}])
+
+    def refuse(*args, **kwargs):
+        raise AssertionError('must not reach any scoring path')
+
+    monkeypatch.setattr(inferencer, '_decision_via_transformers', refuse)
+    monkeypatch.setattr(inferencer, '_decision_via_sampler', refuse)
+
+    recipe = inferencer.Inferencer.__new__(inferencer.Inferencer)
+    recipe.model_config = ModelConfig(model='x/kev', model_type='kev')
+    recipe.template_config = TemplateConfig(template=None)
+    recipe.backend = 'vllm'
+    recipe.infer_config = InferConfig()
+    for name in ('dataset_config', 'max_rows', 'split_dataset_ratio', 'distributed_config', 'adapters', 'engine_args',
+                 'shutdown', 'quantize_config', 'output_path'):
+        setattr(recipe, name, None)
+
+    with pytest.raises(ValueError, match='use --sampler sglang'):
+        recipe._forward_pass('decision')

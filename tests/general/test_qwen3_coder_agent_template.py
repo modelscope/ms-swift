@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import unittest
 from copy import deepcopy
 from itertools import product
@@ -13,6 +14,16 @@ CALL = '<tool_call>\n<function=get_weather>\n<parameter=city>\nBeijing\n</parame
 SECOND_CALL = '<tool_call>\n<function=finish>\n</function>\n</tool_call>'
 USER = '<|im_start|>user\nWeather?<|im_end|>\n<|im_start|>assistant\n'
 END = '<|im_end|>\n'
+
+
+def test_tool_parameter_whitespace():
+    arguments = {'code': '    return 1\n', 'separator': '  ', 'empty': ''}
+    call = {'name': 'edit', 'arguments': arguments}
+    for name in ('qwen3_coder', 'qwen3_5'):
+        agent = agent_template_map[name]()
+        text = agent._format_tool_calls([{'role': 'tool_call', 'content': call}])
+        function, = agent.get_toolcall(text)
+        assert json.loads(function.arguments) == arguments
 
 
 class TestQwen3CoderToolCallContent(unittest.TestCase):

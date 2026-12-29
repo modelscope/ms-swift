@@ -113,7 +113,7 @@ def test_actor_memory_sample_precedes_periodic_checkpoint(tmp_path, monkeypatch)
         should_stop=lambda: False,
     )
 
-    def record(extra_metrics=None):
+    def record(metrics=None, extra_metrics=None):
         state.global_step += 1
 
     def tail(**kw):
@@ -178,7 +178,7 @@ def test_dropped_optimizer_tail_does_not_count_as_trained(tmp_path, monkeypatch)
         step_tail=lambda **kw: None,
     )
 
-    def record(extra_metrics=None):
+    def record(metrics=None, extra_metrics=None):
         state.global_step += 1
 
     state.record = record

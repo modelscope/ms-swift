@@ -69,7 +69,7 @@ prms = {'custom': CustomPRM}
 
 ## 实际例子
 
-请参考[强化微调脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/rft/rft.py)。该脚本给出了使用采样进行强化微调的实际例子。
+请参考[强化微调脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/rft/rft.py)。该脚本给出了使用采样进行强化微调的实际例子。
 
 > 注意：该脚本的实际效果和模型、数据、RM的质量强相关，因此仅作为样例出现，用户请自行修改该脚本并训练自己的RM和generator模型。
 

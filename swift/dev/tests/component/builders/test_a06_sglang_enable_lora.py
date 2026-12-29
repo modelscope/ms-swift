@@ -26,18 +26,18 @@ def test_sglang_branch_sets_rank_and_targets(tmp_path):
     kwargs = {}
     _enable_lora(kwargs, 'sglang', [ad])
     assert kwargs['enable_lora'] is True
-    assert kwargs['max_loras_per_batch'] == 1
+    assert kwargs['max_loras'] == 1
     assert kwargs['max_lora_rank'] == 8
     assert kwargs['lora_target_modules'] == ['in_proj_a', 'in_proj_qkv', 'q_proj']
 
 
 def test_sglang_explicit_user_args_win(tmp_path):
     ad = _adapter(tmp_path)
-    kwargs = {'max_lora_rank': 32, 'lora_target_modules': ['all'], 'max_loras_per_batch': 4}
+    kwargs = {'max_lora_rank': 32, 'lora_target_modules': ['all'], 'max_loras': 4}
     _enable_lora(kwargs, 'sglang', [ad])
     assert kwargs['max_lora_rank'] == 32
     assert kwargs['lora_target_modules'] == ['all']
-    assert kwargs['max_loras_per_batch'] == 4
+    assert kwargs['max_loras'] == 4
 
 
 def test_sglang_unreadable_weights_fall_back_to_all(tmp_path):
