@@ -176,12 +176,9 @@ class OpenAIConverter(FormatConverter):
                     and set(call_order) == {response.get('tool_call_id')
                                             for response in responses}):
                 messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
-            if content:
-                normalized.append({
-                    key: value
-                    for key, value in message.items()
-                    if key in {'role', 'content', 'loss', 'loss_scale', 'reasoning_content'}
-                })
+            # normalise_messages reads the configured keys and drops the original tool_calls field.
+            if self.first_present(message, self.content_keys):
+                normalized.append(message)
             for tool_call in tool_calls:
                 function = tool_call.get('function', tool_call)
                 arguments = function.get('arguments', {})
@@ -191,8 +188,8 @@ class OpenAIConverter(FormatConverter):
                     except json.JSONDecodeError:
                         pass
                 tool_message: Dict[str, Any] = {
-                    'role': 'tool_call',
-                    'content': {
+                    self.role_keys[0]: 'tool_call',
+                    self.content_keys[0]: {
                         'name': function['name'],
                         'arguments': arguments,
                     },
