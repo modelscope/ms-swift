@@ -6,6 +6,7 @@ import transformers
 from packaging import version
 from torch import nn
 from transformers.activations import ACT2FN
+from transformers.utils import is_torch_npu_available
 from typing import Optional
 
 from swift.dev.utils import get_env_args, get_logger
@@ -19,6 +20,30 @@ if transformers_5:
     from transformers.conversion_mapping import register_checkpoint_conversion_mapping
     from transformers.core_model_loading import Concatenate, MergeModulelist, WeightConverter
     from transformers.integrations.moe import use_experts_implementation
+
+
+def npu_xing4_0_experts_forward(self, hidden_states: torch.Tensor, top_k_index: torch.Tensor,
+                                top_k_weights: torch.Tensor) -> torch.Tensor:
+    from twinkle.kernel.ops.moe.npu import GmmFunction
+
+    num_tokens, hidden_dim = hidden_states.shape
+    top_k = top_k_index.shape[-1]
+    expert_ids, order = torch.sort(top_k_index.reshape(-1))
+    permuted_states = hidden_states[order // top_k]
+    tokens_per_expert = torch.histc(
+        expert_ids.float(), bins=self.num_experts, min=0, max=self.num_experts - 1).to(torch.int64)
+
+    # Xing4 stores [E, 2I, H] / [E, H, I]; inferring the layout is ambiguous when H == 2I.
+    gate_up_weight = self.gate_up_proj.transpose(1, 2)
+    down_weight = self.down_proj.transpose(1, 2)
+    gate, up = GmmFunction.apply(permuted_states.to(gate_up_weight.dtype), tokens_per_expert, gate_up_weight).chunk(
+        2, dim=-1)
+    output = GmmFunction.apply((self.act_fn(gate) * up).to(down_weight.dtype), tokens_per_expert, down_weight)
+    # Preserve the router's FP32 weighting and accumulation before the final output cast.
+    output = output * top_k_weights.reshape(-1)[order, None]
+    inverse_order = torch.empty_like(order)
+    inverse_order[order] = torch.arange(order.numel(), device=hidden_states.device)
+    return output[inverse_order].view(num_tokens, top_k, hidden_dim).sum(dim=1).to(hidden_states.dtype)
 
 
 class Xing4_0Experts(nn.Module):
@@ -60,10 +85,26 @@ class Xing4_0Experts(nn.Module):
         return final_hidden_states.to(hidden_states.dtype)
 
 
-if transformers_5:
-    # Decorated only under transformers>=5, where the interface exists. Below that the patch is
-    # skipped entirely and the class is never instantiated.
+XING4_EXPERTS = None
+# Match Xing4's minimum Transformers version and keep the NPU backend local to this model.
+if version.parse(transformers.__version__) >= version.parse('5.14') and is_torch_npu_available():
+    from transformers.integrations.moe import ExpertsInterface
+
+    XING4_EXPERTS = ExpertsInterface()
+    Xing4_0Experts = use_experts_implementation(Xing4_0Experts, experts_interface=XING4_EXPERTS)
+elif transformers_5:
     Xing4_0Experts = use_experts_implementation(Xing4_0Experts)
+
+
+class _RotaryTables:
+    # FSDP2 casts floating-point tensors in nested tuples to the parameter dtype during forward,
+    # while HF gradient checkpointing may recompute with the original FP32 RoPE tables.
+    # An iterable wrapper preserves FP32 tables across both passes.
+    def __init__(self, tables):
+        self.tables = tables
+
+    def __iter__(self):
+        return iter(self.tables)
 
 
 @register_model
@@ -86,13 +127,30 @@ class Xing4_0Loader(ModelLoader):
     is_moe = True
     models = ['XingChen-AGI/Xing4.0-29B-A4B']
 
+    def process_model(self, model):
+        model = super().process_model(model)
+        if not is_torch_npu_available():
+            return model
+
+        from torch.distributed.fsdp import FSDPModule
+
+        decoder = model.model.layers[0]
+
+        def protect(module, inputs, output):
+            if output[0].device.type == 'npu' and isinstance(decoder, FSDPModule):
+                return _RotaryTables(output)
+
+        model.model.rotary_emb.register_forward_hook(protect)
+        return model
+
     def build_model(self, model_dir: str, config, processor, **kwargs):
-        self._patch_remote_code(model_dir, kwargs.get('experts_impl'))
+        # The sampler passes experts_impl directly, while training uses experts_implementation.
+        self._patch_remote_code(model_dir, kwargs.get('experts_impl') or kwargs.get('experts_implementation'))
         self._default_eager_experts(kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_model_from_config(self, config, processor, **kwargs):
-        self._patch_remote_code(self.model_info.model_dir, kwargs.get('experts_impl'))
+        self._patch_remote_code(self.model_info.model_dir, kwargs.get('experts_implementation'))
         self._default_eager_experts(kwargs)
         return super().build_model_from_config(config, processor, **kwargs)
 
@@ -123,10 +181,37 @@ class Xing4_0Loader(ModelLoader):
                     'Use a separate process for different patch options; existing models share these classes.')
             return
 
+        original_init_weights = modeling_module.Xing4_0PreTrainedModel._init_weights
+
+        @torch.no_grad()
+        def init_weights(self, module):
+            try:
+                original_init_weights(self, module)
+            except AttributeError as error:
+                # The remote initializer uses fn/base/scale, but the module defines hc_fn/hc_base/hc_scale.
+                if not (isinstance(module, modeling_module.Xing4_0HyperConnection) and error.name == 'fn'
+                        and error.obj is module):
+                    raise
+                modeling_module.init.normal_(module.hc_fn, mean=0.0, std=self.config.initializer_range)
+                modeling_module.init.zeros_(module.hc_base)
+                modeling_module.init.ones_(module.hc_scale)
+
+        modeling_module.Xing4_0PreTrainedModel._init_weights = init_weights
+
         # Stacking only pays off with a grouped expert backend, so it follows `--experts_impl`:
         # off by default (keep the official per-expert nn.Linear, which all-linear LoRA covers and
         # which trains at grad parity), on automatically when a grouped backend is requested.
         if stacked_experts:
+            if (XING4_EXPERTS is not None and get_env_args('swift_enable_npu_model_patch', bool, True)):
+                from transformers.integrations.moe import ALL_EXPERTS_FUNCTIONS
+
+                def xing4_grouped_mm(self, hidden_states, *args, **kwargs):
+                    # The NPU implementation assumes all routed experts are present locally.
+                    if hidden_states.device.type == 'npu' and self.num_experts == self.config.n_routed_experts:
+                        return npu_xing4_0_experts_forward(self, hidden_states, *args, **kwargs)
+                    return ALL_EXPERTS_FUNCTIONS['grouped_mm'](self, hidden_states, *args, **kwargs)
+
+                XING4_EXPERTS['grouped_mm'] = xing4_grouped_mm
             Xing4_0Loader._stack_experts(modeling_module)
             # transformers gates the grouped_mm backend on a source-text heuristic: it greps the
             # model class's own module for the literal `@use_experts_implementation`. Our decorator
