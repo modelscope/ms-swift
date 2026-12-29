@@ -315,6 +315,24 @@ def test_engine_prompt_audio_placeholders_are_checked(templates, tmp_path):
                                        mm_processor_kwargs={'use_audio_in_video': True})
 
 
+def test_audio_placeholder_expectation_hook_is_template_neutral():
+    from swift.dev.template import MediaBundle
+    from swift.dev.template.base import Template
+    from swift.dev.template.families.qwen import Qwen2_5OmniTemplate
+
+    media = MediaBundle(videos=('v', ), audios=('a', ))
+    base = object.__new__(Template)
+    assert base._expected_engine_audio_placeholders(media, {'use_audio_in_video': True}) == 1
+
+    omni = object.__new__(Qwen2_5OmniTemplate)
+    omni.use_audio_in_video = True
+    assert omni._expected_engine_audio_placeholders(media) == 0
+    assert omni._expected_engine_audio_placeholders(media, {'use_audio_in_video': False}) == 1
+    omni._media_token_ids = lambda: {'audio': 1}
+    with pytest.raises(ValueError, match='negative audio placeholder expectation'):
+        omni._check_engine_placeholders([1], MediaBundle(videos=('v1', 'v2'), audios=('a', )))
+
+
 @pytest.mark.parametrize('template_type,model_id', [
     ('qwen2_5_omni', OMNI2_MODEL),
     ('qwen3_omni', OMNI3_MODEL),

@@ -497,11 +497,14 @@ class Qwen2AudioLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # transformers 5 wraps the towers under ``model.``; runtime module names carry that prefix.
+        # transformers 5 wraps the towers under ``model.``; the declared transformers range is 4.x,
+        # where they stay at the top level. Keep both layouts version-aware.
+        import transformers
+        prefix = 'model.' if version.parse(transformers.__version__).major >= 5 else ''
         return ModelArch(
-            language_model='model.language_model',
-            aligner='model.multi_modal_projector',
-            vision_tower='model.audio_tower',
+            language_model=f'{prefix}language_model',
+            aligner=f'{prefix}multi_modal_projector',
+            vision_tower=f'{prefix}audio_tower',
         )
 
 

@@ -1212,6 +1212,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     break
         return ids
 
+    def _expected_engine_audio_placeholders(self,
+                                            media: MediaBundle,
+                                            mm_processor_kwargs: Optional[Dict[str, Any]] = None) -> int:
+        del mm_processor_kwargs
+        return len(media.audios)
+
     def _check_engine_placeholders(self,
                                    engine_ids: List[int],
                                    media: MediaBundle,
@@ -1230,15 +1236,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
                         f'{len(media.images)} image(s); the expanded media cannot be collapsed faithfully.')
         token = ids.get('audio')
         if token is not None and media.audios:
-            expected = len(media.audios)
-            use_audio_in_video = (mm_processor_kwargs or {}).get('use_audio_in_video')
-            if use_audio_in_video is None:
-                # Non-vLLM engine modes drop mm_processor_kwargs from the encoded feature; the
-                # template's own flag still owns whether a video carries its soundtrack.
-                use_audio_in_video = getattr(self, 'use_audio_in_video', False)
-            if use_audio_in_video:
-                # The video placeholder owns its soundtrack; no separate audio placeholder is emitted.
-                expected -= len(media.videos)
+            expected = self._expected_engine_audio_placeholders(media, mm_processor_kwargs)
+            if expected < 0:
+                raise ValueError(f'{type(self).__name__}: negative audio placeholder expectation ({expected}) '
+                                 f'for {len(media.audios)} audio(s) and {len(media.videos)} video(s).')
             found = engine_ids.count(token)
             if found != expected:
                 raise ValueError(f'{type(self).__name__}: engine prompt holds {found} audio placeholder(s) for '

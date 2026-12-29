@@ -4,6 +4,38 @@ from __future__ import annotations
 from .base import ModelArch, ModelLoader, register_model
 
 
+def _install_remote_forward(model) -> None:
+    from types import MethodType
+
+    remote_forward = type(model).forward
+    llm_forward = getattr(model.llm, 'forward').__func__
+
+    def _forward(self, data=None, **kwargs):
+        if data is not None:
+            return remote_forward(self, data, **kwargs)
+        if any(
+                kwargs.get(key) is not None for key in ('pixel_values', 'vision_hidden_states', 'audio_features',
+                                                        'audio_feature_lens', 'audio_bounds')):
+            data = {
+                'input_ids': kwargs.pop('input_ids', None),
+                'pixel_values': kwargs.pop('pixel_values', None),
+                'image_bound': kwargs.pop('image_bound', None),
+                'tgt_sizes': kwargs.pop('tgt_sizes', None),
+                'position_ids': kwargs.pop('position_ids', None),
+                'temporal_ids': kwargs.pop('temporal_ids', None),
+                'audio_features': kwargs.pop('audio_features', None),
+                'audio_feature_lens': kwargs.pop('audio_feature_lens', None),
+                'audio_bounds': kwargs.pop('audio_bounds', None),
+            }
+            vision_hidden_states = kwargs.pop('vision_hidden_states', None)
+            if vision_hidden_states is not None:
+                data['vision_hidden_states'] = vision_hidden_states
+            return remote_forward(self, data, **kwargs)
+        return llm_forward(self.llm, **kwargs)
+
+    model.forward = MethodType(_forward, model)
+
+
 @register_model
 class MiniCPMVLoader(ModelLoader):
     """MiniCPM-V (v1/v2): remote-code ``MiniCPMV``. The resampler is force-aligned to the model dtype,
@@ -38,36 +70,7 @@ class MiniCPMVLoader(ModelLoader):
                 module._set_temporal_pos_cache(module.max_temporal_size)
         self.delegate_to_submodel(model, 'llm', ['generate', 'get_input_embeddings'])
         if hasattr(model, 'get_vllm_embedding') and hasattr(model, 'llm'):
-            from types import MethodType
-
-            remote_forward = type(model).forward
-            llm_forward = getattr(model.llm, 'forward').__func__
-
-            def _forward(self, data=None, **kwargs):
-                if data is not None:
-                    return remote_forward(self, data, **kwargs)
-                if any(
-                        kwargs.get(key) is not None
-                        for key in ('pixel_values', 'vision_hidden_states', 'audio_features', 'audio_feature_lens',
-                                    'audio_bounds')):
-                    data = {
-                        'input_ids': kwargs.pop('input_ids', None),
-                        'pixel_values': kwargs.pop('pixel_values', None),
-                        'image_bound': kwargs.pop('image_bound', None),
-                        'tgt_sizes': kwargs.pop('tgt_sizes', None),
-                        'position_ids': kwargs.pop('position_ids', None),
-                        'temporal_ids': kwargs.pop('temporal_ids', None),
-                        'audio_features': kwargs.pop('audio_features', None),
-                        'audio_feature_lens': kwargs.pop('audio_feature_lens', None),
-                        'audio_bounds': kwargs.pop('audio_bounds', None),
-                    }
-                    vision_hidden_states = kwargs.pop('vision_hidden_states', None)
-                    if vision_hidden_states is not None:
-                        data['vision_hidden_states'] = vision_hidden_states
-                    return remote_forward(self, data, **kwargs)
-                return llm_forward(self.llm, **kwargs)
-
-            model.forward = MethodType(_forward, model)
+            _install_remote_forward(model)
         if hasattr(model, 'get_slice_image_placeholder'):
             from types import MethodType
 
