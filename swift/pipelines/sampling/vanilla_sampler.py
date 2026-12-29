@@ -244,7 +244,10 @@ class VanillaSampler(Sampler):
                     # Compare two eligible responses on the same scale to avoid reversing the preference.
                     if _mask[neg_index]:
                         neg_index = sorted_indices[-1]
-                pos_indexes = sorted_indices[sorted_indices != neg_index][:self.args.n_best_to_keep].tolist()
+                # The same text can occur at multiple indices, including the appended reference.
+                negative = choices[neg_index]
+                distinct = choices != negative
+                pos_indexes = sorted_indices[distinct[sorted_indices]][:self.args.n_best_to_keep].tolist()
                 logger.info(
                     f'orm:{orm_score}, prm:{prm_score}, positive index: {pos_indexes}, negative index: {neg_index}')
                 if self.args.easy_query_threshold is not None and sum([score > 0 for score in orm_score]) - 1 >= int(
@@ -252,7 +255,6 @@ class VanillaSampler(Sampler):
                     continue
                 if len(pos_indexes) > 0:
                     positives = choices[pos_indexes]
-                    negative = choices[neg_index]
                     for positive in positives:
                         _resps = deepcopy(resps)
                         messages = deepcopy(messages)

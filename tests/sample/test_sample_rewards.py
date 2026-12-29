@@ -6,12 +6,11 @@ from types import SimpleNamespace
 from swift.pipelines.sampling.vanilla_sampler import VanillaSampler
 
 
-def _sample(orm, prm, keep=1):
-    # Three generated responses plus the ground truth appended by do_sample.
+def _sample(orm, prm, keep=1, choices=('A', 'B', 'X')):
     sampler = VanillaSampler.__new__(VanillaSampler)
     sampler.args = SimpleNamespace(
         orm_model=orm, prm_model=prm, prm_threshold=0., n_best_to_keep=keep, easy_query_threshold=None)
-    sampler.generate = lambda _: [{'messages': [{'role': 'assistant', 'content': 'GT'}], 'choices': ['A', 'B', 'X']}]
+    sampler.generate = lambda _: [{'messages': [{'role': 'assistant', 'content': 'GT'}], 'choices': list(choices)}]
     sampler.orm_model = lambda requests, request_config: orm
     sampler.prm_model = lambda requests, request_config: prm
     rows = map(json.loads, sampler.do_sample({}))
@@ -27,6 +26,16 @@ def test_masked_prm_cannot_rescale_eligible_preferences(masked_prm):
 def test_masked_leader_does_not_take_a_positive_slot():
     # X has the largest ORM score but fails the strict PRM threshold.
     assert _sample([.7, .6, 1., .1], [.8, .7, 0., .1], keep=2) == [('A', 'GT'), ('B', 'GT')]
+
+
+def test_duplicate_reference_cannot_form_a_preference_pair():
+    # The only eligible responses are a generated copy of the reference and the reference itself.
+    assert _sample([.1, 1., .1], [.9, 0., .9], choices=('GT', 'X')) == []
+
+
+def test_duplicate_negative_does_not_take_a_positive_slot():
+    # The filtered X is the negative. Its eligible copy ranks first, followed by B.
+    assert _sample([1., .8, 0., .3], [.9, .8, 0., .3], choices=('X', 'B', 'X')) == [('B', 'X')]
 
 
 def test_orm_mask_excludes_extreme_prm_from_ranking():
