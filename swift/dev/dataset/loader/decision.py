@@ -6,7 +6,8 @@ from datasets import IterableDataset as HfIterableDataset
 from typing import Dict
 
 from ..preprocessor import (ClefPreprocessor, D3Preprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor,
-                            OmniJevPreprocessor, StartLuxPreprocessor, SweDecisionPreprocessor, Thx02Preprocessor)
+                            OmniJevPreprocessor, OpenJevPreprocessor, StartLuxPreprocessor, SweDecisionPreprocessor,
+                            Thx02Preprocessor)
 from .base import DATASET_TYPE, DatasetLoader, SubsetMeta, register_dataset
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'decision_data')
@@ -54,111 +55,23 @@ _OPEN_JEV_SUBSETS = [
 
 
 @register_dataset
-class OpenJevJevLoader(DatasetLoader):
-    dataset_type = 'open_jev_jev'
+class OpenJevLoader(DatasetLoader):
+    dataset_type = 'open_jev'
     datasets = [('ZefanCai/Open-Jev', None)]
     subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = JevPreprocessor
+    preprocessor = OpenJevPreprocessor
     tags = ['decision', 'jev']
+    help = 'Text decision rows (kind/question/options/target) for the jev, generic_decision, kev and laya model_types.'
 
 
 @register_dataset
-class OpenJevJevV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_jev_v11'
+class OpenJevV11Loader(DatasetLoader):
+    dataset_type = 'open_jev_v11'
     datasets = [('ZefanCai/Open-Jev-v1.1', None)]
     subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = JevPreprocessor
+    preprocessor = OpenJevPreprocessor
     tags = ['decision', 'jev']
-
-
-@register_dataset
-class OpenJevClefLoader(DatasetLoader):
-    dataset_type = 'open_jev_clef'
-    datasets = [('ZefanCai/Open-Jev', None)]
-    subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = ClefPreprocessor
-    tags = ['decision', 'clef']
-
-
-@register_dataset
-class OpenJevClefV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_clef_v11'
-    datasets = [('ZefanCai/Open-Jev-v1.1', None)]
-    subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = ClefPreprocessor
-    tags = ['decision', 'clef']
-
-
-@register_dataset
-class OpenJevOmniejvLoader(DatasetLoader):
-    dataset_type = 'open_jev_omnijev'
-    datasets = [('ZefanCai/Open-Jev', None)]
-    subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = OmniJevPreprocessor
-    tags = ['decision', 'omnijev']
-
-
-@register_dataset
-class OpenJevOmniejvV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_omnijev_v11'
-    datasets = [('ZefanCai/Open-Jev-v1.1', None)]
-    subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = OmniJevPreprocessor
-    tags = ['decision', 'omnijev']
-
-
-@register_dataset
-class OpenJevKevLoader(DatasetLoader):
-    dataset_type = 'open_jev_kev'
-    datasets = [('ZefanCai/Open-Jev', None)]
-    subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = KevPreprocessor
-    tags = ['decision', 'kev']
-
-
-@register_dataset
-class OpenJevKevV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_kev_v11'
-    datasets = [('ZefanCai/Open-Jev-v1.1', None)]
-    subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = KevPreprocessor
-    tags = ['decision', 'kev']
-
-
-@register_dataset
-class OpenJevLayaLoader(DatasetLoader):
-    dataset_type = 'open_jev_laya'
-    datasets = [('ZefanCai/Open-Jev', None)]
-    subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = LayaPreprocessor
-    tags = ['decision', 'laya']
-
-
-@register_dataset
-class OpenJevLayaV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_laya_v11'
-    datasets = [('ZefanCai/Open-Jev-v1.1', None)]
-    subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = LayaPreprocessor
-    tags = ['decision', 'laya']
-
-
-@register_dataset
-class OpenJevStartluxLoader(DatasetLoader):
-    dataset_type = 'open_jev_startlux'
-    datasets = [('ZefanCai/Open-Jev', None)]
-    subsets = list(_OPEN_JEV_SUBSETS)
-    preprocessor = StartLuxPreprocessor
-    tags = ['decision', 'startlux']
-
-
-@register_dataset
-class OpenJevStartluxV11Loader(DatasetLoader):
-    dataset_type = 'open_jev_startlux_v11'
-    datasets = [('ZefanCai/Open-Jev-v1.1', None)]
-    subsets = ['community-hard-mix-v2-redistributable']
-    preprocessor = StartLuxPreprocessor
-    tags = ['decision', 'startlux']
+    help = 'Open-Jev v1.1 community-hard-mix-v2 rows; pairs with jev, generic_decision, kev or laya model_types.'
 
 
 class SweDecisionLoader(DatasetLoader):

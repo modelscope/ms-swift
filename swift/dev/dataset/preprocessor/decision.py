@@ -1292,6 +1292,81 @@ class D3Preprocessor(ScoringPreprocessor):
         return [str(i) for i in range(len(criteria))], [self._describe(level) for level in criteria]
 
 
+class OpenJevPreprocessor(ScoringPreprocessor):
+    """Open-Jev: the hub ships one question per row as flat columns, so one record -> one row."""
+
+    STATE_KEYS = ('state_json', 'state')
+    KIND_KEYS = ('kind', 'type')
+    QUESTION_KEYS = ('question', 'prompt')
+    OPTION_KEYS = ('options', 'opts', 'choices')
+    GOLD_KEYS = ('target', 'target_probs', 'gold')
+
+    MODEL_NAME = 'Open-Jev'
+
+    # Every wording a noul option may carry, mapped onto its fixed slot in ``NOUL_OPTIONS``.
+    _NOUL_SYNONYMS = {
+        'true': 'true',
+        'yes': 'true',
+        'y': 'true',
+        '1': 'true',
+        'false': 'false',
+        'no': 'false',
+        'n': 'false',
+        '0': 'false',
+    }
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        raw_state = self._first(row, self.STATE_KEYS, default=None)
+        state = self._decode_state(raw_state) if raw_state is not None else ''
+        kind = self._normalize_kind(self._first(row, self.KIND_KEYS, default=None))
+        question = self._first(row, self.QUESTION_KEYS, default=None)
+        options = self._first(row, self.OPTION_KEYS, default=None)
+        if question is None or not options:
+            raise ValueError(f'{self.MODEL_NAME} record needs a question text and its options; got {row!r}')
+        option_texts = [self._option_text(o) for o in options]
+        gold = self._first(row, self.GOLD_KEYS, default=None)
+        gold = list(gold) if gold is not None else None
+        if kind == 'noul':
+            option_texts, gold = self._normalize_noul(option_texts, gold)
+        out: Dict[str, Any] = {'kind': kind, 'question': question, 'options': option_texts}
+        if gold is not None:
+            out['gold'] = gold
+        return state, [out]
+
+    def _normalize_noul(self,
+                       options: List[str],
+                       gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
+        """Render noul on the fixed ``NOUL_OPTIONS`` slots, each option's probability following its slot"""
+        if gold is not None and len(gold) != len(options):
+            raise ValueError(f'{self.MODEL_NAME} target must have one probability per option; got {len(gold)} for '
+                             f'{options!r}')
+        probs = {self._NOUL_SYNONYMS.get(o.strip().lower()): p for o, p in zip(options, gold or [0.0] * len(options))}
+        if len(options) != len(self.NOUL_OPTIONS) or set(probs) != set(self.NOUL_OPTIONS):
+            raise ValueError(f'{self.MODEL_NAME} noul options must be one true/yes and one false/no wording; '
+                             f'got {options!r}')
+        target = [probs[slot] for slot in self.NOUL_OPTIONS] if gold is not None else None
+        return list(self.NOUL_OPTIONS), target
+
+    @staticmethod
+    def _decode_state(raw: Any) -> Any:
+        """``state_json`` is a JSON encoding of the state: decode it back (string or object)."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+
+    @staticmethod
+    def _state_to_text(state: Any) -> str:
+        """A structured state is rendered as compact JSON so its field names reach the prompt."""
+        if isinstance(state, str):
+            return state
+        if state is None:
+            return ''
+        return json.dumps(state, ensure_ascii=False)
+
+
 class SweDecisionPreprocessor(ScoringPreprocessor):
     """SWE-Decision: one record -> one choice question whose options keep the record's display order,
     labelled with the ensemble's per-option probability distribution."""

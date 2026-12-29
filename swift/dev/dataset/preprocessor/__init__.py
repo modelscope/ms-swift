@@ -2,7 +2,8 @@
 from .base import MessagesRepairPreprocessor, Preprocessor
 from .decision import (ClefPreprocessor, D3Preprocessor, DecisionAugmentConfig, GenericDecisionPreprocessor,
                        H2OPreprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor, OmniJevPreprocessor,
-                       ScoringPreprocessor, StartLuxPreprocessor, SweDecisionPreprocessor, Thx02Preprocessor)
+                       OpenJevPreprocessor, ScoringPreprocessor, StartLuxPreprocessor, SweDecisionPreprocessor,
+                       Thx02Preprocessor)
 from .encode import EncodePreprocessor
 from .measure import MeasurePreprocessor
 
@@ -10,5 +11,5 @@ __all__ = [
     'MessagesRepairPreprocessor', 'Preprocessor', 'EncodePreprocessor', 'MeasurePreprocessor', 'ScoringPreprocessor',
     'JevPreprocessor', 'ClefPreprocessor', 'Thx02Preprocessor', 'OmniJevPreprocessor', 'KevPreprocessor',
     'GenericDecisionPreprocessor', 'LayaPreprocessor', 'StartLuxPreprocessor', 'H2OPreprocessor', 'D3Preprocessor',
-    'SweDecisionPreprocessor', 'DecisionAugmentConfig'
+    'DecisionAugmentConfig', 'OpenJevPreprocessor', 'SweDecisionPreprocessor'
 ]
