@@ -174,7 +174,7 @@ class SweDecisionLoader(DatasetLoader):
     ]
     preprocessor = SweDecisionPreprocessor
     tags = ['decision']
-    help = '15 GiB compressed: use --streaming true; a #N budget bounds the rows read only when streaming.'
+    help = '15 GiB compressed: use --streaming true; a #N budget bounds the rows kept only in streaming mode.'
     huge_dataset = True
 
     def __init__(self, *args, **kwargs):
@@ -187,8 +187,8 @@ class SweDecisionLoader(DatasetLoader):
             return super().load_split(subset, split, **kwargs)
         raw = self._raw_splits.get(split)
         if raw is None:
-            # Every subset reads the same hub config; a materialised split is loaded once and shared,
-            # while a stream is consumed by its first reader and must be opened per subset.
+            # Every subset reads the same hub config; a materialised split is loaded once and shared, while a
+            # stream is opened per subset so that each filter starts from the first shard.
             raw = super().load_split(SubsetMeta('default'), split, **kwargs)
             if not isinstance(raw, HfIterableDataset):
                 self._raw_splits[split] = raw

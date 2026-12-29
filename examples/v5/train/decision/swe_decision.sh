@@ -1,7 +1,8 @@
 # v5 decision SFT on SWE-Decision (uchicagobooth/SWE-Decision): streaming `programming` rows, LoRA under the
 # verbalizer head of any causal LM, one GPU, one question per sequence. The `#N` budgets bound this smoke run;
 # `--strict true` stops on a row longer than --max_length. Swap the subset to `routing`, or the dataset to
-# `swe_decision_val`, for another task or split. modelscope<1.40 cannot load the hub twice in one process:
+# `swe_decision_val`, for another task or split; `routing` rows are filtered from the `programming` shards, so
+# its first rows take longer to arrive. modelscope<1.40 cannot load the hub twice in one process:
 # drop --val_dataset there.
 export USE_SWIFT_V5=1
 : "${SWE_MODEL_DIR:?set SWE_MODEL_DIR to a local causal LM checkpoint}"
