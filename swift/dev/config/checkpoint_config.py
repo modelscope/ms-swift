@@ -99,7 +99,9 @@ CHECKPOINT_DATA_FIELDS = ('dataset', 'val_dataset', 'cached_dataset', 'cached_va
                           'data_seed', 'dataset_num_proc', 'load_from_cache_file', 'dataset_shuffle',
                           'val_dataset_shuffle', 'streaming', 'interleave_prob', 'stopping_strategy',
                           'shuffle_buffer_size', 'download_mode', 'columns', 'strict', 'remove_unused_columns',
-                          'disable_auto_column_mapping', 'model_name', 'model_author', 'custom_dataset_info')
+                          'disable_auto_column_mapping', 'model_name', 'model_author', 'custom_dataset_info',
+                          # Restoring dataset_shuffle alone leaves the dataloader shuffling again.
+                          'train_dataloader_shuffle')
 # Keys applied only when the reader's own value is None/empty, indexed by _config_mapping's
 # '<prefix>_config' names.
 CHECKPOINT_LOAD_FIELDS = {
