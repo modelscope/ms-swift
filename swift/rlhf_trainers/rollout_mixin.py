@@ -23,6 +23,7 @@ from queue import Queue
 from torch.nn import ModuleList
 from torch.utils.data import DataLoader
 from transformers import PreTrainedModel, TrainerCallback
+from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import is_torch_npu_available
 from types import MethodType
 from typing import Any, Dict, List, Optional, Union
@@ -549,7 +550,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                   (for vLLM compatibility). Contains None if no batching is configured.
 
         Notes:
-            - If args.move_model_batches is None, all parameters are returned in a single batch
+            - If args.move_model_batches is None, all parameters are returned in a single batch,
+              except under ZeRO-3 where per-layer batches are used to bound the all_gather peak
             - Reference model parameters (containing 'ref_model') are excluded from batching
             - For multi-modal models, components are identified using model_arch metadata
             - LoRA layers are filtered based on the rollout_enable_lora flag
@@ -559,8 +561,9 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         """
         model = self.accelerator.unwrap_model(self.model)
         args = self.args
+        move_model_batches = args.move_model_batches
 
-        if args.move_model_batches is None:
+        if move_model_batches is None and not is_deepspeed_zero3_enabled():
             return [[n for n, p in model.named_parameters() if 'ref_model' not in n]], [None]
 
         model_arch = model.model_meta.model_arch
@@ -587,8 +590,13 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     layer_count = len(module)
         assert layer_count is not None, 'Cannot find ModuleList to split modules.'
 
-        n_layers = ceil(layer_count / args.move_model_batches)
-        for _ in range(args.move_model_batches):
+        # ZeRO-3 gathers each batch with a coalesced all_gather that materializes the whole batch on
+        # every rank; a single full-model batch overlaps the vLLM weights and KV-cache wake and OOMs.
+        # Default to one batch per layer so the gather peak stays at a single layer regardless of size.
+        if move_model_batches is None:
+            move_model_batches = layer_count
+        n_layers = ceil(layer_count / move_model_batches)
+        for _ in range(move_model_batches):
             parameters.append([])
 
         def replace_lora(name):
