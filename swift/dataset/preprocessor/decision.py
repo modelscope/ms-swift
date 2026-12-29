@@ -1435,7 +1435,7 @@ class SweDecisionPreprocessor(ScoringPreprocessor):
         target = row.get('target')
         gold = None
         if target is not None:
-            # datasets decodes the Arrow JSON extension column to a dict; an older reader hands over the JSON text.
+            # The Arrow JSON column arrives decoded as a dict, or as its JSON text.
             if isinstance(target, str):
                 target = json.loads(target)
             missing = [option_id for option_id in ids if option_id not in target]

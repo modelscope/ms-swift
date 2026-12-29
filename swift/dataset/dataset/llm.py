@@ -1133,28 +1133,22 @@ for _model, _delegate in _open_jev_delegates.items():
                 tags=['decision', _model]))
 
 # SWE-Decision: one hub config, so the `routing` / `programming` subsets filter the `task` column.
-for _name, _split in [('swe_decision', ['train']), ('swe_decision_val', ['validation']),
-                      ('swe_decision_test', ['test'])]:
+# The hub id resolves to the meta registered last for it, and that must be the train split.
+for _name, _split in [('swe_decision_val', ['validation']), ('swe_decision_test', ['test']),
+                      ('swe_decision', ['train'])]:
     register_dataset(
         DatasetMeta(
             dataset_name=_name,
             ms_dataset_id='uchicagobooth/SWE-Decision',
             hf_dataset_id='uchicagobooth/SWE-Decision',
             subsets=[
-                SubsetDataset('default', split=_split),
+                SubsetDataset('default'),
+                SubsetDataset('routing', preprocess_func=SweDecisionPreprocessor(task='routing'), is_weak_subset=True),
                 SubsetDataset(
-                    'routing',
-                    split=_split,
-                    preprocess_func=SweDecisionPreprocessor(task='routing'),
-                    is_weak_subset=True),
-                SubsetDataset(
-                    'programming',
-                    split=_split,
-                    preprocess_func=SweDecisionPreprocessor(task='programming'),
-                    is_weak_subset=True),
+                    'programming', preprocess_func=SweDecisionPreprocessor(task='programming'), is_weak_subset=True),
             ],
             split=_split,
             preprocess_func=SweDecisionPreprocessor(),
             tags=['decision'],
-            help='15 GiB compressed: prefer --streaming true, or bound a run with a #N row budget.',
+            help='15 GiB compressed: use --streaming true; a #N budget bounds the rows read only when streaming.',
             huge_dataset=True))

@@ -1,11 +1,8 @@
 # v5 decision SFT on SWE-Decision (uchicagobooth/SWE-Decision): streaming `programming` rows, LoRA under the
-# verbalizer head of any causal LM, one GPU, one question per sequence.
-# The release is 15 GiB compressed and programming contexts run past 32K tokens: the `#N` budgets bound this
-# smoke run and --max_length caps the state. A row longer than --max_length stops a `--strict true` run, so a
-# full run either raises --max_length to cover the longest row or passes `--strict false` to skip such rows.
-# Swap the subset to `routing`, or the dataset to `swe_decision_val`, to use another task or split.
-# With modelscope<1.40 a second hub load in the same process (`--dataset` plus `--val_dataset`) fails; upgrade
-# modelscope or drop --val_dataset.
+# verbalizer head of any causal LM, one GPU, one question per sequence. The `#N` budgets bound this smoke run;
+# `--strict true` stops on a row longer than --max_length. Swap the subset to `routing`, or the dataset to
+# `swe_decision_val`, for another task or split. modelscope<1.40 cannot load the hub twice in one process:
+# drop --val_dataset there.
 export USE_SWIFT_V5=1
 : "${SWE_MODEL_DIR:?set SWE_MODEL_DIR to a local causal LM checkpoint}"
 : "${SWE_OUTPUT_DIR:?set SWE_OUTPUT_DIR to the run directory}"

@@ -161,7 +161,6 @@ class OpenJevStartluxV11Loader(DatasetLoader):
     tags = ['decision', 'startlux']
 
 
-@register_dataset
 class SweDecisionLoader(DatasetLoader):
     """SWE-Decision: both tasks share the hub's single config, so the ``routing`` / ``programming``
     subsets filter the ``task`` column of one load instead of naming hub configs."""
@@ -175,7 +174,7 @@ class SweDecisionLoader(DatasetLoader):
     ]
     preprocessor = SweDecisionPreprocessor
     tags = ['decision']
-    help = '15 GiB compressed: prefer --streaming true, or bound a run with a #N row budget.'
+    help = '15 GiB compressed: use --streaming true; a #N budget bounds the rows read only when streaming.'
     huge_dataset = True
 
     def __init__(self, *args, **kwargs):
@@ -195,7 +194,9 @@ class SweDecisionLoader(DatasetLoader):
                 self._raw_splits[split] = raw
         if isinstance(raw, HfIterableDataset):
             return raw.filter(lambda row: row['task'] == task)
-        return raw.filter(lambda batch: [t == task for t in batch['task']], batched=True)
+        # The filter writes a fingerprinted cache file, so one rank does the scan and the rest reuse it.
+        with self.serialised(f'{self._dataset_info.dataset}/{task}/{split}/filter', sticky=True):
+            return raw.filter(lambda batch: [t == task for t in batch['task']], batched=True)
 
 
 @register_dataset
@@ -208,3 +209,7 @@ class SweDecisionValLoader(SweDecisionLoader):
 class SweDecisionTestLoader(SweDecisionLoader):
     dataset_type = 'swe_decision_test'
     split = ('test', )
+
+
+# The hub id resolves to the family registered last for it, and that must be the train split.
+register_dataset(SweDecisionLoader)
