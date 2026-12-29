@@ -158,7 +158,9 @@ def _capture_megatron_kwargs():
     config before constructing MegatronModel). Yields the mock class for .call_args.kwargs."""
     from unittest.mock import MagicMock, patch
 
-    with patch('swift.dev.builder.model._resolve_model_loader', return_value=None), \
+    # MCore was imported at collection time. Do not install process-wide NPU patches for a mock model.
+    with patch('twinkle.Platform.device_prefix', return_value='cuda'), \
+            patch('swift.dev.builder.model._resolve_model_loader', return_value=None), \
             patch('swift.dev.builder.model._build_hf_config', return_value=MagicMock()), \
             patch('twinkle.model.megatron.MegatronModel') as mock_model:
         yield mock_model
@@ -213,7 +215,8 @@ def test_strategy_applies_the_pin_and_keeps_attn_impl_out_of_the_mcore_config():
         tp_world_size = pp_world_size = cp_world_size = 1
         ep_size = etp_world_size = 1
         vpp_size = 1
-        order = None
+        # Mirrors twinkle's DeviceMesh.order, which MegatronStrategy lowercases on init.
+        order = 'tp-cp-ep-dp-pp'
         sequence_parallel = False
 
     with mock.patch('twinkle.model.megatron.strategy.megatron._apply_flash_version_pin', return_value=3) as pin, \

@@ -698,6 +698,7 @@ def frozen_auxiliary_distributed_config(
         mode='ray',
         backend=distributed_config.backend,
         bridge_backend=distributed_config.bridge_backend,
+        megatron_adaptor_config=distributed_config.megatron_adaptor_config,
         parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
@@ -1702,6 +1703,15 @@ def _build_megatron_model(
     twinkle must already be initialized in Ray mode so the 'model' DeviceGroup exists. The world
     size is the trainer's card count (== the DeviceGroup size); the driver is not part of the process group.
     """
+    from twinkle import Platform
+
+    adaptor = distributed_config.megatron_adaptor_config
+    use_adaptor = adaptor is not None or Platform.device_prefix() == 'npu'
+    defer_mcore = use_adaptor and distributed_config.mode == 'ray'
+    if use_adaptor and distributed_config.mode == 'local':
+        # Direct build_model callers can bypass process_configs.
+        from twinkle.utils.megatron_adaptor import initialize_megatron_adaptor
+        initialize_megatron_adaptor(adaptor)
     from twinkle.model.megatron import MegatronModel
 
     if not model_config.model:
@@ -1719,15 +1729,15 @@ def _build_megatron_model(
 
     # High-frequency knobs flow straight into MegatronModel.__init__; forwarded only when set so the
     # bit-exact SFT baseline is unchanged unless opted in (use_distributed_optimizer has a real default).
+    bridge_kwargs = _megatron_model_kwargs(megatron_config, moe_config)
+    if not defer_mcore:
+        # The worker also checks these options against its own bridge version.
+        bridge_kwargs = _drop_unsupported_bridge_kwargs(bridge_kwargs, distributed_config.bridge_backend)
     extra_kwargs: dict = {
-        'use_distributed_optimizer':
-        distributed_config.use_distributed_optimizer,
-        'align_grad_reduce':
-        distributed_config.align_grad_reduce,
-        'nccl_comm_warmup':
-        distributed_config.nccl_comm_warmup,
-        **_drop_unsupported_bridge_kwargs(
-            _megatron_model_kwargs(megatron_config, moe_config), distributed_config.bridge_backend),
+        'use_distributed_optimizer': distributed_config.use_distributed_optimizer,
+        'align_grad_reduce': distributed_config.align_grad_reduce,
+        'nccl_comm_warmup': distributed_config.nccl_comm_warmup,
+        **bridge_kwargs,
     }
     strict_model_kwargs = set(extra_kwargs.pop('_strict_model_kwargs', ()))
     # ModelParallelConfig/TransformerConfig fields owned by DistributedConfig; the spelling
@@ -1790,10 +1800,12 @@ def _build_megatron_model(
 
     # The attention kernel is ALWAYS forwarded: the meaningful default is legacy's 'flash', not
     # mcore's auto (which picks a different kernel for a Qwen2.5 bf16 causal THD forward).
-    from swift.dev.utils.naming import resolve_megatron_attn_backend
+    from swift.dev.utils.naming import megatron_attn_backend_name, resolve_megatron_attn_backend
 
-    extra_kwargs['attention_backend'] = resolve_megatron_attn_backend(
-        model_config.attn_impl, mixed_precision=mixed_precision)
+    resolve_backend = megatron_attn_backend_name if defer_mcore else resolve_megatron_attn_backend
+    extra_kwargs['attention_backend'] = resolve_backend(model_config.attn_impl, mixed_precision=mixed_precision)
+    if adaptor is not None:
+        extra_kwargs['megatron_adaptor_config'] = adaptor
     if _field_was_requested(model_config, 'attn_impl'):
         strict_model_kwargs.add('attention_backend')
     # A flash_N value also pins the FA VERSION by mutating transformer_engine module globals -- a

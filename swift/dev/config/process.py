@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 from typing import TYPE_CHECKING, Callable, Optional, Tuple
 
@@ -63,6 +64,42 @@ def policy_clip_range(rl_config: 'RLConfig') -> float:
     return _policy_alias(rl_config, 'epsilon', 'cliprange')
 
 
+_ADAPTOR_ENV = 'SWIFT_MEGATRON_ADAPTOR_CONFIG'
+
+
+def _initialize_megatron_worker() -> None:
+    # The Ray hook runs for all actors, including data loaders and inference engines.
+    cluster = os.environ.get('CLUSTER_NAME', '')
+    name = os.environ.get('WORKER_NAME', '')
+    if cluster and name.startswith((f'{cluster}-MegatronModel-', f'{cluster}-MultiLoraMegatronModel-')):
+        from twinkle.utils.megatron_adaptor import initialize_megatron_adaptor
+        initialize_megatron_adaptor(json.loads(os.environ[_ADAPTOR_ENV]))
+
+
+def _prepare_megatron_adaptor(distributed_config: 'DistributedConfig', is_npu: bool) -> None:
+    config = distributed_config.megatron_adaptor_config
+    if not distributed_config.is_megatron or distributed_config.mode == 'remote':
+        if config is not None:
+            raise ValueError('megatron_adaptor_config requires --backend megatron and --mode local or ray.')
+        return
+    if not is_npu and config is None:
+        return
+    from twinkle.utils.megatron_adaptor import MegatronAdaptorConfig, initialize_megatron_adaptor
+
+    # Validate the schema here. In Ray the installed packages and device belong to the worker.
+    MegatronAdaptorConfig.parse(config)
+    if distributed_config.mode == 'ray':
+        from swift.dev.utils.plugin import publish_worker_setup_hook
+
+        # Explicit pipeline layouts need MCore's parser on the driver during config processing.
+        if is_npu and distributed_config.pipeline_model_parallel_layout:
+            initialize_megatron_adaptor(config)
+        os.environ[_ADAPTOR_ENV] = json.dumps(config)
+        publish_worker_setup_hook(f'{__name__}:_initialize_megatron_worker')
+    else:
+        initialize_megatron_adaptor(config)
+
+
 def process_configs(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -88,7 +125,12 @@ def process_configs(
     # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
     from twinkle.utils import Platform
 
-    _npu_patch = str(Platform.get_platform().__name__ == 'NPU')
+    is_npu = Platform.get_platform().__name__ == 'NPU'
+    if training:
+        _prepare_megatron_adaptor(distributed_config, is_npu)
+    elif distributed_config.megatron_adaptor_config is not None:
+        raise ValueError('megatron_adaptor_config is only supported for training.')
+    _npu_patch = str(is_npu)
     # An externally set value disagreeing with the platform verdict is overridden here; log the
     # clobber rather than swallowing it.
     _external = os.environ.get('SWIFT_ENABLE_NPU_MODEL_PATCH')

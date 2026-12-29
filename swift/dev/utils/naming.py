@@ -322,6 +322,11 @@ def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Opt
     """
     from megatron.core.transformer.enums import AttnBackend
 
+    return AttnBackend[megatron_attn_backend_name(attn_impl, mixed_precision)]
+
+
+def megatron_attn_backend_name(attn_impl: Optional[str], mixed_precision: Optional[str] = None) -> str:
+    """Resolve the name without importing MCore in a Ray driver or during validation."""
     if attn_impl is None:
         # Under fp32 TE's dtype filter kills flash and mcore's flash branch disables fused/unfused
         # too; an unrequested default must not crash, so fall back to auto. Explicit flash fails fast.
@@ -333,8 +338,8 @@ def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Opt
                 "transformer_engine's fp32 dtype filter, and mcore's flash branch disables the fused and "
                 'unfused backends too -- falling back to attention_backend=auto (TE picks the native '
                 'unfused kernel). Set --attn_impl explicitly to pin a backend.')
-            return AttnBackend.auto
-        return AttnBackend.flash
+            return 'auto'
+        return 'flash'
     key = str(attn_impl).lower()
     if key in _HF_ONLY_ATTN_NAMES:
         raise NotImplementedError(
@@ -351,13 +356,13 @@ def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Opt
                 f'availability flag for. Supported pins: '
                 f'{sorted("flash_%d" % v for v in FLASH_PIN_SUPPORTED_VERSIONS)} (or the '
                 f'transformers spelling flash_attention_N).')
-        return AttnBackend.flash
+        return 'flash'
     key = _HF_TO_MEGATRON_ATTN.get(key, key)
     if key not in MEGATRON_ATTN_BACKEND_NAMES:
         raise NotImplementedError(f'Unknown attn_impl={attn_impl!r} for the Megatron backend. '
                                   f'Supported: {list(MEGATRON_ATTN_BACKEND_NAMES)} '
                                   f'(transformers-style names also accepted: {sorted(_HF_TO_MEGATRON_ATTN)}).')
-    return AttnBackend[key]
+    return key
 
 
 def resolve_strategy(swift_name: str) -> str:

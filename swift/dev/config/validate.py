@@ -2299,15 +2299,13 @@ def _check_megatron_attn_backend(model_config: 'ModelConfig', template_config: '
         return
     # Resolve first: 'sdpa' also lands on the unfused kernel, so comparing the raw string would miss it;
     # unknown values are resolve_megatron_attn_backend's business (better message, at build time).
-    from megatron.core.transformer.enums import AttnBackend
-
-    from swift.dev.utils.naming import resolve_megatron_attn_backend
+    from swift.dev.utils.naming import megatron_attn_backend_name
 
     try:
-        backend = resolve_megatron_attn_backend(model_config.attn_impl)
+        backend = megatron_attn_backend_name(model_config.attn_impl)
     except NotImplementedError:
         return
-    if backend is AttnBackend.unfused:
+    if backend == 'unfused':
         raise ValueError(f'padding_free=True is incompatible with attn_impl={model_config.attn_impl!r} (the '
                          'unfused attention kernel): it does not support the variable-length (THD) layout '
                          'padding_free produces. legacy silently turns padding_free off here; dev refuses instead '
@@ -2707,6 +2705,7 @@ _MEGATRON_ONLY = (
     ('train_config', 'lr_wsd_decay_iters', None),
     ('train_config', 'lr_wsd_decay_style', 'exponential'),
     ('distributed_config', 'bridge_backend', 'mcore-bridge'),
+    ('distributed_config', 'megatron_adaptor_config', None),
     ('distributed_config', 'tensor_model_parallel_size', 1),
     ('distributed_config', 'pipeline_model_parallel_size', 1),
     ('distributed_config', 'context_parallel_size', 1),
