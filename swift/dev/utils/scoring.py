@@ -42,6 +42,9 @@ def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
         values = torch.nn.utils.rnn.pad_sequence(rows, batch_first=True, padding_value=0.0)
     if values.dim() == 1:
         values = values.unsqueeze(0)
+    if len(values) != len(features):
+        raise RuntimeError(f'forward returned {len(values)} rows for {len(features)} features; '
+                           'per-row alignment is impossible.')
     seq = []
     for row, feature in zip(values, features):
         positions = response_positions(feature)
