@@ -139,7 +139,7 @@ GRPO/PPO 至少需要一个奖励通道，否则每个组的 advantage 都是 Na
 
 `--sandbox_rewards` 是 `--orm` 槽位服务名的子集列表（adapter 槽用目录 basename 或全路径，裸 RM 用模型 id），只决定哪些奖励槽位经 rollout 的 HTTP 端点（`/rewards/<name>`）服务进沙箱，供 env 内运行的脚本调用；端点只回分不记账，分数仍须由 `--episode_end` 插件返回并折进 `rewards.env`，被服务槽位自身的 `--orm_weights` 槽位会被收窄丢弃。三层权重各管一段：`--orm_weights` 是 driver 侧的通道权重，`--sandbox_reward_weights` 是 episode_end 分数向量的槽位权重，`--env_reward_weight` 是环境奖励的族级标量。
 
-`checks` 是程序化验证，不经裁判模型，同一条轨迹永远得同一个分。数据集的 `checks` 列打包进轨迹的 `user_data`，由 `--episode_end` 插件读出并在同一沙箱 session 内调 `twinkle_agentic.verifier` 的 `run_checks` 评分（完整实现见 `examples/v5/rl/coding/pro/score_page_pro.py`）：
+`checks` 是程序化验证，不经裁判模型，同一条轨迹永远得同一个分。数据集的 `checks` 列打包进轨迹的 `user_data`，由 `--episode_end` 插件读出并在同一沙箱 session 内调 `twinkle_agentic.verifier` 的 `run_checks` 评分：
 
 ```jsonl
 {"messages": [{"role": "user", "content": "在仓库里实现 utils/parse.py 的 parse_config 函数，并通过 tests/test_parse.py。"}], "checks": [{"kind": "shell", "code": "python -m pytest tests/test_parse.py -q", "timeout": 120}, {"kind": "file_exists", "path": "utils/parse.py", "weight": 0.2}]}
