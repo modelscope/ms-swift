@@ -86,6 +86,7 @@ class Xing4_0Experts(nn.Module):
 
 
 XING4_EXPERTS = None
+# Match Xing4's minimum Transformers version and keep the NPU backend local to this model.
 if version.parse(transformers.__version__) >= version.parse('5.14') and is_torch_npu_available():
     from transformers.integrations.moe import ExpertsInterface
 
@@ -96,7 +97,9 @@ elif transformers_5:
 
 
 class _RotaryTables:
-    # Keep FP32 RoPE tables out of FSDP2's recursive input cast, including during HF recomputation.
+    # FSDP2 casts floating-point tensors in nested tuples to the parameter dtype during forward,
+    # while HF gradient checkpointing may recompute with the original FP32 RoPE tables.
+    # An iterable wrapper preserves FP32 tables across both passes.
     def __init__(self, tables):
         self.tables = tables
 
@@ -141,6 +144,7 @@ class Xing4_0Loader(ModelLoader):
         return model
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
+        # The sampler passes experts_impl directly, while training uses experts_implementation.
         self._patch_remote_code(model_dir, kwargs.get('experts_impl') or kwargs.get('experts_implementation'))
         self._default_eager_experts(kwargs)
         return super().build_model(model_dir, config, processor, **kwargs)
@@ -202,6 +206,7 @@ class Xing4_0Loader(ModelLoader):
                 from transformers.integrations.moe import ALL_EXPERTS_FUNCTIONS
 
                 def xing4_grouped_mm(self, hidden_states, *args, **kwargs):
+                    # The NPU implementation assumes all routed experts are present locally.
                     if hidden_states.device.type == 'npu' and self.num_experts == self.config.n_routed_experts:
                         return npu_xing4_0_experts_forward(self, hidden_states, *args, **kwargs)
                     return ALL_EXPERTS_FUNCTIONS['grouped_mm'](self, hidden_states, *args, **kwargs)
