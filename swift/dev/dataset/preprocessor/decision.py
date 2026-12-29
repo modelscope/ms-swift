@@ -1303,6 +1303,18 @@ class OpenJevPreprocessor(ScoringPreprocessor):
 
     MODEL_NAME = 'Open-Jev'
 
+    # Every wording a noul option may carry, mapped onto its fixed slot in ``NOUL_OPTIONS``.
+    _NOUL_SYNONYMS = {
+        'true': 'true',
+        'yes': 'true',
+        'y': 'true',
+        '1': 'true',
+        'false': 'false',
+        'no': 'false',
+        'n': 'false',
+        '0': 'false',
+    }
+
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
         raw_state = self._first(row, self.STATE_KEYS, default=None)
         state = self._decode_state(raw_state) if raw_state is not None else ''
@@ -1311,11 +1323,25 @@ class OpenJevPreprocessor(ScoringPreprocessor):
         options = self._first(row, self.OPTION_KEYS, default=None)
         if question is None or not options:
             raise ValueError(f'{self.MODEL_NAME} record needs a question text and its options; got {row!r}')
-        out: Dict[str, Any] = {'kind': kind, 'question': question, 'options': [self._option_text(o) for o in options]}
+        option_texts = [self._option_text(o) for o in options]
         gold = self._first(row, self.GOLD_KEYS, default=None)
+        gold = list(gold) if gold is not None else None
+        if kind == 'noul':
+            option_texts, gold = self._normalize_noul(option_texts, gold)
+        out: Dict[str, Any] = {'kind': kind, 'question': question, 'options': option_texts}
         if gold is not None:
-            out['gold'] = list(gold)
+            out['gold'] = gold
         return state, [out]
+
+    def _normalize_noul(self, options: List[str],
+                        gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
+        """Render noul on the fixed ``NOUL_OPTIONS`` slots, each option's probability following its slot"""
+        probs = {self._NOUL_SYNONYMS.get(o.strip().lower()): p for o, p in zip(options, gold or [0.0] * len(options))}
+        if len(options) != len(self.NOUL_OPTIONS) or set(probs) != set(self.NOUL_OPTIONS):
+            raise ValueError(f'{self.MODEL_NAME} noul options must be one true/yes and one false/no wording; '
+                             f'got {options!r}')
+        target = [probs[slot] for slot in self.NOUL_OPTIONS] if gold is not None else None
+        return list(self.NOUL_OPTIONS), target
 
     @staticmethod
     def _decode_state(raw: Any) -> Any:

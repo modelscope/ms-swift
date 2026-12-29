@@ -59,6 +59,25 @@ class OpenJevPreprocessorTests(unittest.TestCase):
         self.assertEqual(out['options'], [['Account', 'Billing']])
         self.assertEqual(out['target_probs'], [[0.0, 1.0]])
 
+    def test_noul_is_rendered_on_the_fixed_false_true_slots(self):
+        out = self.pp.preprocess(_row(kind='noul', options=['no', 'yes'], target=[1.0, 0.0]))
+        self.assertEqual(out['options'], [['false', 'true']])
+        self.assertEqual(out['target_probs'], [[1.0, 0.0]])
+        reversed_out = self.pp.preprocess(_row(kind='noul', options=['yes', 'no'], target=[1.0, 0.0]))
+        self.assertEqual(reversed_out['options'], [['false', 'true']])
+        self.assertEqual(reversed_out['target_probs'], [[0.0, 1.0]])
+
+    def test_unlabeled_noul_row_keeps_the_fixed_slots_without_target(self):
+        row = _row(kind='noul', options=['no', 'yes'])
+        del row['target']
+        out = self.pp.preprocess(row)
+        self.assertEqual(out['options'], [['false', 'true']])
+        self.assertNotIn('target_probs', out)
+
+    def test_noul_options_outside_true_false_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.pp.preprocess(_row(kind='noul', options=['maybe', 'no'], target=[1.0, 0.0]))
+
     def test_unlabeled_row_has_no_target_probs(self):
         row = _row()
         del row['target']

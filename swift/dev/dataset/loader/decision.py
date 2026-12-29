@@ -58,7 +58,7 @@ class OpenJevLoader(DatasetLoader):
     subsets = list(_OPEN_JEV_SUBSETS)
     preprocessor = OpenJevPreprocessor
     tags = ['decision', 'jev']
-    help = 'Text decision rows (kind/question/options/target); pairs with any text decision model_type.'
+    help = 'Text decision rows (kind/question/options/target) for the jev, generic_decision, kev and laya model_types.'
 
 
 @register_dataset
@@ -68,4 +68,4 @@ class OpenJevV11Loader(DatasetLoader):
     subsets = ['community-hard-mix-v2-redistributable']
     preprocessor = OpenJevPreprocessor
     tags = ['decision', 'jev']
-    help = 'Open-Jev v1.1 community-hard-mix-v2 rows.'
+    help = 'Open-Jev v1.1 community-hard-mix-v2 rows; pairs with jev, generic_decision, kev or laya model_types.'
