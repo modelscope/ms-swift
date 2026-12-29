@@ -1333,8 +1333,9 @@ class OpenJevPreprocessor(ScoringPreprocessor):
             out['gold'] = gold
         return state, [out]
 
-    def _normalize_noul(self, options: List[str],
-                        gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
+    def _normalize_noul(self,
+                       options: List[str],
+                       gold: Optional[List[float]]) -> Tuple[List[str], Optional[List[float]]]:
         """Render noul on the fixed ``NOUL_OPTIONS`` slots, each option's probability following its slot"""
         if gold is not None and len(gold) != len(options):
             raise ValueError(f'{self.MODEL_NAME} target must have one probability per option; got {len(gold)} for '
@@ -1364,3 +1365,48 @@ class OpenJevPreprocessor(ScoringPreprocessor):
         if state is None:
             return ''
         return json.dumps(state, ensure_ascii=False)
+
+
+class SweDecisionPreprocessor(ScoringPreprocessor):
+    """SWE-Decision: one record -> one choice question whose options keep the record's display order,
+    labelled with the ensemble's per-option probability distribution."""
+
+    MODEL_NAME = 'SWE-Decision'
+    TASKS = ('routing', 'programming')
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+        task = row.get('task')
+        if task not in self.TASKS:
+            raise ValueError(f'{self.MODEL_NAME} task must be one of {self.TASKS}, got {task!r}.')
+        env, objective = row.get('env'), row.get('objective')
+        if not isinstance(env, str) or not isinstance(objective, str):
+            raise ValueError(
+                f'{self.MODEL_NAME} requires string env and objective columns, got env={type(env).__name__}, '
+                f'objective={type(objective).__name__}.')
+        options = row.get('options')
+        if not isinstance(options, (list, tuple)) or not options:
+            raise ValueError(f'{self.MODEL_NAME} options must be a nonempty list of {{id, text}} objects.')
+        ids, texts = [], []
+        for option in options:
+            if not isinstance(option, dict) or option.get('id') is None or option.get('text') is None:
+                raise ValueError(f'{self.MODEL_NAME} option {option!r} needs an id and a text.')
+            ids.append(str(option['id']))
+            texts.append(str(option['text']))
+
+        target = row.get('target')
+        gold = None
+        if target is not None:
+            # The Arrow JSON column arrives decoded as a dict, or as its JSON text.
+            if isinstance(target, str):
+                target = json.loads(target)
+            missing = [option_id for option_id in ids if option_id not in target]
+            if missing:
+                raise ValueError(f'{self.MODEL_NAME} target {target!r} has no probability for option(s) {missing}.')
+            # The target is keyed by option id: follow the option order, not the dict's.
+            gold = [float(target[option_id]) for option_id in ids]
+        return env, [{
+            'kind': 'choice',
+            'question': objective,
+            'options': texts,
+            'gold': gold,
+        }]
