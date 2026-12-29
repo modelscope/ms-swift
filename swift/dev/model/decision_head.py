@@ -641,11 +641,25 @@ class ScoringHead(nn.Module):
         self._needs_checkpoint_weights = False
 
     def _extract_head_state_from_model_dir(self, model_dir: str) -> Optional[Dict[str, torch.Tensor]]:
-        """Used when loading a full-finetune checkpoint: ``from_pretrained`` ignored scoring_head keys
+        """Used when loading a full-finetune checkpoint: ``from_pretrained`` ignored head keys
         (the submodule was not yet attached); this reads them back from safetensors or PyTorch files.
-        Returns ``None`` when the model dir carries no scoring_head weights (e.g. a factory model).
+        Matches any dual-mounted head prefix in ``twinkle.model.tasks.HEAD_MODULE_NAMES`` (e.g.
+        ``task_head.`` or ``scoring_head.``). Returns ``None`` when the model dir carries no head
+        weights (e.g. a factory model).
         """
         from safetensors.torch import load_file
+        from twinkle.model.tasks import HEAD_MODULE_NAMES
+
+        prefixes = tuple(f'{name}.' for name in HEAD_MODULE_NAMES)
+
+        def strip_head_prefix(key: str) -> Optional[str]:
+            for prefix in prefixes:
+                if key.startswith(prefix):
+                    return key[len(prefix):]
+                nested = f'.{prefix}'
+                if nested in key:
+                    return key.split(nested, 1)[1]
+            return None
 
         def load_bin(path):
             return torch.load(path, map_location='cpu', weights_only=True)
@@ -656,7 +670,7 @@ class ScoringHead(nn.Module):
                 with open(index_path, 'r') as f:
                     index = json.load(f)
                 weight_map = index.get('weight_map', {})
-                head_keys = {k for k in weight_map if 'scoring_head.' in k}
+                head_keys = {k: stripped for k in weight_map if (stripped := strip_head_prefix(k)) is not None}
                 if not head_keys:
                     return None
                 shards = {weight_map[k] for k in head_keys}
@@ -664,16 +678,18 @@ class ScoringHead(nn.Module):
                 for shard in shards:
                     data = load_weights(os.path.join(model_dir, shard))
                     for k, v in data.items():
-                        if k in head_keys:
-                            result[k.split('scoring_head.', 1)[1]] = v
+                        stripped = head_keys.get(k)
+                        if stripped is not None:
+                            result[stripped] = v
                 return result if result else None
             single = os.path.join(model_dir, filename)
             if os.path.exists(single):
                 data = load_weights(single)
                 result = {}
                 for k, v in data.items():
-                    if 'scoring_head.' in k:
-                        result[k.split('scoring_head.', 1)[1]] = v
+                    stripped = strip_head_prefix(k)
+                    if stripped is not None:
+                        result[stripped] = v
                 return result if result else None
         return None
 

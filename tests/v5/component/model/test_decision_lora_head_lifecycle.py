@@ -78,6 +78,38 @@ def test_megatron_task_head_loader_accepts_supported_families(loader_cls):
     assert loader.megatron_task_head_loader() == (loader_cls.__module__, loader_cls.__name__)
 
 
+@pytest.mark.parametrize('loader_cls', [
+    StartLuxInstantLoader,
+    Thx02Loader,
+    H2OLoader,
+    D3Loader,
+    KevLoader,
+    OmniJevLoader,
+])
+def test_megatron_build_task_head_rejects_transformers_only_families(loader_cls):
+    with pytest.raises(NotImplementedError):
+        loader_cls.megatron_build_task_head('/dummy', config=None, processor=None)
+
+
+@pytest.mark.parametrize('loader_cls', [
+    JevLoader,
+    StartLuxLoader,
+    GenericDecisionLoader,
+])
+def test_megatron_build_task_head_delegates_to_build_task_head(monkeypatch, loader_cls):
+    sentinel = object()
+    seen = []
+
+    @classmethod
+    def fake_build(cls, model_dir, config, processor):
+        seen.append((cls, model_dir, config, processor))
+        return sentinel
+
+    monkeypatch.setattr(loader_cls, 'build_task_head', fake_build)
+    assert loader_cls.megatron_build_task_head('/model', 'cfg', 'proc') is sentinel
+    assert seen == [(loader_cls, '/model', 'cfg', 'proc')]
+
+
 @pytest.mark.parametrize('loader_cls', [Thx02Loader, H2OLoader, KevLoader, D3Loader])
 def test_task_forward_attach_scoring_head_mounts_both_head_aliases(loader_cls):
 
@@ -171,8 +203,7 @@ def test_task_head_slot_preserves_non_buffer_json_meta(tmp_path):
     assert reloaded.temperature_by_options == {'2': 1.15, '4': 1.35}
 
 
-def test_decision_checkpoint_callback_skips_weights_when_task_head_exists(tmp_path):
-    (tmp_path / 'task_head.safetensors').write_bytes(b'placeholder')
+def test_decision_checkpoint_callback_metadata_only_passes_dir_unchanged(tmp_path):
 
     class _Model:
 
@@ -185,9 +216,75 @@ def test_decision_checkpoint_callback_skips_weights_when_task_head_exists(tmp_pa
 
     model = _Model()
     cb = DecisionCheckpointCallback(args=None)
-    cb.bind(model, save_weights=True)
+    cb.bind(model, save_weights=False)
     cb.on_save(CallbackState(), CallbackControl(), checkpoint_dir=str(tmp_path))
-    assert model.calls == [(str(tmp_path), False)]
+    cb.on_save(CallbackState(), CallbackControl(), checkpoint_dir='oss://bucket/run/checkpoint-1')
+    assert model.calls == [
+        (str(tmp_path), False),
+        ('oss://bucket/run/checkpoint-1', False),
+    ]
+
+
+def test_checkpoint_stage_saves_scoring_head_metadata_only(tmp_path):
+    from swift.dev.webui.components.training import CheckpointStage
+
+    class _Model:
+
+        def __init__(self):
+            self.sidecar_calls = []
+
+        def save(self, name, output_dir, save_optimizer=False):
+            ckpt = tmp_path / name
+            ckpt.mkdir(parents=True, exist_ok=True)
+            return str(ckpt)
+
+        def save_scoring_head_sidecar(self, checkpoint_dir, save_weights=True):
+            self.sidecar_calls.append((checkpoint_dir, save_weights))
+            return True
+
+    model = _Model()
+    stage = CheckpointStage('ck', {'name': 'ckpt-1', 'output_dir': str(tmp_path)})
+    stage.invoke({'model': model}, [])
+    assert model.sidecar_calls == [(str(tmp_path / 'ckpt-1'), False)]
+
+
+@pytest.mark.parametrize('prefix', ['task_head.', 'scoring_head.'])
+def test_extract_head_state_from_full_finetune_single_and_sharded(tmp_path, prefix):
+    from safetensors.torch import save_file
+
+    trained_bias = torch.linspace(-1.0, 1.0, 24)
+    meta = json.dumps({'head_type': 'jev'})
+
+    single_dir = tmp_path / 'single'
+    single_dir.mkdir()
+    save_file(
+        {
+            f'{prefix}bias': trained_bias.clone(),
+            'model.embed_tokens.weight': torch.zeros(2, 2),
+        },
+        str(single_dir / 'model.safetensors'),
+    )
+    (single_dir / 'scoring_head.json').write_text(meta, encoding='utf-8')
+    head_single = _jev_head()
+    assert head_single.load_pretrained(str(single_dir)) is True
+    assert torch.equal(head_single.bias.detach(), trained_bias)
+
+    sharded_dir = tmp_path / 'sharded'
+    sharded_dir.mkdir()
+    shard_name = 'model-00001-of-00002.safetensors'
+    sharded_key = f'model.{prefix}bias'
+    save_file({sharded_key: trained_bias.clone()}, str(sharded_dir / shard_name))
+    (sharded_dir / 'model.safetensors.index.json').write_text(
+        json.dumps({'weight_map': {
+            sharded_key: shard_name,
+            'lm_head.weight': 'model-00002.safetensors'
+        }}),
+        encoding='utf-8',
+    )
+    (sharded_dir / 'scoring_head.json').write_text(meta, encoding='utf-8')
+    head_sharded = _jev_head()
+    assert head_sharded.load_pretrained(str(sharded_dir)) is True
+    assert torch.equal(head_sharded.bias.detach(), trained_bias)
 
 
 # --- 3. Custom task_forward dispatchers honor decision_head without leaking it ----------------
@@ -209,6 +306,9 @@ def test_thx02_and_h2o_forwards_use_active_decision_head_without_leaking():
             super().__init__()
             self.model = _Backbone()
 
+        def forward(self, *args, **kwargs):
+            raise AssertionError('patched forward should intercept')
+
     class _TagHead(nn.Module):
 
         def __init__(self, tag):
@@ -221,14 +321,18 @@ def test_thx02_and_h2o_forwards_use_active_decision_head_without_leaking():
 
     base_head = _TagHead('base')
     adapter_head = _TagHead('adapter')
-    host = _Host()
 
-    for forward_fn in (Thx02Loader._thx02_forward, H2OLoader._h2o_forward):
+    for loader_cls, forward_fn in (
+        (Thx02Loader, Thx02Loader._thx02_forward),
+        (H2OLoader, H2OLoader._h2o_forward),
+    ):
+        host = _Host()
+        loader = object.__new__(loader_cls)
+        loader._attach_task_forward(host, forward_fn, {'head': base_head})
+
         seen_backbone_kwargs.clear()
         called_heads.clear()
-        out = forward_fn(
-            host,
-            head=base_head,
+        out = host(
             decision_meta={'dummy': True},
             decision_head=adapter_head,
             input_ids=torch.zeros(1, 3, dtype=torch.long),
@@ -239,9 +343,7 @@ def test_thx02_and_h2o_forwards_use_active_decision_head_without_leaking():
 
         seen_backbone_kwargs.clear()
         called_heads.clear()
-        out_default = forward_fn(
-            host,
-            head=base_head,
+        out_default = host(
             decision_meta={'dummy': True},
             decision_head=None,
             input_ids=torch.zeros(1, 3, dtype=torch.long),
@@ -267,6 +369,9 @@ def test_d3_forward_uses_active_decision_head_without_leaking():
             super().__init__()
             self.model = SimpleNamespace(language_model=_LM())
 
+        def forward(self, *args, **kwargs):
+            raise AssertionError('patched forward should intercept')
+
     class _TagHead(nn.Module):
 
         def __init__(self, tag):
@@ -280,10 +385,10 @@ def test_d3_forward_uses_active_decision_head_without_leaking():
     base_head = _TagHead('base')
     adapter_head = _TagHead('adapter')
     host = _Host()
+    loader = object.__new__(D3Loader)
+    loader._attach_task_forward(host, D3Loader._d3_forward, {'head': base_head})
 
-    out = D3Loader._d3_forward(
-        host,
-        head=base_head,
+    out = host(
         decision_meta={'dummy': True},
         decision_head=adapter_head,
         input_ids=torch.zeros(1, 4, dtype=torch.long),

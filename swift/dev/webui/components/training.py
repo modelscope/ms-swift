@@ -571,5 +571,5 @@ class CheckpointStage(StageComponent):
         sidecar = getattr(model, 'save_scoring_head_sidecar', None)
         if callable(sidecar) and self.remote_target is None:
             # "No worker wrote it" (a headless model) is a normal answer, not a failure.
-            sidecar(path)
+            sidecar(path, save_weights=False)
         return {'artifact': _checkpoint_artifact(path, model)}

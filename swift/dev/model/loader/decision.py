@@ -183,19 +183,18 @@ class ScoringLoader(ModelLoader):
         """Worker-side head build (classmethod: no loader instance on the worker).
 
         The default replays the family's ``head_cls.from_pretrained``; families whose head needs
-        the tokenizer override. Transformers-only ``task_forward`` families override with a raise.
+        the tokenizer override.
         """
         if cls.head_cls is None:
             raise NotImplementedError(f'{cls.__name__} must set `head_cls` or override `build_task_head`.')
         return cls.head_cls.from_pretrained(model_dir, config=config)
 
-    @staticmethod
-    def _match_head_dtype_device(model: PreTrainedModel, head: ScoringHead) -> ScoringHead:
-        # Thin alias: the alignment rule lives on the decision task's spec (single source);
-        # the task_forward families' attach overrides still need it locally.
-        from twinkle.model.tasks import get_task_spec_obj
-
-        return get_task_spec_obj('decision').align_head(model, head)
+    @classmethod
+    def megatron_build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
+        """Megatron worker-side counterpart of :meth:`build_task_head`; rejects Transformers-only families."""
+        if cls.megatron_unsupported_reason is not None:
+            raise NotImplementedError(cls.megatron_unsupported_reason)
+        return cls.build_task_head(model_dir, config, processor)
 
 
 @register_model
@@ -354,9 +353,6 @@ class OmniJevLoader(ScoringLoader, Qwen3_5Loader):
     @staticmethod
     def _omnijev_branch_forward(  # noqa: C901
             self, *args, head, origin_forward, backbone_model, tokenizer, open_ids, close_ids, **kwargs):
-        active_head = kwargs.pop('decision_head', None)
-        if active_head is not None:
-            head = active_head
         meta = kwargs.pop('decision_meta', None)
         kwargs.pop('labels', None)
         if meta is None:
@@ -497,9 +493,6 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
 
     @staticmethod
     def _kev_forward(self, *args, head: ScoringHead, origin_forward, backbone_model, **kwargs):
-        active_head = kwargs.pop('decision_head', None)
-        if active_head is not None:
-            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('Decision forward requires decision_meta from KevTemplate._encode '
@@ -646,9 +639,6 @@ class Thx02Loader(ScoringLoader, Qwen3_5Loader):
 
     @staticmethod
     def _thx02_forward(self, *args, head: ScoringHead, **kwargs):
-        active_head = kwargs.pop('decision_head', None)
-        if active_head is not None:
-            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('THX-02 forward requires decision_meta from Thx02Template._encode.')
@@ -721,9 +711,6 @@ class H2OLoader(Thx02Loader):
 
     @staticmethod
     def _h2o_forward(self, *args, head: ScoringHead, **kwargs):
-        active_head = kwargs.pop('decision_head', None)
-        if active_head is not None:
-            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('H2O forward requires decision_meta from H2OTemplate._encode.')
@@ -974,9 +961,6 @@ class D3Loader(ScoringLoader, Qwen3_5Loader):
 
     @staticmethod
     def _d3_forward(self, *args, head: ScoringHead, **kwargs):
-        active_head = kwargs.pop('decision_head', None)
-        if active_head is not None:
-            head = active_head
         meta = kwargs.pop('decision_meta', None)
         if meta is None:
             raise ValueError('D3 forward requires decision_meta from D3Template.')
