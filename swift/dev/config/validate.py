@@ -1713,17 +1713,20 @@ def _check_auxiliary_adapters(cfg: 'RLConfig', reward_config: Optional['RewardCo
 
 
 def _check_channel_companions(reward_config: 'RewardConfig', channel: str) -> None:
-    """Each channel's companion family aligns positionally with its MODEL subsequence.
+    """Each channel's companion family aligns positionally with its resolved model SLOTS.
 
-    One entry per model id (rule items hold no model); the synthesis path's lone-adapter sampler-reuse
-    spelling is resolved there (resolve_reward_channel), which validate never sees.
+    The adapter list defines the slots (scorer._channel_slots): a single base id broadcasts across N
+    adapters, N base ids align 1:1, no base id reuses the policy sampler. The other companions align to
+    those slots, a single entry broadcasting. Validate mirrors that resolution via channel_slot_count
+    (which raises on an invalid adapter spelling) rather than counting raw model ids, so the documented
+    broadcast/reuse spellings reach resolve_reward_channel instead of being rejected here.
     """
-    from swift.dev.reward.reward import is_registered_reward
+    from swift.dev.reward.scorer import channel_slot_count
 
     items = getattr(reward_config, channel) or []
-    model_count = sum(1 for item in items if not is_registered_reward(item))
+    adapters = getattr(reward_config, f'{channel}_adapters')
+    slot_count = channel_slot_count(items, adapters)
     companions = {
-        f'{channel}_adapters': getattr(reward_config, f'{channel}_adapters'),
         f'{channel}_model_type': getattr(reward_config, f'{channel}_model_type'),
         f'{channel}_model_revision': getattr(reward_config, f'{channel}_model_revision'),
         f'{channel}_template': getattr(reward_config, f'{channel}_template'),
@@ -1731,11 +1734,11 @@ def _check_channel_companions(reward_config: 'RewardConfig', channel: str) -> No
     for field, values in companions.items():
         if not values:
             continue
-        if model_count == 0:
-            raise ValueError(f'{field} requires a model id in the {channel} channel.')
-        if len(values) != model_count:
-            raise ValueError(f'{field} must contain exactly one entry per model id in the {channel} channel '
-                             f'({model_count} model id(s)), got {len(values)}.')
+        if slot_count == 0:
+            raise ValueError(f'{field} requires a model id or adapter in the {channel} channel.')
+        if len(values) != slot_count and len(values) != 1:
+            raise ValueError(f'{field} must contain one entry per model slot in the {channel} channel '
+                             f'({slot_count} slot(s)) or a single broadcast entry, got {len(values)}.')
 
 
 def _check_logging(logging_config: Optional['LoggingConfig']) -> None:
