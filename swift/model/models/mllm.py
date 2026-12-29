@@ -431,11 +431,10 @@ class MuseGlimmerLoader(ModelLoader):
 
 register_model(
     ModelMeta(
-        MLLMModelType.muse_glimmer, [
-            ModelGroup([
-                Model('meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-30B'),
-            ])
-        ],
+        MLLMModelType.muse_glimmer,
+        [ModelGroup([
+            Model('meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-30B'),
+        ])],
         MuseGlimmerLoader,
         template=TemplateType.muse_glimmer,
         model_arch=ModelArch.muse_glimmer,
@@ -447,11 +446,10 @@ register_model(
 # Keep 1.0 as the single reverse-lookup owner for unnamed checkpoints (architectures=[]).
 register_model(
     ModelMeta(
-        MLLMModelType.muse_glimmer_1_5, [
-            ModelGroup([
-                Model('meta-models/Muse-Glimmer-1.5-30B', 'meta-models/Muse-Glimmer-1.5-30B'),
-            ])
-        ],
+        MLLMModelType.muse_glimmer_1_5,
+        [ModelGroup([
+            Model('meta-models/Muse-Glimmer-1.5-30B', 'meta-models/Muse-Glimmer-1.5-30B'),
+        ])],
         MuseGlimmerLoader,
         template=TemplateType.muse_glimmer_1_5,
         model_arch=ModelArch.muse_glimmer,
