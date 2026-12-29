@@ -346,7 +346,38 @@ class SwiftDeploy(SwiftInfer):
         with ExitStack() as media_stack:
             for infer_request in infer_requests:
                 media_stack.enter_context(self._prepare_request_media(infer_request))
-            return await asyncio.gather(*[self.infer_async(req, request_config) for req in infer_requests])
+            tasks = [asyncio.create_task(self.infer_async(req, request_config)) for req in infer_requests]
+            batch = asyncio.gather(*tasks)
+            try:
+                return await asyncio.shield(batch)
+            except (asyncio.CancelledError, Exception):
+                # gather raises the first error without waiting for siblings. Their
+                # media must stay alive until every inference has left its cleanup.
+                caller = asyncio.current_task()
+                cancelling = caller is not None and caller.cancelling() > 0
+                if cancelling:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                drain = asyncio.gather(*tasks, return_exceptions=True)
+                cancellation = None
+                while not drain.done():
+                    try:
+                        await asyncio.shield(drain)
+                    except asyncio.CancelledError as exc:
+                        # A fresh caller cancellation takes precedence over a
+                        # failed child, but never cancels child cleanup twice.
+                        cancellation = exc
+                        if not cancelling:
+                            cancelling = True
+                            for task in tasks:
+                                if not task.done():
+                                    task.cancel()
+                if batch.done() and not batch.cancelled():
+                    batch.exception()
+                if cancellation is not None:
+                    raise cancellation
+                raise
 
     def _warn_if_unauthenticated(self):
         """Warn when the service is reachable from other hosts with authentication disabled.
