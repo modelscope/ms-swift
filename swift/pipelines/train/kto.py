@@ -67,8 +67,12 @@ def prepare_kto_dataset(args, train_dataset, val_dataset):
                              'will be equivalent to the implied reward.')
         train_dataset = _get_kl_dataset(train_dataset, total_batch_size, args.dataset_num_proc, args.data_seed,
                                         args.dataset_shuffle)
-        val_dataset = _get_kl_dataset(val_dataset, total_batch_size, args.dataset_num_proc, args.data_seed,
-                                      args.val_dataset_shuffle)
+        # The KL permutation is what keeps a row from being paired with its own completion, so this
+        # call always shuffled before val_dataset_shuffle existed. Keep that and say so explicitly.
+        if not args.val_dataset_shuffle:
+            logger.warning('val_dataset_shuffle=False does not apply to the KTO validation KL dataset: '
+                           'unshuffled blocks can pair a row with its own completion. Shuffling it anyway.')
+        val_dataset = _get_kl_dataset(val_dataset, total_batch_size, args.dataset_num_proc, args.data_seed, True)
 
     label = train_dataset['label']
     num_desirable = max(sum(label), 1)
