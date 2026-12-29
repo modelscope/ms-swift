@@ -5,7 +5,24 @@ from copy import copy
 from torch.nn.utils.rnn import pad_sequence
 from typing import List
 
-from .utils import get_response_prefix_ids, selective_log_softmax
+from .utils import get_response_prefix_ids
+
+
+def _extract_reasoning(completion: str, *, is_truncated: bool = False) -> str:
+    """Accept a plain or tagged final answer, but never use its contents for scoring."""
+    completion = completion.strip()
+    if not completion.startswith('<think>'):
+        return ''
+    reasoning, _, final = completion[len('<think>'):].partition('</think>')
+    reasoning, final = reasoning.strip(), final.strip()
+    # A lone '<' can be a legitimate plain answer, but also the first token of a cut-off tag.
+    if is_truncated and '<answer>'.startswith(final):
+        return ''
+    if final.startswith('<answer>') and final.endswith('</answer>'):
+        final = final[len('<answer>'):-len('</answer>')].strip()
+    if not final or any(re.search(r'</?(?:think|answer)\b', part) for part in (reasoning, final)):
+        return ''
+    return reasoning
 
 
 class RLPR:
@@ -20,15 +37,22 @@ class RLPR:
     @torch.no_grad()
     def __call__(self,
                  completions,
-                 messages,
+                 messages=None,
                  solution=None,
                  chat_template_kwargs=None,
                  tools=None,
+                 is_truncated=None,
                  **kwargs) -> List[float]:
         if not completions:
             return []
-        if solution is None or len(solution) != len(completions) or len(messages) != len(completions):
+        if messages is None or len(messages) != len(completions):
+            raise ValueError('rlpr requires messages for each completion.')
+        if solution is None or len(solution) != len(completions):
             raise ValueError('rlpr requires a solution for each completion.')
+        if is_truncated is None:
+            is_truncated = [False] * len(completions)
+        elif len(is_truncated) != len(completions):
+            raise ValueError('rlpr requires one truncation flag per completion.')
         template = copy(self.trainer.template)
         template.set_mode('transformers')
         tokenizer = template.tokenizer
@@ -57,12 +81,11 @@ class RLPR:
             if not prompt or not answer:
                 raise ValueError('rlpr requires non-empty prompt and solution token sequences.')
 
-            # Never let the sampled answer condition the reference, including on malformed rollouts.
-            match = re.match(r'\s*<think>(.*?)</think>\s*(<answer>)?', completion, re.DOTALL)
-            usable = bool(match and match[1].strip() and not re.search(r'</?(?:think|answer)>', match[1]))
-            valid.append(usable)
-            context = match[0] if usable else ''
-            prefix = (match[2] or '') if usable else ''
+            # The rollout's choice of answer wrapper must not change either scoring context.
+            reasoning = _extract_reasoning(completion, is_truncated=is_truncated[i])
+            valid.append(bool(reasoning))
+            prefix = '<answer>' if reasoning else ''
+            context = f'<think>\n{reasoning}\n</think>\n{prefix}' if reasoning else prefix
             for rows, text in ((conditioned, context), (direct, prefix)):
                 ids = prompt + tokenizer.encode(text, add_special_tokens=False)
                 if max_length and len(ids) + len(answer) - 1 > max_length:
@@ -107,8 +130,11 @@ class RLPR:
         for row, (prompt, answer) in zip(logits, rows):
             start = len(prompt) - 1 - offset
             targets = torch.tensor(answer, device=device)
-            # Limit the FP32 vocabulary expansion for long reference answers.
+            # Gather probabilities directly: subtracting a rounded logsumexp can erase small reward gaps.
             chunks = row[start:start + len(answer)].split(128)
-            logps = [selective_log_softmax(x.float(), y) for x, y in zip(chunks, targets.split(128))]
-            scores.append(torch.cat(logps).exp().mean())
+            probs = [
+                x.softmax(dim=-1, dtype=torch.float32).gather(-1, y[:, None])
+                for x, y in zip(chunks, targets.split(128))
+            ]
+            scores.append(torch.cat(probs).mean())
         return torch.stack(scores)

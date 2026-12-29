@@ -151,9 +151,9 @@ Use `--reward_funcs rlpr` with Transformers GRPO for single-turn text rollouts u
 {"messages": [{"role": "user", "content": "What is 6 times 7? Reason inside <think>...</think>, then answer."}], "solution": "42"}
 ```
 
-Following [RLPR, equations 2 and 4](https://arxiv.org/abs/2506.18254), the current policy scores the same reference tokens with and without the generated reasoning. The reward is the difference between the two arithmetic means of token probabilities, clipped to `[0, 1]`. Only the reference tokens are scored. If the reply uses an `<answer>` tag after the reasoning, both contexts include the opening tag.
+Following [RLPR, equations 2 and 4](https://arxiv.org/abs/2506.18254), the current policy computes the mean probability of the reference tokens with and without the generated reasoning. The reward is the first mean minus the second, clipped to `[0, 1]`. Scoring excludes the generated answer text, so RLPR does not verify the final answer.
 
-Replies without a non-empty leading `<think>...</think>` block receive zero. Scoring adds two no-gradient passes per sample, batched separately. It uses the policy at scoring time and leaves GRPO's sampling and advantage settings unchanged.
+Replies must start with a non-empty `<think>...</think>` block followed by a non-empty answer in plain text or a single `<answer>...</answer>` block. Missing reasoning or answers, nested or mismatched tags, and length-limited replies with only a partial opening tag (e.g. `<ans`) after the reasoning receive zero. Both formats use the same `<answer>` prefix. Scoring adds two no-gradient forward passes. Leave room for the normalized prefix and reference in the context window.
 
 ## Notes
 

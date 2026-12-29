@@ -135,6 +135,15 @@ def test_rlpr_policy_reward(rlpr_trainer, training):
     assert trainer.template.mode == 'train'
 
 
+def test_rlpr_empty_batch(rlpr_trainer):
+    rlpr_trainer._prepare_rewards(['rlpr'])
+    with patch.object(rlpr_trainer.model, 'forward') as forward:
+        assert rlpr_trainer._compute_rewards_per_func([]).shape == (0, 1)
+        forward.assert_not_called()
+    with pytest.raises(ValueError, match='messages'):
+        rlpr_trainer.reward_funcs[0](['<think>good</think>'], solution=['a'])
+
+
 def test_rlpr_invalid_inputs(rlpr_trainer):
     trainer = rlpr_trainer
     trainer._prepare_rewards(['rlpr'])
@@ -153,3 +162,77 @@ def test_rlpr_invalid_inputs(rlpr_trainer):
     trainer.multi_turn_scheduler = object()
     with pytest.raises(ValueError, match='single-turn'):
         trainer._prepare_rewards(['rlpr'])
+
+
+def test_rlpr_answer_format(rlpr_trainer):
+    trainer = rlpr_trainer
+    trainer._prepare_rewards(['rlpr'])
+    valid = [
+        '<think>good</think><answer>a</answer>', '<think>good</think> b',
+        '  <think>\ngood\n</think>\n\n<answer>bad</answer>  ', '<think>good</think>0'
+    ]
+    invalid = [
+        '<think>good</think>', '<think>good</think><answer>', '<think>good</think><answer> </answer>',
+        '<think>good</think><answer>a', '<think>good</think>a</answer>',
+        '<think>good</think><answer>a</answer><answer>b</answer>', '<think>good<think>b</think></think>a'
+    ]
+    samples = []
+    for text in valid + invalid:
+        messages = [{'role': 'user', 'content': 'question'}, {'role': 'assistant', 'content': text}]
+        samples.append(GRPOSample.from_row({'messages': messages, 'solution': 'a'}))
+    values = trainer._compute_rewards_per_func(samples)[:, 0].tolist()
+    assert values[0] > 0
+    assert values[:len(valid)] == pytest.approx([values[0]] * len(valid))
+    assert values[len(valid):] == [0.] * len(invalid)
+
+
+def test_rlpr_truncated_answer_marker(rlpr_trainer):
+    trainer = rlpr_trainer
+    trainer._prepare_rewards(['rlpr'])
+    # A length-limited rollout may end after just the first token of the opening tag.
+    cases = [('<', 'length'), ('<an', 'length'), ('<answe', 'length'), ('<', 'stop'), ('a', 'length'),
+             ('<answer><</answer>', 'length'), ('<answer>a</answer>', 'length')]
+    samples = []
+    for answer, reason in cases:
+        text = 'good</think>\n' + answer
+        messages = [{'role': 'user', 'content': 'question'}, {'role': 'assistant', 'content': text}]
+        samples.append(
+            GRPOSample.from_row({
+                'messages': messages,
+                'solution': 'a',
+                'finish_reason': reason,
+                'chat_template_kwargs': {
+                    'response_prefix': '<think>'
+                }
+            }))
+    rewards = trainer._compute_rewards_per_func(samples)[:, 0].tolist()
+    assert rewards[:3] == [0.] * 3
+    assert rewards[3] > 0
+    assert rewards[3:] == pytest.approx([rewards[3]] * 4)
+    with pytest.raises(ValueError, match='truncation flag'):
+        trainer.reward_funcs[0](['x'], messages=[[]], solution=['a'], is_truncated=[])
+
+
+def test_rlpr_probability_shift(rlpr_trainer):
+    # A shared logit offset should not erase a small probability difference near one.
+    trainer = rlpr_trainer
+    trainer._prepare_rewards(['rlpr'])
+    score = trainer.reward_funcs[0]._score
+    logits = torch.tensor([[[0., -14.]], [[0., -13.]]])
+    expected = logits.double().softmax(-1)[:, 0, 0]
+    for offset in (0., 32., 64.):
+        with patch.object(trainer.model, 'forward', return_value=SimpleNamespace(logits=logits + offset)):
+            values = score(trainer.model, [([1], [0]), ([1], [0])])
+        assert (values[0] - values[1]).item() == pytest.approx((expected[0] - expected[1]).item(), abs=1e-7)
+
+
+def test_rlpr_long_reference(rlpr_trainer):
+    trainer = rlpr_trainer
+    trainer._prepare_rewards(['rlpr'])
+    logits = torch.zeros(1, 129, 2, dtype=torch.bfloat16)
+    logits[0, -1, 1] = 5.
+    expected = (128 * 0.5 + logits[0, -1].double().softmax(-1)[1].item()) / 129
+    with patch.object(trainer.model, 'forward', return_value=SimpleNamespace(logits=logits)):
+        value = trainer.reward_funcs[0]._score(trainer.model, [([1], [0] * 128 + [1])])
+    assert value.dtype == torch.float32
+    assert value.item() == pytest.approx(expected, abs=1e-7)
