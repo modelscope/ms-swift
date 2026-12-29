@@ -453,6 +453,24 @@ def test_fsdp_spec_resolution_and_guards(tmp_path):
         resolve_fsdp_config(str(bad), None)
 
 
+@pytest.mark.parametrize('contents', ['{}', '{"reshard_after_forward": false}', '{"fsdp_config": null}'])
+def test_fsdp_file_requires_config_section(tmp_path, contents):
+    from swift.dev.utils.utils import resolve_fsdp_config
+
+    path = tmp_path / 'fsdp.json'
+    path.write_text(contents)
+    with pytest.raises(ValueError, match='fsdp_config'):
+        resolve_fsdp_config(str(path), {'manual_prefetch': True})
+
+
+def test_fsdp_empty_section_accepts_overrides(tmp_path):
+    from swift.dev.utils.utils import resolve_fsdp_config
+
+    path = tmp_path / 'fsdp.json'
+    path.write_text('{"fsdp_config": {}}')
+    assert resolve_fsdp_config(str(path), {'manual_prefetch': True}) == {'manual_prefetch': True}
+
+
 def test_validate_tags_uses_the_controlled_vocabulary():
     """A controlled tag passes; an unknown spelling is refused naming the offender and the
     registration context -- the whole point is stopping spelling drift at the registration site."""

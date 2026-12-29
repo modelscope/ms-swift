@@ -11,10 +11,6 @@ if TYPE_CHECKING:
 # rather than being silently downgraded to LoRA.
 SUPPORTED_TUNER_TYPES = ('lora', 'trainable_tokens')
 
-#: Classification-head module names added to ``modules_to_save`` so a fresh seq_cls / reranker
-#: head is trained AND saved. All backend variants are listed because the model cannot be probed
-#: here (under Ray it is a proxy); peft matches by name suffix, so unused entries are no-ops.
-_SEQ_CLS_HEAD_MODULES = ('score', 'classifier', 'output_layer')
 #: task_types that ride a separate classification head needing the modules_to_save treatment above.
 #: generative_reranker keeps the CausalLM vocab head (no new module); the PPO value critic rides seq_cls.
 _HEAD_SAVING_TASK_TYPES = ('seq_cls', 'reranker')
@@ -63,7 +59,10 @@ def _lora_common_kwargs(cfg: TunerConfig, task_type: Optional[str] = None) -> di
     # The 'all-norm'/'all-embedding' shorthands ride through verbatim and are expanded worker-side
     # (twinkle _expand_modules_to_save) against the real modules; megatron rejects 'all-norm'.
     if task_type in _HEAD_SAVING_TASK_TYPES:
-        modules_to_save += [name for name in _SEQ_CLS_HEAD_MODULES if name not in modules_to_save]
+        # The model layer owns the head names and drops them again when it attaches a readout head.
+        from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES
+
+        modules_to_save += [name for name in NATIVE_HEAD_MODULE_NAMES if name not in modules_to_save]
     kwargs = {
         'r': cfg.lora_rank,
         'lora_alpha': cfg.lora_alpha,
@@ -137,7 +136,7 @@ def apply_tuner(
     """Install the tuner's adapter on the model -- one entry for every mode.
 
     Remote models self-dispatch: a readout-head task gets its head through the same adapter
-    channel, so the remote branch reads ``model_config``; the local path never reads it.
+    channel, so the remote branch reads ``model_config``; the local path reads it to bind the head.
     """
     from .remote import RemoteModel, apply_remote_tuner
 
@@ -150,6 +149,9 @@ def apply_tuner(
             model_config=model_config,
             adapter_name=adapter_name)
         return
+    head_kwargs = _local_task_head_kwargs(task_type, model_config)
+    # The head-saving rule puts the head names in modules_to_save; the model layer drops them again
+    # when it attaches a readout head instead (twinkle ``_patch_adapter``).
     adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type)
     model.add_adapter_to_model(
         adapter_name,
@@ -158,7 +160,40 @@ def apply_tuner(
         freeze_llm=tuner_cfg.freeze_llm,
         freeze_vit=tuner_cfg.freeze_vit,
         freeze_aligner=tuner_cfg.freeze_aligner,
+        **head_kwargs,
     )
+
+
+def _local_task_head_kwargs(task_type: Optional[str], model_config: Optional['ModelConfig']) -> dict:
+    """Bind the readout head on the local adapter, mirroring the remote path.
+
+    twinkle's task readout (forward_with_task_readout) requires the adapter to carry a task_head
+    bound at add_adapter_to_model(task=...); without it a seq_cls/reranker/decision LoRA run fails
+    at the first forward with 'adapter carries no task_head'. causal_lm/embedding/generative_reranker
+    ride the base head and bind nothing. The model layer skips the attached head when the model
+    builds its own classification head.
+    """
+    if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
+        return {}
+    if task_type == 'seq_cls':
+        if model_config is None or model_config.num_labels is None:
+            raise ValueError('ModelConfig.num_labels is required for task_type="seq_cls".')
+        return {'task': 'seq_cls', 'num_labels': model_config.num_labels}
+    if task_type == 'reranker':
+        num_labels = getattr(model_config, 'num_labels', None) if model_config is not None else None
+        return {'task': 'reranker', 'num_labels': num_labels or 1}
+    if task_type == 'decision':
+        if model_config is None:
+            raise ValueError('task_type="decision" needs the ModelConfig to resolve its family loader.')
+        from swift.dev.builder.model import _resolve_model_loader
+        from swift.dev.model.loader.decision import ScoringLoader
+
+        model_loader = _resolve_model_loader(model_config)
+        if not isinstance(model_loader, ScoringLoader):
+            raise ValueError(f'task_type="decision" needs a decision family loader; model_type='
+                             f'{model_config.model_type!r} resolved {model_loader!r}.')
+        return {'task': 'decision', 'task_head_loader': model_loader.task_head_loader()}
+    return {}
 
 
 def attached_head_checkpoint(adapter: Optional[str]) -> bool:

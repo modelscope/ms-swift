@@ -143,7 +143,14 @@ def test_public_config_excludes_credentials():
 def _epoch_loop_state(tracker, *, max_steps):
     """A minimal StepState driving the REAL fit_supervised + REAL RunTracker (no fake tracker)."""
     state = SimpleNamespace(
-        ga=1, global_step=0, micro_step=0, epoch=0, max_steps=max_steps, history=[], tracker=tracker)
+        ga=1,
+        global_step=0,
+        micro_step=0,
+        epoch=0,
+        max_steps=max_steps,
+        history=[],
+        tracker=tracker,
+        save_on_epoch_end=False)
     state.reached_max = lambda: state.max_steps > 0 and state.global_step >= state.max_steps
     state.should_stop = lambda: False
     state.publish_state = lambda: None

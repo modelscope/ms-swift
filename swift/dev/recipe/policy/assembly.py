@@ -275,6 +275,11 @@ def build_policy_objects(
             device_mesh=auxiliary_mesh(CRITIC_GROUP, rl.critic_parallel_spec, auxiliary_meshes),
         ) if needs_critic(rl) else None)
     colocate = effective_colocate(rollout_config, resource_plan)
+    if colocate:
+        # vLLM checks free GPU memory at engine init, so offload the resident policy first; the sampler loads
+        # weights from the checkpoint and the training loop reloads/syncs the policy before each step.
+        from swift.dev.builder.streaming import offload_kwargs
+        model.offload_to_cpu(**offload_kwargs(rollout_config))
     sampler = build_rl_sampler(
         model_config=configs.model,
         rollout_config=rollout_config,
@@ -285,6 +290,7 @@ def build_policy_objects(
         router_replay_mode=rl.router_replay_mode,
         distributed_config=configs.distributed,
         template_config=configs.template,
+        tuner_config=configs.tuner,
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(

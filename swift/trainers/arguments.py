@@ -3,6 +3,7 @@ import inspect
 import math
 import os
 import platform
+import sys
 from dataclasses import dataclass, field
 from transformers.training_args import TrainingArguments as HfTrainingArguments
 from transformers.training_args_seq2seq import Seq2SeqTrainingArguments as HfSeq2SeqTrainingArguments
@@ -241,17 +242,46 @@ class TrainArgumentsMixin:
 
     @staticmethod
     def _patch_liger_kernel():
-        # fix logits_to_keep
+        # fix logits_to_keep and FSDP2 DTensor lm_head weight/bias handling
         from liger_kernel.transformers.model import loss_utils
         origin_LigerForCausalLMLoss = loss_utils.LigerForCausalLMLoss
+        if getattr(origin_LigerForCausalLMLoss, '_swift_patched', False):
+            return
 
-        def LigerForCausalLMLoss(hidden_states, *args, **kwargs):
+        try:
+            from torch.distributed.tensor import DTensor
+        except ImportError:
+            try:
+                from torch.distributed._tensor import DTensor
+            except ImportError:
+                DTensor = None
+
+        def _unwrap_dtensor(tensor, dtype):
+            if tensor is not None and DTensor is not None and isinstance(tensor, DTensor):
+                # FSDP2 stores master parameters as fp32 DTensors; cast each shard to
+                # hidden_states.dtype before materializing the full tensor so all-gather
+                # and temporary buffers use the compute dtype while avoiding mixed
+                # Tensor/DTensor matmuls and fp32 lm_head GEMMs.
+                if tensor.dtype != dtype:
+                    tensor = tensor.to(dtype)
+                tensor = tensor.full_tensor()
+            return tensor
+
+        def LigerForCausalLMLoss(hidden_states, lm_head_weight, *args, **kwargs):
             hidden_states = hidden_states.contiguous()
+            lm_head_weight = _unwrap_dtensor(lm_head_weight, hidden_states.dtype)
+            if 'bias' in kwargs:
+                kwargs['bias'] = _unwrap_dtensor(kwargs['bias'], hidden_states.dtype)
             for key in ['cu_seq_lens_q', 'cu_seq_lens_k', 'max_length_q', 'max_length_k']:
                 kwargs.pop(key, None)
-            return origin_LigerForCausalLMLoss(hidden_states, *args, **kwargs)
+            return origin_LigerForCausalLMLoss(hidden_states, lm_head_weight, *args, **kwargs)
 
+        LigerForCausalLMLoss._swift_patched = True
         loss_utils.LigerForCausalLMLoss = LigerForCausalLMLoss
+        for mod_name, mod in list(sys.modules.items()):
+            if mod is not None and mod_name.startswith('liger_kernel.transformers.model.'):
+                if getattr(mod, 'LigerForCausalLMLoss', None) is origin_LigerForCausalLMLoss:
+                    mod.LigerForCausalLMLoss = LigerForCausalLMLoss
 
     def _init_liger(self):
         if self.use_liger_kernel:

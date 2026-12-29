@@ -46,7 +46,7 @@ def _tokenizer_dir():
 @pytest.fixture(scope='module')
 def real_engine(tmp_path_factory):
     """A REAL local transformers sampler + a REAL started prompt dataloader, offline."""
-    dest = tmp_path_factory.mktemp('f24')
+    dest = tmp_path_factory.mktemp('budget')
     model_dir = TinyModel.build(str(dest / 'tiny'), tokenizer_id=_tokenizer_dir())
     mc = ModelConfig(model=model_dir, model_type='qwen2')
     template = build_template_from(model_dir, {}, 'smp', model_kv={'model_type': 'qwen2'})

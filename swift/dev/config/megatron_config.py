@@ -15,14 +15,16 @@ class MegatronConfig(Config):
     # === Kernel fusion ===
     # Each folds ops into one kernel: less memory traffic, different last-bit numerics.
     apply_rope_fusion: bool = False
-    bias_activation_fusion: bool = True
-    bias_dropout_fusion: bool = True
+    # None = let the bridge choose: the backend defaults these to True, but a model-specific constraint
+    # (gpt_oss bias_dropout_fusion, gemma4 bias_activation_fusion) must not be overridden by a generic True.
+    bias_activation_fusion: Optional[bool] = None
+    bias_dropout_fusion: Optional[bool] = None
     cross_entropy_loss_fusion: bool = True
     # 'te' needs Transformer Engine and is faster where available.
     cross_entropy_fusion_impl: Literal['native', 'te'] = 'native'
     # Folds grad accumulation into the weight-grad GEMM; the one fusion that can fail at import.
     gradient_accumulation_fusion: bool = True
-    masked_softmax_fusion: bool = True
+    masked_softmax_fusion: Optional[bool] = None
     # Fuse the DeepSeek sparse-attention indexer kernels (only for models with that indexer).
     apply_dsa_kernel_fusion: bool = False
 

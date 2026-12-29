@@ -381,8 +381,8 @@ def test_resume_from_checkpoint_continues_trajectory(tmp_path, text_model_path, 
     lr = 1e-6
 
     def _train(out_dir, max_steps, *, save_steps=None, resume_from=None):
-        # save_strategy='no' is rejected by validate; keep 'steps' with save_steps far beyond
-        # max_steps so no periodic checkpoint is written, only checkpoint-final.
+        # Keep 'steps' with save_steps far beyond max_steps so no periodic checkpoint is written,
+        # only checkpoint-final (save_strategy='no' would also silence eval via the derived eval_strategy).
         far = 10**6
         if resume_from:
             ckpt = CheckpointConfig(resume_from_checkpoint=resume_from, save_steps=far)

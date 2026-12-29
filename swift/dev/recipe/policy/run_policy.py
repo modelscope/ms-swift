@@ -6,6 +6,7 @@ import sys
 from twinkle.perf import span as perf_span
 from typing import TYPE_CHECKING, Callable, Optional
 
+from swift.dev.builder.sampler import supports_synced_lora
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
 from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from, optimizer_batch_slices
@@ -569,6 +570,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         logging_config=configs.logging,
         output_dir=output_dir,
         save_steps=checkpoint.save_steps,
+        save_on_epoch_end=checkpoint.save_strategy == 'epoch',
         manual_gc=bool(configs.megatron and configs.megatron.manual_gc),
         manual_gc_steps=configs.megatron.manual_gc_steps if configs.megatron else 0,
         empty_cache_steps=train.torch_empty_cache_steps,
@@ -774,6 +776,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 colocate=resources.colocate,
                 companion_models=(),
                 train_batch=train_batch,
+                save=save,
+                # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
+                merge_and_sync=not supports_synced_lora(rollout.rollout_sampler, configs.tuner),
             )
         state.handler.on_train_end()
         if _save_final:

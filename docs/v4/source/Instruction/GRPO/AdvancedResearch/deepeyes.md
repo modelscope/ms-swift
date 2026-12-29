@@ -42,7 +42,7 @@ huggingface-cli download ChenShawn/DeepEyes-Datasets-47k --repo-type=dataset
     }
 ```
 
-在本地注册论文中所用到的奖励函数和工具调用逻辑，实现可以参考[DeepEyes实现示例](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes_plugin.py)
+在本地注册论文中所用到的奖励函数和工具调用逻辑，实现可以参考[DeepEyes实现示例](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes_plugin.py)
 
 **部署验证模型**
 
@@ -62,11 +62,11 @@ USE_SWIFT_V5=0 swift deploy \
 在 plugin 文件中，使用OpenAI接口进行调用，参考[奖励模型文档](../DeveloperGuide/reward_model.md#外部部署)
 
 
-训练参考该[脚本](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes.sh)
+训练参考该[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes.sh)
 
 ## 实现细节
 
-[DeepEyes实现示例](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes_plugin.py)参考[官方实现](https://github.com/Visual-Agent/DeepEyes/blob/main/verl/utils/reward_score/vl_agent.py) 给出了 DeepEyes 训练插件的样例代码，涵盖了奖励函数与多轮交互调用的相关逻辑。
+[DeepEyes实现示例](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes_plugin.py)参考[官方实现](https://github.com/Visual-Agent/DeepEyes/blob/main/verl/utils/reward_score/vl_agent.py) 给出了 DeepEyes 训练插件的样例代码，涵盖了奖励函数与多轮交互调用的相关逻辑。
 
 **数据集数据**如下
 

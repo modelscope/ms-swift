@@ -41,9 +41,9 @@ Retrieve it from kwargs:
 
 **Using Custom Reward Functions**
 
-You can add the reward function in [plugin program](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py), register it using the parameter `--external_plugins examples/train/grpo/plugin/plugin.py`, and specify it via the `reward_funcs` parameter.
+You can add the reward function in [plugin program](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py), register it using the parameter `--external_plugins examples/train/grpo/plugin/plugin.py`, and specify it via the `reward_funcs` parameter.
 
-For execution scripts, refer to [here](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/run_external_reward_func.sh).
+For execution scripts, refer to [here](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/run_external_reward_func.sh).
 
 ## Async Reward Functions
 
@@ -78,7 +78,7 @@ Swift supports using both synchronous and asynchronous reward functions simultan
 - Synchronous reward functions are executed sequentially
 - Asynchronous reward functions are executed in parallel using `asyncio.gather`
 
-The [plugin](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/plugin/plugin.py) file provides an example of a generative reward model (async_genrm) that calls the `swift deploy` service.
+The [plugin](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py) file provides an example of a generative reward model (async_genrm) that calls the `swift deploy` service.
 
 ## Built-in Reward Functions
 Swift includes five rule-based reward functions (code can be found in swift/rewards/orm.py).

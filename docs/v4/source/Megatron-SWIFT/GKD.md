@@ -43,6 +43,6 @@ Megatron GKD 当前已支持以下功能：
 
 更多参数请参考[命令行文档](./Command-line-parameters.md)
 
-训练脚本请参考 [Megatron GKD 脚本](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/rlhf/gkd)
+训练脚本请参考 [Megatron GKD 脚本](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/rlhf/gkd)
 
-使用 Teacher Server 的训练脚本请参考 [这里](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/rlhf/gkd/teacher_server.sh)
+使用 Teacher Server 的训练脚本请参考 [这里](https://github.com/modelscope/ms-swift/blob/main/examples/v4/megatron/rlhf/gkd/teacher_server.sh)

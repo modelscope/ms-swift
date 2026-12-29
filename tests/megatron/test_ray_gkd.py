@@ -144,8 +144,7 @@ def test_extract_active_non_opsd_uses_student_labels():
     """Non-OPSD: teacher_output.labels is None (Ray GKD non-OPSD path).
 
     The student label mask should apply to both student and teacher.
-    This is the Critical #1 regression test: before the fix, extract_active
-    crashed with TypeError on ``None != -100``.
+    Before the fix, extract_active crashed with TypeError on ``None != -100``.
     """
     V, k = 8, 3
     # student: length 5, 3 response positions (indices 2,3,4)

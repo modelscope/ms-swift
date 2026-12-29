@@ -61,4 +61,4 @@ importance_weights = torch.exp(log_importance_weights)
     --beta 0 # zero kl regularization https://github.com/volcengine/verl/pull/2775#issuecomment-3131807306
 ```
 
-训练可以参考该[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/train/grpo/internal/gspo.sh)
+训练可以参考该[脚本](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/gspo.sh)

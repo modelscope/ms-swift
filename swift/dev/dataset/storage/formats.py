@@ -77,14 +77,14 @@ class JsonlStorage(DatasetStorage):
         The HF json builder fails the whole file on one malformed line; an incremental producer can
         leave a truncated or torn line, so parse line by line and skip the unparseable.
         """
-        with open(path, encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
+        # Decode one line at a time so a torn UTF-8 character cannot invalidate a whole read buffer.
+        with open(path, 'rb') as f:
+            for raw_line in f:
                 try:
-                    yield json.loads(line)
-                except json.JSONDecodeError:
+                    line = raw_line.decode('utf-8').strip()
+                    if line:
+                        yield json.loads(line)
+                except (UnicodeDecodeError, json.JSONDecodeError):
                     logger.warning(f'skipping an unparseable line in {path}')
                     continue
 

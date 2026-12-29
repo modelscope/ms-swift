@@ -39,4 +39,4 @@ The following formulas are used to calculate batch sizes in Megatron GRPO:
 
 For more parameters, please refer to the [Command-line Parameters documentation](./Command-line-parameters.md#grpo-parameters).
 
-For training scripts, please refer to [Megatron GRPO Scripts](https://github.com/modelscope/ms-swift/blob/main/examples/megatron/grpo).
+For training scripts, please refer to [Megatron GRPO Scripts](https://github.com/modelscope/ms-swift/tree/main/examples/v4/megatron/grpo).

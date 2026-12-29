@@ -42,7 +42,7 @@ There are three parquet files in the dataset. Register them in the `swift/datase
     }
 ```
 
-For registering the reward function and tool call logic locally as used in the paper, you can refer to the [DeepEyes implementation example](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes_plugin.py).
+For registering the reward function and tool call logic locally as used in the paper, you can refer to the [DeepEyes implementation example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes_plugin.py).
 
 **Deploying the Evaluation Model**
 
@@ -61,11 +61,11 @@ USE_SWIFT_V5=0 swift deploy \
 
 In the plugin file, you can use the OpenAI interface to call the model; see the [Reward Model documentation](../DeveloperGuide/reward_model.md#external-deployment).
 
-The complete training script can be found at https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes.sh
+The complete training script can be found at https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes.sh
 
 ## Implementation Details
 
-The [DeepEyes implementation example](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/plugin/deepeyes/deepeyes_plugin.py), which references the [official implementation](https://github.com/Visual-Agent/DeepEyes/blob/main/verl/utils/reward_score/vl_agent.py), provides sample code for a DeepEyes training plugin, covering the logic of the reward function and multi-turn interaction calls.
+The [DeepEyes implementation example](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/deepeyes/deepeyes_plugin.py), which references the [official implementation](https://github.com/Visual-Agent/DeepEyes/blob/main/verl/utils/reward_score/vl_agent.py), provides sample code for a DeepEyes training plugin, covering the logic of the reward function and multi-turn interaction calls.
 
 **Dataset Info** is shown below:
 

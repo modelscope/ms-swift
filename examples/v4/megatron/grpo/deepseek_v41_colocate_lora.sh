@@ -2,9 +2,9 @@ export USE_SWIFT_V5=0
 # DeepSeek-V4.1-Flash LoRA GRPO (Megatron + vLLM colocate).
 #
 # Requirements / notes:
-# - Install the project's Megatron-LM with DeepSeek-V4.1 support (CSA2 + Engram + HybridModel),
-#   then ms-swift and the mcore-bridge:
-#     pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
+# - Install Megatron-LM with DeepSeek-V4.1 support (CSA2 + Engram + HybridModel; PR #10982,
+#   pending upstream merge), then ms-swift and the mcore-bridge:
+#     pip install "git+https://github.com/NVIDIA/Megatron-LM.git@refs/pull/10982/head"
 #     pip install -e .              # ms-swift (run from the repo root)
 #     pip install git+https://github.com/modelscope/mcore-bridge.git   # DeepSeek-V4.1 bridge/loader
 # - Rthe rollout side relies on native DeepSeek-V4.1 support in vLLM >= 0.35

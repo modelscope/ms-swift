@@ -48,6 +48,11 @@ def make_state(ga=4, dp=2, max_steps=100):
         on_optimizer_step=lambda: None,
     )
     state.publish_state = lambda **kwargs: None
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
 
     # The RL loop publishes the loop position onto the callback state before on_step_begin; the
     # stub carries the same no-op face the real StepState method has.
@@ -201,6 +206,11 @@ def test_balance_metrics_reach_tracker_and_jsonl_without_leaking_to_next_step(tm
     from swift.dev.recipe.utils import StepState
 
     state = StepState.__new__(StepState)
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {'loss': 1.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None
@@ -231,6 +241,11 @@ def _granularity_state(tmp_path, granularity, extra_fn):
     from swift.dev.recipe.utils import StepState
 
     state = StepState.__new__(StepState)
+    state.display = SimpleNamespace(
+        step_line=lambda text: None,
+        update=lambda step, record: None,
+        evaluate=lambda metrics, step: None,
+        finish=lambda status: None)
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {'loss': 1.0, 'grad_norm': 2.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None

@@ -1398,6 +1398,19 @@ class Qwen3ASRTemplate(Template):
         assert media_type == 'audio'
         return ['<|audio_start|><|audio_pad|><|audio_end|>']
 
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # Qwen3-ASR generates "language {Language}<asr_text>{transcript}"; prepend that envelope
+        # to training responses lacking it (a bare transcript fights the pretrained prior).
+        if not self.is_training:
+            return
+        language = inputs.chat_template_kwargs.get('language', 'Chinese')
+        envelope = f'language {language}<asr_text>'
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) and '<asr_text>' not in content:
+                message['content'] = envelope + content
+
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
         sampling_rate = inputs.chat_template_kwargs.get('sampling_rate')

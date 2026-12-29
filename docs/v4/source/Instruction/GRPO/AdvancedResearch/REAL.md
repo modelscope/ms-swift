@@ -70,7 +70,7 @@ $$
 
 训练脚本参考
 
-[swift](https://github.com/modelscope/ms-swift/tree/main/examples/train/grpo/internal/real.sh)
+[swift](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/internal/real.sh)
 
 ## 注意事项
 

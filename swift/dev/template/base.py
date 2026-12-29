@@ -60,6 +60,17 @@ _RENDER_MODE: ContextVar[str] = ContextVar('template_render_mode', default='trai
 # Never pickled: the lazy meta-device model and a bound real model are process-local.
 _PROCESS_LOCAL_ATTRS = ('dummy_model', 'model')
 
+
+class _AnswerBoundary:
+    """Marks where the prompt ends and the answer starts inside a context list.
+
+    It is neither a string nor a token list, so it survives context simplification and keeps the two
+    sides from being merged or tokenized as one run.
+    """
+
+
+_ANSWER_BOUNDARY = _AnswerBoundary()
+
 #: The slots a prompt block may carry; substituted in one pass so injected payload text is never rescanned.
 _PLACEHOLDER_SYSTEM, _PLACEHOLDER_QUERY = '{{SYSTEM}}', '{{QUERY}}'
 _PLACEHOLDER_ROUND0, _PLACEHOLDER_ROUND1 = '{{ROUND0}}', '{{ROUND1}}'
@@ -1994,6 +2005,24 @@ class Template(ProcessorMixin, TwinkleTemplate):
             owners += [index] * (bound - previous)
         return token_ids, owners
 
+    def _tokenize_run_continuation(self, head_run: Tuple[List[str], List[float], List[int]], pieces: List[str],
+                                   piece_weights: List[float]) -> Tuple[List[int], List[int]]:
+        """Tokenize the answer run that follows the prompt run ending at the answer boundary.
+
+        The prompt keeps the ids it encodes to on its own, which is what the inference path feeds the
+        model. The answer takes the ids it has as that prompt's continuation, and falls back to its own
+        encoding when a token would straddle the boundary: such a token carries prompt characters into
+        the answer and leaves the answer's first token unsupervised.
+        """
+        head_pieces, head_weights, head_ids = head_run
+        joint_ids, joint_owners = self._tokenize_run(head_pieces + pieces, head_weights + piece_weights)
+        if joint_ids[:len(head_ids)] == head_ids:
+            owners = [
+                owner - len(head_pieces) if owner >= len(head_pieces) else -1 for owner in joint_owners[len(head_ids):]
+            ]
+            return joint_ids[len(head_ids):], owners
+        return self._tokenize_run(pieces, piece_weights)
+
     def _encode_context_list(
             self,
             context_list: List[Context],
@@ -2008,12 +2037,20 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if loss_scale_list is None:
             loss_scale_list = [0.0] * len(context_list)
         index = 0
+        last_run = None
+        head_run = None
         while index < len(context_list):
             context = context_list[index]
+            if context is _ANSWER_BOUNDARY:
+                # The prompt ends here; the answer that follows keeps the ids it has as its continuation.
+                head_run = last_run
+                index += 1
+                continue
             if not isinstance(context, str):
                 token_list = list(context)
                 weights = [loss_scale_list[index]] * len(token_list)
                 index += 1
+                last_run = head_run = None
             else:
                 # A run of adjacent strings is tokenized as one string, boundary strides and all.
                 end = index
@@ -2021,9 +2058,14 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     end += 1
                 pieces = context_list[index:end]
                 piece_weights = loss_scale_list[index:end]
-                token_list, owners = self._tokenize_run(pieces, piece_weights)
+                if head_run is not None:
+                    token_list, owners = self._tokenize_run_continuation(head_run, pieces, piece_weights)
+                    head_run = None
+                else:
+                    token_list, owners = self._tokenize_run(pieces, piece_weights)
                 weights = [piece_weights[owner] if owner >= 0 else 0.0 for owner in owners]
                 index = end
+                last_run = (pieces, piece_weights, token_list)
             input_ids += token_list
             if protected_boundaries is not None and isinstance(context, ResponseTokens) and token_list:
                 # A masked response can start immediately after a supervised prompt (loss_scale=all).
@@ -2333,6 +2375,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         """
         return
 
+    def _get_response_suffix(self, response_message: Optional[Dict[str, Any]] = None) -> List[Context]:
+        """Return the final answer suffix, or the boundary to supervise between turns if no message is given."""
+        return self.template_meta.suffix
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -2478,7 +2524,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     add_eos = ((self.is_training or self.task_type != 'causal_lm') and not sep_token
                                and not endswith_stop_words)
                 if add_eos:
-                    extra_context_list = template_meta.suffix
+                    extra_context_list = self._get_response_suffix(response_message)
                     extra_context_type = ContextType.SUFFIX
             elif response_prefix:
                 # final round and during inference.
@@ -2598,6 +2644,18 @@ class Template(ProcessorMixin, TwinkleTemplate):
             encoded['labels'] = labels
         return encoded
 
+    def _answer_boundary_index(self, context_list: List[Context], answer_len: Optional[int]) -> Optional[int]:
+        """Index of the context the final answer starts at, or None when there is no answer to split.
+
+        The prompt keeps the ids it encodes to on its own only when the run that spans the boundary
+        is cut there. A backend that reports no usable answer length leaves the run whole: guessing
+        the boundary from the loss weights can cut inside the answer, where the split does not hold.
+        """
+        if not self.is_training:
+            return None
+        total = len(context_list)
+        return total - answer_len if answer_len and 0 < answer_len < total else None
+
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         inputs.messages = deepcopy(inputs.messages)
         self._swift_prepare_inputs(inputs)
@@ -2624,10 +2682,14 @@ class Template(ProcessorMixin, TwinkleTemplate):
             if isinstance(encoded['prompt_loss_scale'], list):
                 loss_scale = encoded['prompt_loss_scale'] + encoded['answer_loss_scale']
         else:
+            boundary = self._answer_boundary_index(res_context_list, answer_len)
+            if boundary is not None:
+                res_context_list.insert(boundary, _ANSWER_BOUNDARY)
+                loss_scale_list.insert(boundary, 0.0)
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
             input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
                                                                       protected_boundaries)
-        suffix = self._encode_context_list(self.template_meta.suffix)[0]
+        suffix = self._encode_context_list(self._get_response_suffix())[0]
         self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids
@@ -3000,6 +3062,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         seq_lens: Optional[List[int]],
         left_padding: bool,
         packed_lengths: Optional[List[int]] = None,
+        input_ids: Optional[torch.Tensor] = None,
     ) -> Tuple[Dict[str, Any], Optional[torch.Tensor]]:
         """Build the shared ``decision_meta`` dict and ``[total_q, max_opt]`` labels tensor."""
         flat: Dict[str, Any] = {
@@ -3038,6 +3101,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         else:
             flat['left_padding'] = bool(left_padding)
             flat['seq_lens'] = [int(s) for s in seq_lens] if seq_lens else None
+        if self.decision_meta_needs_input_ids:
+            # The head indexes option token ids into the PADDED row and applies pad_offset, so it
+            # needs the collated batch ids, not the per-record pre-padding ones.
+            flat['input_ids'] = input_ids
 
         labels = None
         if not all(t is None for t in (targets or [])) and max_opt > 0:
@@ -3117,6 +3184,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
             res['labels'] = labels
 
         return res
+
+    #: Families whose head reads option token ids declare this so the collator supplies the
+    #: padded batch input_ids in decision_meta.
+    decision_meta_needs_input_ids: bool = False
 
     def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int, flat: Dict[str, Any]) -> None:
         """Hook for template-specific decision meta fields; base is a no-op, subclasses flatten

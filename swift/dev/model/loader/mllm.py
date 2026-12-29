@@ -211,6 +211,9 @@ class DotsOCRLoader(ModelLoader):
     trust_remote_code = True
     architectures = ['DotsOCRForCausalLM']
     template = 'dots_ocr'
+    # The remote model instantiates native Qwen2 layers; their 5.x rotary embedding reads
+    # config.rope_parameters as a dict during construction, so the rope-scaling compat must not null it.
+    keeps_rope_parameters = True
     requires = ['transformers>=4.51.0']
     is_multimodal = True
     tags = ['vision']
@@ -356,7 +359,7 @@ class MuseGlimmerLoader(ModelLoader):
     requires = ['transformers>=5.15']
     tags = ['vision', 'video']
     is_multimodal = True
-    models = ['meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-1.5-30B']
+    models = ['meta-models/Muse-Glimmer-30B']
 
     @property
     def model_arch(self) -> ModelArch:
@@ -365,6 +368,15 @@ class MuseGlimmerLoader(ModelLoader):
             aligner=['model.vision_adapter', 'model.vision_projection'],
             vision_tower=['model.vision_tower'],
         )
+
+
+@register_model
+class MuseGlimmer15Loader(MuseGlimmerLoader):
+    # The architecture is shared. Keep 1.0 as its single reverse-lookup owner for unnamed checkpoints.
+    model_type = 'muse_glimmer_1_5'
+    architectures = []
+    template = 'muse_glimmer_1_5'
+    models = ['meta-models/Muse-Glimmer-1.5-30B']
 
 
 @register_model
@@ -387,10 +399,6 @@ class MonkeyOCRv2Loader(ModelLoader):
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(vision_tower=['', 'head'])
-
-    def build_config(self, model_dir: str, **kwargs):
-        self._patch_tied_weights(model_dir)
-        return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config, **kwargs):
         from transformers import AutoImageProcessor
@@ -443,18 +451,6 @@ class MonkeyOCRv2Loader(ModelLoader):
 
         model.forward = MethodType(forward, model)
         return model
-
-    @staticmethod
-    def _patch_tied_weights(model_dir: str):
-        from transformers.dynamic_module_utils import get_class_from_dynamic_module
-
-        try:
-            model_cls = get_class_from_dynamic_module('modeling_monkeyocrv2_vision.MonkeyOCRv2VisionTransformer',
-                                                      model_dir)
-        except Exception:
-            return
-        if not hasattr(model_cls, 'all_tied_weights_keys'):
-            model_cls.all_tied_weights_keys = {}
 
 
 @register_model

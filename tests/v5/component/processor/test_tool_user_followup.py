@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from swift.dev.builder.template import build_template
 from swift.dev.config import TemplateConfig
-from swift.dev.template import TRAIN
+from swift.dev.template import TRAIN, KTOSample, PreferenceSample
 from swift.dev.template.agent import agent_template_map
 from swift.dev.template.register import get_template as _get_template
 from tests.v5.component.processor.test_chat_template_parity import REPRESENTATIVES, _render_official
@@ -627,6 +627,46 @@ def rollout_chat(turn_template):
 
 def _turn(role, content):
     return {'role': role, 'content': content}
+
+
+@pytest.mark.parametrize('mask', [{}, {'loss': False}, {'loss_scale': 0.0}])
+def test_glm4_5_supervises_only_unmasked_turn_ends(mask):
+    tokenizer = _make_tokenizer(glm=True)
+    template = get_template(tokenizer, template_type='glm4_5', is_binary_loss_scale=False)
+    messages = [
+        _turn('user', 'first'),
+        _turn('assistant', 'one'),
+        _turn('user', 'second'),
+        {
+            **_turn('assistant', 'two'),
+            **mask
+        },
+    ]
+    encoded = template.encode({'messages': messages}, intent=TRAIN)
+    stop = tokenizer.convert_tokens_to_ids('<|user|>')
+    # The first user marker belongs to the prompt. Later markers also terminate the preceding answer.
+    targets = [encoded['labels'][i - 1] for i, token in enumerate(encoded['input_ids']) if token == stop]
+    assert targets == ([-100, stop] if mask else [-100, stop, stop])
+    _assert_labels_predict_the_next_token(encoded)
+
+
+@pytest.mark.parametrize('mode', ['rlhf', 'kto'])
+def test_glm4_5_preference_answers_train_the_turn_terminator(mode):
+    tokenizer = _make_tokenizer(glm=True)
+    template = get_template(tokenizer, template_type='glm4_5')
+    chosen = {'messages': [_turn('user', 'hi'), _turn('assistant', 'hello')]}
+    if mode == 'rlhf':
+        rejected = {'messages': [_turn('user', 'hi'), _turn('assistant', 'goodbye')]}
+        pair = template.encode(PreferenceSample(chosen=chosen, rejected=rejected))
+        answers = (pair['chosen'], pair['rejected'])
+    else:
+        pair = template.encode(KTOSample(conversation=chosen, label=True))
+        assert pair['label'] is True
+        answers = (pair['chosen'], )
+    stop = tokenizer.convert_tokens_to_ids('<|user|>')
+    for answer in answers:
+        assert answer['input_ids'][-1] == answer['labels'][-2] == stop
+        assert answer['labels'][-1] == -100
 
 
 @pytest.mark.parametrize('next_role', ['user', 'tool'])

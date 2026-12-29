@@ -888,9 +888,10 @@ register_model_arch(
 register_model_arch(
     MultiModelKeys(
         MLLMModelArch.hunyuan_vl,
-        language_model='model',
-        aligner='vit.perceive',
-        vision_tower='vit',
+        # The native HunYuanVL arch nests both towers under ``model``; the vision tower's pooled
+        # output is scattered into the embeddings, so there is no separate aligner module.
+        language_model='model.language_model',
+        vision_tower='model.vision_tower',
     ))
 
 register_model_arch(

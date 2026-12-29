@@ -168,7 +168,13 @@ def main() -> None:
         # WEIGHT PUBLICATION: push the policy weights to the sampler; under colocate the sampler
         # then takes the policy's GPUs until reclaim(). The critic keeps its own cards throughout.
         publish_policy(
-            resources.engine, rollout, colocate=resources.colocate, companion_models=companions, on_lend=mark_lent)
+            resources.engine,
+            rollout,
+            model,
+            resources.sampler,
+            colocate=resources.colocate,
+            companion_models=companions,
+            on_lend=mark_lent)
 
     def reclaim() -> None:
         # COLOCATE HANDOVER: sleep the sampler, reload the policy.

@@ -6,7 +6,8 @@ export USE_SWIFT_V5=1
 # SFT leaves MCORE_BRIDGE_V41_FAKE_QAT unset (no rollout logprob alignment needed); GRPO enables it.
 #
 # Install (conda env, Python 3.12; SFT needs no vLLM):
-#   pip install "git+https://github.com/hjh0119/Megatron-LM.git@dsv41-release-0.21"
+#   # Megatron-LM with DeepSeek-V4.1 support (PR #10982, pending upstream merge)
+#   pip install "git+https://github.com/NVIDIA/Megatron-LM.git@refs/pull/10982/head"
 #   pip install -e . && pip install git+https://github.com/modelscope/mcore-bridge.git
 
 MODEL=${MODEL:-deepseek-ai/DeepSeek-V4.1-Flash-1214}

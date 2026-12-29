@@ -156,6 +156,16 @@ class Gemma3nLoader(ModelLoader):
             vision_tower=['model.vision_tower', 'model.audio_tower'],
         )
 
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # The vision/audio towers are timm wrappers (sdpa only) and 5.x applies a scalar attn_implementation to
+        # every sub-config; route per-subconfig via the dict form so the LLM keeps FA2 and the towers use sdpa.
+        import transformers
+        from packaging.version import Version
+        attn = kwargs.get('attn_implementation')
+        if Version(transformers.__version__) >= Version('5.0') and attn in ('flash_attention_2', 'flash_attn'):
+            kwargs['attn_implementation'] = {'': 'flash_attention_2', 'vision_config': 'sdpa', 'audio_config': 'sdpa'}
+        return super().build_model(model_dir, config, processor, **kwargs)
+
 
 @register_model
 class GemmaEmbLoader(ModelLoader):
@@ -196,6 +206,23 @@ class Gemma4Loader(ModelLoader):
             vision_tower=['model.vision_tower', 'model.audio_tower'],
             moe_block=['Gemma4TextExperts'],
         )
+
+    def build_multimodal_graph_adapter(self, processor, config):
+        adapter = super().build_multimodal_graph_adapter(processor, config)
+        if adapter is None:
+            return None
+        # Soft-token schema (no image_grid_thw): placeholder count = num_soft_tokens_per_image,
+        # matching Gemma4Processor's <|image|> expansion; the count key itself is not a model input.
+        image_processor = processor.image_processor
+
+        def make_dummy():
+            from PIL import Image
+            dummy = dict(image_processor(images=[Image.new('RGB', (32, 32))], return_tensors='pt'))
+            dummy['num_tokens'] = int(dummy.pop('num_soft_tokens_per_image').sum())
+            return dummy
+
+        adapter.make_dummy = make_dummy
+        return adapter
 
     models = [
         ('google/gemma-4-E2B', 'google/gemma-4-E2B'),
@@ -240,6 +267,11 @@ class Gemma4UnifiedLoader(ModelLoader):
             language_model=['model.language_model', 'lm_head'],
             aligner=['model.embed_vision', 'model.embed_audio'],
         )
+
+    def build_multimodal_graph_adapter(self, processor, config):
+        # No vision keep-alive: Gemma4Unified.forward runs get_image_features only when pixel_values is present,
+        # so a text batch skips the vision path; a dummy would trip transformers' return_dict propagation bug.
+        return None
 
     models = [
         ('google/gemma-4-12B', 'google/gemma-4-12B'),

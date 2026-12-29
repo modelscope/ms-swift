@@ -146,7 +146,7 @@ USE_SWIFT_V5=0 swift sft \
 - eval_generation_config: 评测时模型推理配置，json格式，默认为`{'max_tokens': 512}`
 
 
-更多评测的样例可以参考[examples](https://github.com/modelscope/ms-swift/tree/main/examples/eval)
+更多评测的样例可以参考[examples](https://github.com/modelscope/ms-swift/tree/main/examples/v4/eval)
 
 ## 自定义评测集
 

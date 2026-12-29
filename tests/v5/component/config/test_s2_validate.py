@@ -674,37 +674,57 @@ def test_optimizer_knob_gates():
 
 
 def test_checkpoint_runtime_gates():
-    """save_strategy must be steps; resume_only_model=false without a resume point would
-    silently start from scratch; async_save refuses push_to_hub; transformers refuses the
-    megatron-only selective save/load knobs; megatron pins safetensors; ppo needs limit>=2."""
+    """save_strategy 'best' is offline-only (the online RL family runs no eval pass) and needs an
+    eval to run; resume_only_model=false without a resume point would silently start from scratch;
+    async_save refuses push_to_hub; transformers refuses the megatron-only selective save/load
+    knobs; megatron pins safetensors; ppo needs limit>=2."""
     training = {'training': True}
+    online = RLConfig(rl_type='grpo')
 
-    with pytest.raises(NotImplementedError, match='save_strategy'):
+    # Offline: every strategy is accepted (epoch saves from the epoch loop, best from the eval).
+    for strategy in ('steps', 'epoch', 'no', 'best'):
         _check_checkpoint_runtime(
-            CheckpointConfig(save_strategy='epoch'), DistributedConfig(), None, None, False, **training)
+            TrainConfig(eval_strategy='steps'), CheckpointConfig(save_strategy=strategy), DistributedConfig(), None,
+            None, False, **training)
+
+    # Online: epoch saves at the delivery boundary, steps/no as before; only best is refused.
+    for strategy in ('steps', 'epoch', 'no'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy=strategy), DistributedConfig(), None,
+            online, False, **training)
+    with pytest.raises(ValueError, match='runs no evaluation pass'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy='best'), DistributedConfig(), None, online,
+            False, **training)
+
+    # best with no eval to improve on would never save anything.
+    with pytest.raises(ValueError, match='nothing would ever be saved'):
+        _check_checkpoint_runtime(
+            TrainConfig(eval_strategy='no'), CheckpointConfig(save_strategy='best'), DistributedConfig(), None, None,
+            False, **training)
 
     checkpoint = _explicit(CheckpointConfig(resume_only_model=False), 'resume_only_model')
     with pytest.raises(ValueError, match='silently start from scratch'):
-        _check_checkpoint_runtime(checkpoint, DistributedConfig(), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), checkpoint, DistributedConfig(), None, None, False, **training)
 
     with pytest.raises(ValueError, match='push_to_hub'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(async_save=True, push_to_hub=True), DistributedConfig(), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(async_save=True, push_to_hub=True),
+                                  DistributedConfig(), None, None, False, **training)
 
     checkpoint = _explicit(CheckpointConfig(no_save_rng=True), 'no_save_rng')
     with pytest.raises(NotImplementedError, match='selectively omit'):
-        _check_checkpoint_runtime(checkpoint, DistributedConfig(backend='hf'), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), checkpoint, DistributedConfig(backend='hf'), None, None, False,
+                                  **training)
 
     with pytest.raises(NotImplementedError, match='safetensors'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(save_safetensors=False), DistributedConfig(backend='megatron'), None, None, True,
-            **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(save_safetensors=False),
+                                  DistributedConfig(backend='megatron'), None, None, True, **training)
 
     with pytest.raises(ValueError, match='save_total_limit >= 2'):
-        _check_checkpoint_runtime(
-            CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'), None, RLConfig(rl_type='ppo'), False,
-            **training)
-    _check_checkpoint_runtime(CheckpointConfig(), DistributedConfig(backend='hf'), None, None, False, **training)
+        _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'),
+                                  None, RLConfig(rl_type='ppo'), False, **training)
+    _check_checkpoint_runtime(TrainConfig(), CheckpointConfig(), DistributedConfig(backend='hf'), None, None, False,
+                              **training)
 
 
 def test_save_total_limit_bounds():
