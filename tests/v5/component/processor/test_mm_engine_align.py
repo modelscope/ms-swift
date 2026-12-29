@@ -263,11 +263,7 @@ def test_media_pads_are_never_supervised_and_engine_fold_reverses(templates, tmp
             'role': 'user',
             'content': sample['messages'][0]['content']
         }],
-        **({
-            media_kind + 's': [image]
-        } if media_kind == 'image' else {
-               'audios': [audio]
-           }),
+        media_kind + 's': [image if media_kind == 'image' else audio],
     }
     expanded = dev.encode(copy.deepcopy(prompt_only), add_generation_prompt=True)
     prompt = dev.encode_prompt(copy.deepcopy(prompt_only), backend='vllm', add_generation_prompt=True)

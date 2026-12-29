@@ -9,13 +9,10 @@ the module skips cleanly elsewhere. Run with the SGLang interpreter, e.g.::
 """
 import pytest
 
-pytest.importorskip('sglang')
+from tests.v5.feature.rl.test_train_infer_consistency import (DENSE_P1_BUDGET, QWEN3_5_P1_BUDGET, _assert_same_weight,
+                                                              _run_probe)
 
-from tests.v5.feature.rl.test_train_infer_consistency import (
-    DENSE_P1_BUDGET,
-    QWEN3_5_P1_BUDGET,  # noqa: E402
-    _assert_same_weight,
-    _run_probe)
+pytest.importorskip('sglang')
 
 SGLANG_EXTRA = ('--rollout-backend', 'sglang')
 

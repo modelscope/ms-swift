@@ -13,7 +13,7 @@ own GPU); the assertions read the stage summaries from the JSON artifact. Plan:
   MoE | tiny_qwen3_moe, 4 specs | P1 mean<=1.5e-2; no |d|>0.1; ids match | MoE routing/dispatch divergence
   VL | tiny_vl, 2 img + 2 text | as MoE + media sensitivity changed | image dropped / processor geometry drift
   Omni | tiny_omni, 2 aud + 2 text | as MoE + media sensitivity changed | audio dropped / feature mismatch
-  refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2 (3e-3 dense/Qwen3.5); ver 2 | sync misses / merge loss
+  refit merged | LoRA(nonzero B) -> sync x2 | presync>=max(5x base,0.05); post<=1.5e-2; ver 2 | sync/merge loss
   refit lora_only | enable_lora, adapter sync | presync drift; post<=3e-3; ver 1->2 | skip_base_sync/enable_lora broken
 """
 import json
