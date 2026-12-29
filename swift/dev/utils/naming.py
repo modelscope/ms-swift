@@ -8,6 +8,7 @@ loss resolves to a type, optimizer and scheduler to a twinkle-resolvable name st
 
 from __future__ import annotations
 
+import ast
 from typing import Any, Callable, Dict, Mapping, Optional, Type
 
 _FLASH_PIN_FLAGS = {2: 'is_installed', 3: 'v3_is_installed', 4: 'v4_is_installed'}
@@ -203,16 +204,31 @@ def parse_optim_args(optim_args: Optional[str]) -> dict:
     """Parse a ``"k1=v1,k2=v2"`` optim_args string into kwargs, mirroring HF ``_parse_optim_args``.
 
     Values are coerced to bool/int/float when unambiguous (the CLI can only deliver strings, but
-    optimizer constructors expect real types); anything else is passed through as a string.
+    optimizer constructors expect real types). Also accept numeric pairs for betas and adamw_betas.
     """
     if not optim_args:
         return {}
     parsed: dict = {}
-    for mapping in optim_args.replace(' ', '').split(','):
+    entries = iter(optim_args.replace(' ', '').split(','))
+    for mapping in entries:
         if '=' not in mapping:
             raise ValueError(f'Invalid optim_args entry {mapping!r}: expected "key=value" pairs separated by ",".')
         key, value = mapping.split('=', 1)
-        parsed[key] = _coerce(value)
+        if key in ('betas', 'adamw_betas') and value.startswith(('(', '[')):
+            # Restore the comma inside the pair before parsing the literal.
+            literal = value + ',' + next(entries, '')
+            error = f'Expected two numbers in {key}, e.g. {key}=(0.9,0.95).'
+            if not literal.endswith((')', ']')):
+                raise ValueError(error)
+            try:
+                pair = ast.literal_eval(literal)
+            except (SyntaxError, ValueError) as exc:
+                raise ValueError(error) from exc
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or any(type(x) not in (int, float) for x in pair):
+                raise ValueError(error)
+            parsed[key] = tuple(map(float, pair))
+        else:
+            parsed[key] = _coerce(value)
     return parsed
 
 

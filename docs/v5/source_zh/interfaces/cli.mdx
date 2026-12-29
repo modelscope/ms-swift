@@ -313,7 +313,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - vit_gradient_checkpointing: 多模态模型是否对 vit 开启 gradient checkpointing。默认为 None。
 - vit_gradient_checkpointing_kwargs: vit 的 gradient checkpointing 参数。默认为 None。
 - optim: transformers 后端的优化器，默认为 `adamw_torch_fused`；完整列表见 transformers 的 `OptimizerNames`。Megatron 后端使用 `optimizer`。
-- optim_args: 传给优化器的额外参数。默认为 None。
+- optim_args: 传给优化器的额外参数。默认为 None。 例如，`--optim_args "betas=(0.9,0.95),eps=1e-8"` 可设置 Adam 的两个 beta 系数和 epsilon。
 - weight_decay: weight 衰减系数。默认为 0.1。
 - adam_beta1: Adam 一阶矩的指数衰减率。默认为 0.9。
 - adam_beta2: Adam 二阶矩的指数衰减率。默认为 0.95。
