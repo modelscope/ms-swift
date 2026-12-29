@@ -176,8 +176,8 @@ def test_full_self_teacher_builds_an_independent_frozen_model(monkeypatch):
     assert calls[0]['model_id'] == 'policy'
 
 
-@pytest.mark.parametrize('backend, expected', [('hf', True), ('megatron', False)])
-def test_model_teacher_logits_ipc_is_limited_to_cuda_transformers(monkeypatch, backend, expected):
+@pytest.mark.parametrize('backend', ['hf', 'megatron'])
+def test_model_teacher_logits_ipc_requires_cuda_colocate_and_matching_layout(monkeypatch, backend):
     from swift.dev.builder import teacher as teacher_module
 
     class _Platform:
@@ -207,7 +207,10 @@ def test_model_teacher_logits_ipc_is_limited_to_cuda_transformers(monkeypatch, b
     builder = _TeacherBuilder(
         configs, template=template, model=object(), sampler=None, dynamic_self=False, colocate=True)
     scorer = builder._model('teacher', 0, mesh=object())
-    assert scorer.logits_ipc is expected
+    assert scorer.logits_ipc is True
+    configs.rl.teacher_model_parallel_spec = 'tp4'
+    scorer = builder._model('teacher', 0, mesh=object())
+    assert scorer.logits_ipc is False
 
 
 def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():
