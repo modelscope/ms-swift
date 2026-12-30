@@ -94,11 +94,17 @@ def main() -> None:
             fn = fut.result()
             if fn:
                 rows.append({
-                    'messages': [{'role': 'user', 'content': '<image>Rate the visual aesthetics of this image.'}],
+                    'messages': [{
+                        'role': 'user',
+                        'content': '<image>Rate the visual aesthetics of this image.'
+                    }],
                     'images': [fn],
-                    'label': label,
-                    'pair_id': pid,
-                    'side': side
+                    'label':
+                    label,
+                    'pair_id':
+                    pid,
+                    'side':
+                    side
                 })
 
     rows.sort(key=lambda r: (r['pair_id'], r['side']))

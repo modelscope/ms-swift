@@ -128,8 +128,9 @@ class Inferencer(Recipe):
         output_format = infer_config.output_format
         # A harness rollout (agent runs its own multi-request loop) is multi-turn even without max_turns,
         # which under harness is only a tool-loop bound; record its episode evidence in the multi-turn shape.
-        multi_turn_enabled = bool(self.rollout_config and (self.rollout_config.max_turns is not None
-                                                           or self.rollout_config.harness is not None))
+        multi_turn_enabled = bool(
+            self.rollout_config
+            and (self.rollout_config.max_turns is not None or self.rollout_config.harness is not None))
         self._validate_sampling(num_return, output_format, multi_turn_enabled)
         # Fill unset knobs from the model's generation_config.json baseline; the OpenAI backend has
         # no local model (--model is only the served name), so the server keeps its own defaults.
@@ -916,7 +917,10 @@ def _build_scorers(
             group_name = name if len(group_list) == 1 else f'{name}{index}'
             funcs.extend(
                 build_reward_group(
-                    group, remote_group=group_name if ray else None, worker_group=None, instance_prefix=f'{group_name}_',
+                    group,
+                    remote_group=group_name if ray else None,
+                    worker_group=None,
+                    instance_prefix=f'{group_name}_',
                     **build_kwargs))
             names.extend(spec.display_name for spec in group)
         for spec in plan.specs:

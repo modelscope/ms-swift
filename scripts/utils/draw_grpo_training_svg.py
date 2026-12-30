@@ -144,13 +144,8 @@ def main():
                 BLUE,
                 lang,
                 mean_line=True),
-            panel(
-                580,
-                t['reward'],
-                t['reward_note'].format(first=reward[0], last=reward[-1], peak=max(reward)),
-                reward, (0, 1), (0, .2, .4, .6, .8, 1),
-                TEAL,
-                lang),
+            panel(580, t['reward'], t['reward_note'].format(first=reward[0], last=reward[-1], peak=max(reward)), reward,
+                  (0, 1), (0, .2, .4, .6, .8, 1), TEAL, lang),
         ]
         (ASSETS / f'grpo-122b-stability.{lang}.svg').write_text(svg(lang, t['stability'], panels) + '\n')
         panels = [

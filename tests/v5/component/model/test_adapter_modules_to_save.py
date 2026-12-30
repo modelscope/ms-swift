@@ -99,7 +99,12 @@ def tiny_qwen2_config(monkeypatch):
     import swift.dev.builder.model as builder_model
 
     config = Qwen2Config(
-        hidden_size=8, num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=2, intermediate_size=16, vocab_size=32)
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        intermediate_size=16,
+        vocab_size=32)
     monkeypatch.setattr(builder_model, '_build_hf_config', lambda model_config: config)
     return config
 

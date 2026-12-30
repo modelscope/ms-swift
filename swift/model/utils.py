@@ -364,7 +364,6 @@ def backfill_ignored_base_weights(model: PreTrainedModel, output_dir: str) -> No
     """
     import json
     import re
-
     from safetensors import safe_open
     from safetensors.torch import save_file
 

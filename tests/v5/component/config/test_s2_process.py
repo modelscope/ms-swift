@@ -9,6 +9,7 @@ import dataclasses
 import os
 import pytest
 
+from swift.dev.builder.model import resolve_mtp_auto
 from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, QuantizeConfig,
                               RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig,
                               process_configs)
@@ -19,9 +20,8 @@ from swift.dev.config.process import (  # isort: skip
     _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale, _derive_rl_ref_model,
     _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_sandbox_rewards,
     _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
-    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _derive_mtp, _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
-from swift.dev.builder.model import resolve_mtp_auto
+    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity, _derive_mtp,
+    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -1078,6 +1078,7 @@ def test_learning_rate_default_follows_the_family_and_the_tuner():
 def test_mtp_auto_defers_past_config_processing(monkeypatch):
     """'auto' reads the checkpoint, so config processing keeps the sentinel instead of downloading:
     a hub id on a cold cache must not be resolved here (v4 resolves it in get_mcore_model_config)."""
+
     def refuse(*args, **kwargs):
         raise AssertionError('config processing reached the hub resolver')
 
@@ -1099,6 +1100,7 @@ def test_mtp_auto_degrades_loudly_without_a_local_dir(caplog):
 
 
 def test_explicit_mtp_depth_is_untouched(monkeypatch):
+
     def refuse(*args, **kwargs):
         raise AssertionError('an explicit depth must not resolve anything')
 

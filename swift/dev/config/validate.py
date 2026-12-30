@@ -694,7 +694,10 @@ def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_conf
         logger.warning(
             '--orm_weights drops the weights of the served slots %s: their scores reach the advantage as env '
             'rewards (through episode_end), which --orm_weights does not weight. Weigh them with '
-            '--sandbox_reward_weights instead.', {name: weight for name, weight in zip(entry_names, weights) if name in dropped})
+            '--sandbox_reward_weights instead.', {
+                name: weight
+                for name, weight in zip(entry_names, weights) if name in dropped
+            })
     reward_config.orm_weights = [weight for name, weight in zip(entry_names, weights) if name not in served] or None
 
 
@@ -2340,8 +2343,7 @@ def _check_mtp_rollout(
                        "model updates: the draft keeps the checkpoint's weights, so the acceptance rate decays "
                        'over the run.')
     depths = spec.get('num_speculative_tokens')
-    if (isinstance(depths, int) and model_config.mtp_num_layers != 'auto'
-            and depths > model_config.mtp_num_layers):
+    if (isinstance(depths, int) and model_config.mtp_num_layers != 'auto' and depths > model_config.mtp_num_layers):
         logger.warning(
             'vllm_speculative_config.num_speculative_tokens=%d exceeds mtp_num_layers=%d: the engine '
             'can only draft as deep as the heads exist, and rejects deeper configs at startup.',
@@ -3026,7 +3028,8 @@ def _check_parallel_axes(distributed_config: 'DistributedConfig', is_megatron: b
     if distributed_config.parallel_spec:
         axes = distributed_config.parallel_axes
         for field_name, axis in _AXIS_SIZE_FIELDS:
-            if field_name == 'virtual_pipeline_model_parallel_size' and distributed_config.pipeline_model_parallel_layout:
+            if (field_name == 'virtual_pipeline_model_parallel_size'
+                    and distributed_config.pipeline_model_parallel_layout):
                 # A layout declaration carries the virtual pipeline count itself; process derives the
                 # size field from it, so the user never stated the field.
                 continue

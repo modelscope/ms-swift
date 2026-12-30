@@ -9,18 +9,16 @@ if TYPE_CHECKING:
     from swift.dev.reward.scorer import RewardSpec
 
 
-def _generative_worker(judge_sampler: Any,
-                       spec: 'RewardSpec',
-                       judge_template: Optional[str],
-                       worker_group: Optional[str],
-                       instance_id: str) -> Any:
+def _generative_worker(judge_sampler: Any, spec: 'RewardSpec', judge_template: Optional[str],
+                       worker_group: Optional[str], instance_id: str) -> Any:
     """A LLM-as-judge scorer over ``judge_sampler``: the built-in judge prompt (or ``judge_template``), the
     ``Reward: <score>`` parser, and the slot's LoRA as the routing key."""
     import functools
     from twinkle.reward import GenerativeWorker
 
     from swift.dev.builder import to_sampling_params
-    from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, JUDGE_MAX_NEW_TOKENS, judge_trajectory, parse_judge_score
+    from swift.dev.reward.scorer import (DEFAULT_JUDGE_TEMPLATE, JUDGE_MAX_NEW_TOKENS, judge_trajectory,
+                                         parse_judge_score)
 
     return GenerativeWorker(
         judge_sampler,
@@ -290,7 +288,8 @@ def _build_judge_tenants(specs, model_config, template_config, backend, engine_a
         adapters=[spec.adapter for spec in specs if spec.adapter])
     scorers = []
     for index, spec in enumerate(specs):
-        scorers.append(_generative_worker(judge_sampler, spec, judge_template, worker_group, f'{instance_prefix}{index}'))
+        scorers.append(
+            _generative_worker(judge_sampler, spec, judge_template, worker_group, f'{instance_prefix}{index}'))
     return scorers
 
 

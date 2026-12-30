@@ -574,9 +574,7 @@ def _derive_per_token_loss(model_config: 'ModelConfig', train_config: 'TrainConf
     train_config.calculate_per_token_loss = is_causal_lm and not is_rl
 
 
-def _derive_mtp(model_config: 'ModelConfig',
-                is_megatron: bool,
-                distributed_config: 'DistributedConfig') -> None:
+def _derive_mtp(model_config: 'ModelConfig', is_megatron: bool, distributed_config: 'DistributedConfig') -> None:
     """Settle MTP depth once here so the bridge config only ever sees a concrete int or None.
 
     v4 spells "disabled" as 0 and "detect from the checkpoint" as 'auto'; mcore-bridge's ModelConfig

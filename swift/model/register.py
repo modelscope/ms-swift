@@ -98,9 +98,8 @@ def load_by_unsloth(args):
 def _quant_compat(model_info) -> None:
     """transformers quantization-loading compat (awq / fp8), owned by twinkle; the loader knows the
     method from ``model_info`` before any config exists, so it is handed over as the config-like carrier."""
-    from types import SimpleNamespace
-
     from twinkle.patch.quantization import apply_awq_compat, apply_fp8_compat
+    from types import SimpleNamespace
 
     carrier = SimpleNamespace(quantization_config={'quant_method': model_info.quant_method})
     apply_awq_compat(carrier)
