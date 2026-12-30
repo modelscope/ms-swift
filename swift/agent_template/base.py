@@ -8,6 +8,7 @@ for various agent formats like ReAct, function calling, and parallel execution.
 """
 import ast
 import json
+import math
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
@@ -280,7 +281,9 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         the exception, silently dropping the tool call. A top-level isinstance check is not
         enough: ``{'a': {1, 2}}`` and ``[{1, 2}]`` are both ``dict``/``list`` at the surface.
         """
-        if obj is None or isinstance(obj, (str, bool, int, float)):
+        if isinstance(obj, float):
+            return math.isfinite(obj)
+        if obj is None or isinstance(obj, (str, bool, int)):
             return True
         if isinstance(obj, list):
             return all(BaseAgentTemplate._is_json_value(v) for v in obj)
@@ -290,7 +293,7 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
 
     @staticmethod
     def _schema_types(param_schema: Any) -> set:
-        """Flatten ``type`` / ``anyOf`` / ``oneOf`` into a set of JSON-Schema type names."""
+        """Collect type hints for decoding unquoted arguments, without validating the schema."""
         if not isinstance(param_schema, dict):
             return set()
         types = set()
@@ -299,9 +302,16 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
             types.update(t for t in param_type if isinstance(t, str))
         elif isinstance(param_type, str):
             types.add(param_type)
-        for key in ('anyOf', 'oneOf'):
-            for option in param_schema.get(key) or ():
-                types |= BaseAgentTemplate._schema_types(option)
+        if not types:
+            # Literal and Enum schemas need not include an explicit type.
+            values = [param_schema['const']] if 'const' in param_schema else param_schema.get('enum')
+            if isinstance(values, list) and values and all(v is None or isinstance(v, str) for v in values):
+                types.update('null' if v is None else 'string' for v in values)
+        for key in ('anyOf', 'oneOf', 'allOf'):
+            options = param_schema.get(key)
+            if isinstance(options, list):
+                for option in options:
+                    types |= BaseAgentTemplate._schema_types(option)
         return types
 
     @staticmethod
@@ -317,7 +327,7 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
     def _decode_schema_args(pairs,
                             tool_schemas: Optional[Dict[str, dict]],
                             func_name: str,
-                            decode: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+                            decode: Optional[Callable[[str, Any], Any]] = None) -> Dict[str, Any]:
         """Decode unquoted wire-format ``(key, text)`` pairs using the function's tool schema.
 
         Single place where "text -> typed argument" happens, so a new model family cannot
@@ -327,17 +337,18 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         ``Function`` would fail to ``json.dumps`` them.
         """
         tool_schemas = tool_schemas or {}
-        properties = (tool_schemas.get(func_name) or {}).get('properties')
+        schema = tool_schemas.get(func_name) or {}
+        properties = schema.get('properties')
         properties = properties if isinstance(properties, dict) else {}
-        decode = decode or BaseAgentTemplate._parse_json
         args = {}
         for key, value in pairs:
             key = key.strip()
-            if BaseAgentTemplate._is_string_param(properties.get(key), value):
+            param = properties.get(key, schema.get('additionalProperties'))
+            if BaseAgentTemplate._is_string_param(param, value):
                 args[key] = value
                 continue
             raw = value.strip()
-            parsed = decode(raw)
+            parsed = decode(raw, param) if decode else BaseAgentTemplate._parse_json(raw)
             if parsed is None:
                 # `null` is a valid JSON value; anything else is a parse failure.
                 args[key] = None if raw == 'null' else value

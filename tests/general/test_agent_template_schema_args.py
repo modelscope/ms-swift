@@ -30,6 +30,25 @@ MIN_SCHEMA_TEMPLATES = 13
 # (label, property schema, rendered value, expected value).
 # Expected types are compared too: `1 == True` and `1 == 1.0` in Python.
 CASES = [
+    ('enum/id', {
+        'enum': ['123', '456']
+    }, '123', '123'),
+    ('enum/nullable', {
+        'enum': ['false', None]
+    }, 'false', 'false'),
+    ('enum/int', {
+        'enum': [123, 456]
+    }, '123', 123),
+    ('const/string', {
+        'const': 'true'
+    }, 'true', 'true'),
+    ('allOf/string', {
+        'allOf': [{
+            'type': 'string'
+        }, {
+            'minLength': 1
+        }]
+    }, '123', '123'),
     ('string/digits', {
         'type': 'string'
     }, '12345', '12345'),
@@ -169,7 +188,7 @@ def test_supports_tool_schema_and_tools_kwarg_are_paired(name):
     inspect.signature(cls().get_toolcall).bind('response', tools=None)
 
 
-@pytest.mark.parametrize('raw_value', ['{1, 2}', "{'a': {1, 2}}", '[{1, 2}]'])
+@pytest.mark.parametrize('raw_value', ['{1, 2}', "{'a': {1, 2}}", '[{1, 2}]', '[1e999]', 'NaN'])
 def test_non_json_literal_falls_back_to_raw_text(raw_value):
     """`ast.literal_eval` can yield non-JSON values, possibly nested.
 
@@ -190,7 +209,6 @@ def test_non_json_literal_falls_back_to_raw_text(raw_value):
     assert json.loads(tool_calls[0].function.arguments) == {'x': raw_value}
 
 
-@pytest.mark.xfail(strict=True, reason='only top-level properties are decoded; nested items are not wired')
 def test_minimax_m3_nested_items_follow_schema():
     from swift.agent_template.minimax_m3 import NS_TOKEN, _to_xml
 
@@ -228,3 +246,41 @@ def test_decoding_rule_is_defined_once():
         p.name for p in package.glob('*.py')
         if p.name != 'base.py' and 'def _is_string_param' in p.read_text(encoding='utf-8'))
     assert duplicated == [], f'define the rule in base.py only, found copies in {duplicated}'
+
+
+def test_dynamic_argument_schema():
+    agent = agent_template_map['xing4_0']()
+    tools = _tools({'type': 'integer'})
+    tools[0]['function']['parameters']['additionalProperties'] = {'type': 'string'}
+    text = ('<tool_call>lookup<param_key>x</param_key><param_value>5</param_value>'
+            '<param_key>code</param_key><param_value>123</param_value></tool_call>')
+    assert _parse(agent, text, tools)[1] == {'x': 5, 'code': '123'}
+
+
+@pytest.mark.parametrize('prop,value', [
+    ({
+        'type': 'object',
+        'properties': {
+            'item': {
+                'type': 'integer'
+            }
+        }
+    }, {
+        'item': 5
+    }),
+    ({
+        'type': 'array'
+    }, []),
+    ({
+        'type': 'object'
+    }, {}),
+    ({
+        'type': 'array',
+        'items': {
+            'type': 'string'
+        }
+    }, [' 123 ', 'false']),
+])
+def test_minimax_xml_container_round_trip(prop, value):
+    agent = agent_template_map['minimax_m3']()
+    assert _parse(agent, _render(agent, value), _tools(prop))[1] == {'x': value}

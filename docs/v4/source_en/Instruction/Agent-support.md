@@ -167,6 +167,8 @@ print(f'[LABELS] {template.safe_decode(encoded["labels"])}')
 
 ## Tools Format
 
+For templates with unquoted tool arguments, pass the tool schema during inference to preserve string IDs such as `"123"`. MiniMax-M3 also uses `properties` and `items` for nested objects and arrays. Declare an explicit `object` or `array` type to distinguish an empty container from an empty string.
+
 The tools field provides information about the APIs that the model can call. You need to provide the name, description, and parameters of the tools, as shown in the example below:
 
 ```python
