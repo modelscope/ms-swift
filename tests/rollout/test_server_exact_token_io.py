@@ -265,6 +265,37 @@ def test_ray_driver_scheduler_preserves_deterministic_response_prefix(trainer_na
         assert loss_mask == [0, 0, 1, 1]
 
 
+class TestServerFinalTurnOverrides(unittest.TestCase):
+
+    def run_two_turns(self, **overrides):
+        request = RolloutInferRequest(
+            messages=[{
+                'role': 'user',
+                'content': 'question'
+            }], chat_template_kwargs={'response_prefix': '<prefix>'})
+        engine = AsyncTwoTurnEngine([
+            make_response([11, 12], 'first action', [-0.2, -0.4]),
+            make_response([13, 15], 'second action', [-0.7, -0.3], finish_reason='stop'),
+        ])
+        scheduler = ServerBoundaryScheduler(infer_engine=engine, tokenizer=PrefixTokenizer(), template=PrefixTemplate())
+        with patch.object(scheduler, 'on_turn_end', side_effect=[{}, {'done': True, **overrides}]):
+            return asyncio.run(scheduler.run(request, RequestConfig(n=1)))
+
+    def test_final_turn_accepts_token_overrides(self):
+        result = self.run_two_turns(response_token_ids=[13, 14], response_loss_mask=[1, 0], rollout_logprobs=[-0.7])
+        self.assertEqual(result.response_token_ids, [[9, 8, 11, 12], [9, 8, 13, 14]])
+        self.assertEqual(result.response_loss_mask, [[0, 0, 1, 1], [0, 0, 1, 0]])
+        self.assertEqual(result.rollout_logprobs, [[-0.2, -0.4], [-0.7]])
+
+    def test_empty_logprobs_do_not_fall_back_to_sampled_values(self):
+        result = self.run_two_turns(rollout_logprobs=[])
+        self.assertEqual(result.rollout_logprobs, [])
+
+    def test_final_turn_rejects_mismatched_mask(self):
+        with self.assertRaisesRegex(AssertionError, 'same length'):
+            self.run_two_turns(response_token_ids=[13, 14], response_loss_mask=[1])
+
+
 class TestServerExactTokenIO(unittest.TestCase):
 
     def test_server_scheduler_preserves_exact_token_history(self):

@@ -37,9 +37,9 @@ class MultiTurnScheduler(ABC):
         """
         pass
 
-    def on_turn_end(self, infer_request: 'RolloutInferRequest',
-                    response_choice: 'ChatCompletionResponseChoice',
-                    current_turn: int) -> Dict[str, Any]:
+    async def on_turn_end(self, infer_request: 'RolloutInferRequest',
+                          response_choice: 'ChatCompletionResponseChoice',
+                          current_turn: int) -> Dict[str, Any]:
         """Called after the assistant message is appended and before check_finished.
 
         Used to advance the environment state (e.g., env.step) and return per-turn metadata.
@@ -48,6 +48,9 @@ class MultiTurnScheduler(ABC):
             Dict[str, Any]: may optionally contain:
                 - 'done' (bool): if present, overrides the result of check_finished
                 - 'rollout_infos' (dict): merged into the accumulated trajectory info
+                - 'response_token_ids', 'response_loss_mask', 'rollout_logprobs': override the final turn's token data.
+                  Set 'rollout_logprobs' to [] to discard that turn's sampled logprobs. For earlier turns, return
+                  these fields from step.
         Default returns an empty dict (no-op).
         """
         return {}
