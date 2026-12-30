@@ -11,13 +11,16 @@ from .base import BaseAgentTemplate
 class MistralAgentTemplate(BaseAgentTemplate):
 
     def get_toolcall(self, response: str) -> List[Function]:
-        res_list = re.findall(r'\[TOOL_CALLS\]\[(.*?)\]</s>', response, re.DOTALL)
-        if not res_list:
+        match = re.search(r'\[TOOL_CALLS\]\s*(\[.*?\])\s*</s>', response, re.DOTALL)
+        if not match:
             return []
-        res_list = res_list[0].strip().split('\n')
+        payload = match.group(1)
+        calls = self._parse_json(payload)
+        # Older training examples place one object per line without commas.
+        res_list = calls if isinstance(calls, list) else payload[1:-1].strip().splitlines()
         functions = []
-        for res_str in res_list:
-            parsed_res = self._parse_json(res_str)
+        for res in res_list:
+            parsed_res = self._parse_json(res)
             if isinstance(parsed_res, dict):
                 parsed_res = [parsed_res]  # Handle single tool call
             if isinstance(parsed_res, list):
