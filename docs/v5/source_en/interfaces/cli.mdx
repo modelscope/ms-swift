@@ -721,7 +721,9 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 - prm_step_delimiter: [v5] delimiter that splits the steps when prm_scorer is delimiter. Default: None.
 - prm_orm_mix: [v5] mixing ratio of the process reward and the outcome reward. The final reward is `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`. Default: 0.5.
 - env_reward_weight: [v5] weight of the environment reward (the env's own step/close score plus the score vector returned by the episode_end plugin, written into rewards.env). Default: 1.0.
-- judge_template: [v5] template used when a model serves as the judge (LLM-as-a-judge). Default: None.
+- judge_template: [v5] prompt template for a generative/api judge (LLM-as-a-judge), in `str.format` form with placeholders `{prompt}` (the conversation before the candidate) and `{completion}` (the candidate's last assistant turn). Default: None, using the built-in `Reward: <score>` convention.
+- orm_parser: [v5] how a generative judge's verdict is read into a score: a 'reward_parser' plugin name, class, or callable(text)->float|None, registered via `--external_plugins`. Default: None, reading the built-in `Reward: <score>` convention; applies to every generative kind (sampler-reuse, own engine, http endpoint).
+- prm_parser: [v5] same as orm_parser, for the prm channel. Default: None.
 
 ### cosine reward arguments
 

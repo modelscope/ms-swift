@@ -114,6 +114,8 @@ colocate 的切换参数：`--sleep_level`（0 不释放，1 卸载权重并丢 
 | `openenv` | 训练进程内嵌入 OpenEnv 环境包 | 无 | `--sandbox_env_name` | 纯计算环境（棋类，文本游戏），无需部署 |
 | `openenv_client` | 连接运行中的 OpenEnv server（WebSocket） | 进程 / 容器 | `--sandbox_env_name` + `--sandbox_api_url`（或环境变量 `OPENENV_BASE_URL`） | 需要执行代码但标准库已够用；资源开销远小于 microVM |
 
+`agentenv` 的每个样本沙箱都是一台从模板启动的 microVM，`--sandbox_template` 指定所用镜像的名字。镜像在 AgentEnv 服务端预建（如 `aenv pull ubuntu:22.04 --name my-env`），rollout 把名字传给服务端的沙箱创建接口、由服务端拉起 microVM。依赖须在构建镜像时装好，运行时不执行 `pip install`；`code_path` 引用的评分脚本也须预先放在镜像内、工作区之外。
+
 通用参数：
 
 - `--sandbox_num_envs`：全部副本上同时持有的 session 上限，即最大并发样本数；`--sandbox_num_workers`：环境运行的 Ray CPU 副本数，每个副本持有 `ceil(num_envs / num_workers)` 个 session；只有 Ray 放置才会分片，客户端进程内（remote）始终一个副本。
@@ -137,6 +139,24 @@ GRPO/PPO 至少需要一个奖励通道，否则每个组的 advantage 都是 Na
 2. **PRM（过程奖励）**：`--prm` 语法同上，对每个闭合 segment 评分，通过 `--prm_orm_mix`（`mix × process + (1 - mix) × orm`）融合到每个 response token 的奖励；设了 `--prm` 而 `prm_orm_mix` 小于 1 时必须同时设 `--orm`。segment 的划分由 `--prm_scorer turn|delimiter` 决定（多轮默认按 assistant 轮切，单轮默认按 `--prm_step_delimiter` 切）。
 3. **环境奖励**：env 自身 `step` / `close` 返回的分数，加上 `--episode_end` 插件返回的分数向量，一起写入 `rewards.env`（local 与 agentenv 自身不评分）。插件在样本（Sample）结束、env session 关闭之前被调用一次，返回 `{'scores': [float, ...], 'evidence': {...}}`：scores 按 `--sandbox_reward_weights` 加权求和（未设等权），evidence 落盘为轨迹的 `episode_end` 列；返回不含 `scores` 的 dict 只记录证据不计分；插件抛异常或返回形状非法时，该轨迹的 env 奖励整体置 None（不是 0 分，下游按 NaN 剔除）并告警。`--env_reward_weight` 控制这类奖励是否计入训练（1.0 计入，0.0 只记录到指标）。配置了 `--tools sandbox` 即视为已有奖励通道。
 
+`--orm` 的模型项解析为生成式裁判（generative）时，提问与解析都在 driver 侧的 scorer worker 内完成。`--judge_template` 是提问内容（`str.format` 模板，`{prompt}`=候选前的对话、`{completion}`=候选最后一轮 assistant），默认按 `Reward: <score>` 约定要求裁判输出；`--orm_parser` 指定如何从裁判的自由文本读出分数，默认 `parse_judge_score` 抓取 `Reward: <0~1>`。裁判输出别的格式时，注册一个 `reward_parser` 插件并经 `--external_plugins` 加载：
+
+```python
+from swift.dev.utils.plugin import PluginRegistry
+from swift.dev.reward.parser import RewardParser
+
+@PluginRegistry.register('reward_parser', 'json_verdict')
+class JsonVerdict(RewardParser):
+    def __call__(self, text):
+        import json
+        try:
+            return float(json.loads(text)['score'])
+        except (ValueError, KeyError, TypeError):
+            return None   # 读不出记 nan，不猜 0
+```
+
+`--orm_parser json_verdict` 选用该插件。沙箱经 `/rewards/<name>` 拿到的已是解析后的 float，提问与解析都不在沙箱内发生；要在沙箱内自定义提问与解析，走 `--episode_end` 插件自行调模型。
+
 `--sandbox_rewards` 是 `--orm` 槽位服务名的子集列表（adapter 槽用目录 basename 或全路径，裸 RM 用模型 id），只决定哪些奖励槽位经 rollout 的 HTTP 端点（`/rewards/<name>`）服务进沙箱，供 env 内运行的脚本调用；端点只回分不记账，分数仍须由 `--episode_end` 插件返回并折进 `rewards.env`，被服务槽位自身的 `--orm_weights` 槽位会被收窄丢弃。三层权重各管一段：`--orm_weights` 是 driver 侧的通道权重，`--sandbox_reward_weights` 是 episode_end 分数向量的槽位权重，`--env_reward_weight` 是环境奖励的族级标量。
 
 `checks` 是程序化验证，不经裁判模型，同一条轨迹永远得同一个分。数据集的 `checks` 列打包进轨迹的 `user_data`，由 `--episode_end` 插件读出并在同一沙箱 session 内调 `twinkle_agentic.verifier` 的 `run_checks` 评分：
@@ -146,6 +166,8 @@ GRPO/PPO 至少需要一个奖励通道，否则每个组的 advantage 都是 Na
 ```
 
 支持的 `kind`：`file_exists`，`file_absent`，`file_contains`，`file_equals`，`file_json`，`shell`，`python`，`answer_contains`，`answer_equals`，`answer_regex`。得分是按 `weight` 加权的通过比例。
+
+`shell`/`python`/`hidden_python` 三类除内联 `code` 外，也可用 `code_path` 指向环境文件系统上已有的脚本文件（与 `code` 二选一）。`code_path` 在环境内解析：必须存在、且不能落在样本工作区内（模型可写工作区，能改自己的评分脚本），否则拒绝。
 
 工具执行成功不等于任务完成：只给"调用过工具"奖励会鼓励无效调用；仅给格式奖励也不能保证正确性。组合任务正确性，格式与失败惩罚时，分别记录各项，并观察 reward 趋势，任务成功率，工具错误率，轨迹长度，超时，grad_norm 与 KL。组内奖励全同产生零 advantage，应调整难度或奖励区分度。
 

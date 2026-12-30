@@ -332,6 +332,16 @@ responses = sampler.sample(
 
 sampler application 同时在 gateway 的 `/api/v1` 下提供 OpenAI 兼容的 `chat/completions` 与 `embeddings` 接口，可用任意 OpenAI 客户端把 `base_url` 指向 `http://<host>:8000/api/v1`，按 `model` 字段指定基础模型或 adapter，不需要本地启动推理服务。
 
+裸 HTTP 调用同样可行。`model` 填服务端已部署的基座名或 adapter 公开名；要叠加训练产出的 LoRA，把 `save` 返回的 `twinkle://` URI 放进请求体的 `adapter_uri`，服务端即时加载：
+
+```bash
+curl http://<host>:8000/api/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "<base-model>", "adapter_uri": "twinkle://<run>/checkpoint-final", "messages": [{"role": "user", "content": "你是谁？"}], "max_tokens": 512}'
+```
+
+`adapter_uri` 也接受服务端进程可读的本地 LoRA 目录（原样透传，须是合法的 adapter checkpoint）；`oss://`/`s3://` 在服务端被拒绝。不带 `adapter_uri` 且 `model` 为基座名时用基座采样。
+
 ## Tinker 兼容客户端
 
 已有 Tinker 训练代码只需在导入 `tinker` 前初始化补丁：

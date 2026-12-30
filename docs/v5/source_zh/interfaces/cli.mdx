@@ -721,7 +721,9 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - prm_step_delimiter: [v5] prm_scorer 为 delimiter 时切分步骤的分隔符。默认为 None。
 - prm_orm_mix: [v5] 过程奖励与结果奖励的混合比例，最终奖励为 `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`。默认为 0.5。
 - env_reward_weight: [v5] 环境奖励（env 自身 step/close 返回的分数与 episode_end 插件返回的分数向量之和，写入 rewards.env）的权重。默认为 1.0。
-- judge_template: [v5] 使用模型作为裁判（LLM-as-a-judge）时的 template。默认为 None。
+- judge_template: [v5] 生成式/api 裁判（LLM-as-a-judge）的提问模板，`str.format` 格式，占位符 `{prompt}`（候选前的对话）与 `{completion}`（候选最后一轮 assistant）。默认为 None，用内置 `Reward: <score>` 约定。
+- orm_parser: [v5] 生成式裁判 verdict 的读取方式：'reward_parser' 插件名、类或 callable(text)->float|None，经 `--external_plugins` 注册。默认为 None，读内置 `Reward: <score>` 约定；适用于全部生成式 kind（复用采样器、独立引擎、http 端点）。
+- prm_parser: [v5] 同 orm_parser，作用于 prm 通道。默认为 None。
 
 ### cosine奖励参数
 

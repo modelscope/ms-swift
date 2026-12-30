@@ -332,6 +332,16 @@ responses = sampler.sample(
 
 The sampler application also exposes OpenAI-compatible `chat/completions` and `embeddings` endpoints under `/api/v1` on the gateway. Any OpenAI client can point `base_url` at `http://<host>:8000/api/v1` and specify the base model or adapter in the `model` field, without starting a local inference service.
 
+A raw HTTP call works the same way. Set `model` to a base model name or a deployed adapter's public name; to overlay a trained LoRA, put the `twinkle://` URI returned by `save` into the request body's `adapter_uri`, and the server loads it on the fly:
+
+```bash
+curl http://<host>:8000/api/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "<base-model>", "adapter_uri": "twinkle://<run>/checkpoint-final", "messages": [{"role": "user", "content": "Who are you?"}], "max_tokens": 512}'
+```
+
+`adapter_uri` also accepts a local LoRA directory readable by the server process (passed through as-is; it must be a valid adapter checkpoint). `oss://`/`s3://` are rejected server-side. Without `adapter_uri` and with `model` set to a base name, sampling uses the base model.
+
 ## Tinker-compatible client
 
 Existing Tinker training code only needs the patch initialized before importing `tinker`:
