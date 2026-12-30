@@ -114,16 +114,21 @@ _skip_stats: dict = {}
 
 def _skip_reason(report) -> str:
     longrepr = report.longrepr
-    return longrepr[2] if isinstance(longrepr, tuple) else str(longrepr)
+    reason = longrepr[2] if isinstance(longrepr, tuple) else str(longrepr)
+    return reason.removeprefix('Skipped: ')
 
 
 def _skip_stats_for(nodeid: str) -> dict:
     return _skip_stats.setdefault(nodeid.partition('::')[0], {'ran': 0, 'skipped': {}})
 
 
-def pytest_collectreport(report):
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
     """Remember modules skipped whole at import (``pytest.skip(allow_module_level=True)``)."""
-    if report.skipped and isinstance(report.node, pytest.Module):
+    outcome = yield
+    report = outcome.get_result()
+    # Package was a subclass of Module before pytest 8.
+    if report.skipped and isinstance(collector, pytest.Module) and not isinstance(collector, pytest.Package):
         _skip_stats_for(report.nodeid)['skipped'][report.nodeid] = _skip_reason(report)
 
 

@@ -497,11 +497,14 @@ class Qwen2AudioLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # Bare top-level parts.
+        # transformers 5 wraps the towers under ``model.``; the declared transformers range is 4.x,
+        # where they stay at the top level. Keep both layouts version-aware.
+        import transformers
+        prefix = 'model.' if version.parse(transformers.__version__).major >= 5 else ''
         return ModelArch(
-            language_model='language_model',
-            aligner='multi_modal_projector',
-            vision_tower='audio_tower',
+            language_model=f'{prefix}language_model',
+            aligner=f'{prefix}multi_modal_projector',
+            vision_tower=f'{prefix}audio_tower',
         )
 
 
@@ -1169,7 +1172,17 @@ class _QwenOmniLoader(Qwen2VLLoader):
         model = super().process_model(model)
         self.delegate_to_submodel(model, 'thinker')
         # These intermediates are not returnable tensors; keep them out of the inference outputs.
-        model.config.keys_to_ignore_at_inference += ['hidden_states', 'attention_mask']
+        # Some transformers 5.x Omni configs (e.g. 5.20.2) no longer declare `keys_to_ignore_at_inference`.
+        configs = [model.config]
+        thinker_config = getattr(model.config, 'thinker_config', None)
+        if thinker_config is not None:
+            configs.append(thinker_config)
+        for config in configs:
+            if not hasattr(config, 'keys_to_ignore_at_inference'):
+                config.keys_to_ignore_at_inference = []
+            for key in ('hidden_states', 'attention_mask'):
+                if key not in config.keys_to_ignore_at_inference:
+                    config.keys_to_ignore_at_inference.append(key)
         model.config.talker_config.pad_token_id = None
         return model
 

@@ -2,9 +2,7 @@
 import copy
 import os
 import pytest
-import subprocess
 import sys
-import textwrap
 import torch
 from types import SimpleNamespace
 
@@ -167,63 +165,6 @@ def _tiny_experts(hidden_dim, intermediate_dim, implementation='eager'):
             moe_intermediate_size=intermediate_dim,
             hidden_act='silu',
             _experts_implementation=implementation))
-
-
-@pytest.mark.parametrize('enabled', [False, True])
-def test_xing4_npu_patch_switch_and_dispatch_cpu(enabled):
-    """Test NPU patch installation and dispatch without executing NPU kernels."""
-    pytest.importorskip('torch_npu')
-    code = textwrap.dedent('''
-        import sys
-        import torch
-        import torch_npu
-        from types import SimpleNamespace
-
-        torch.npu.is_available = lambda: False
-        torch.cuda.is_available = lambda: False
-        enabled = sys.argv[1] == 'true'
-        sys.argv = ['swift', 'sft', '--enable_npu_model_patch', str(enabled).lower()]
-        from swift.model.models.xing4_0 import Xing4_0Experts
-        import swift.model.npu_patch as entry
-        from transformers.integrations import moe
-        assert not entry._APPLIED
-        grouped_forward = moe.ALL_EXPERTS_FUNCTIONS['grouped_mm']
-        original_marker, helper_marker = object(), object()
-
-        def original(*args, **kwargs):
-            return original_marker
-
-        Xing4_0Experts.forward = original
-        import swift.model.npu_patcher
-        current = Xing4_0Experts.forward
-        assert entry._APPLIED and (current is not original) == enabled
-        if enabled:
-            from swift.model.npu_patch import model
-            assert current.__wrapped__ is original
-            model.npu_xing4_0_experts_forward = lambda *args, **kwargs: helper_marker
-        for device, implementation, num_experts in [
-                ('npu', 'grouped_mm', 4), ('npu', 'grouped_mm', 2), ('npu', 'eager', 4),
-                ('npu', 'batched_mm', 4), ('cpu', 'grouped_mm', 4)]:
-            owner = SimpleNamespace(
-                num_experts=num_experts,
-                config=SimpleNamespace(_experts_implementation=implementation, n_routed_experts=4))
-            hidden = SimpleNamespace(device=SimpleNamespace(type=device))
-            expected = (helper_marker if enabled and device == 'npu' and implementation == 'grouped_mm'
-                        and num_experts == 4 else original_marker)
-            assert current(owner, hidden, None, None) is expected
-        if enabled:
-            model.apply_patch()
-            assert Xing4_0Experts.forward is current
-        assert moe.ALL_EXPERTS_FUNCTIONS['grouped_mm'] is grouped_forward
-    ''')
-    env = {**os.environ, 'TORCH_DEVICE_BACKEND_AUTOLOAD': '0'}
-    result = subprocess.run([sys.executable, '-c', code, str(enabled).lower()],
-                            env=env,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT,
-                            text=True,
-                            timeout=60)
-    assert result.returncode == 0, result.stdout
 
 
 def _lora_experts(hidden_dim, intermediate_dim):

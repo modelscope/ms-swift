@@ -311,8 +311,9 @@ class LlavaLlama3_1HfTemplate(LlavaHfTemplate):
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        if len(encoded['pixel_values'].shape) == 5:  # (1, num_patch, 3, H/W, W/H)
-            encoded['pixel_values'] = torch.squeeze(encoded['pixel_values'], dim=0)  # (num_patch, 3, H/W, W/H)
+        pixel_values = encoded.get('pixel_values')
+        if pixel_values is not None and pixel_values.ndim == 5:  # (1, num_patch, 3, H/W, W/H)
+            encoded['pixel_values'] = torch.squeeze(pixel_values, dim=0)  # (num_patch, 3, H/W, W/H)
         return encoded
 
 
