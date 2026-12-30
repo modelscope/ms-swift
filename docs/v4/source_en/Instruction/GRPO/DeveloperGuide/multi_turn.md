@@ -48,6 +48,10 @@ class MultiTurnScheduler(ABC):
             Dict[str, Any]: may optionally contain:
                 - 'done' (bool): if present, overrides the result of check_finished
                 - 'rollout_infos' (dict): merged into the accumulated trajectory info
+                - 'response_token_ids' (List[int]): exact IDs of the stopping turn, defaults to the sampled IDs
+                - 'response_loss_mask' (List[int]): loss mask of the stopping turn, same length as the IDs
+                - 'rollout_logprobs' (List[float]): logprobs of the stopping turn, defaults to the sampled logprobs
+        The last three keys are applied only on the turn that stops the trajectory; other turns return them from `step`.
         Default returns an empty dict (no-op).
         """
         return {}
@@ -271,6 +275,7 @@ Custom `loss_scale` can also be implemented; see the [customisation guide](../..
 In `step` or `run`, set `response_loss_mask` to define a custom mask.
 This requires returning `response_token_ids`; the mask must be the same length.
 When `response_loss_mask` is provided, `loss_scale` is ignored.
+On the turn that stops the trajectory, `on_turn_end` can return the same pair instead.
 
 For how to return response_loss_mask, see the [ToolCallScheduler class](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)
 ### Reward-function related tips

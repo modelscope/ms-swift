@@ -45,6 +45,10 @@ class MultiTurnScheduler(ABC):
             Dict[str, Any]: 可选包含以下键：
                 - 'done' (bool): 若存在，将覆盖 check_finished 的结果
                 - 'rollout_infos' (dict): 合并到轨迹累积的额外信息中
+                - 'response_token_ids' (List[int]): 终止轮的精确 token ids，默认使用采样得到的 ids
+                - 'response_loss_mask' (List[int]): 终止轮的损失掩码，需与 response_token_ids 等长
+                - 'rollout_logprobs' (List[float]): 终止轮的 logps，默认使用采样得到的 logps
+        后三个键仅在终止轨迹的那一轮生效，其余轮次请在 `step` 中返回。
         默认返回空字典（no-op）。
         """
         return {}
@@ -256,7 +260,7 @@ ms-swift 提供 loss_scale 参数来对模型回复部分的内容进行损失�
 
 **第二种：设置loss_mask**
 
-在`step`或者`run`方法中设置 response_loss_mask, 可以在规划器中自定义损失掩码。前提需要返回response token ids，返回的 response_loss_mask 需要与 response token ids等长。当返回 response_loss_mask 时，loss_scale 参数失效。
+在`step`或者`run`方法中设置 response_loss_mask, 可以在规划器中自定义损失掩码。前提需要返回response token ids，返回的 response_loss_mask 需要与 response token ids等长。当返回 response_loss_mask 时，loss_scale 参数失效。在终止轨迹的那一轮，也可以由 `on_turn_end` 返回这一对键值。
 
 response_loss_mask 返回可以参考[ToolCallScheduler类](https://github.com/modelscope/ms-swift/blob/main/examples/v4/train/grpo/plugin/plugin.py)
 
