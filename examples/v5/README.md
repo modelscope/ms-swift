@@ -65,7 +65,7 @@ examples/
   models/    per-family training scripts (model_type verified against the loader registry)
   server/    twinkle server-client multi-LoRA cookbook
   notebook/  Jupyter walkthroughs (kept as-is)
-  ascend/    NPU examples — kept outside the v5 tree, blocked on kernel support (see below)
+  ascend/    Qwen3-32B LoRA with FSDP2 on Ascend A2
 ```
 
 ## Distillation examples
@@ -118,6 +118,8 @@ explicit `USE_SWIFT_V5=0` setting so their routing remains clear even though v4 
 
 ### device (NPU / XPU)
 
-`device/npu` and `device/xpu` have no production code path in `swift/dev` today (only test skips), so they
-are **blocked on kernel support** and intentionally not part of this tree yet. The existing `examples/v4/ascend/`
-scripts are preserved unchanged, outside the v5 layout, until the kernel work lands.
+[Qwen3-32B LoRA with FSDP2 on Ascend A2](ascend/README.md) uses eight devices on one node.
+The existing `examples/v4/ascend/` scripts are unchanged.
+
+`device/xpu` has no production code path in `swift/dev` today (only test skips), so it remains
+**blocked on kernel support** and intentionally outside this tree.
