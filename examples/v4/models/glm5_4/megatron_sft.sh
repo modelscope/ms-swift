@@ -12,7 +12,7 @@ export USE_SWIFT_V5=0
 # pass a multimodal dataset (e.g. `--dataset 'AI-ModelScope/LaTeX_OCR#2000'` or your own jsonl with
 # `messages` containing image/video paths and `images`/`videos`).
 # V1 layout guards: pipeline_model_parallel_size=1; context parallelism (context_parallel_size>1)
-# needs --cp_comm_type allgather (zigzag layout); TP>1 requires sequence_parallel (AbsorbedMLA).
+# auto-configures all-gather CP with the zigzag layout; TP>1 requires sequence_parallel (AbsorbedMLA).
 # The cycle-1 two-bank attention uses the chunked PyTorch sparse
 # fallback (dsa_kernel_backend=none only; cudnn/tilelang are rejected in V1).
 # LoRA export (v4): `swift export --to_hf true --mcore_adapter <adapter_dir>` writes the

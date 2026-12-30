@@ -12,7 +12,7 @@ export USE_SWIFT_V5=1
 # For image/video data pass a multimodal dataset (e.g. AI-ModelScope/LaTeX_OCR or a jsonl with
 # `messages` containing image/video paths plus `images`/`videos`).
 # V1 layout guards: pipeline_model_parallel_size=1 (loop regions and cross-cycle KV banks do not
-# cross ranks); context_parallel_size>1 needs --cp_comm_type allgather (zigzag layout); TP>1 needs
+# cross ranks); context_parallel_size>1 auto-configures all-gather CP with the zigzag layout; TP>1 needs
 # sequence_parallel (AbsorbedMLA).
 # MTP: omit --mtp_num_layers to disable it; pass --mtp_num_layers 1 (single non-shared step) to train the head.
 # The cycle-1 two-bank attention uses the chunked PyTorch sparse fallback (dsa_kernel_backend=none
