@@ -96,12 +96,7 @@ def test_ray_skip_generative_reward(monkeypatch, calls, worker):
      dict(mode='remote', backend='hf'),
      dict(backend='megatron'),
      dict(backend='unsloth')])
-def test_skip_non_hf_training_paths(calls, kwargs, monkeypatch):
-    # Exercise HF patch selection without installing process-wide Megatron patches on the fake NPU.
-    if kwargs.get('backend') == 'megatron':
-        adaptor = process._load_megatron_adaptor(required=False)
-        if adaptor is not None:
-            monkeypatch.setattr(adaptor, 'initialize_megatron_adaptor', lambda config: None)
+def test_skip_non_hf_training_paths(calls, kwargs):
     configure(**kwargs)
     assert calls == ['plugins']
     assert not os.environ[WORKER_SETUP_HOOK_ENV]

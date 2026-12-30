@@ -153,13 +153,12 @@ def test_unknown_value_is_rejected():
 
 
 @contextmanager
-def _capture_megatron_kwargs():
+def _capture_megatron_kwargs(defer=False):
     """Capture MegatronModel's kwargs with a stubbed HF config load (build_model resolves the
     config before constructing MegatronModel). Yields the mock class for .call_args.kwargs."""
     from unittest.mock import MagicMock, patch
 
-    # MCore was imported at collection time. Do not install process-wide NPU patches for a mock model.
-    with patch('twinkle.Platform.device_prefix', return_value='cuda'), \
+    with patch('twinkle.Platform.get_platform', return_value=MagicMock(defer_megatron_imports=defer)), \
             patch('swift.dev.builder.model._resolve_model_loader', return_value=None), \
             patch('swift.dev.builder.model._build_hf_config', return_value=MagicMock()), \
             patch('twinkle.model.megatron.MegatronModel') as mock_model:
@@ -247,3 +246,16 @@ def test_both_bridge_backends_get_the_same_backend(tmp_path):
         seen[bridge] = mock_model.call_args.kwargs.get('attention_backend')
     assert seen['mcore-bridge'] is seen['megatron-bridge'] is AttnBackend.flash, \
         f'bridge backends disagree on the attention kernel: {seen}'
+
+
+@pytest.mark.parametrize('mode', ['local', 'ray'])
+def test_deferred_backend_does_not_inspect_bridge(tmp_path, mode):
+    from swift.dev.builder.model import build_model
+    from swift.dev.config import DistributedConfig, ModelConfig
+
+    with _capture_megatron_kwargs(defer=True) as model, \
+            mock.patch('swift.dev.builder.model._drop_unsupported_bridge_kwargs', side_effect=AssertionError):
+        build_model(
+            ModelConfig(model=str(tmp_path), attn_impl='fused'),
+            DistributedConfig(backend='megatron', mode=mode, parallel_spec='dp1'))
+    assert model.call_args.kwargs['attention_backend'] == 'fused'
