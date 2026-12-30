@@ -86,17 +86,21 @@ class GS1DecisionLoss(ScoringLoss):
         if not math.isfinite(self.brier_weight) or self.brier_weight < 0:
             raise ValueError('GS1_BRIER_WEIGHT must be finite and nonnegative.')
 
-    def _extra_loss(self, outputs, target, option_mask, *, num_items_in_batch=None, loss_scale=None, **kwargs):
-        if self.brier_weight == 0:
-            return None
-        probs = masked_softmax(outputs.logits, option_mask)
-        per_question = (
-            (probs - target).square() * option_mask).sum(dim=-1) + 1 - (target.square() * option_mask).sum(dim=-1)
-        per_question = per_question * option_mask.any(dim=-1)
-        term = self._reduce(per_question, num_items_in_batch)
-        if loss_scale is not None:
-            term = term * loss_scale
-        return self.brier_weight * term
+    def __call__(self, outputs, labels, *, num_items_in_batch=None, loss_scale=None, **kwargs):
+        logits = outputs.logits
+        mask = self._option_mask(outputs, logits)
+        target = labels.float().masked_fill(~mask, 0.)
+        # The collator pads missing targets with zeros to preserve question order.
+        valid = target.sum(dim=-1) > 0
+        per_question = self._masked_soft_ce(logits, mask, target)
+        if self.brier_weight:
+            probs = masked_softmax(logits, mask)
+            brier = 1 + (probs * (probs - 2 * target)).sum(dim=-1)
+            per_question = per_question + self.brier_weight * brier
+        if num_items_in_batch is None:
+            num_items_in_batch = valid.sum().clamp_min(1)
+        loss = self._reduce(per_question.masked_fill(~valid, 0.), num_items_in_batch)
+        return loss if loss_scale is None else loss * loss_scale
 
 
 class DistillRPSLoss(ScoringLoss):

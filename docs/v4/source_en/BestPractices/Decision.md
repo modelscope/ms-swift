@@ -61,6 +61,8 @@ GS1 uses the checkpoint native prompt compiler, hybrid backbone, and cross-atten
 
 Use the dependencies listed in the checkpoint's `requirements.txt`. Training requires `--padding_side left`. Inference automatically left-pads the batch. The compiler keeps each state and question together, so a branch longer than `--max_length` is rejected even with left or right truncation. Use `--strict true` to stop on invalid examples. For score questions, supply 2 to 10 ordered criteria and use zero-based string candidate IDs.
 
+For inference, omit the entire `targets` field. Swift applies the checkpoint's temperature when decoding probabilities. Training uses raw logits and requires a target for every question. Soft labels must be finite, nonnegative and sum to one before option sampling. Use `criteria` for structured JSON descriptions and `options` for the unified `key`/`text` format. If the keys vary across records, preserve `request` and `targets` as JSON when building an Arrow dataset (e.g. `Features({"request": Json(), "targets": Json()})` in Datasets 4.8.4). A fixed struct schema can add null fields or change candidate order.
+
 ```shell
 GS1_BRIER_WEIGHT=1.0 swift sft \
   --model bigai/GS1-0.8B --model_type gs1 --task_type decision \

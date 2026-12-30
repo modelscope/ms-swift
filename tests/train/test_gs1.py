@@ -194,6 +194,10 @@ def test_gs1_template_encodes_while_model_is_detached(monkeypatch):
     with pytest.raises(ValueError, match='target width'):
         template._encode(inputs)
     inputs.extra_kwargs.pop('target_probs')
+    template.set_mode('train')
+    with pytest.raises(ValueError, match='requires target'):
+        template._encode(inputs)
+    template.set_mode('transformers')
     Branch.candidates = ('b', 'a')
     with pytest.raises(ValueError, match='ordered question options'):
         template._encode(inputs)
@@ -353,7 +357,7 @@ class _EncodeBatch:
 
 
 @pytest.mark.skipif(not os.getenv('GS1_TEST_MODEL'), reason='Requires a local native GS1 checkpoint')
-def test_native_gs1_workers_and_batch_parity():
+def test_native_gs1_workers_and_batch_parity(monkeypatch):
     from datasets import Dataset
     from datasets.fingerprint import Hasher
     from importlib import import_module
@@ -396,6 +400,16 @@ def test_native_gs1_workers_and_batch_parity():
         for i, logits in enumerate(expected.forward(model)):
             torch.testing.assert_close(result.logits[i, :len(logits)], logits)
 
+    # Exercise the native scalar-temperature path even with the identity-calibrated 0.8B checkpoint.
+    with monkeypatch.context() as patch, torch.no_grad():
+        calibrator = import_module(f'{package}.schema').Calibrator({'mode': 'scalar_temperature'})
+        calibrator.beta.fill_(0.25)
+        patch.setattr(model, 'calibrator', calibrator)
+        expected_probs = model.probabilities(result.logits, result.option_mask).p_final
+        predictions, _ = template._decode_decision(result, 0)
+        for i, record in enumerate(predictions):
+            torch.testing.assert_close(torch.tensor(record[0]['probs']), expected_probs[i][result.option_mask[i]])
+
     fingerprint = Hasher.hash(template)
     template.model = None
     assert Hasher.hash(template) == fingerprint
@@ -417,3 +431,75 @@ def test_native_gs1_workers_and_batch_parity():
         template.truncation_strategy = strategy
         with pytest.raises(ValueError, match='Cannot truncate'):
             template.encode(rows[0])
+
+
+def test_gs1_arrow_questions_ignore_absent_pairs_only():
+    from datasets import Dataset
+
+    first, second = _record(), _record()
+    del first['request']['questions']['truth'], first['targets']['truth']
+    del second['request']['questions']['rating'], second['targets']['rating']
+    dataset = Dataset.from_list([first, second])
+    processor = GS1Preprocessor()
+    assert [r['kinds'] for r in processor.preprocess(dataset[0])] == [['choice'], ['score']]
+    assert [r['kinds'] for r in processor.preprocess(dataset[1])] == [['choice'], ['noul']]
+    bad = dataset[0]
+    bad['targets']['choice'] = None
+    with pytest.raises(ValueError, match='target IDs'):
+        processor.preprocess(bad)
+
+
+@pytest.mark.parametrize('kind,criteria', [('choice', {
+    'a': {
+        'cost': 1
+    },
+    'b': None
+}), ('score', [{
+    'level': 'low'
+}, ['high']])])
+def test_gs1_fallback_keeps_structured_criteria(kind, criteria):
+    row = GS1Preprocessor().preprocess(dict(state='x', instructions='Judge.', type=kind, criteria=criteria, gold=1))[0]
+    assert json.loads(row['criteria'][0]) == criteria
+    assert row['target_probs'] == [[0., 1.]]
+
+
+@pytest.mark.parametrize('gold', [[0., 0., 0.], [1., 1., 1.], [float('nan'), 0., 1.], [-1., 1., 1.]])
+def test_gs1_validate_before_sampling(gold):
+    processor = GS1Preprocessor(augment_config=DecisionAugmentConfig(subsample_options=2))
+    with pytest.raises(ValueError, match='target distribution'):
+        processor.preprocess(dict(state='x', instructions='Pick.', type='choice', options=['a', 'b', 'c'], gold=gold))
+
+
+def test_gs1_inference_without_targets():
+    record = _record()
+    del record['targets']
+    rows = GS1Preprocessor().preprocess(record)
+    assert len(rows) == 3 and all('target_probs' not in row for row in rows)
+    record['targets'] = {}
+    with pytest.raises(ValueError, match='target IDs'):
+        GS1Preprocessor().preprocess(record)
+
+
+def test_gs1_decoding_uses_temperature_without_changing_training_logits():
+    from swift.model.decision_head import ScoringOutput
+    template = _template()
+    template._gs1_model = SimpleNamespace(calibrator=lambda: 2.)
+    logits = torch.tensor([[2., 0., 100.]])
+    output = ScoringOutput(logits=logits.clone(), option_mask=torch.tensor([[True, True, False]]))
+    predictions, _ = template._decode_decision(output, 0)
+    assert predictions[0][0]['probs'] == pytest.approx([0.73105858, 0.26894142])
+    torch.testing.assert_close(output.logits, logits)
+
+
+def test_gs1_fallback_rejects_fractional_label():
+    with pytest.raises(ValueError, match='integer'):
+        GS1Preprocessor().preprocess(dict(state='x', instructions='Pick.', type='choice', options=['a', 'b'], gold=0.8))
+
+
+def test_gs1_choice_list_alias_and_noul_descriptions():
+    processor = GS1Preprocessor()
+    row = processor.preprocess(dict(state='x', instructions='Pick.', type='choice', criteria=['A', 'B'], gold=1))[0]
+    assert json.loads(row['criteria'][0]) == {'A': None, 'B': None}
+    record = _record()
+    record['request']['questions']['truth']['criteria'] = {'true': 'Yes', 'false': 'No'}
+    assert processor.preprocess(record)[1]['options'] == [['No', 'Yes']]

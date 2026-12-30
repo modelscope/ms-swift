@@ -67,3 +67,21 @@ def test_gs1_loss_keeps_empty_option_rows_zero(monkeypatch):
     assert loss.item() == 0.0
     loss.backward()
     torch.testing.assert_close(logits.grad, torch.zeros_like(logits))
+
+
+@pytest.mark.parametrize('weight', [0., 1.])
+def test_gs1_loss_ignores_missing_targets_and_empty_options(weight, monkeypatch):
+    monkeypatch.setenv('GS1_BRIER_WEIGHT', str(weight))
+    logits = torch.tensor([[0., 0.], [2., 0.], [1., 0.]], requires_grad=True)
+    outputs = SimpleNamespace(logits=logits, option_mask=torch.tensor([[True, True], [True, True], [False, False]]))
+    target = torch.tensor([[1., 0.], [0., 0.], [0., 1.]])
+    loss_fn = GS1DecisionLoss(None, None)
+    loss = loss_fn(outputs, target)
+    torch.testing.assert_close(loss, torch.tensor(2.).log() + weight * 0.5)
+    loss.backward()
+    torch.testing.assert_close(logits.grad[1:], torch.zeros_like(logits[1:]))
+    logits.grad = None
+    loss = loss_fn(outputs, torch.zeros_like(target))
+    assert loss.item() == 0.
+    loss.backward()
+    torch.testing.assert_close(logits.grad, torch.zeros_like(logits))

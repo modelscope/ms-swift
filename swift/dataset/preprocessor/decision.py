@@ -1158,7 +1158,6 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
 
     STATE_KEYS = ('state', 'context', 'passage', 'text')
     QUESTION_KEYS = ('instructions', 'instruction', *GenericDecisionPreprocessor.QUESTION_KEYS)
-    OPTION_KEYS = (*GenericDecisionPreprocessor.OPTION_KEYS, 'criteria')
 
     @staticmethod
     def _state_to_text(state: Any) -> str:
@@ -1168,36 +1167,49 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
         request = row.get('request')
-        targets = row.get('targets')
-        if not isinstance(request, dict) or not isinstance(request.get('questions'), dict):
+        if request is None:
             state = self._first(row, self.STATE_KEYS, default=None)
             if state is None:
                 state = self._decode_state(row.get('state_json', ''))
             return state, self._parse_questions(row)
-        state = request.get('state')
-        if isinstance(state, list) and any(
-                isinstance(part, dict) and part.get('type') in ('image', 'video') for part in state):
-            raise ValueError('GS1 training currently supports text-only states.')
-        if not isinstance(targets, dict) or set(targets) != set(request['questions']):
-            raise ValueError('GS1 native request question IDs must match target IDs.')
+        if not isinstance(request, dict) or not isinstance(request.get('questions'), dict):
+            raise ValueError('GS1 request requires a questions object.')
+        # Arrow structs can contain null fields for questions present only in other records.
+        sources = {k: v for k, v in request['questions'].items() if v is not None}
+        if not sources:
+            raise ValueError('GS1 request requires at least one question.')
+        targets = row.get('targets')
+        if 'targets' in row:
+            target_ids = {k for k, v in targets.items() if v is not None} if isinstance(targets, dict) else set()
+            if target_ids != set(sources):
+                raise ValueError('GS1 native request question IDs must match target IDs.')
         questions = []
-        for qid, source in request['questions'].items():
-            if not isinstance(source.get('instructions'), str) or not source['instructions'].strip():
-                raise ValueError(f'GS1 question {qid!r} requires non-empty instructions.')
+        for qid, source in sources.items():
+            if not isinstance(source, dict) or not isinstance(source.get('instructions'), str):
+                raise ValueError(f'GS1 question {qid!r} requires text instructions.')
             kind = self._normalize_kind(source.get('type'))
-            criteria = source.get('criteria') or {}
-            if kind == 'score' and (not isinstance(criteria, list) or not 2 <= len(criteria) <= 10):
+            criteria = source.get('criteria')
+            if kind == 'choice' and not isinstance(criteria, dict):
+                raise ValueError('GS1 choice criteria must be a candidate mapping.')
+            if kind == 'score' and criteria is None:
                 raise ValueError('GS1 score criteria must be an ordered list of 2 to 10 levels.')
+            question = self._normalize_question({
+                'kind': kind,
+                'instructions': source['instructions'],
+                'criteria': criteria
+            })
+            questions.append(question)
+            if targets is None:
+                continue
             if kind == 'choice':
                 keys = list(criteria)
-                options = [f'{key}: {criteria[key]}' if criteria[key] is not None else str(key) for key in keys]
             elif kind == 'noul':
                 keys = ['false', 'true']
-                options = [str(criteria.get(key) or key) for key in keys]
             else:
                 keys = [str(i) for i in range(len(criteria))]
-                options = [str(value) for value in criteria]
             target = targets[qid]
+            if not isinstance(target, dict):
+                raise ValueError(f'GS1 target for question {qid!r} must be an object.')
             candidate_ids = target.get('candidate_ids')
             distribution = target.get('distribution')
             if (not isinstance(candidate_ids, list) or len(candidate_ids) != len(keys)
@@ -1205,21 +1217,24 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
                     or len(distribution) != len(keys)):
                 raise ValueError(f'GS1 target candidate IDs do not match question {qid!r}.')
             target_by_id = dict(zip(candidate_ids, distribution))
-            target_distribution = [float(target_by_id[candidate]) for candidate in keys]
-            if (any(not math.isfinite(value) or value < 0 for value in target_distribution)
-                    or not math.isclose(sum(target_distribution), 1.0, rel_tol=0, abs_tol=1e-6)):
-                raise ValueError(
-                    f'GS1 target distribution for question {qid!r} must be finite, nonnegative, and sum to one.')
-            questions.append({
-                'kind': kind,
-                'question': source['instructions'],
-                'options': options,
-                '_gs1_criteria': criteria,
-                'gold': target_distribution,
-            })
-        return state, questions
+            question['gold'] = [target_by_id[key] for key in keys]
+        return request.get('state'), questions
 
     def _augment(self, state: Any, questions: List[Dict[str, Any]]) -> Tuple[Any, List[Dict[str, Any]]]:
+        if isinstance(state, list) and any(
+                isinstance(part, dict) and part.get('type') in ('image', 'video') for part in state):
+            raise ValueError('GS1 training currently supports text-only states.')
+        # Validate before sampling can discard invalid entries or renormalize an invalid distribution.
+        for question in questions:
+            gold = question.get('gold')
+            if isinstance(gold, float) and not gold.is_integer():
+                raise ValueError('GS1 gold index must be an integer.')
+            if isinstance(gold, (list, tuple)):
+                probs = self.to_target_dist(gold, len(self._resolve_options(question)))
+                if (any(not math.isfinite(value) or value < 0 for value in probs)
+                        or not math.isclose(sum(probs), 1.0, rel_tol=0, abs_tol=1e-6)):
+                    raise ValueError('GS1 target distribution must be finite, nonnegative, and sum to one.')
+                question['gold'] = probs
         if self.augment_config is not None and self.augment_config.drop_instructions > 0:
             raise ValueError('GS1 requires non-empty instructions and does not support drop_instructions augmentation.')
         if not self.augment_config or not self.augment_config.subsample_options:
@@ -1243,35 +1258,41 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
     def _normalize_question(self, source: Dict[str, Any]) -> Dict[str, Any]:
         normalized = super()._normalize_question(source)
         kind = normalized['kind']
-        original = self._first(source, self.OPTION_KEYS, default=None)
-        if kind == 'choice' and not original:
-            raise ValueError('GS1 choice questions require options.')
-        if kind == 'choice' and isinstance(original, dict):
-            criteria = {
-                str(key): value.get('text') if isinstance(value, dict) else value
-                for key, value in original.items()
-            }
-            normalized['options'] = [f'{key}: {value}' if value is not None else key for key, value in criteria.items()]
-            normalized['_gs1_criteria'] = criteria
-        elif kind == 'choice' and isinstance(original, (list, tuple)):
-            criteria = {}
-            for index, option in enumerate(original):
-                value = self._as_option_dict(option)
-                key = str(value.get('key') or value.get('text') or f'option_{index}')
-                description = value.get('text') if value.get('key') else None
-                if key in criteria:
-                    raise ValueError(f'Duplicate GS1 candidate ID: {key!r}.')
-                criteria[key] = description
-            normalized['options'] = [
-                f'{key}: {description}' if description is not None else key for key, description in criteria.items()
-            ]
-            normalized['_gs1_criteria'] = criteria
+        options = self._first(source, self.OPTION_KEYS)
+        # Native criteria contain arbitrary JSON descriptions. Only unified options use key/text.
+        criteria = source.get('criteria')
+        if kind == 'choice':
+            if options is None and isinstance(criteria, (list, tuple)):
+                options = criteria
+            if isinstance(options, dict):
+                criteria = {
+                    str(key): value.get('text') if isinstance(value, dict) else value
+                    for key, value in options.items()
+                }
+            elif isinstance(options, (list, tuple)):
+                criteria = {}
+                for index, option in enumerate(options):
+                    value = self._as_option_dict(option)
+                    key = self._option_key(value, index)
+                    if key in criteria:
+                        raise ValueError(f'Duplicate GS1 candidate ID: {key!r}.')
+                    criteria[key] = value.get('text') if value.get('key') else None
+            if not isinstance(criteria, dict) or not criteria:
+                raise ValueError('GS1 choice questions require a non-empty candidate mapping or options.')
+            normalized['options'] = [f'{k}: {v}' if v is not None else k for k, v in criteria.items()]
         elif kind == 'noul':
-            normalized['options'] = self.default_options(kind)
-            normalized['_gs1_criteria'] = self._first(source, ('criteria', 'descriptions'), default={}) or {}
-        elif kind == 'score':
-            normalized['_gs1_criteria'] = [self._option_text(option)
-                                           for option in original] if isinstance(original, (list, tuple)) else original
+            criteria = self._first(source, ('criteria', 'descriptions'), default={})
+            if not isinstance(criteria, dict):
+                raise ValueError('GS1 noul criteria must be a mapping.')
+            normalized['options'] = [str(criteria.get(key) or key) for key in self.NOUL_OPTIONS]
+        else:
+            if options is not None:
+                criteria = normalized['options']
+            if criteria is not None:
+                if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
+                    raise ValueError('GS1 score criteria must be an ordered list of 2 to 10 levels.')
+                normalized['options'] = [str(value) for value in criteria]
+        normalized['_gs1_criteria'] = criteria
         return normalized
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:

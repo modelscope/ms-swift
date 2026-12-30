@@ -12,6 +12,7 @@ import math
 import re
 import string
 from copy import copy
+from dataclasses import replace
 from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -209,6 +210,8 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
         if tuple(branch.candidates) != candidates or len(candidates) != len(fields['options']):
             raise ValueError('GS1 compiled candidates must match the ordered question options.')
         targets = inputs.extra_kwargs.get('target_probs')
+        if self.is_training and targets is None:
+            raise ValueError('GS1 training requires target probabilities for every question.')
         if targets is not None and (len(targets) != 1 or len(targets[0]) != len(candidates)):
             raise ValueError('GS1 target width must match the compiled candidates.')
         from swift.model.decision_head import QUESTION_TYPES
@@ -231,6 +234,12 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         return inputs
+
+    def _decode_decision(self, output, top_logprobs: int):
+        # Apply the checkpoint's temperature only when decoding, leaving training logits untouched.
+        temperature = self.get_base_model(self.model).calibrator()
+        calibrated = replace(output, logits=output.logits.float() / temperature)
+        return super()._decode_decision(calibrated, top_logprobs)
 
     def _data_collator(self, batch, *, padding_to=None):
         if self.is_training and self.padding_side != 'left':
