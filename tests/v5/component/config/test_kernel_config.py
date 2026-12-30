@@ -37,4 +37,5 @@ def test_kernel_refuses_shapes_it_silently_no_ops_on(distributed, is_megatron, m
     with pytest.raises(ValueError, match=match):
         _check_enable_kernel(ModelConfig(model='dummy', enable_kernel=True), distributed, is_megatron)
     # The transformers backend under local/ray-internal modes keeps the knob effective.
-    _check_enable_kernel(ModelConfig(model='dummy', enable_kernel=True), DistributedConfig(), is_megatron=False)
+    _check_enable_kernel(
+        ModelConfig(model='dummy', enable_kernel=True), DistributedConfig(mode='local'), is_megatron=False)

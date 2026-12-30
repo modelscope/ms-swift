@@ -90,10 +90,19 @@ def test_every_rl_example_parses_through_the_cli():
     ``--load_args false`` is appended where absent so the parse never reaches the hub."""
     failures, parsed = [], 0
     for script in sorted((ROOT / 'examples' / 'v5' / 'rl').rglob('*.sh')):
-        for line in script.read_text(encoding='utf-8').replace('\\\n', ' ').split('\n'):
+        text = script.read_text(encoding='utf-8')
+        # A configurable example passes a shell variable (e.g. --harness_timeout "$HARNESS_TIMEOUT")
+        # or a command substitution (e.g. --sandbox_rewards "$(basename "$RM_ADAPTER")"); expand the
+        # declared default and stand in a literal for runtime substitutions so the CLI parse sees values.
+        defaults = dict(re.findall(r'(\w+)=\$\{\1:-([^}]*)\}', text))
+        defaults = {name: ('placeholder' if '$(' in value else value) for name, value in defaults.items()}
+        for line in text.replace('\\\n', ' ').split('\n'):
             stripped = line.strip()
             if 'swift rl ' not in stripped or stripped.startswith('#'):
                 continue
+            stripped = re.sub(r'\$\([^)]*\)', 'placeholder', stripped)
+            for name, value in defaults.items():
+                stripped = stripped.replace(f'${{{name}}}', value).replace(f'${name}', value)
             argv = shlex.split(stripped[stripped.index('swift rl '):].replace('\\', ' '))
             argv = argv[argv.index('rl') + 1:]
             if '--load_args' not in argv:

@@ -1,5 +1,6 @@
 # Step 4: GRPO training of the web-page policy on the Twinkle Server (--mode remote), with the
 # generation side driven by the codex CLI harness (--harness codex) in a LocalEnv sandbox.
+# Routing: v5 recipe -- run through the swift.dev CLI (USE_SWIFT_V5=1, exported below).
 #
 # Generation mechanism: instead of the built-in tool-call loop, the rollout runs `codex exec` per
 # episode (twinkle_agentic/harness/codex.py). codex speaks the OpenAI *responses* protocol against a

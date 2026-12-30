@@ -17,11 +17,17 @@ from types import SimpleNamespace
 def _configs(*, backend='megatron', **distributed_overrides):
     from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig
     return {
-        'model_config': ModelConfig(model='dummy'),
-        'template_config': TemplateConfig(template='qwen2_5'),
-        'dataset_config': DatasetConfig(dataset=['dummy']),
-        'train_config': TrainConfig(),
-        'distributed_config': DistributedConfig(backend=backend, parallel_spec='dp1', **distributed_overrides),
+        'model_config':
+        ModelConfig(model='dummy'),
+        'template_config':
+        TemplateConfig(template='qwen2_5'),
+        'dataset_config':
+        DatasetConfig(dataset=['dummy']),
+        'train_config':
+        TrainConfig(),
+        'distributed_config':
+        DistributedConfig(
+            backend=backend, parallel_spec=distributed_overrides.pop('parallel_spec', 'dp1'), **distributed_overrides),
     }
 
 
@@ -53,12 +59,12 @@ def test_fsdp_on_the_transformers_backend_is_rejected():
 def test_fsdp_with_context_parallelism_is_accepted():
     """FSDP x CP is accepted: mcore's param/grad buffers reduce over the combined dp+cp group.
     Do NOT re-add a config-time refusal."""
-    _validate(use_megatron_fsdp=True, context_parallel_size=2)
+    _validate(use_megatron_fsdp=True, parallel_spec='dp1cp2')
 
 
 def test_context_parallelism_without_fsdp_is_still_accepted():
     """CP alone is an ordinary supported run."""
-    _validate(context_parallel_size=2)
+    _validate(parallel_spec='dp1cp2')
 
 
 def test_the_transformers_fsdp_knob_is_untouched_by_this_check():
