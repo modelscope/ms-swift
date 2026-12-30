@@ -238,10 +238,9 @@ def _run_multi_turn_impl(
                 # If you need to keep all step-wise details, switch to append or merge instead.
                 rollout_infos[index].update(step_result['rollout_infos'])
 
-            # Prefer step's returned logprobs (which may be modified/truncated) over raw response_choice logprobs.
-            if 'rollout_logprobs' in step_result and step_result['rollout_logprobs']:
-                current_logprobs = step_result['rollout_logprobs']
-            else:
+            # An explicit [] clears this turn's logprobs.
+            current_logprobs = step_result.get('rollout_logprobs')
+            if current_logprobs is None:
                 current_logprobs = extract_logprobs_from_choice(output.response.choices[0])
             if current_logprobs:
                 if is_continuation and rollout_logprobs[index]:

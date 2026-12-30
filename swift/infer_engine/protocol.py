@@ -517,6 +517,10 @@ class RolloutOutput(BaseModel):
             (Optional) Loss masks corresponding to each rollout turn.
             If provided, the training process will skip computing loss masks for the response (as controlled by the `loss_scale` parameter). # noqa
 
+        rollout_logprobs (List[List[float]]):
+            Log probabilities for the unmasked tokens in each turn. An explicit empty list from a scheduler
+            disables rollout importance sampling even when the last choice has log probabilities.
+
         rollout_infos (Dict[str, Any]):
             (Optional) Additional rollout information. This must be JSON-serializable.
     """
@@ -542,6 +546,21 @@ class RolloutOutput(BaseModel):
         # Ensure multimodal data in rollout_infos is serializable (e.g., images to base64)
         super().model_post_init(__context)
         self.mminfo_to_serializable()
+        # Resolve an omitted single-turn value before JSON serialization turns it into an explicit [].
+        if self.messages is not None and 'rollout_logprobs' not in self.model_fields_set:
+            self.rollout_logprobs = self.single_turn_logprobs()
+
+    def single_turn_logprobs(self) -> List[List[float]]:
+        """The sampled choice is only valid for a single, unchanged response."""
+        if not self.response.choices or self.rollout_infos.get('num_turns', 1) != 1:
+            return []
+        choice = self.response.choices[0]
+        if self.response_token_ids and self.response_token_ids != [choice.token_ids]:
+            return []
+        if self.response_loss_mask and self.response_loss_mask != [[1] * len(choice.token_ids or [])]:
+            return []
+        content = (choice.logprobs or {}).get('content')
+        return [[item['logprob'] for item in content]] if content else []
 
     def mminfo_to_serializable(self):
         mm_keys = ['images', 'audios', 'videos']
