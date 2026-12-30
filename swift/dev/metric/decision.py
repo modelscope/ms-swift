@@ -5,17 +5,17 @@ import numpy as np
 import torch
 from twinkle.data_format import InputFeature, ModelOutput
 from twinkle.metric import LossMetric, Metric
-from typing import Any, Dict, List, Union
+from typing import List, Union
 
 from swift.dev.model.decision_head import masked_argmax, masked_softmax
 from swift.dev.utils.scoring import ece_score
 
-__all__ = ['DecisionEvalLossMetric', 'DecisionScoringMetric']
+__all__ = ['DecisionLossMetric', 'DecisionScoringMetric']
 
 ECE_BINS = 15
 
 
-class DecisionEvalLossMetric(LossMetric):
+class DecisionLossMetric(LossMetric):
     """Weight each Transformers batch mean by its number of labeled questions."""
 
     def __init__(self, device_mesh, process_group, **kwargs):
@@ -25,11 +25,10 @@ class DecisionEvalLossMetric(LossMetric):
         # Megatron already reduced its microbatch means and does not support decision packing.
         if isinstance(inputs, list) or 'loss' not in outputs:
             return super().accumulate(inputs, outputs, **kwargs)
-        count = int((inputs['labels'].sum(dim=-1) > 0).sum())
-        if count:
-            kwargs['loss_reduction'] = 'sum'
-            weighted = {**outputs, 'loss': float(outputs['loss']) * count, 'num_tokens': count}
-            super().accumulate(inputs, weighted, **kwargs)
+        count = (inputs['labels'].sum(dim=-1) > 0).sum()
+        kwargs['loss_reduction'] = 'sum'
+        weighted = {**outputs, 'loss': outputs['loss'] * count, 'num_tokens': count}
+        super().accumulate(inputs, weighted, **kwargs)
 
 
 class DecisionScoringMetric(Metric):
@@ -38,9 +37,8 @@ class DecisionScoringMetric(Metric):
     def __init__(self, device_mesh, process_group, ece_bins: int = ECE_BINS, **kwargs):
         super().__init__(device_mesh, process_group, **kwargs)
         self.ece_bins = int(ece_bins)
-        self.correct: List[float] = []  # per-question 0/1
-        self.confidences: List[float] = []  # per-question top confidence
-        self.record_flags: List[float] = []  # per-record all-correct 0/1
+        self._scores: List[torch.Tensor] = []
+        self._counts: List[torch.Tensor] = []
 
     # -- accumulation ---------------------------------------------------------
 
@@ -68,38 +66,39 @@ class DecisionScoringMetric(Metric):
         if isinstance(labels, torch.Tensor):
             labels = labels.to(device=logits.device)
         target = labels.argmax(dim=-1) if labels.dim() > 1 else labels
+        labeled = labels.sum(dim=-1) > 0 if labels.dim() > 1 else torch.ones_like(target, dtype=torch.bool)
         correct = preds == target
         probs = masked_softmax(logits, option_mask)
         conf = probs.max(dim=-1).values
 
-        self.correct.extend(correct.float().tolist())
-        self.confidences.extend(conf.float().tolist())
-
+        # Read the per-question results back once per reporting window, outside the pack loop.
+        self._scores.append(torch.stack((correct.float(), conf.detach().float(), labeled.float())))
         counts = outputs.get('counts')
-        if counts is not None:
-            counts_list = counts.tolist() if isinstance(counts, torch.Tensor) else [int(c) for c in counts]
-            offset = 0
-            for n in counts_list:
-                n = int(n)
-                if n > 0:
-                    self.record_flags.append(float(correct[offset:offset + n].all()))
-                offset += n
-        else:
-            self.record_flags.extend(correct.float().tolist())
-
-    # -- reporting ------------------------------------------------------------
+        if counts is None:
+            counts = torch.ones(len(correct), dtype=torch.long)
+        self._counts.append(torch.as_tensor(counts))
 
     def reset(self):
-        self.correct = []
-        self.confidences = []
-        self.record_flags = []
+        self._scores.clear()
+        self._counts.clear()
 
     def calculate(self):
-        local_results: List[Dict[str, Any]] = [{
-            'correct': self.correct,
-            'confidences': self.confidences,
-            'record_flags': self.record_flags,
-        }]
+        correct, confidences = [], []
+        record_flags = []
+        if self._scores:
+            hits, conf, labeled = torch.cat(self._scores, dim=1).tolist()
+            # Keep the original record boundaries until unlabeled questions have been excluded.
+            offset = 0
+            for n in torch.cat(self._counts).tolist():
+                start = len(correct)
+                for i in range(offset, offset + n):
+                    if labeled[i]:
+                        correct.append(hits[i])
+                        confidences.append(conf[i])
+                if len(correct) > start:
+                    record_flags.append(float(all(correct[start:])))
+                offset += n
+        local_results = [dict(correct=correct, confidences=confidences, record_flags=record_flags)]
         all_results = self.gather_results(local_results)
         correct = [c for r in all_results for c in r['correct']]
         confidences = [c for r in all_results for c in r['confidences']]

@@ -195,9 +195,7 @@ DEV_ONLY_TEMPLATES = {
 #: first: a legacy-only name absent from this whitelist still fails, which keeps the coverage honest.
 #: The relation is a subset, not equality -- a registered family may be missing from legacy entirely
 #: on some builds (released wheels lag the repo), and that is not a coverage gap.
-LEGACY_ONLY_TEMPLATES = {
-    'd3': 'D3-Flash decision readout is v4-only for now; the v4 docs route it with USE_SWIFT_V5=0',
-}
+LEGACY_ONLY_TEMPLATES = {}
 
 
 def test_dev_registry_covers_every_legacy_template():

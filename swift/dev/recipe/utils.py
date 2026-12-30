@@ -12,6 +12,7 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.recipe.batching import eval_batches
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import collect  # noqa: F401 -- the recipes import it from here
 
@@ -2452,9 +2453,7 @@ def evaluate_loss(
 
     group: list = []
     consumed = 0
-    for index, batch in enumerate(eval_dataloader):
-        if eval_iters > 0 and index >= eval_iters:
-            break
+    for batch in eval_batches(eval_dataloader, eval_iters):
         group.extend(batch)
         consumed += 1
         if consumed == eval_group_size:

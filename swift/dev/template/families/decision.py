@@ -611,7 +611,7 @@ class Thx02Template(DecisionBatchMixin, Qwen3_5Template):
     """THX-02 joint inline-readout template"""
 
     supported_task_types = frozenset({'decision'})
-    support_padding_free = False
+    support_padding_free = True
 
     def _thx02_text(self, value: Any) -> str:
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
@@ -661,9 +661,6 @@ class Thx02Template(DecisionBatchMixin, Qwen3_5Template):
         return [criteria.get('false') or 'No / false', criteria.get('true') or 'Yes / true']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
-        if self.padding_free:
-            raise NotImplementedError('THX-02 reads every question bidirectionally inside its own sequence; '
-                                      'packing / padding_free would let records attend to each other.')
         from swift.dev.model.decision_head import QUESTION_TYPES
 
         state, questions = self._thx02_fields(inputs)
@@ -739,7 +736,7 @@ class H2OTemplate(Thx02Template):
     """H2O single-question readout template, byte-compatible with the released h2o_lightning_shim.py.
 
     The head reads the last hidden state of the final prompt token (the `Answer:` prefill),
-    so records are never truncated and packing is not supported.
+    so records are never truncated.
     """
 
     @staticmethod
@@ -748,8 +745,6 @@ class H2OTemplate(Thx02Template):
         return value if isinstance(value, str) else json.dumps(value, indent=1)
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
-        if self.padding_free:
-            raise NotImplementedError('H2O reads one question per sequence; packing/padding_free is not supported.')
         from swift.dev.model.decision_head import QUESTION_TYPES
 
         extra = inputs.extra_kwargs
@@ -1030,11 +1025,11 @@ class D3Template(DecisionBatchMixin, Qwen3_5Template):
     """D3 single-question readout template, byte-compatible with the release's d3_format.py.
 
     The head reads the last hidden state of the final prompt token under left padding, so
-    records are never truncated and packing is not supported.
+    records are never truncated.
     """
 
     supported_task_types = frozenset({'decision'})
-    support_padding_free = False
+    support_padding_free = True
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         # Reject before the base template opens media or routes to a generation-only backend.
@@ -1049,9 +1044,9 @@ class D3Template(DecisionBatchMixin, Qwen3_5Template):
         super()._preprocess_inputs(inputs)
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
-        if self.padding_free or self.packing or self.sequence_parallel_size > 1 or self.use_megatron:
-            raise ValueError('D3 does not support packing, padding-free, sequence parallelism or Megatron.')
-        if self.padding_side != 'left':
+        if self.sequence_parallel_size > 1 or self.use_megatron:
+            raise ValueError('D3 does not support sequence parallelism or Megatron.')
+        if not self.padding_free and self.padding_side != 'left':
             raise ValueError('D3 requires padding_side=left.')
 
         extra = inputs.extra_kwargs

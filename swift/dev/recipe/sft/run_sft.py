@@ -5,6 +5,7 @@ from twinkle.processor.tasks import get_task_spec
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.recipe.batching import eval_batches
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.supervised import run_supervised
@@ -32,17 +33,18 @@ def _require_task_type(recipe: str, model_config: 'ModelConfig', task: str) -> N
     model_config.task_type = resolved
 
 
-def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
+def _supervised_micro_kwargs(task: str, *, packed_decision: bool = False) -> Callable[..., Dict[str, Any]]:
     """The forward-kwargs factory the training loop and the val-loss eval share.
 
-    Passes ``inputs`` plus the forward ``task``; ``micro_batch_size=None`` submits the whole unit
-    as one forward, whether a task needs that is read from twinkle's task registry
-    (``TaskSpec.micro_batchable``).
+    The registry controls sample-level splitting. Packed decision training schedules whole packs instead.
     """
 
     def micro_step_kwargs(unit, *, micro_batch_size: Optional[int]):
         kwargs = {'inputs': unit, 'task': task, 'gradient_accumulation_steps': 1}
-        if micro_batch_size is not None and get_task_spec(task).micro_batchable:
+        # Training plans the outer pack list before the processor flattens records. Eval forwards the full local batch.
+        if micro_batch_size is not None and packed_decision:
+            kwargs['micro_batch_size'] = 1
+        elif micro_batch_size is not None and get_task_spec(task).micro_batchable:
             kwargs['micro_batch_size'] = micro_batch_size
         return kwargs
 
@@ -408,7 +410,7 @@ def run_decision(
         configure_metric=configure_decision_metric,
         output_dir=output_dir,
     )
-    micro_step_fn = _supervised_micro_kwargs(cluster.forward_task)
+    micro_step_fn = _supervised_micro_kwargs(cluster.forward_task, packed_decision=dataset_config.packing)
 
     def wire(handler) -> None:
         _bind_temperature_calibration(handler, cluster.template, cluster.model, cluster.eval_dataloader, micro_step_fn,
@@ -433,13 +435,9 @@ def _bind_temperature_calibration(handler, template, model, eval_dataloader, mic
     if not targets or eval_dataloader is None:
         return
 
-    def eval_batches():
+    def calibration_batches():
         try:
-            for index, batch in enumerate(eval_dataloader):
-                if eval_iters > 0 and index >= eval_iters:
-                    break
-                # Decision-only callback: whole-batch forward_only -- readout tasks cannot be
-                # split at sample level, so len(batch) micro-batching would trip the readout guard.
+            for batch in eval_batches(eval_dataloader, eval_iters):
                 outputs = model.forward_only(**micro_step_fn(batch, micro_batch_size=None), return_logits=True)
                 flat_batch = [row for item in batch for row in (item if isinstance(item, (list, tuple)) else [item])]
                 rows = [{k: v for k, v in feat.items() if v is not None} for feat in flat_batch]
@@ -452,7 +450,7 @@ def _bind_temperature_calibration(handler, template, model, eval_dataloader, mic
                 pass
 
     for callback in targets:
-        callback.bind(model, eval_batches)
+        callback.bind(model, calibration_batches)
 
 
 def _bind_decision_checkpoint(handler, model, save_weights: bool) -> None:

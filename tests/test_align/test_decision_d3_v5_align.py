@@ -171,12 +171,11 @@ def test_head_meta_contract_rejections():
     head(torch.randn(1, 6, 8), None, ok)
     with pytest.raises(ValueError, match='left padding'):
         head(torch.randn(1, 6, 8), None, {**ok, 'left_padding': False})
-    with pytest.raises(ValueError, match='one question per sequence'):
-        head(torch.randn(2, 6, 8), None, ok)
-    with pytest.raises(ValueError, match='invalid sequence length or option count'):
-        head(torch.randn(1, 6, 8), None, {**ok, 'n_options': [300]})
-    with pytest.raises(ValueError, match='invalid sequence length or option count'):
-        head(torch.randn(1, 6, 8), None, {**ok, 'seq_lens': [0]})
+    two_questions = dict(ok, record_index=[0, 0], counts=[2], n_options=[2, 2], kinds=[0, 0])
+    with pytest.raises(ValueError, match='one question per record'):
+        head(torch.randn(1, 6, 8), None, two_questions)
+    with pytest.raises(ValueError, match='option count'):
+        head(torch.randn(1, 6, 8), None, {**ok, 'n_options': [D3_NUM_CODES + 1]})
     with pytest.raises(ValueError, match='remain FP32'):
         head.readout.to(torch.bfloat16)
         head(torch.randn(1, 6, 8), None, ok)
@@ -332,7 +331,6 @@ def test_d3_template_registry_and_capability():
     assert MLLMTemplateType.d3 == 'd3'
     meta = get_template_meta(LoaderModelInfo(model_type='d3', model_dir='', template='d3'), None, 'd3')
     assert meta.template_cls is D3Template
-    assert D3Template.support_padding_free is False
     assert 'decision' in D3Template.supported_task_types
 
 

@@ -20,8 +20,7 @@ def _labeled_rows(target: torch.Tensor) -> torch.Tensor:
 
 
 def _labeled_mean(per_row: torch.Tensor, labeled: torch.Tensor) -> torch.Tensor:
-    total = int(labeled.sum())
-    return per_row.sum() / total if total else per_row.sum()
+    return per_row.masked_fill(~labeled, 0).sum() / labeled.sum().clamp_min(1)
 
 
 def _rps_score_term(outputs: ModelOutput, target: torch.Tensor, option_mask: torch.Tensor, *,
@@ -30,8 +29,6 @@ def _rps_score_term(outputs: ModelOutput, target: torch.Tensor, option_mask: tor
     if kinds is None:
         return None
     score_mask = kinds == QUESTION_TYPES['score']
-    if not bool(score_mask.any()):
-        return None
     probs = masked_softmax(outputs['logits'], option_mask)
     gap2 = (probs.cumsum(dim=-1) - target.cumsum(dim=-1)).pow(2)
     if normalized:
@@ -42,7 +39,7 @@ def _rps_score_term(outputs: ModelOutput, target: torch.Tensor, option_mask: tor
         per_row = gap2.sum(dim=-1)
     # Exclude unlabeled questions (all-zero target rows) from both the numerator and denominator.
     labeled = _labeled_rows(target)
-    return _labeled_mean(per_row[score_mask & labeled], labeled)
+    return _labeled_mean(per_row.masked_fill(~score_mask, 0), labeled)
 
 
 @register_loss('scoring')
@@ -67,12 +64,7 @@ class ScoringLoss(Loss):
 
         # Unlabeled questions arrive as all-zero target rows (mixed-gold batches keep them for the
         # forward pass); they carry no training signal, so mask them out of the CE mean.
-        labeled = _labeled_rows(target)
-        if bool(labeled.any()):
-            per_question = self._masked_soft_ce(logits, option_mask, target)[labeled]  # [n_labeled]
-            loss = _labeled_mean(per_question, labeled)
-        else:  # a fully unlabeled batch contributes zero loss
-            loss = logits.sum() * 0.0
+        loss = _labeled_mean(self._masked_soft_ce(logits, option_mask, target), _labeled_rows(target))
         extra = self._extra_loss(outputs, target, option_mask)
         if extra is not None:
             loss = loss + extra
@@ -89,8 +81,14 @@ class ScoringLoss(Loss):
         return mask
 
     def micro_batch_scale(self, inputs, indices) -> float:
-        # Per-question mean reduction: the scale is the fraction of the batch's questions kept.
-        return len(indices) / len(inputs)
+        if len(indices) == len(inputs):
+            return 1.0
+        if not isinstance(inputs[0], (list, tuple)):
+            return len(indices) / len(inputs)
+        # Twinkle plans complete packs before collation. Preserve the rank-local mean over labeled questions.
+        counts = [sum(row['decision_meta']['num_labeled_questions'] for row in pack) for pack in inputs]
+        total = sum(counts)
+        return sum(counts[i] for i in indices) / total if total else len(indices) / len(inputs)
 
     def _masked_soft_ce(self, logits: torch.Tensor, option_mask: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Per-question CE: softmax over real options only, scored against the target dist"""
@@ -159,7 +157,7 @@ class SmoothBrierLoss(ScoringLoss):
         n_real = option_mask.sum(dim=-1).clamp(min=1).to(diff2.dtype)
         per_question_brier = diff2.sum(dim=-1) / n_real
         labeled = _labeled_rows(target)
-        return self.brier_weight * _labeled_mean(per_question_brier[labeled], labeled)
+        return self.brier_weight * _labeled_mean(per_question_brier, labeled)
 
 
 @register_loss('ce_rps')
