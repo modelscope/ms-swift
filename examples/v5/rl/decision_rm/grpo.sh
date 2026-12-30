@@ -19,6 +19,10 @@
 # The RM's cards are its own: --orm_parallel_spec sizes that group independently of the policy.
 export USE_SWIFT_V5=1
 RM_MODEL=${RM_MODEL:-Qwen/Qwen3.5-4B}
+# train.sh builds the head under generic_decision, which declares no models/architectures and so is
+# never auto-matched: without --orm_model_type the RM loads as its plain causal-LM family, carries no
+# task_head, and the first forward_only refuses the decision readout.
+RM_MODEL_TYPE=${RM_MODEL_TYPE:-generic_decision}
 RM_ADAPTER=${RM_ADAPTER:-$(find output/decision_rm -type d -name 'checkpoint-*' 2>/dev/null | sort -V | tail -1)}
 : "${RM_ADAPTER:?no RM checkpoint found under output/decision_rm -- run train.sh first, or set RM_ADAPTER}"
 
@@ -33,6 +37,7 @@ swift rl \
     --external_plugins rm_template.py \
     --orm "$RM_MODEL" \
     --orm_adapters "$RM_ADAPTER" \
+    --orm_model_type "$RM_MODEL_TYPE" \
     --orm_task_type decision \
     --orm_template decision_rm \
     --orm_parallel_spec dp1 \

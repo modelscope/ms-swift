@@ -372,7 +372,13 @@ def resolve_reward_model(value: Optional[str],
                              'model or an http(s) endpoint.')
         return RewardSpec('generative_reuse', model_id=sampler_model, adapter=adapter, task_type='causal_lm')
     if is_api_endpoint(value):
-        return RewardSpec('api', model_id=value, adapter=adapter)
+        # The endpoint owns its weights, so a local LoRA has nothing to mount on; ApiJudgeReward never
+        # reads spec.adapter, and accepting it would silently drop a slot the user asked to be scored.
+        if adapter is not None:
+            raise ValueError(f'adapter {adapter!r} is attached to the api judge endpoint {value!r}: the endpoint '
+                             'serves its own weights, so a local LoRA cannot be mounted on it. Drop the adapter '
+                             'for that slot, or point the slot at a local model id.')
+        return RewardSpec('api', model_id=value)
     from swift.dev.model.loader import resolve_model_info
 
     # A forced seq_cls carries num_labels=1 by definition (one score head); resolve_model_info
