@@ -9,10 +9,14 @@ if TYPE_CHECKING:
     from swift.dev.reward.scorer import RewardSpec
 
 
-def _generative_worker(judge_sampler: Any, spec: 'RewardSpec', judge_template: Optional[str],
-                       worker_group: Optional[str], instance_id: str) -> Any:
+def _generative_worker(judge_sampler: Any,
+                       spec: 'RewardSpec',
+                       judge_template: Optional[str],
+                       worker_group: Optional[str],
+                       instance_id: str,
+                       parse_fn: Optional[Any] = None) -> Any:
     """A LLM-as-judge scorer over ``judge_sampler``: the built-in judge prompt (or ``judge_template``), the
-    ``Reward: <score>`` parser, and the slot's LoRA as the routing key."""
+    ``Reward: <score>`` parser (or the channel's ``parse_fn``), and the slot's LoRA as the routing key."""
     import functools
     from twinkle.reward import GenerativeWorker
 
@@ -23,7 +27,7 @@ def _generative_worker(judge_sampler: Any, spec: 'RewardSpec', judge_template: O
     return GenerativeWorker(
         judge_sampler,
         functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
-        parse_judge_score,
+        parse_fn or parse_judge_score,
         sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
         adapter_path=spec.adapter,
         remote_group=worker_group,
@@ -42,15 +46,18 @@ def build_reward_model(spec: 'RewardSpec',
                        remote_group: Optional[str] = None,
                        worker_group: Optional[str] = None,
                        judge_template: Optional[str] = None,
+                       judge_model: Optional[str] = None,
                        quantize_config: Optional['QuantizeConfig'] = None,
+                       parse_fn: Optional[Any] = None,
                        instance_id: str = '') -> Any:
     """One resolved reward spec -> ONE scorer worker (``worker(trajectories) -> scores``).
 
     ``scalar`` builds the frozen seq-cls model wrapped in a ``FunctionWorker``; judge kinds become
     a ``GenerativeWorker`` over the sampler (``generative_reuse``) or their own judge engine
-    (``generative_independent``); ``api`` wraps :class:`ApiJudgeReward`. The worker sits on
-    ``worker_group`` (a CPU group). Rule scorers are wrapped by ``resolve_reward_scorers``, not
-    here. ``instance_id`` distinguishes workers built from the same call site in a loop.
+    (``generative_independent``); ``api`` wraps :class:`ApiJudgeReward` over ``judge_model`` (the name
+    the endpoint serves). The worker sits on ``worker_group`` (a CPU group). Rule scorers are wrapped
+    by ``resolve_reward_scorers``, not here. ``instance_id`` distinguishes workers built from the same
+    call site in a loop.
     """
     from twinkle.reward import FunctionWorker
 
@@ -58,7 +65,11 @@ def build_reward_model(spec: 'RewardSpec',
         from swift.dev.reward.scorer import ApiJudgeReward
 
         return FunctionWorker(
-            ApiJudgeReward(spec.model_id, model=(engine_args or {}).get('model'), judge_template=judge_template),
+            ApiJudgeReward(
+                spec.model_id,
+                model=judge_model or (engine_args or {}).get('model'),
+                judge_template=judge_template,
+                parse_fn=parse_fn),
             remote_group=worker_group,
             instance_id=instance_id)
 
@@ -68,14 +79,14 @@ def build_reward_model(spec: 'RewardSpec',
             judge_sampler = _build_judge_sampler(spec, model_config, template_config, backend,
                                                  _shaped_engine_args(backend, rollout_config, engine_args),
                                                  distributed_config, quantize_config, remote_group)
-        return _generative_worker(judge_sampler, spec, judge_template, worker_group, instance_id)
+        return _generative_worker(judge_sampler, spec, judge_template, worker_group, instance_id, parse_fn)
 
     from swift.dev.reward.scorer import RewardModel
 
     frozen, template = _build_frozen_reward_model(
         spec, model_config, template_config, distributed_config=distributed_config, remote_group=remote_group)
     return FunctionWorker(
-        RewardModel(frozen, template, display_name=spec.display_name),
+        RewardModel(frozen, template, display_name=spec.display_name, task=spec.task_type or 'seq_cls'),
         remote_group=worker_group,
         instance_id=instance_id)
 
@@ -266,14 +277,19 @@ def _build_scalar_tenants_remote(specs, model_config, template_config, distribut
         # path); the remote base template is built from base_config, and a group shares one base/template.
         scorers.append(
             FunctionWorker(
-                RewardModel(reward_model, template, display_name=spec.display_name, adapter_name=tenant_key),
+                RewardModel(
+                    reward_model,
+                    template,
+                    display_name=spec.display_name,
+                    adapter_name=tenant_key,
+                    task=spec.task_type or 'seq_cls'),
                 remote_group=worker_group,
                 instance_id=f'{instance_prefix}{index}'))
     return scorers
 
 
 def _build_judge_tenants(specs, model_config, template_config, backend, engine_args, distributed_config,
-                         quantize_config, remote_group, worker_group, judge_template, instance_prefix):
+                         quantize_config, remote_group, worker_group, judge_template, instance_prefix, parse_fn):
     """One judge engine loading every slot's LoRA (``_enable_lora`` sizes ``max_loras`` for the list); a
     ``GenerativeWorker`` per slot routes its generation by ``adapter_path``."""
     judge_sampler = _build_judge_sampler(
@@ -289,7 +305,8 @@ def _build_judge_tenants(specs, model_config, template_config, backend, engine_a
     scorers = []
     for index, spec in enumerate(specs):
         scorers.append(
-            _generative_worker(judge_sampler, spec, judge_template, worker_group, f'{instance_prefix}{index}'))
+            _generative_worker(judge_sampler, spec, judge_template, worker_group, f'{instance_prefix}{index}',
+                               parse_fn))
     return scorers
 
 
@@ -298,8 +315,11 @@ def build_reward_group(specs, *, remote_group, worker_group, instance_prefix, **
 
     A single spec keeps the per-spec :func:`build_reward_model`. Multiple scalar specs on ``remote`` build
     one frozen model with a head slot per adapter; multiple ``generative_independent`` specs build one judge
-    engine carrying all LoRA adapters. Local scalar and ``generative_reuse`` multi-adapter are refused --
-    their engines attach one adapter today, and silently building N base copies would defeat the merge.
+    engine carrying all LoRA adapters. Local scalar multi-adapter is refused -- the local frozen forward
+    attaches one adapter today, and silently building N base copies would defeat the merge.
+
+    Only GPU-resident kinds reach here (:func:`merge_groups` groups those alone); a sampler-reusing
+    judge or an api endpoint is built per spec by the caller, over the engine it rides.
     """
     if len(specs) == 1:
         return [
@@ -323,11 +343,7 @@ def build_reward_group(specs, *, remote_group, worker_group, instance_prefix, **
         return _build_judge_tenants(specs, build_kwargs['model_config'], build_kwargs['template_config'],
                                     build_kwargs['backend'], build_kwargs.get('engine_args'), distributed_config,
                                     build_kwargs.get('quantize_config'), remote_group, worker_group,
-                                    build_kwargs.get('judge_template'), instance_prefix)
-    if kind == 'generative_reuse':
-        raise ValueError(f'{len(specs)} generative-reuse judges on base {specs[0].model_id!r} are not wired: the '
-                         'policy sampler carries only its own adapter today. Use a generative_independent judge '
-                         '(its own engine) or a scalar RM for multi-adapter reward.')
+                                    build_kwargs.get('judge_template'), instance_prefix, build_kwargs.get('parse_fn'))
     return [
         build_reward_model(
             spec,

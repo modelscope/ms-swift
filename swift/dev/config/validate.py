@@ -54,6 +54,7 @@ def validate_configs(
         rollout_config=rollout_config,
         reward_config=reward_config,
         checkpoint_config=checkpoint_config,
+        model_config=model_config,
     )
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
@@ -205,6 +206,7 @@ def _check_remote_mode(
     rollout_config: Optional['RolloutConfig'] = None,
     reward_config: Optional['RewardConfig'] = None,
     checkpoint_config: Optional['CheckpointConfig'] = None,
+    model_config: Optional['ModelConfig'] = None,
 ) -> None:
     """mode='remote' preconditions: a server to talk to, and a path the client port covers.
 
@@ -279,8 +281,9 @@ def _check_remote_mode(
             'served LoRA / task-head initialization runs on the server and is not pinned by it, so two '
             'runs can start from different adapter weights.', train_config.seed)
     # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
-    # the client's forward_only needs a training handle the frozen build never creates.
-    _check_remote_frozen_reward(reward_config)
+    # the client's forward_only needs a training handle the frozen build never creates. A judge on
+    # its OWN base cannot be placed at all: the client owns no devices.
+    _check_remote_reward(reward_config, model_config, rollout_config)
     # backend under remote names the SERVER-side model app's engine (hf or megatron): both legal,
     # configure_optimizer's branches are descriptions that cross HTTP.
     if has_adapter(tuner_config) and tuner_config.tuner != 'lora':
@@ -332,19 +335,30 @@ def _check_remote_mode(
                          'model. Use --tuner lora, or run mode=local/ray.')
 
 
-def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None:
-    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote.
+def _check_remote_reward(reward_config: Optional['RewardConfig'],
+                         model_config: Optional['ModelConfig'] = None,
+                         rollout_config: Optional['RolloutConfig'] = None) -> None:
+    """Refuse the reward shapes a remote client cannot place or score.
 
-    An adapter-less frozen RM is a remote handle with NO training, and ``RewardModel.score`` ->
-    ``forward_only`` requires a training handle, so it dies in the client. Scalar-ness is read
-    through the slot's explicit ``{channel}_task_type`` or the registry family chain (no checkpoint
-    IO); rule-only channels, sampler-reuse/API/generative judges never reach forward_only, and an
-    id whose head only the checkpoint config knows stays accepted.
+    Two shapes, both read through the slot's explicit ``{channel}_task_type`` or the registry family
+    chain (no checkpoint IO):
+
+    - A judge on its OWN base (``generative_independent``) needs an engine of its own, and the client
+      owns no devices: ``initialize_rl_devices`` returns before any DeviceGroup exists under remote.
+      The served form of that judge is an http(s) endpoint (the ``api`` kind).
+    - An adapter-less frozen SCALAR RM is a remote handle with NO training, and ``RewardModel.score``
+      -> ``forward_only`` requires a training handle, so it dies in the client.
+
+    Rule-only channels, sampler-reuse judges and API endpoints are accepted; an id whose head only
+    the checkpoint config knows stays accepted (the family chain cannot decide it).
     """
     if reward_config is None:
         return
-    from swift.dev.reward.scorer import SCALAR_TASK_TYPES, split_channel
+    from swift.dev.reward.scorer import (GENERATIVE_TASK_TYPES, SCALAR_TASK_TYPES, is_api_endpoint, reuses_sampler,
+                                         split_channel)
 
+    sampler_model = getattr(model_config, 'model', None)
+    backend = getattr(rollout_config, 'rollout_sampler', 'vllm')
     for channel in ('orm', 'prm'):
         _, model_ids = split_channel(list(getattr(reward_config, channel) or []))
         if not model_ids:
@@ -353,11 +367,9 @@ def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None
         task_types = getattr(reward_config, f'{channel}_task_type') or []
         model_types = getattr(reward_config, f'{channel}_model_type') or []
         for index, model_id in enumerate(model_ids):
-            if not isinstance(model_id, str) or model_id.startswith(('http://', 'https://')):
+            if not isinstance(model_id, str) or is_api_endpoint(model_id):
                 continue  # an API judge scores over HTTP, never through a served forward
             adapter = adapters[index] if index < len(adapters) else None
-            if adapter:
-                continue  # the working path: the frozen LoRA creates the training handle
             task_type = task_types[index] if index < len(task_types) else None
             if task_type is None:
                 from swift.dev.model.loader import family_task_type, resolve_loader_cls
@@ -368,6 +380,17 @@ def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None
                 except Exception:  # noqa: BLE001 -- an unresolvable family leaves the head undecidable
                     loader_cls = None
                 task_type = family_task_type(loader_cls)
+            # Checked before the adapter escape below: a judge LoRA on ANOTHER base still needs its
+            # own engine, which no remote client can place.
+            if task_type in GENERATIVE_TASK_TYPES and not reuses_sampler(model_id, sampler_model, backend):
+                raise ValueError(f'--mode remote does not support the generative judge {model_id!r} on --{channel}: '
+                                 'a judge on its own base needs an engine of its own, and the remote client owns no '
+                                 'devices (the server owns the trainer and the policy sampler). Serve that judge '
+                                 f'and point --{channel} at its http(s) endpoint with --judge_model <served name>, '
+                                 f'or reuse the policy model as the judge (--{channel} {sampler_model!r} with '
+                                 f'--{channel}_adapters), or run mode=ray.')
+            if adapter:
+                continue  # the working path: the frozen LoRA creates the training handle
             if task_type in SCALAR_TASK_TYPES:
                 raise ValueError(f'--mode remote does not support the frozen adapter-less reward model {model_id!r} '
                                  f'on --{channel} (task_type={task_type!r}): the served scalar scorer runs '

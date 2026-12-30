@@ -361,7 +361,8 @@ def run_rft(
         configs,
         output_dir=output_dir,
         prompt_rows=prompt_rows,
-        group_requests=lambda: rft_group_requests(reward_config),
+        group_requests=lambda: rft_group_requests(
+            reward_config, sampler_model=model_config.model, backend=rollout_config.rollout_sampler),
     )
     num_samples = rl_config.rft_num_samples or rl_config.num_generations
     if num_samples < 1:

@@ -102,6 +102,7 @@ class Inferencer(Recipe):
         # transformers>=5.2 pulls kernel repos from the Hub during a kernelized load; route them
         # through ModelScope (USE_HF=1 keeps the original HF source).
         from swift.dev.patch.transformers_hub_kernels import TransformersHubKernelPatch
+        from swift.dev.reward.scorer import resolve_reward_channel, reuse_judge_adapters
 
         apply_patch(None, TransformersHubKernelPatch())
 
@@ -139,12 +140,9 @@ class Inferencer(Recipe):
 
         # Resolve reward channels BEFORE twinkle init and the sampler build: a model spec decides
         # an RM's DeviceGroup (declared at init) and a reuse judge's reward LoRA in the engine.
-        orm_plan = _resolve_channel(reward_config, 'orm', model_config.model, self.backend)
-        prm_plan = _resolve_channel(reward_config, 'prm', model_config.model, self.backend)
-        reuse_adapters = [
-            spec.adapter for plan in (orm_plan, prm_plan) for spec in plan.specs
-            if spec.kind == 'generative_reuse' and spec.adapter
-        ]
+        orm_plan = resolve_reward_channel(reward_config, 'orm', model_config.model, self.backend)
+        prm_plan = resolve_reward_channel(reward_config, 'prm', model_config.model, self.backend)
+        reuse_adapters = reuse_judge_adapters(reward_config, model_config, self.backend)
         if self.backend == 'openai' and any(spec.kind == 'generative_reuse' for plan in (orm_plan, prm_plan)
                                             for spec in plan.specs):
             # A judge reusing the sampler scores through a reward LoRA resident in the engine; a served
@@ -728,30 +726,6 @@ class Inferencer(Recipe):
         return scores
 
 
-def _resolve_channel(reward_config: Optional['RewardConfig'], channel: str, sampler_model: Optional[str],
-                     backend: str) -> Any:
-    """One merged ``--orm`` / ``--prm`` list resolved into an ordered ChannelPlan.
-
-    A None RewardConfig means "no reward channel at all": every field reads as its empty default.
-    """
-    from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
-
-    return resolve_channel(
-        list(getattr(reward_config, channel, None) or []),
-        ChannelCompanions(
-            adapters=getattr(reward_config, f'{channel}_adapters', None),
-            model_types=getattr(reward_config, f'{channel}_model_type', None),
-            task_types=getattr(reward_config, f'{channel}_task_type', None),
-            model_revisions=getattr(reward_config, f'{channel}_model_revision', None),
-            template_names=getattr(reward_config, f'{channel}_template', None),
-            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec', None),
-        ),
-        channel=channel,
-        sampler_model=sampler_model,
-        backend=backend,
-    )
-
-
 def _sampler_mesh_config(distributed_config: 'DistributedConfig',
                          sampler_world_size: Optional[int]) -> 'DistributedConfig':
     """The DistributedConfig the sampler mesh is built from: one rank per sampler worker.
@@ -890,7 +864,7 @@ def _build_scorers(
     from swift.dev.builder import build_reward_group, build_reward_model
     from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import RESIDENT_KINDS, merge_groups
+    from swift.dev.reward.scorer import RESIDENT_KINDS, judge_parse_fn, merge_groups
 
     ray = distributed_config.mode == 'ray'
     dist = distributed_config
@@ -909,7 +883,9 @@ def _build_scorers(
             sampler=sampler,
             engine_args=engine_args,
             judge_template=getattr(reward_config, 'judge_template', None),
-            quantize_config=quantize_config)
+            judge_model=getattr(reward_config, 'judge_model', None),
+            quantize_config=quantize_config,
+            parse_fn=judge_parse_fn(reward_config, name))
         # One engine per merge group, in the order _reward_device_groups sized them, so remote_group
         # names the group's device group; a reuse judge or an api endpoint builds per spec.
         group_list = merge_groups(plan.specs)

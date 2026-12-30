@@ -65,6 +65,14 @@ class RewardConfig(Config):
     # str.format judge prompt (prompt=/completion=); generative/api judges only, shared by RL and
     # synthesis so a judge renders verdicts identically wherever it scores.
     judge_template: Optional[str] = None
+    # The model name an http(s) judge endpoint serves (its /chat/completions 'model'). Required for an
+    # --orm/--prm entry that is a URL: the endpoint, not swift, owns the weights and their name.
+    judge_model: Optional[str] = None
+    # How this channel's generative judge verdict is read into a score: a 'reward_parser' plugin name,
+    # class or callable(text) -> float|None. None reads the built-in 'Reward: <score>' convention.
+    # Applies to every generative kind (sampler-reuse, own engine, http endpoint).
+    orm_parser: Optional[Any] = None
+    prm_parser: Optional[Any] = None
 
     # === Reward rule hyperparameters ===
     # Read by the cosine / repetition / soft-length rules off this config (cls(args=config)).

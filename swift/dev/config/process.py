@@ -185,7 +185,7 @@ def process_configs(
         _derive_colocate_sleep_level(rollout_config)
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
-        _derive_vllm_lora(rollout_config, tuner_config, model_config)
+        _derive_vllm_lora(rollout_config, tuner_config, model_config, reward_config)
         _derive_sandbox_rewards(rollout_config, reward_config)
 
 
@@ -864,27 +864,36 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
     rollout_config.sampler_parallel_spec = spec or f'dp{distributed_config.world_size}'
 
 
-def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any],
-                      model_config: 'ModelConfig') -> None:
+def _derive_vllm_lora(rollout_config: 'RolloutConfig',
+                      tuner_config: Optional[Any],
+                      model_config: 'ModelConfig',
+                      reward_config: Optional[Any] = None) -> None:
     """Size vLLM's LoRA slots when the engine owns the adapter.
 
     Two paths reach that state: ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone
     ``--vllm_enable_lora`` flag is retired), and an online-RL policy that publishes its in-process
     adapter over the weight-sync channel. Both need the slot count and max rank before the first
     request, so they are normalized here once; an explicit engine arg always wins.
+
+    A sampler-reusing generative judge wears its OWN reward LoRA in the same engine, so each judge
+    takes a slot beside the policy's and the engine reserves the largest rank across all of them.
     """
     kwargs = rollout_config.vllm_engine_kwargs
-    from swift.dev.builder.sampler import fused_expert_lora_rank, supports_synced_lora
+    from swift.dev.builder.sampler import _max_adapter_rank, fused_expert_lora_rank, supports_synced_lora
+    from swift.dev.reward.scorer import reuse_judge_adapters
     synced = supports_synced_lora(rollout_config.rollout_sampler, tuner_config)
     if not kwargs.get('enable_lora') and not synced:
         return
     if tuner_config is None or getattr(tuner_config, 'tuner', None) != 'lora':
         raise ValueError('vllm_engine_kwargs.enable_lora needs a LoRA tuner (--tuner lora): the engine hosts '
                          'the trained adapter and a full-parameter run has none to load.')
+    judges = reuse_judge_adapters(reward_config, model_config, rollout_config.rollout_sampler)
     if kwargs.get('max_loras') is None:
-        kwargs['max_loras'] = 1
+        kwargs['max_loras'] = 1 + len(judges)
     if kwargs.get('max_lora_rank') is None:
         base = int(tuner_config.lora_rank)
+        if judges:
+            base = max(base, _max_adapter_rank(judges))
         required = fused_expert_lora_rank(model_config, tuner_config.target_modules, base)
         if required > base:
             logger.warning(f'vllm max_lora_rank {base} -> {required}: peft mounts the fused expert projection '

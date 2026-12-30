@@ -1869,12 +1869,18 @@ def build_rl_sampler(
     distributed_config: Optional['DistributedConfig'] = None,
     template_config: Optional['TemplateConfig'] = None,
     tuner_config: Optional['TunerConfig'] = None,
+    adapters: Optional[List[str]] = None,
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
     Colocate pins the sleep/save knob. Under mode='remote' the sampler is an HTTPSampler over the
     server's served engine (no local engine args or replicas); the dev TemplateSpec rebuilds the
     server-side template.
+
+    ``adapters`` are the reward LoRAs of sampler-reusing judges, resident from the engine's first
+    request alongside the synced policy adapter. Under remote they are not loaded here: the judge
+    passes its own ``adapter_path`` per request and the server mounts it, so the served slot needs
+    ``max_loras`` >= number of judges + 1.
     """
     if distributed_config is not None and distributed_config.mode == 'remote':
         if template_config is None:
@@ -1938,7 +1944,8 @@ def build_rl_sampler(
         # The policy trains its adapter in process and publishes it over the weight-sync channel, so
         # the engine has to accept LoRA before its first request; the protocol half of the same
         # decision (merge_and_sync) is taken where the run publishes.
-        enable_synced_lora(sampler_engine_args, backend, tuner_config)
+        enable_synced_lora(
+            sampler_engine_args, backend, tuner_config, extra_adapters=adapters, model_config=model_config)
     if resource_plan is not None:
         return build_sampler(
             model_config,
@@ -1946,6 +1953,7 @@ def build_rl_sampler(
             engine_args=dict(sampler_engine_args),
             device_mesh=DeviceMesh.from_sizes(dp_size=resource_plan.sampler.replica_count),
             template=template,
+            adapters=adapters or None,
             remote_group=SAMPLER_GROUP,
             instance_id='adaptive-sampler',
         )
@@ -1959,6 +1967,7 @@ def build_rl_sampler(
         engine_args=sampler_engine_args,
         device_mesh=DeviceMesh.from_sizes(dp_size=replicas),
         template=template,
+        adapters=adapters or None,
         remote_group=SAMPLER_GROUP,
     )
 
@@ -1978,30 +1987,18 @@ def resolve_reward_scorers(
 ) -> Tuple[List[Any], List[str]]:
     """One reward channel -> ``(scorer workers, metric names)``, one worker per ``--<channel>`` entry.
 
-    Rules become ``FunctionWorker``s; reward MODELs go through ``build_reward_model`` onto their
-    own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated). A PRM model
-    must resolve SCALAR.
+    Rules become ``FunctionWorker``s; a GPU-resident reward MODEL goes through ``build_reward_group``
+    onto its own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated), while a
+    sampler-reusing judge or an api endpoint is built per spec over what it rides. A PRM model must
+    resolve SCALAR.
     """
     from twinkle.reward import FunctionWorker
 
-    from swift.dev.builder.reward import build_reward_group
+    from swift.dev.builder.reward import build_reward_group, build_reward_model
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, merge_groups, resolve_channel
+    from swift.dev.reward.scorer import RESIDENT_KINDS, RewardSpec, judge_parse_fn, merge_groups, resolve_reward_channel
 
-    plan = resolve_channel(
-        list(getattr(reward_config, channel)),
-        ChannelCompanions(
-            adapters=getattr(reward_config, f'{channel}_adapters'),
-            model_types=getattr(reward_config, f'{channel}_model_type'),
-            task_types=getattr(reward_config, f'{channel}_task_type', None),
-            model_revisions=getattr(reward_config, f'{channel}_model_revision'),
-            template_names=getattr(reward_config, f'{channel}_template'),
-            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec'),
-        ),
-        channel=channel,
-        sampler_model=model_config.model,
-        backend=backend,
-    )
+    plan = resolve_reward_channel(reward_config, channel, model_config.model, backend)
     prefix = 'reward' if channel == 'orm' else channel
     for spec in plan.specs:
         if channel == 'prm' and spec.kind != 'scalar':
@@ -2015,11 +2012,13 @@ def resolve_reward_scorers(
         backend=backend,
         sampler=sampler,
         judge_template=reward_config.judge_template,
+        judge_model=reward_config.judge_model,
         quantize_config=quantize_config,
+        parse_fn=judge_parse_fn(reward_config, channel),
     )
     # One merge group per base id (resolve_channel guards a base carries one kind/layout): the group
     # shares ONE engine, its slots register as tenants. Group order matches the resource plan's
-    # channel_slot_groups, so reward_<i> names the same engine here and in policy_group_requests.
+    # reward_group_requests, so reward_<i> names the same engine here and in policy_group_requests.
     scorer_by_spec = {}
     for group_index, group_specs in enumerate(merge_groups(plan.specs)):
         group_scorers = build_reward_group(
@@ -2030,6 +2029,17 @@ def resolve_reward_scorers(
             **build_kwargs)
         for spec, scorer in zip(group_specs, group_scorers):
             scorer_by_spec[id(spec)] = scorer
+    # A reuse judge rides the policy sampler (its LoRA was loaded with the engine) and an api judge
+    # rides an external endpoint: neither keeps weights resident, so neither has a device group of
+    # its own. N reuse adapters are N workers over the ONE sampler, each routing by its adapter.
+    for spec in plan.specs:
+        if spec.kind not in RESIDENT_KINDS:
+            scorer_by_spec[id(spec)] = build_reward_model(
+                spec,
+                remote_group=None,
+                worker_group=worker_group,
+                instance_id=f'{prefix}{len(scorer_by_spec)}',
+                **build_kwargs)
     # Assemble in the typed entries order (rules and expanded model slots interleaved as typed) so the
     # channel weights align positionally with the scorers; instance_id stays unique per ray call site.
     scorers, names = [], []

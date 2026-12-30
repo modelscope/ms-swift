@@ -37,6 +37,7 @@ def _uses_reference(rl: RLConfig) -> bool:
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
+    from swift.dev.config import RolloutConfig
     from swift.dev.reward.scorer import channel_slot_groups
 
     rl, reward = configs.rl, configs.reward
@@ -50,11 +51,28 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         parallel_spec = reference_parallel_spec(configs)
         requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
-    # One engine group per base id (a base's adapters merge into one multi-tenant engine); the group
-    # order matches resolve_reward_scorers, so reward_<i>/prm_<i> name the same engine in both places.
-    for i, (_base, spec) in enumerate(channel_slot_groups(reward.orm, reward.orm_adapters, reward.orm_parallel_spec)):
+    # One engine group per base id that keeps weights resident (a base's adapters merge into one
+    # multi-tenant engine); the group order matches resolve_reward_scorers, so reward_<i>/prm_<i> name
+    # the same engine in both places. A reuse judge / an api endpoint loads no weights and gets none.
+    sampler_model = configs.model.model
+    backend = (configs.rollout or RolloutConfig()).rollout_sampler
+    for i, (_base, spec) in enumerate(
+            channel_slot_groups(
+                reward.orm,
+                reward.orm_adapters,
+                reward.orm_parallel_spec,
+                sampler_model=sampler_model,
+                backend=backend,
+                task_types=reward.orm_task_type)):
         requests.append((f'reward_{i}', spec))
-    for i, (_base, spec) in enumerate(channel_slot_groups(reward.prm, reward.prm_adapters, reward.prm_parallel_spec)):
+    for i, (_base, spec) in enumerate(
+            channel_slot_groups(
+                reward.prm,
+                reward.prm_adapters,
+                reward.prm_parallel_spec,
+                sampler_model=sampler_model,
+                backend=backend,
+                task_types=reward.prm_task_type)):
         requests.append((f'prm_{i}', spec))
     return requests
 
@@ -230,6 +248,7 @@ def build_policy_objects(
     from swift.dev.builder.teacher import build_teacher_cluster
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.reward.prm import build_prm_segment
+    from swift.dev.reward.scorer import reuse_judge_adapters
     from swift.dev.utils.scoring import PrivilegedView
 
     rl, rollout_config, reward = configs.rl, configs.rollout, configs.reward
@@ -283,6 +302,7 @@ def build_policy_objects(
         distributed_config=configs.distributed,
         template_config=configs.template,
         tuner_config=configs.tuner,
+        adapters=reuse_judge_adapters(reward, configs.model, rollout_config.rollout_sampler),
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(

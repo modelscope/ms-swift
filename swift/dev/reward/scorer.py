@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import base64
 import copy
 import os
 import re
@@ -16,8 +17,9 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: Reward-model ``task_type``s that score by a pooling/classification forward (a scalar per candidate).
-SCALAR_TASK_TYPES = frozenset({'seq_cls', 'reranker'})
+#: Reward-model ``task_type``s that score by a forward readout (one scalar per candidate): a
+#: seq_cls/reranker classification head, or a decision (System-1) head over an option set.
+SCALAR_TASK_TYPES = frozenset({'seq_cls', 'reranker', 'decision'})
 #: Reward-model ``task_type``s that are causal_lm-shaped and can be prompted as an LLM-as-judge.
 GENERATIVE_TASK_TYPES = frozenset({'causal_lm', 'generative_reranker'})
 
@@ -42,10 +44,10 @@ DEFAULT_JUDGE_TEMPLATE = (
 class RewardSpec:
     """How one model reward (the ``--orm`` / ``--prm`` model id) will be served.
 
-    ``kind`` is one of ``scalar`` (a seq_cls/reranker RM, scored by forward logits), ``generative_reuse``
-    (a causal_lm judge sharing the sampler's engine), ``generative_independent`` (a judge on its own
-    engine), ``api`` (an http(s) endpoint through an OpenAI-compatible client). ``parallel_spec`` is
-    this model's OWN parallel layout, distinct from the run's.
+    ``kind`` is one of ``scalar`` (a seq_cls/reranker/decision RM, scored by a forward readout),
+    ``generative_reuse`` (a causal_lm judge sharing the sampler's engine), ``generative_independent``
+    (a judge on its own engine), ``api`` (an http(s) endpoint through an OpenAI-compatible client).
+    ``parallel_spec`` is this model's OWN parallel layout, distinct from the run's.
     """
 
     kind: str
@@ -182,24 +184,78 @@ def channel_slot_count(items: List[Any], adapters: Optional[List[str]]) -> int:
     return len(slots)
 
 
+def is_api_endpoint(value: Optional[str]) -> bool:
+    """Whether a channel entry names an external OpenAI-compatible endpoint rather than a checkpoint."""
+    return isinstance(value, str) and value.startswith(('http://', 'https://'))
+
+
+def reuses_sampler(base: Optional[str], sampler_model: Optional[str], backend: str) -> bool:
+    """Whether a slot's base IS the model the run samples with, so a generative judge rides that
+    sampler instead of loading an engine of its own. A backend that loads no local engine has
+    nothing to reuse."""
+    return backend not in {'client', 'no'} and base is not None and base == sampler_model
+
+
+def _classified_slots(items: List[Any], adapters: Optional[List[str]], task_types: Optional[List[str]],
+                      sampler_model: Optional[str], backend: str,
+                      channel: str) -> List[Tuple[Optional[str], Optional[str], bool]]:
+    """``(base, adapter, keeps_weights_resident)`` per slot, decided WITHOUT resolving any checkpoint.
+
+    The one hub-free classifier of slot residency, shared by device planning and engine LoRA sizing.
+    Three shapes load no weights of their own, by the SAME predicates :func:`resolve_reward_model`
+    picks their kind with: an adapter-only slot (the policy sampler is its engine), an http(s)
+    endpoint, and the policy's own base scored generatively. A scalar RM on the policy's base is
+    declared with ``--<channel>_task_type seq_cls`` and stays resident.
+    """
+    slots, _ = _channel_slots(items, adapters, sampler_model, channel)
+    tasks = _align_companion(task_types, len(slots), channel, 'task_type')
+    classified = []
+    for (base, adapter), task in zip(slots, tasks):
+        rides_sampler = base is None or (reuses_sampler(base, sampler_model, backend) and task not in SCALAR_TASK_TYPES)
+        classified.append((base, adapter, not (rides_sampler or is_api_endpoint(base))))
+    return classified
+
+
 def channel_slot_groups(items: List[Any],
                         adapters: Optional[List[str]],
                         parallel_spec: Any,
-                        channel: str = 'channel') -> List[Tuple[Optional[str], Optional[str]]]:
-    """Ordered merge groups for resource planning: one per distinct base id, with its shared layout.
+                        channel: str = 'channel',
+                        sampler_model: Optional[str] = None,
+                        backend: str = 'vllm',
+                        task_types: Optional[List[str]] = None) -> List[Tuple[Optional[str], Optional[str]]]:
+    """Ordered merge groups for resource planning: one per base id that keeps weights resident.
 
     Mirrors :func:`resolve_channel`'s slot construction without resolving model kinds (no hub access),
     so the plan can size one engine group per base before any model is built. ``resolve_channel`` guards
     that a base carries a single kind and a single layout, so grouping by base here matches grouping by
-    (base, kind) there. Adapter-only slots reuse the policy sampler and need no group of their own.
+    (base, kind) there.
     """
-    slots, _ = _channel_slots(items, adapters, None, channel)
-    layouts = aligned_parallel_specs(parallel_spec, len(slots) or 1)
+    classified = _classified_slots(items, adapters, task_types, sampler_model, backend, channel)
+    layouts = aligned_parallel_specs(parallel_spec, len(classified) or 1)
     groups: Dict[Optional[str], Optional[str]] = {}
-    for (base, _adapter), layout in zip(slots, layouts):
-        if base is not None:
+    for (base, _adapter, resident), layout in zip(classified, layouts):
+        if resident:
             groups.setdefault(base, layout)
     return list(groups.items())
+
+
+def reuse_judge_adapters(reward_config: Any, model_config: 'ModelConfig', backend: str) -> List[str]:
+    """The reward LoRAs that ride the SAMPLING engine, across both channels, deduped in order.
+
+    A sampler-reusing judge scores through ``adapter_path``, which selects a LoRA the engine already
+    holds, so the engine must reserve a slot for each before its first request. Decided WITHOUT
+    resolving any checkpoint (:func:`_classified_slots`), so config-time LoRA sizing and the sampler
+    build read the same answer.
+    """
+    paths: List[str] = []
+    for channel in ('orm', 'prm'):
+        slots = _classified_slots(
+            list(getattr(reward_config, channel, None) or []), getattr(reward_config, f'{channel}_adapters', None),
+            getattr(reward_config, f'{channel}_task_type', None), model_config.model, backend, channel)
+        for base, adapter, resident in slots:
+            if not resident and adapter and not is_api_endpoint(base) and adapter not in paths:
+                paths.append(adapter)
+    return paths
 
 
 #: Reward kinds that keep their model resident on a device group of their own.
@@ -210,8 +266,9 @@ def merge_groups(specs: List[RewardSpec]) -> List[List[RewardSpec]]:
     """Split resolved specs into merge groups: one group per base id, in first-appearance order.
 
     ``resolve_channel`` refuses a base carrying two kinds, so every group shares ONE engine (the
-    device-planning counterpart is :func:`channel_slot_groups`). A ``generative_reuse`` judge's base
-    is the policy sampler, which is never grouped.
+    device-planning counterpart is :func:`channel_slot_groups`). A ``generative_reuse`` judge
+    rides the policy sampler and an ``api`` judge rides an external endpoint, so neither keeps
+    weights resident and neither is grouped -- callers build those per spec.
     """
     groups: Dict[Optional[str], List[RewardSpec]] = {}
     for spec in specs:
@@ -314,7 +371,7 @@ def resolve_reward_model(value: Optional[str],
                              'loads no local sampler to reuse. Point the channel at a local generative '
                              'model or an http(s) endpoint.')
         return RewardSpec('generative_reuse', model_id=sampler_model, adapter=adapter, task_type='causal_lm')
-    if value.startswith('http://') or value.startswith('https://'):
+    if is_api_endpoint(value):
         return RewardSpec('api', model_id=value, adapter=adapter)
     from swift.dev.model.loader import resolve_model_info
 
@@ -327,7 +384,7 @@ def resolve_reward_model(value: Optional[str],
         return RewardSpec(
             'scalar', model_id=value, adapter=adapter, task_type=resolved_task, num_labels=model_info.num_labels)
     if resolved_task in GENERATIVE_TASK_TYPES:
-        if local_backend and value == sampler_model:
+        if reuses_sampler(value, sampler_model, backend):
             return RewardSpec('generative_reuse', model_id=value, adapter=adapter, task_type=resolved_task)
         return RewardSpec('generative_independent', model_id=value, adapter=adapter, task_type=resolved_task)
     raise ValueError(f'reward model {value!r} resolved to task_type={resolved_task!r}, which is neither a scalar '
@@ -398,10 +455,45 @@ def _check_merge_groups(specs: List['RewardSpec'], channel: str) -> None:
                              'one mesh; give the group a single layout.')
 
 
+def resolve_reward_channel(reward_config: Any, channel: str, sampler_model: Optional[str], backend: str) -> ChannelPlan:
+    """One ``--orm`` / ``--prm`` channel of a RewardConfig -> its resolved :class:`ChannelPlan`.
+
+    A None RewardConfig means "no reward channel at all": every field reads as its empty default.
+    """
+    return resolve_channel(
+        list(getattr(reward_config, channel, None) or []),
+        ChannelCompanions(
+            adapters=getattr(reward_config, f'{channel}_adapters', None),
+            model_types=getattr(reward_config, f'{channel}_model_type', None),
+            task_types=getattr(reward_config, f'{channel}_task_type', None),
+            model_revisions=getattr(reward_config, f'{channel}_model_revision', None),
+            template_names=getattr(reward_config, f'{channel}_template', None),
+            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec', None),
+        ),
+        channel=channel,
+        sampler_model=sampler_model,
+        backend=backend,
+    )
+
+
+def judge_parse_fn(reward_config: Any, channel: str) -> Any:
+    """The channel's verdict parser: ``--orm_parser`` / ``--prm_parser``, else ``parse_judge_score``.
+
+    A generative judge's score is read out of free text, and the convention is the user's to
+    define; the plugin owns that reading wherever the judge runs (reuse / independent / api).
+    """
+    spec = getattr(reward_config, f'{channel}_parser', None)
+    if spec is None:
+        return parse_judge_score
+    from swift.dev.reward.parser import reward_parser
+    from swift.dev.utils.plugin import PluginRegistry
+    return PluginRegistry.resolve(reward_parser, spec, config=reward_config)
+
+
 class RewardModel:
     """One frozen forward-only model handle: a scalar RM scorer, or a reference/teacher logp scorer.
 
-    ``score`` runs the seq-cls head over message rows (call it from inside a remote boundary, never
+    ``score`` runs this model's readout head over rows (call it from inside a remote boundary, never
     from the driver); ``logps`` runs ``forward_only(output_key='logps')`` over feature refs (TODO
     (swift->twinkle): slice_dp must shard ref-valued list kwargs with the inputs shard).
     ``disable_adapter`` marks a policy-actor owner whose ``logps`` forwards ``disable_lora=True``.
@@ -413,7 +505,8 @@ class RewardModel:
                  *,
                  disable_adapter: bool = False,
                  display_name: Optional[str] = None,
-                 adapter_name: Optional[str] = None):
+                 adapter_name: Optional[str] = None,
+                 task: str = 'seq_cls'):
         self.model = model
         self.template = template
         #: The metric-column label (the RewardSpec's display name); rules carry the registry's.
@@ -422,11 +515,18 @@ class RewardModel:
         #: The multi-tenant routing key: a shared frozen model carries several LoRA tenants, and this
         #: selects which adapter's head scores (None = the model's default group, a single-adapter RM).
         self.adapter_name = adapter_name
+        #: Which readout scores: 'seq_cls'/'reranker' pool a classification head, 'decision' reads an
+        #: option distribution through the template's own record builder and reward fold.
+        self.task = task
 
     def score(self, rows: List[Dict[str, Any]]) -> List[float]:
-        """Score message rows with the scalar head -> one float per row.
+        """Score rows with this model's readout head -> one float per row."""
+        if self.task == 'decision':
+            return self._score_decision(rows)
+        return self._score_classification(rows)
 
-        task='seq_cls' routes both backends through the score head; a row is re-encoded with this
+    def _score_classification(self, rows: List[Dict[str, Any]]) -> List[float]:
+        """task='seq_cls' routes both backends through the score head; a row is re-encoded with this
         model's template from its conversation alone.
         """
         from twinkle.data_format import conversation
@@ -438,9 +538,8 @@ class RewardModel:
         features = [self.template.encode(copy.deepcopy(conversation(row)), intent=INFER) for row in rows]
         # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default
         # loss (cross-entropy) would crash on ``labels=None``; the score is the head's logits alone.
-        tenant = {'adapter_name': self.adapter_name} if self.adapter_name else {}
         outputs = self.model.forward_only(
-            inputs=features, return_logits=True, task='seq_cls', compute_loss=False, **tenant)
+            inputs=features, return_logits=True, task='seq_cls', compute_loss=False, **self._tenant())
         # Under ray, forward_only hands back a LazyCollect Future; materialise BEFORE any tensor
         # conversion (torch.as_tensor probes len(), which fails on a remote 0-d tensor).
         logits = collect(outputs.get('logits'))
@@ -456,6 +555,35 @@ class RewardModel:
             # else reshape(-1) leaks C scores per row.
             logits = torch.softmax(logits.float(), dim=-1)[..., -1]
         return logits.reshape(-1).tolist()
+
+    def _score_decision(self, rows: List[Dict[str, Any]]) -> List[float]:
+        """The decision (System-1) readout: the template builds a question record from each row, the
+        head scores its options, and the template folds that distribution into one reward.
+
+        The row is encoded WHOLE, not through ``conversation()``: a decision template reads
+        ``kinds`` / ``questions`` / ``options``, which the conversation field whitelist drops.
+        """
+        from swift.dev.utils.scoring import collect
+
+        features = [self.template.encode(copy.deepcopy(row), intent=INFER) for row in rows]
+        outputs = collect(
+            self.model.forward_only(
+                inputs=features, return_logits=True, task='decision', compute_loss=False, **self._tenant()))
+        # The WHOLE output is materialised, not just logits: decode_decision also reads option_mask
+        # and counts, which under ray are remote values of their own.
+        preds, _logprobs = self.template.decode_decision(outputs, top_logprobs=1)
+        scores = []
+        for index, record in enumerate(preds):
+            if len(record) != 1:
+                # A decision RM scores one question per candidate; silently taking the first of
+                # several would score a different question than the template's reward fold reads.
+                raise ValueError(f'decision reward row {index} carries {len(record)} questions; a reward '
+                                 'record must ask exactly one (the template reads kinds[0]).')
+            scores.append(self.template.decision_reward(record))
+        return scores
+
+    def _tenant(self) -> Dict[str, Any]:
+        return {'adapter_name': self.adapter_name} if self.adapter_name else {}
 
     #: The reward protocol (``scorer(trajectories)``) a ``FunctionWorker`` calls.
     __call__ = score
@@ -519,11 +647,17 @@ def judge_trajectory(template: str, trajectory: Dict[str, Any]) -> Dict[str, Any
     """The judge's input for one candidate: its trailing assistant turn, under the conversation before it.
 
     ``GenerativeWorker``'s ``prompt_fn`` (bound with ``functools.partial``) and :class:`ApiJudgeReward`
-    both read the candidate this way.
+    both read the candidate this way. The candidate's media travels with it: a judge scoring a
+    screenshot answers about the image, and a local template reads media top-level exactly as the
+    scalar path's ``conversation()`` does.
     """
     messages = trajectory.get('messages') or []
     query = judge_query(template, messages[:-1], messages[-1]['content'] if messages else '')
-    return {'messages': [{'role': 'user', 'content': query}]}
+    judge_input: Dict[str, Any] = {'messages': [{'role': 'user', 'content': query}]}
+    for key in ('images', 'videos', 'audios'):
+        if trajectory.get(key):
+            judge_input[key] = trajectory[key]
+    return judge_input
 
 
 class ApiJudgeReward:
@@ -539,35 +673,40 @@ class ApiJudgeReward:
                  model: Optional[str] = None,
                  api_key: Optional[str] = None,
                  judge_template: Optional[str] = None,
+                 parse_fn: Optional[Any] = None,
                  max_workers: int = 8,
                  timeout: float = 600.0):
         from twinkle import requires
         requires('openai')
 
         if not model:
-            raise ValueError('an API judge reward needs the judge model name; put it in engine_args '
-                             "({'model': ..., 'base_url': ...}).")
+            raise ValueError('an API judge reward needs the model name the endpoint serves; pass '
+                             '--judge_model <name> (the endpoint\'s /chat/completions model).')
         self.model = model
         self.base_url = base_url
         self.api_key = api_key or os.environ.get('OPENAI_API_KEY')
         self.timeout = timeout
         self.template = judge_template or DEFAULT_JUDGE_TEMPLATE
+        self.parse_fn = parse_fn or parse_judge_score
         self.max_workers = max_workers
 
     def __call__(self, trajectories: List[Dict[str, Any]], **kwargs) -> List[Optional[float]]:
         from concurrent.futures import ThreadPoolExecutor
 
-        requests = [judge_trajectory(self.template, trajectory)['messages'] for trajectory in trajectories]
+        requests = [judge_trajectory(self.template, trajectory) for trajectory in trajectories]
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             texts = list(pool.map(self._one, requests))
-        return [parse_judge_score(text) for text in texts]
+        return [self.parse_fn(text) for text in texts]
 
     def __getstate__(self):
         state = dict(self.__dict__)
         state.pop('_client', None)
         return state
 
-    def _one(self, messages: List[Dict[str, Any]]) -> str:
+    def _one(self, judge_input: Dict[str, Any]) -> str:
+        # Built OUTSIDE the request guard: an unsupported media kind is a configuration error, not
+        # a transient request failure, and must not degrade into a silent nan score.
+        messages = self._messages(judge_input)
         client = self.__dict__.get('_client')
         if client is None:
             from openai import OpenAI
@@ -582,3 +721,32 @@ class ApiJudgeReward:
             logger.warning(f'API judge request failed, scoring this candidate as unparseable: {exc}')
             return ''
         return completion.choices[0].message.content or ''
+
+    @staticmethod
+    def _messages(judge_input: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """A judge input as OpenAI chat messages: the protocol has no top-level media field, so images
+        become ``image_url`` content parts on the user turn ``judge_trajectory`` built."""
+        for key in ('videos', 'audios'):
+            if judge_input.get(key):
+                raise ValueError(f'an API judge cannot send {key}: the OpenAI chat protocol carries images only. '
+                                 'Score this candidate with a local generative judge instead.')
+        messages = judge_input['messages']
+        images = judge_input.get('images')
+        if not images:
+            return messages
+        content = [{'type': 'text', 'text': messages[0]['content']}]
+        content.extend({'type': 'image_url', 'image_url': {'url': ApiJudgeReward._data_uri(image)}} for image in images)
+        return [{**messages[0], 'content': content}]
+
+    @staticmethod
+    def _data_uri(image: Any) -> str:
+        """One image as an OpenAI ``image_url`` value: a URL or data URI passes through, anything else
+        (a local path, raw bytes, a PIL image) is re-encoded as a PNG data URI."""
+        if isinstance(image, str) and image.startswith(('http://', 'https://', 'data:')):
+            return image
+        from io import BytesIO
+        from twinkle.utils import load_image
+
+        buffer = BytesIO()
+        load_image(image).save(buffer, format='PNG')
+        return 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()

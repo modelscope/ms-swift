@@ -378,16 +378,6 @@ def build_sampler(
                 kwargs.setdefault('is_embedding', True)
         if adapters:
             _enable_lora(kwargs, engine, adapters)
-        elif engine == 'sglang' and kwargs.get('enable_lora') and kwargs.get('max_lora_rank'):
-            # sglang has no engine_kwargs surface, so this rank was derived from the tuner, never
-            # named by the user; vLLM's own derivation happens at the config boundary instead.
-            base = int(kwargs['max_lora_rank'])
-            required = fused_expert_lora_rank(model_config, kwargs.get('lora_target_modules'), base)
-            if required > base:
-                logger.warning(f'sglang max_lora_rank {base} -> {required}: peft mounts the fused expert '
-                               'projection at r * fused branches, and the engine reserves the largest rank '
-                               'the adapter carries.')
-                kwargs['max_lora_rank'] = required
 
         # A local single-process build carries no GPU-group assignment: pin TP=1 so engine-side
         # auto-TP does not grab every visible card; explicit engine_args and meshed/remote builds
@@ -508,20 +498,54 @@ def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) ->
     return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
 
 
-def enable_synced_lora(kwargs: Dict[str, Any], backend: str, tuner_config: 'TunerConfig') -> None:
+def enable_synced_lora(kwargs: Dict[str, Any],
+                       backend: str,
+                       tuner_config: 'TunerConfig',
+                       extra_adapters: Optional[List[str]] = None,
+                       model_config: Optional['ModelConfig'] = None) -> None:
     """Turn on the engine's LoRA machinery for an adapter that arrives over the weight-sync channel.
 
     Unlike :func:`_enable_lora` there is no adapter directory to read ``r`` from -- the policy trains
     its adapter in process -- so the engine is sized from the tuner config that built it. Callers
     gate on :func:`supports_synced_lora`; explicit engine_args still win via setdefault.
+
+    ``extra_adapters`` are reward LoRAs resident alongside the synced one (a sampler-reusing judge
+    scores through its own adapter): each takes a slot of its own, and the engine must reserve the
+    largest rank and the union of trained targets across all of them. ``model_config`` lets the
+    sglang rank account for peft mounting LoRA on FUSED expert parameters at r * branches.
     """
+    extra_adapters = extra_adapters or []
+    rank = tuner_config.lora_rank
+    if extra_adapters:
+        rank = max(rank, _max_adapter_rank(extra_adapters))
     kwargs.setdefault('enable_lora', True)
-    kwargs.setdefault('max_lora_rank', tuner_config.lora_rank)
     if backend == 'sglang':
-        kwargs.setdefault('lora_target_modules', _synced_lora_target_modules(tuner_config))
-    # One resident adapter is all a synced policy needs; the sampler maps this engine-neutral cap to the
-    # installed engine's own knob.
-    kwargs.setdefault('max_loras', 1)
+        kwargs.setdefault('lora_target_modules', _synced_lora_targets_with(tuner_config, extra_adapters))
+        if model_config is not None:
+            # sglang has no engine_kwargs surface, so this rank was derived from the tuner, never
+            # named by the user; vLLM's own derivation happens at the config boundary instead.
+            required = fused_expert_lora_rank(model_config, kwargs['lora_target_modules'], rank)
+            if required > rank:
+                logger.warning(f'sglang max_lora_rank {rank} -> {required}: peft mounts the fused expert '
+                               'projection at r * fused branches, and the engine reserves the largest rank '
+                               'the adapter carries.')
+                rank = required
+    kwargs.setdefault('max_lora_rank', rank)
+    # The synced policy adapter plus one slot per reward LoRA; the sampler maps this engine-neutral
+    # cap to the installed engine's own knob.
+    kwargs.setdefault('max_loras', 1 + len(extra_adapters))
+
+
+def _synced_lora_targets_with(tuner_config: 'TunerConfig', extra_adapters: List[str]) -> List[str]:
+    """sglang's ``lora_target_modules`` covering the in-process adapter AND the resident reward LoRAs:
+    a module any of them trains must be declared, or that adapter's weights have nowhere to land."""
+    synced = _synced_lora_target_modules(tuner_config)
+    if not extra_adapters or 'all' in synced:
+        return synced
+    resident = _sglang_lora_target_modules(extra_adapters)
+    if 'all' in resident:
+        return ['all']
+    return sorted(set(synced) | set(resident))
 
 
 def _synced_lora_target_modules(tuner_config: 'TunerConfig') -> List[str]:

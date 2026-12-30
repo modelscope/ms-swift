@@ -23,17 +23,27 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def rft_group_requests(reward_config: 'RewardConfig') -> List[Tuple[str, Optional[str]]]:
+def rft_group_requests(reward_config: 'RewardConfig',
+                       sampler_model: Optional[str] = None,
+                       backend: str = 'vllm') -> List[Tuple[str, Optional[str]]]:
     """The disjoint DeviceGroups RFT's frozen reward models need -> ``[(name, spec)]``.
 
-    One ``reward_<i>`` group per orm base id (a base's adapters merge into one engine), matching the
-    names :func:`resolve_reward_scorers` builds (both sides group the channel by base).
+    One ``reward_<i>`` group per orm base id that keeps weights resident (a base's adapters merge into
+    one engine), matching the names :func:`resolve_reward_scorers` builds. A sampler-reusing judge or
+    an api endpoint loads no weights here, so ``sampler_model`` / ``backend`` are what lets the plan
+    tell those slots apart without resolving any checkpoint.
     """
     from swift.dev.reward.scorer import channel_slot_groups
 
     return [(f'reward_{index}', spec) for index, (_base, spec) in enumerate(
         channel_slot_groups(
-            reward_config.orm, reward_config.orm_adapters, reward_config.orm_parallel_spec, channel='orm'))]
+            reward_config.orm,
+            reward_config.orm_adapters,
+            reward_config.orm_parallel_spec,
+            channel='orm',
+            sampler_model=sampler_model,
+            backend=backend,
+            task_types=reward_config.orm_task_type))]
 
 
 def initialize_rft_cluster(
@@ -60,6 +70,7 @@ def initialize_rft_cluster(
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import CONTROL_GROUP, build_rollout, effective_colocate, rollout_sampling_params
     from swift.dev.loss import configure_loss
+    from swift.dev.reward.scorer import reuse_judge_adapters
 
     if resource_plan is not None and rollout_config.resource_mode == 'adaptive':
         raise ValueError("RFT does not support resource_mode='adaptive' (no runtime ClusterAdapter); "
@@ -106,6 +117,7 @@ def initialize_rft_cluster(
         distributed_config=distributed_config,
         template_config=template_config,
         tuner_config=tuner_config,
+        adapters=reuse_judge_adapters(reward_config, model_config, rollout_config.rollout_sampler),
     )
     params = rollout_sampling_params(rl_config.max_completion_length, generation_config)
     # One rollout for every generation; under ray an actor on the CPU rollout group, remotely an
