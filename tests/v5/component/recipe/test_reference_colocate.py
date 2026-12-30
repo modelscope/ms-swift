@@ -206,3 +206,57 @@ def test_preference_assembly_uses_upstream_reference_group(monkeypatch, sampler_
     assert captured['encode'] is True
     assert captured['auxiliary_groups'] == expected_group
     assert 'shared_auxiliary_groups' not in captured
+
+
+@pytest.mark.parametrize('offload_model', [False, True])
+@pytest.mark.parametrize('offload_optimizer', [False, True])
+@pytest.mark.parametrize('sleep_level', [0, 1, 2])
+@pytest.mark.parametrize('skip_base_sync', [False, True])
+def test_colocate_sync_skips_allocator_handoff_only_for_resident_sleep0(offload_model, offload_optimizer, sleep_level,
+                                                                        skip_base_sync):
+    from swift.dev.recipe.offload import sync_weights_on_shared_devices
+
+    calls = []
+
+    class _Model:
+
+        def empty_cache(self):
+            calls.append(('empty_cache', ))
+
+        def reload_to_gpu(self):
+            calls.append(('reload_to_gpu', ))
+
+        def offload_to_cpu(self, **kwargs):
+            calls.append(('offload_to_cpu', kwargs))
+
+    class _Sampler:
+
+        def sleep(self, *, level):
+            calls.append(('sleep', level))
+
+        def wake_up(self, *, tags):
+            calls.append(('wake_up', tags))
+
+    class _Engine:
+
+        def sync_weights(self, **kwargs):
+            calls.append(('sync_weights', kwargs))
+            return 'synced'
+
+    offload_kwargs = {'offload_model': offload_model, 'offload_optimizer': offload_optimizer}
+    result = sync_weights_on_shared_devices(
+        _Engine(),
+        _Model(),
+        _Sampler(),
+        offload_kwargs=offload_kwargs,
+        sleep_level=sleep_level,
+        skip_base_sync=skip_base_sync)
+
+    resident = not offload_model and not offload_optimizer
+    assert result == 'synced'
+    assert (('empty_cache', ) in calls) == (sleep_level != 0 or not resident)
+    assert (('reload_to_gpu', ) in calls) == (not skip_base_sync)
+    assert (('sleep', sleep_level) in calls) == (sleep_level > 0)
+    assert (('wake_up', ['weights']) in calls) == (sleep_level > 0)
+    assert (('offload_to_cpu', offload_kwargs) in calls) == (not (resident and sleep_level == 0))
+    assert (('wake_up', ['kv_cache']) in calls) == (sleep_level > 0)

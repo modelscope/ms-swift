@@ -144,6 +144,10 @@ class TrainConfig(Config):
     seed: int = 42
     full_determinism: bool = False
     use_liger_kernel: bool = False
+    # Compute per-token logps/entropies from hidden states + lm_head in token chunks instead of
+    # materializing [tokens, vocab/TP] logits (transformers and megatron backends). Falls back to
+    # the materialized path for loss/setups that need real logits.
+    fused_log_probs: bool = False
     neftune_noise_alpha: Optional[float] = None
     # Reorder post-rollout batches AND the RL lane forwards (ref/teacher/old-logps) so DP
     # ranks get even workloads (online RL / distillation / RFT; the PPO value model keeps its order).

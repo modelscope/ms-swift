@@ -4,6 +4,38 @@ from __future__ import annotations
 from .base import ModelArch, ModelLoader, register_model
 
 
+def _install_remote_forward(model) -> None:
+    from types import MethodType
+
+    remote_forward = type(model).forward
+    llm_forward = getattr(model.llm, 'forward').__func__
+
+    def _forward(self, data=None, **kwargs):
+        if data is not None:
+            return remote_forward(self, data, **kwargs)
+        if any(
+                kwargs.get(key) is not None for key in ('pixel_values', 'vision_hidden_states', 'audio_features',
+                                                        'audio_feature_lens', 'audio_bounds')):
+            data = {
+                'input_ids': kwargs.pop('input_ids', None),
+                'pixel_values': kwargs.pop('pixel_values', None),
+                'image_bound': kwargs.pop('image_bound', None),
+                'tgt_sizes': kwargs.pop('tgt_sizes', None),
+                'position_ids': kwargs.pop('position_ids', None),
+                'temporal_ids': kwargs.pop('temporal_ids', None),
+                'audio_features': kwargs.pop('audio_features', None),
+                'audio_feature_lens': kwargs.pop('audio_feature_lens', None),
+                'audio_bounds': kwargs.pop('audio_bounds', None),
+            }
+            vision_hidden_states = kwargs.pop('vision_hidden_states', None)
+            if vision_hidden_states is not None:
+                data['vision_hidden_states'] = vision_hidden_states
+            return remote_forward(self, data, **kwargs)
+        return llm_forward(self.llm, **kwargs)
+
+    model.forward = MethodType(_forward, model)
+
+
 @register_model
 class MiniCPMVLoader(ModelLoader):
     """MiniCPM-V (v1/v2): remote-code ``MiniCPMV``. The resampler is force-aligned to the model dtype,
@@ -30,7 +62,15 @@ class MiniCPMVLoader(ModelLoader):
         # The navit Siglip tower emits fp32 last_hidden_state while the resampler is aligned to the model dtype;
         # cast its input to the resampler weight dtype so kv_proj does not mix fp32 activations with bf16 weights.
         self.compat_cast_module_inputs([model.resampler], next(model.resampler.parameters()).dtype)
-        self.delegate_to_submodel(model, 'llm', ['generate', 'forward', 'get_input_embeddings'])
+        # transformers 5 leaves remote non-persistent sincos caches uninitialized; rebuild them.
+        for module in model.modules():
+            if hasattr(module, '_set_2d_pos_cache') and hasattr(module, 'max_size'):
+                module._set_2d_pos_cache(module.max_size)
+            if hasattr(module, '_set_temporal_pos_cache') and hasattr(module, 'max_temporal_size'):
+                module._set_temporal_pos_cache(module.max_temporal_size)
+        self.delegate_to_submodel(model, 'llm', ['generate', 'get_input_embeddings'])
+        if hasattr(model, 'get_vllm_embedding') and hasattr(model, 'llm'):
+            _install_remote_forward(model)
         if hasattr(model, 'get_slice_image_placeholder'):
             from types import MethodType
 
@@ -179,6 +219,36 @@ class MiniCPMTextLoader(ModelLoader):
         ('OpenBMB/MiniCPM-2B-dpo-fp32', 'openbmb/MiniCPM-2B-dpo-fp32'),
         ('OpenBMB/MiniCPM-1B-sft-bf16', 'openbmb/MiniCPM-1B-sft-bf16'),
     ]
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        import torch
+        model = super().build_model(model_dir, config, processor, **kwargs)
+        # transformers 5 materializes remote non-persistent buffers uninitialized; rebuild the cached
+        # RoPE tables this family computes in __init__ instead of storing in the checkpoint.
+        for module in model.modules():
+            if not (hasattr(module, 'inv_freq') and hasattr(module, '_set_cos_sin_cache') and hasattr(module, 'base')):
+                continue
+            device = module.inv_freq.device
+            inv_freq = 1.0 / (
+                module.base**(torch.arange(0, module.dim, 2, dtype=torch.float32, device=device) / module.dim))
+            module.inv_freq = inv_freq
+            module._set_cos_sin_cache(seq_len=module.max_position_embeddings, device=device, dtype=torch.float32)
+        # The remote FlashAttention2 path requests fp32 rotary tables while SDPA and vLLM use the
+        # model dtype; normalize the returned tables so both attention paths match serving.
+        from types import MethodType
+        model_dtype = next(model.parameters()).dtype
+        for module in model.modules():
+            if not (hasattr(module, 'cos_cached') and hasattr(module, 'sin_cached')
+                    and hasattr(module, 'max_seq_len_cached')):
+                continue
+
+            def _forward(self, x, seq_len=None, _dtype=model_dtype):
+                if seq_len > self.max_seq_len_cached:
+                    self._set_cos_sin_cache(seq_len=seq_len, device=x.device, dtype=torch.float32)
+                return (self.cos_cached[:seq_len].to(dtype=_dtype), self.sin_cached[:seq_len].to(dtype=_dtype))
+
+            module.forward = MethodType(_forward, module)
+        return model
 
 
 @register_model
