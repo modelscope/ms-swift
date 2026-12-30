@@ -2,6 +2,8 @@
 
 Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with ms-swift v4 on one GPU. Train for eight steps on synthetic image, audio and video conversations, then compare text answers with and without the LoRA adapter.
 
+> **Model compatibility** — `o55_toolkit==0.2.1` cannot prepare the public revision [`b2edea7`](https://huggingface.co/openbmb/MiniCPM-o-5_5/tree/b2edea784972888c43d42ce5c76d97ea5814d4b9). If step 2 reports `unrecognized model source`, stop and wait for a compatible release. Keep the original model files and the source check intact.
+
 ## Before you start
 
 - Use Linux, a fresh Python 3.12 environment and one GPU with BF16 support. The reference setup uses an H100 80 GB.
@@ -10,7 +12,7 @@ Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with ms-
 
 ## 1. Install dependencies
 
-Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/) processes media, builds training labels and supplies the dependency list for this example.
+Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/0.2.1/) processes media, builds training labels and supplies the dependency list for this example.
 
 ```bash
 REPO="$PWD"
@@ -34,10 +36,11 @@ This recipe uses Transformers 5.24.0 and datasets 4.8.4. For reproducibility, us
 export USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
 export O55_SPARSE_LOGITS=1 O55_AUDIO=frozen O55_TTS=0 O55_REFERENCE_GDN=1
 export PYTORCH_ALLOC_CONF=expandable_segments:True
-MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view")
-export MODEL
-python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo"
-cd "$RUN/demo"
+unset MODEL
+MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view") &&
+    export MODEL &&
+    python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo" &&
+    cd "$RUN/demo"
 ```
 
 Run this check from `$RUN/demo`. It should print **8**, the number of conversations in `mixed.jsonl`. The `count=12` argument controls a separate set of color examples in `colors.jsonl`.
@@ -51,22 +54,31 @@ python -c 'import os, o55_toolkit as o; print(o.validate_data(os.environ["MODEL"
 Stay in `$RUN/demo`. The example trains for one epoch with one conversation per step and packing disabled. It saves checkpoints at steps 4 and 8. Only assistant replies and their end tokens contribute to the loss. LoRA updates the query and value projections in the language model’s attention layers.
 
 ```bash
-bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "$MODEL" mixed.jsonl "$PWD/out" --save_steps 4
+bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "${MODEL:?Run step 2 first}" mixed.jsonl "$PWD/out" --save_steps 4
 ```
 
-An ordinary conversation can begin with a `system` message. Append `--system "Answer briefly"` to the training command to supply a default for rows without one. Omit `--system` for duplex records because the labels are already aligned. To hold out a quarter of the training examples for language loss evaluation, append `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2`. This changes the step count. For generation, see step 4.
+Keep the default PEFT backend and non-thinking prefix. The adapter loader expects PEFT weights, and the training labels depend on the fixed prefix. An ordinary conversation can begin with a `system` message. Add `--system "Answer briefly"` to supply a default for rows without one.
+
+For optional validation loss, append **one** of these options to the training command.
+
+- `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2` reserves two of the eight conversations. One epoch takes six steps and ends at `out/checkpoint-6`.
+- `--val_dataset /absolute/path/to/val.jsonl --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2` uses separate ordinary conversations. Each JSONL file resolves relative media paths from its own directory. All eight training examples are retained.
 
 ## 4. Compare answers
 
-Use the 24 separate conversations in `evaluation.jsonl` to compare the base model with `out/checkpoint-8`. With `heldout=True`, the last assistant reply in each conversation is kept as a reference and hidden from the model.
+Use the 24 separate conversations in `evaluation.jsonl` to compare the base model with the last checkpoint in `out/` (by default, `out/checkpoint-8`). With `heldout=True`, the last assistant reply in each conversation is kept as a reference and hidden from the model.
 
 ```bash
 python - <<'PY'
 import os
 import o55_toolkit as o55
+from transformers.trainer_utils import get_last_checkpoint
 
+checkpoint = get_last_checkpoint("out")
+if checkpoint is None:
+    raise FileNotFoundError("No checkpoint in out/. Complete step 3 first.")
 result = o55.predict(
-    os.environ["MODEL"], "evaluation.jsonl", adapters=["out/checkpoint-8"],
+    os.environ["MODEL"], "evaluation.jsonl", adapters=[checkpoint],
     heldout=True, output="predictions.json", max_new_tokens=16,
 )
 for name in ("base", "adapter_0"):
@@ -98,7 +110,7 @@ Start again at step 1 from the repository root to create a fresh run directory. 
 
 ## Optional offline duplex training
 
-After step 2, you can train the model to decide when to listen or speak. Run the following from `$RUN/demo` to export 12 labeled conversations and train a separate adapter in `duplex-out/`. Tool results provide context only. Training does not call tools or synthesize speech.
+Omit `--system` and any per-row `system` override because the labels are already aligned. After step 2, you can train the model to decide when to listen or speak. Run the following from `$RUN/demo` to export 12 labeled conversations and train a separate adapter in `duplex-out/`. Tool results provide context only. Training does not call tools or synthesize speech.
 
 ```bash
 python - <<'PY'

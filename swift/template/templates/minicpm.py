@@ -6,6 +6,7 @@ import transformers
 from dataclasses import dataclass, field
 from functools import partial
 from packaging import version
+from pathlib import Path
 from torch import nn
 from typing import Any, Dict, List, Literal, Optional
 
@@ -362,6 +363,8 @@ class MiniCPMO55Template(Template):
             raise ValueError('MiniCPM-o 5.5 requires --per_device_eval_batch_size 1.')
         if args.predict_with_generate or args.eval_use_evalscope:
             raise ValueError('Disable --predict_with_generate and --eval_use_evalscope. Use o55_toolkit.predict.')
+        if args.enable_thinking or not args.add_non_thinking_prefix:
+            raise ValueError('MiniCPM-o 5.5 labels require --enable_thinking false --add_non_thinking_prefix true.')
         if not args.use_chat_template or args.truncation_strategy != 'delete' or args.max_pixels is not None:
             raise ValueError('Use --use_chat_template true --truncation_strategy delete without --max_pixels. '
                              'MiniCPM-o 5.5 checks length after media expansion and cannot truncate aligned labels.')
@@ -397,7 +400,10 @@ class MiniCPMO55Template(Template):
             raise ValueError('MiniCPM-o 5.5 uses fixed media settings. Remove chat_template_kwargs.')
         system = inputs.system if inputs.system is not None else self.template_meta.default_system
         row = make_row(inputs.messages, inputs.images, inputs.videos, inputs.audios, system, inputs.tools)
-        batch = encode_chat(self.processor, row, max_length=self.max_length)
+        # Resolve local media from the JSONL tag even after the loader has cached the rows.
+        source = inputs.extra_kwargs.get('dataset')
+        root = Path(source).parent if isinstance(source, str) and source.endswith('.jsonl') else Path('.')
+        batch = encode_chat(self.processor, row, root=root, max_length=self.max_length)
         batch['length'] = batch['labels'].shape[1]
         return batch
 

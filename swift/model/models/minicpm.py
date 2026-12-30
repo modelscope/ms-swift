@@ -142,8 +142,8 @@ class MiniCPMO55Loader(ModelLoader):
     def check_sft_args(args) -> None:
         if args.template != TemplateType.minicpmo5_5:
             raise ValueError('MiniCPM-o 5.5 requires --template minicpmo5_5.')
-        if args.tuner_backend != 'peft':
-            raise ValueError('Use --tuner_backend peft to load the MiniCPM-o 5.5 training model.')
+        if args.tuner_backend != 'peft' or args.use_swift_lora:
+            raise ValueError('Use --tuner_backend peft --use_swift_lora false for MiniCPM-o 5.5 training.')
 
     def get_config(self, model_dir: str):
         from transformers.utils.versions import require_version

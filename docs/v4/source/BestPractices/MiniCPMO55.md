@@ -2,6 +2,8 @@
 
 本例用 ms-swift v4 在单卡上微调 [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5)。先生成 8 条包含图片、音频或视频的训练样本，训练 8 步，再对比加载 LoRA 前后的文本回答。
 
+> **模型兼容性**　`o55_toolkit==0.2.1` 还不支持公开版本 [`b2edea7`](https://huggingface.co/openbmb/MiniCPM-o-5_5/tree/b2edea784972888c43d42ce5c76d97ea5814d4b9)。如果第 2 步提示 `unrecognized model source`，请暂停并等待兼容版本。请勿修改模型文件或跳过源码检查。
+
 ## 准备环境
 
 - 准备 Linux、独立的 Python 3.12 环境和一张支持 BF16 的 GPU。参考配置使用 H100 80 GB。
@@ -10,7 +12,7 @@
 
 ## 1. 安装依赖
 
-从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/) 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
+从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 [o55_toolkit 0.2.1](https://pypi.org/project/o55-toolkit/0.2.1/) 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
 
 ```bash
 REPO="$PWD"
@@ -34,10 +36,11 @@ python -m pip check
 export USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
 export O55_SPARSE_LOGITS=1 O55_AUDIO=frozen O55_TTS=0 O55_REFERENCE_GDN=1
 export PYTORCH_ALLOC_CONF=expandable_segments:True
-MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view")
-export MODEL
-python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo"
-cd "$RUN/demo"
+unset MODEL
+MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view") &&
+    export MODEL &&
+    python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo" &&
+    cd "$RUN/demo"
 ```
 
 在 `$RUN/demo` 下运行校验命令。预期输出为 **8**，即训练文件 `mixed.jsonl` 中的对话数。`count=12` 控制另一个文件 `colors.jsonl` 中的颜色识别样本数。
@@ -51,22 +54,31 @@ python -c 'import os, o55_toolkit as o; print(o.validate_data(os.environ["MODEL"
 继续在 `$RUN/demo` 下训练。示例训练一轮，每步处理一条对话，关闭样本拼接（packing），在第 4 步和第 8 步保存检查点。只有助手回答及其结束符参与损失计算。本例只更新语言模型注意力层中查询（Q）和值（V）投影的 LoRA 参数。
 
 ```bash
-bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "$MODEL" mixed.jsonl "$PWD/out" --save_steps 4
+bash "$REPO/examples/v4/train/multimodal/omni/minicpmo5_5.sh" "${MODEL:?Run step 2 first}" mixed.jsonl "$PWD/out" --save_steps 4
 ```
 
-普通对话可在第一条 `user` 消息前加一条 `system` 消息。也可在训练命令末尾加 `--system "请简短回答"`，只对没有系统消息的样本生效。双工记录的标签已经对齐，请勿传入 `--system`。如需留出四分之一的训练样本评估语言损失，在命令末尾加 `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2`。这会改变训练步数。生成回答请参考第 4 步。
+请保留默认的 PEFT 后端与非思考前缀。加载适配器需要 PEFT 格式的权重，训练标签也依赖固定前缀。普通对话可在开头加一条 `system` 消息，也可在命令末尾加 `--system "请简短回答"`，只对没有系统消息的样本生效。
+
+如需在训练时评估损失，在训练命令末尾任选一组参数。
+
+- `--split_dataset_ratio 0.25 --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2` 从 8 条样本中留出 2 条验证。训练一轮共 6 步，最后的检查点为 `out/checkpoint-6`。
+- `--val_dataset /absolute/path/to/val.jsonl --per_device_eval_batch_size 1 --eval_strategy steps --eval_steps 2` 使用独立的普通对话验证集。媒体路径分别相对于各自的 JSONL 所在目录，训练仍使用全部 8 条样本。
 
 ## 4. 对比微调前后的回答
 
-用 `evaluation.jsonl` 中另外 24 条对话，对比原模型和加载 `out/checkpoint-8` 后的回答。`heldout=True` 会把每条对话的最后一轮助手回答单独保留为参考答案，生成时模型看不到它。
+用 `evaluation.jsonl` 中另外 24 条对话，对比原模型和加载 `out/` 内最后一个检查点（默认是 `out/checkpoint-8`）后的回答。`heldout=True` 会把每条对话的最后一轮助手回答单独保留为参考答案，生成时模型看不到它。
 
 ```bash
 python - <<'PY'
 import os
 import o55_toolkit as o55
+from transformers.trainer_utils import get_last_checkpoint
 
+checkpoint = get_last_checkpoint("out")
+if checkpoint is None:
+    raise FileNotFoundError("No checkpoint in out/. Complete step 3 first.")
 result = o55.predict(
-    os.environ["MODEL"], "evaluation.jsonl", adapters=["out/checkpoint-8"],
+    os.environ["MODEL"], "evaluation.jsonl", adapters=[checkpoint],
     heldout=True, output="predictions.json", max_new_tokens=16,
 )
 for name in ("base", "adapter_0"):
@@ -98,7 +110,7 @@ PY
 
 ## 离线双工训练（可选）
 
-如果希望模型学习何时听、何时说，完成第 2 步后可在 `$RUN/demo` 下单独运行以下命令。示例导出 12 条带标注的对话，训练结果保存在 `duplex-out/`。工具返回值仅用作上下文，训练时不会调用真实工具或合成语音。
+双工记录的标签已经对齐，请勿设置 `--system` 或在记录中添加系统指令。如果希望模型学习何时听、何时说，完成第 2 步后可在 `$RUN/demo` 下单独运行以下命令。示例导出 12 条带标注的对话，训练结果保存在 `duplex-out/`。工具返回值仅用作上下文，训练时不会调用真实工具或合成语音。
 
 ```bash
 python - <<'PY'

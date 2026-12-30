@@ -86,6 +86,15 @@ def test_minicpmo55_requires_sdk_before_loading_config(tmp_path, monkeypatch, in
         'tuner_backend': 'unsloth'
     }, 'peft'),
     ({
+        'use_swift_lora': True
+    }, 'use_swift_lora'),
+    ({
+        'enable_thinking': True
+    }, 'enable_thinking'),
+    ({
+        'add_non_thinking_prefix': False
+    }, 'add_non_thinking_prefix'),
+    ({
         'eval_use_evalscope': True
     }, 'eval_use_evalscope'),
     ({
@@ -117,6 +126,40 @@ def test_minicpmo55_invalid_sft_options(tmp_path, options, message):
         add_version=False)
     with pytest.raises(ValueError, match=message):
         SftArguments(**{**args, **options})
+
+
+def test_minicpmo55_validation_media(tmp_path, monkeypatch):
+    pytest.importorskip('o55_toolkit', minversion='0.2.1')
+    from o55_toolkit.batch import ContractError
+    from PIL import Image
+
+    from swift.dataset import load_dataset
+    from swift.template.template_inputs import StdTemplateInputs
+
+    monkeypatch.chdir(tmp_path)
+    Image.new('RGB', (12, 12), 'red').save('local.png')
+    manifest = tmp_path / 'val' / 'data.jsonl'
+    manifest.parent.mkdir()
+    row = {
+        'messages': [{
+            'role': 'user',
+            'content': '<image>What color?'
+        }, {
+            'role': 'assistant',
+            'content': 'blue'
+        }],
+        'images': ['local.png']
+    }
+    manifest.write_text(json.dumps(row) + '\n')
+    dataset, _ = load_dataset(str(manifest), use_hf=True, strict=True, remove_unused_columns=False)
+    manifest.unlink()  # Lazy encoding must still use the original directory.
+    inputs = StdTemplateInputs.from_dict(dataset[0])
+    meta = TEMPLATE_MAPPING['minicpmo5_5']
+    template = meta.template_cls(None, meta, max_length=8192)
+    template.processor = None
+    with pytest.raises(ContractError, match='media file does not exist') as exc:
+        template._encode_truncated(inputs)
+    assert str(manifest.parent / 'local.png') in str(exc.value)
 
 
 def test_minicpmo55_duplex(tmp_path, monkeypatch):
