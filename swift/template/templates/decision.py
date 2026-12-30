@@ -145,16 +145,9 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
     _error_prefix = 'GS1'
 
     def __getstate__(self):
-        # datasets hashes the bound preprocessor even when it runs map in-process. Exclude the
-        # native compiler and model from that serialization while retaining a stable cache identity.
-        state = self.__dict__.copy()
-        state.pop('_gs1_model', None)
-        state.pop('_gs1_compiler', None)
-        state['_gs1_compile_identity'] = (
-            getattr(getattr(self, 'config', None), '_name_or_path', 'GS1'),
-            getattr(getattr(self, 'tokenizer', None), 'name_or_path', None),
-            getattr(self, 'max_length', None),
-        )
+        # Workers need the tokenizer-backed compiler, but never the model weights.
+        state = super().__getstate__()
+        state['_gs1_model'] = None
         return state
 
     @property
@@ -204,6 +197,20 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
         })
         compiled = compiler.compile(request)
         branch = compiled.branches[0]
+        length = len(compiled.state) + len(branch.suffix)
+        if self.max_length is not None and length > self.max_length:
+            raise MaxLengthError(f'Cannot truncate a compiled GS1 branch of length {length} to {self.max_length}.')
+        if fields['kind'] == 'choice':
+            candidates = tuple(question['criteria'])
+        elif fields['kind'] == 'noul':
+            candidates = ('false', 'true')
+        else:
+            candidates = tuple(str(i) for i in range(len(question['criteria'])))
+        if tuple(branch.candidates) != candidates or len(candidates) != len(fields['options']):
+            raise ValueError('GS1 compiled candidates must match the ordered question options.')
+        targets = inputs.extra_kwargs.get('target_probs')
+        if targets is not None and (len(targets) != 1 or len(targets[0]) != len(candidates)):
+            raise ValueError('GS1 target width must match the compiled candidates.')
         from swift.model.decision_head import QUESTION_TYPES
         meta = {
             'n_options': [len(fields['options'])],
@@ -226,9 +233,12 @@ class GS1Template(DecisionTemplate, Qwen3_5Template):
         return inputs
 
     def _data_collator(self, batch, *, padding_to=None):
-        if self.padding_side != 'left':
+        if self.is_training and self.padding_side != 'left':
             raise ValueError('GS1 requires padding_side=left to align compiled decision branches.')
-        return Template._data_collator(self, batch, padding_to=padding_to)
+        result = Template._data_collator(self, batch, padding_to=padding_to)
+        if 'position_ids' not in result:
+            result['position_ids'] = (result['attention_mask'].long().cumsum(-1) - 1).clamp_min(0)
+        return result
 
 
 register_template(QwenTemplateMeta(MLLMTemplateType.gs1, template_cls=GS1Template, default_system=None))

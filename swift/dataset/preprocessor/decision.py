@@ -101,12 +101,6 @@ def _subsample_options(question: Dict[str, Any], gold: Any, rng: _random.Random,
             new_gold = [p / total for p in new_gold]
 
     new_q = {**question, 'options': new_options}
-    criteria = question.get('_gs1_criteria')
-    if criteria is not None:
-        if not isinstance(criteria, dict) or len(criteria) != len(options):
-            raise ValueError('GS1 choice criteria must stay aligned with options during subsampling.')
-        criteria_keys = list(criteria)
-        new_q['_gs1_criteria'] = {criteria_keys[index]: criteria[criteria_keys[index]] for index in kept}
     return new_q, new_gold
 
 
@@ -1162,6 +1156,10 @@ class GenericDecisionPreprocessor(JevPreprocessor):
 class GS1Preprocessor(GenericDecisionPreprocessor):
     """Normalize text-only GS1 records while preserving dict state as canonical JSON."""
 
+    STATE_KEYS = ('state', 'context', 'passage', 'text')
+    QUESTION_KEYS = ('instructions', 'instruction', *GenericDecisionPreprocessor.QUESTION_KEYS)
+    OPTION_KEYS = (*GenericDecisionPreprocessor.OPTION_KEYS, 'criteria')
+
     @staticmethod
     def _state_to_text(state: Any) -> str:
         if isinstance(state, dict):
@@ -1172,7 +1170,10 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
         request = row.get('request')
         targets = row.get('targets')
         if not isinstance(request, dict) or not isinstance(request.get('questions'), dict):
-            return super().parse_record(row)
+            state = self._first(row, self.STATE_KEYS, default=None)
+            if state is None:
+                state = self._decode_state(row.get('state_json', ''))
+            return state, self._parse_questions(row)
         state = request.get('state')
         if isinstance(state, list) and any(
                 isinstance(part, dict) and part.get('type') in ('image', 'video') for part in state):
@@ -1185,6 +1186,8 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
                 raise ValueError(f'GS1 question {qid!r} requires non-empty instructions.')
             kind = self._normalize_kind(source.get('type'))
             criteria = source.get('criteria') or {}
+            if kind == 'score' and (not isinstance(criteria, list) or not 2 <= len(criteria) <= 10):
+                raise ValueError('GS1 score criteria must be an ordered list of 2 to 10 levels.')
             if kind == 'choice':
                 keys = list(criteria)
                 options = [f'{key}: {criteria[key]}' if criteria[key] is not None else str(key) for key in keys]
@@ -1219,7 +1222,17 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
     def _augment(self, state: Any, questions: List[Dict[str, Any]]) -> Tuple[Any, List[Dict[str, Any]]]:
         if self.augment_config is not None and self.augment_config.drop_instructions > 0:
             raise ValueError('GS1 requires non-empty instructions and does not support drop_instructions augmentation.')
-        return super()._augment(state, questions)
+        if not self.augment_config or not self.augment_config.subsample_options:
+            return super()._augment(state, questions)
+        # Sample by candidate ID. Display text may be ambiguous and must never be parsed back into IDs.
+        questions = [{**q, 'options': list(q['_gs1_criteria'])} if q['kind'] == 'choice' else q for q in questions]
+        state, questions = super()._augment(state, questions)
+        for q in questions:
+            if q['kind'] == 'choice':
+                criteria = {key: q['_gs1_criteria'][key] for key in q['options']}
+                q['_gs1_criteria'] = criteria
+                q['options'] = [f'{k}: {v}' if v is not None else k for k, v in criteria.items()]
+        return state, questions
 
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
         options = question.get('options')
@@ -1231,6 +1244,8 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
         normalized = super()._normalize_question(source)
         kind = normalized['kind']
         original = self._first(source, self.OPTION_KEYS, default=None)
+        if kind == 'choice' and not original:
+            raise ValueError('GS1 choice questions require options.')
         if kind == 'choice' and isinstance(original, dict):
             criteria = {
                 str(key): value.get('text') if isinstance(value, dict) else value
@@ -1244,12 +1259,15 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
                 value = self._as_option_dict(option)
                 key = str(value.get('key') or value.get('text') or f'option_{index}')
                 description = value.get('text') if value.get('key') else None
+                if key in criteria:
+                    raise ValueError(f'Duplicate GS1 candidate ID: {key!r}.')
                 criteria[key] = description
             normalized['options'] = [
                 f'{key}: {description}' if description is not None else key for key, description in criteria.items()
             ]
             normalized['_gs1_criteria'] = criteria
         elif kind == 'noul':
+            normalized['options'] = self.default_options(kind)
             normalized['_gs1_criteria'] = self._first(source, ('criteria', 'descriptions'), default={}) or {}
         elif kind == 'score':
             normalized['_gs1_criteria'] = [self._option_text(option)
@@ -1263,7 +1281,9 @@ class GS1Preprocessor(GenericDecisionPreprocessor):
             criteria = q.get('_gs1_criteria')
             if q['kind'] == 'choice' and isinstance(criteria, dict) and len(criteria) != len(q['options']):
                 raise ValueError('GS1 choice criteria must match the final option set.')
-            if q['kind'] == 'score' and isinstance(criteria, list) and len(criteria) != len(q['options']):
+            if q['kind'] == 'score' and criteria is not None and (not isinstance(criteria, list)
+                                                                  or not 2 <= len(criteria) <= 10
+                                                                  or len(criteria) != len(q['options'])):
                 raise ValueError('GS1 score criteria must match the final option set.')
         result = super()._build_row(row, state, questions)
         result['state'] = json.dumps(state, ensure_ascii=False, separators=(',', ':'), sort_keys=True)

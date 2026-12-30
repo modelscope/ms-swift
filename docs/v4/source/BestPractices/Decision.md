@@ -63,6 +63,8 @@ USE_SWIFT_V5=0 swift sft --task_type decision
 
 GS1 使用原生 checkpoint 的 prompt compiler、hybrid backbone 和 cross-attention 决策头，按问题选项计算 `distribution_NLL + GS1_BRIER_WEIGHT * expected_Brier`。默认系数为 1.0，可通过环境变量调节。当前接入只支持文本 state。
 
+请按模型仓库的 `requirements.txt` 安装依赖。训练时需设置 `--padding_side left`，推理时会自动左填充。编译器将状态和问题作为完整分支处理，即使设置左截断或右截断，也会拒绝超过 `--max_length` 的分支。设置 `--strict true` 可在遇到无效样本时停止运行。score 问题需提供 2 至 10 个有序等级，候选 ID 为从零开始的数字字符串。
+
 ```shell
 GS1_BRIER_WEIGHT=1.0 swift sft \
   --model bigai/GS1-0.8B --model_type gs1 --task_type decision \

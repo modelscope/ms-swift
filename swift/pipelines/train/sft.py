@@ -310,7 +310,6 @@ class SwiftSft(SwiftPipeline, TunerMixin):
             return datasets
 
         origin_template_model = template.model
-        model_dependent_template = getattr(template, 'use_model', False)
         template.model = None  # Avoid serializing the model while datasets computes map fingerprints.
         try:
             if args.truncation_strategy == 'split':
@@ -332,7 +331,7 @@ class SwiftSft(SwiftPipeline, TunerMixin):
                     batch_size = 100 if args.model_meta.is_multimodal else 1000
                     dataset = preprocessor(
                         dataset,
-                        num_proc=None if model_dependent_template else args.dataset_num_proc,
+                        num_proc=args.dataset_num_proc,
                         load_from_cache_file=args.load_from_cache_file,
                         strict=args.strict,
                         batch_size=batch_size)

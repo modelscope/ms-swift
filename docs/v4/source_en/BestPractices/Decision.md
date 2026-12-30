@@ -59,6 +59,8 @@ USE_SWIFT_V5=0 swift sft --task_type decision
 
 GS1 uses the checkpoint native prompt compiler, hybrid backbone, and cross-attention decision head. It trains with `distribution_NLL + GS1_BRIER_WEIGHT * expected_Brier`, with a default coefficient of 1.0. The integration currently supports text states only.
 
+Use the dependencies listed in the checkpoint's `requirements.txt`. Training requires `--padding_side left`. Inference automatically left-pads the batch. The compiler keeps each state and question together, so a branch longer than `--max_length` is rejected even with left or right truncation. Use `--strict true` to stop on invalid examples. For score questions, supply 2 to 10 ordered criteria and use zero-based string candidate IDs.
+
 ```shell
 GS1_BRIER_WEIGHT=1.0 swift sft \
   --model bigai/GS1-0.8B --model_type gs1 --task_type decision \

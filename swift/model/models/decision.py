@@ -4,6 +4,7 @@ import os
 import torch
 from contextlib import contextmanager
 from functools import wraps
+from importlib import import_module
 from transformers import PretrainedConfig, PreTrainedModel
 from typing import Any, Dict, Optional
 
@@ -793,7 +794,12 @@ class GS1ModelLoader(ModelLoader):
 
         self.auto_model_cls = AutoModel
         model = super().get_model(model_dir, config, processor, model_kwargs)
-        model.calibrator.requires_grad_(False)
+        # Transformers executes remote code without binding the submodule on its parent package.
+        # dill needs this binding to pickle GS1 config classes by reference in dataset workers.
+        module = type(config).__module__
+        if module.startswith('transformers_modules.'):
+            package, name = module.rsplit('.', 1)
+            setattr(import_module(package), name, import_module(module))
         origin_forward = get_original_forward(model)
 
         @wraps(origin_forward.__func__ if hasattr(origin_forward, '__func__') else origin_forward)
@@ -812,6 +818,9 @@ class GS1ModelLoader(ModelLoader):
             if output.logits is None:
                 raise ValueError('GS1 native forward returned no decision logits.')
             from swift.model.decision_head import ScoringOutput
+            expected = (len(branches), decision_meta['max_opt'])
+            if output.logits.shape != expected:
+                raise ValueError(f'GS1 expected logits of shape {expected}, got {tuple(output.logits.shape)}.')
             n_options = torch.as_tensor(decision_meta['n_options'], device=output.logits.device)
             option_mask = torch.arange(output.logits.shape[-1], device=output.logits.device)[None] < n_options[:, None]
             kinds = torch.as_tensor(decision_meta['kinds'], dtype=torch.long, device=output.logits.device)
