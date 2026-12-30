@@ -412,17 +412,32 @@ class SequenceParallel:
             return tensor
 
         if position_ids is not None and self.rp_world_size > 1:
+            if dim not in (1, -1):
+                raise NotImplementedError()
             cu_seqlens = get_cu_seqlens_from_position_ids(position_ids)
-            all_tensors = []
-            for i in range(len(cu_seqlens) - 1):
-                if dim == 1:
-                    sub_tensor = tensor[:, cu_seqlens[i]:cu_seqlens[i + 1]]
-                elif dim == -1:
-                    sub_tensor = tensor[..., cu_seqlens[i]:cu_seqlens[i + 1]]
+            if cu_seqlens.numel() > 2:
+                cu = cu_seqlens.to(device=tensor.device, dtype=torch.long)
+                lengths = cu[1:] - cu[:-1]
+                padded_lengths = ((lengths + world_size - 1) // world_size) * world_size
+                padded_ends = torch.cumsum(padded_lengths, dim=0)
+                total_padded = int(padded_ends[-1].item())
+                seq_len = tensor.shape[dim]
+                if total_padded == seq_len:
+                    return tensor
+                norm_dim = dim if dim >= 0 else tensor.dim() + dim
+                out_shape = (*tensor.shape[:norm_dim], total_padded, *tensor.shape[norm_dim + 1:])
+                if not isinstance(padding_value, torch.Tensor):
+                    out = torch.full(out_shape, padding_value, dtype=tensor.dtype, device=tensor.device)
                 else:
-                    raise NotImplementedError()
-                all_tensors.append(_do_pad(sub_tensor))
-            tensor = torch.cat(all_tensors, dim=dim)
+                    pad = padding_value.to(device=tensor.device, dtype=tensor.dtype)
+                    out = pad.unsqueeze(0).expand(out_shape).clone()
+                padded_starts = padded_ends - padded_lengths
+                dst_indices = torch.arange(
+                    seq_len, device=tensor.device, dtype=torch.long) + torch.repeat_interleave(
+                        padded_starts - cu[:-1], lengths, output_size=seq_len)
+                if torch.is_grad_enabled() and (tensor.requires_grad or out.requires_grad):
+                    return out.index_copy(norm_dim, dst_indices, tensor)
+                return out.index_copy_(norm_dim, dst_indices, tensor)
 
         return _do_pad(tensor)
 
@@ -487,21 +502,28 @@ class SequenceParallel:
 
     def _split_packed(self, value, cu_seqlens, dim=1):
         """Split and re-group in zigzag"""
-        local_values = []
-        for i in range(len(cu_seqlens) - 1):
-            start, end = cu_seqlens[i], cu_seqlens[i + 1]
-            if dim == 1:
-                sub_value = value[:, start:end]
-            elif dim == -1:
-                sub_value = value[..., start:end]
-            else:
-                raise NotImplementedError()
-            local_value = sub_value.chunk(2 * self.rp_world_size, dim=dim)
-            local_values.extend([
-                local_value[self.rp_rank],
-                local_value[2 * self.rp_world_size - 1 - self.rp_rank],
-            ])
-        return torch.cat(local_values, dim=dim).contiguous()
+        if dim not in (1, -1):
+            raise NotImplementedError()
+        world = 2 * self.rp_world_size
+        if cu_seqlens.numel() == 2:
+            local_value = value.chunk(world, dim=dim)
+            return torch.cat([local_value[self.rp_rank], local_value[world - 1 - self.rp_rank]], dim=dim).contiguous()
+        norm_dim = dim if dim >= 0 else value.dim() + dim
+        cu = cu_seqlens.to(device=value.device, dtype=torch.long)
+        lengths = cu[1:] - cu[:-1]
+        chunk_sizes = lengths // world
+        starts = torch.stack([
+            cu[:-1] + self.rp_rank * chunk_sizes,
+            cu[:-1] + (world - 1 - self.rp_rank) * chunk_sizes,
+        ],
+                             dim=1).reshape(-1)
+        span_lens = chunk_sizes.repeat_interleave(2)
+        span_offsets = torch.cumsum(span_lens, dim=0) - span_lens
+        out_len = value.shape[norm_dim] // self.rp_world_size
+        src_indices = torch.arange(
+            out_len, device=value.device, dtype=torch.long) + torch.repeat_interleave(
+                starts - span_offsets, span_lens, output_size=out_len)
+        return value.index_select(norm_dim, src_indices).contiguous()
 
     def split(self, input, dim: int, position_ids=None):
         """Split tensor for sequence parallel"""
