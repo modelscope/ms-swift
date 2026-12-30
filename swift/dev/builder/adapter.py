@@ -252,7 +252,8 @@ def _trained_lora_target_modules(adapter: str) -> list:
 
     Re-expanding the stored ``target_modules`` (often ``all-linear``) on a different architecture
     would wrap modules the adapter never trained; reading the trained suffixes from
-    ``adapter_model.safetensors`` wraps exactly the trained modules.
+    ``adapter_model.safetensors`` wraps exactly the trained modules. An Embedding target stores
+    ``lora_embedding_A`` (no ``.weight``), so both key forms are read.
     """
     import os
     import re
@@ -260,7 +261,7 @@ def _trained_lora_target_modules(adapter: str) -> list:
     modules = set()
     with safe_open(os.path.join(adapter, 'adapter_model.safetensors'), framework='pt') as f:
         for key in f.keys():
-            match = re.search(r'\.([A-Za-z_]+)\.lora_[AB]\.', key)
+            match = re.search(r'\.([A-Za-z_]+)\.lora_(?:embedding_)?[AB](?:\.|$)', key)
             if match:
                 modules.add(match.group(1))
     return sorted(modules)

@@ -300,6 +300,12 @@ def _route_vllm_arch_alias(model_config: 'ModelConfig', loader: Any, kwargs: Dic
                        'leaving architecture unchanged.')
         return
     kwargs.setdefault('hf_overrides', {'architectures': [target], 'model_type': model_type})
+    # The route lands on a GENERATION architecture, so vLLM's suffix normalization no longer sees a
+    # *ForSequenceClassification name and will not convert on its own. _route_multimodal_seq_cls
+    # cannot supply it either: it gates on the checkpoint's OWN multimodal arch being registered,
+    # which is exactly what this route exists to work around. Carry the pooling conversion here.
+    if model_config.task_type in ('seq_cls', 'reranker'):
+        kwargs.setdefault('convert', 'classify')
     logger.info(f'vLLM arch alias routing: vLLM lacks {archs[0]}; serving it as {target} '
                 '(family-declared isomorphic implementation).')
 

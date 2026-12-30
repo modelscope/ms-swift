@@ -482,6 +482,8 @@ class TestBuildRewardGroup:
 
     def _kwargs(self, mode):
         from types import SimpleNamespace
+
+        from swift.dev.config import RolloutConfig
         return dict(
             remote_group='reward_0',
             worker_group=None,
@@ -489,7 +491,7 @@ class TestBuildRewardGroup:
             distributed_config=SimpleNamespace(mode=mode),
             model_config=None,
             template_config=None,
-            rollout_config=None,
+            rollout_config=RolloutConfig(vllm_gpu_memory_utilization=0.4),
             backend='vllm',
             sampler=None,
             judge_template=None,
@@ -538,12 +540,18 @@ class TestBuildRewardGroup:
         def fake_judge_sampler(spec, mc, tc, backend, engine_args, dist, quant, remote_group=None, adapters=None):
             captured['calls'] += 1
             captured['adapters'] = adapters
+            captured['engine_args'] = engine_args
             return 'sampler'
 
         monkeypatch.setattr(br, '_build_judge_sampler', fake_judge_sampler)
         scorers = br.build_reward_group(self._specs('generative_independent'), **self._kwargs('remote'))
         assert captured['calls'] == 1 and captured['adapters'] == ['/ckpts/a0', '/ckpts/a1']
         assert len(scorers) == 2
+        # A group's judge engine gets the SAME shaped rollout args as a single-spec one, not empty args.
+        assert captured['engine_args']['gpu_memory_utilization'] == 0.4
+        assert captured['engine_args']['data_parallel_size'] == 1
+        br.build_reward_group(self._specs('generative_independent', n=1), **self._kwargs('remote'))
+        assert captured['engine_args']['gpu_memory_utilization'] == 0.4
 
 
 def test_resolve_reward_scorers_names_follow_typed_entries(monkeypatch):

@@ -340,10 +340,14 @@ def build_reward_group(specs, *, remote_group, worker_group, instance_prefix, **
                          'the local frozen forward attaches exactly one adapter per model; remote carries them '
                          'as head slots on one base.')
     if kind == 'generative_independent':
-        return _build_judge_tenants(specs, build_kwargs['model_config'], build_kwargs['template_config'],
-                                    build_kwargs['backend'], build_kwargs.get('engine_args'), distributed_config,
-                                    build_kwargs.get('quantize_config'), remote_group, worker_group,
-                                    build_kwargs.get('judge_template'), instance_prefix, build_kwargs.get('parse_fn'))
+        # The SAME shaped base args the single-spec path gets in build_reward_model: a group's judge
+        # engine must honour the run's rollout engine knobs and the dp=1 guard, not start from empty.
+        return _build_judge_tenants(
+            specs, build_kwargs['model_config'], build_kwargs['template_config'], build_kwargs['backend'],
+            _shaped_engine_args(build_kwargs['backend'],
+                                build_kwargs['rollout_config'], build_kwargs.get('engine_args')), distributed_config,
+            build_kwargs.get('quantize_config'), remote_group, worker_group, build_kwargs.get('judge_template'),
+            instance_prefix, build_kwargs.get('parse_fn'))
     return [
         build_reward_model(
             spec,

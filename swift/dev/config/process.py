@@ -602,9 +602,10 @@ def _derive_mtp(model_config: 'ModelConfig', is_megatron: bool, distributed_conf
             num_layers = 'auto'
     model_config.mtp_num_layers = num_layers
     # No MTP block, or a frozen one, leaves the loss factor scaling nothing (validate_configs refuses
-    # the pair), so the default factor is dropped unless the user asked for it by name.
+    # the pair), so the DEFAULT factor is dropped. A factor the user named by hand is kept: validate's
+    # mtp_dependents check must get to refuse it, not watch the value disappear without a word.
     explicit = getattr(model_config, '_explicit_fields', None)
-    if num_layers is None or (model_config.mtp_freeze and 'mtp_loss_scaling_factor' not in (explicit or ())):
+    if 'mtp_loss_scaling_factor' not in (explicit or ()) and (num_layers is None or model_config.mtp_freeze):
         model_config.mtp_loss_scaling_factor = None
 
 

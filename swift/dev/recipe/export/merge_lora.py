@@ -302,11 +302,22 @@ class Merger(BaseWeightTransform):
         from peft.tuners.tuners_utils import BaseTunerLayer
         from safetensors import safe_open
 
+        # peft writes a Linear / parameter-target delta as '<module>.lora_A.weight' but an Embedding
+        # delta as '<module>.lora_embedding_A' -- a bare Parameter, no '.weight' -- and keeps it in its
+        # own container pair. Read both forms, and check each against the containers that form uses.
+        key_forms = {
+            '.lora_A.weight': ('lora_A', 'lora_B'),
+            '.lora_embedding_A': ('lora_embedding_A', 'lora_embedding_B'),
+        }
         path = os.path.join(adapter_dir, 'adapter_model.safetensors')
         if not os.path.isfile(path):
             return
+        wanted = {}
         with safe_open(path, 'pt') as handle:
-            wanted = {k[:-len('.lora_A.weight')] for k in handle.keys() if k.endswith('.lora_A.weight')}
+            for key in handle.keys():
+                for suffix, containers in key_forms.items():
+                    if key.endswith(suffix):
+                        wanted[key[:-len(suffix)]] = containers
         if not wanted:
             return
         mounted = {name: module for name, module in peft_model.named_modules() if isinstance(module, BaseTunerLayer)}
@@ -316,8 +327,8 @@ class Merger(BaseWeightTransform):
             for name, layer in mounted.items() if getattr(layer, 'parameter_name', None)
         }
 
-        def holds_adapter(layer):
-            for attr in ('lora_A', 'lora_B'):
+        def holds_adapter(layer, containers):
+            for attr in containers:
                 container = getattr(layer, attr, None)
                 if container is None or adapter_name not in container:
                     return False
@@ -328,11 +339,11 @@ class Merger(BaseWeightTransform):
             return True
 
         missing, unmounted = [], []
-        for prefix in sorted(wanted):
+        for prefix, containers in sorted(wanted.items()):
             layer = mounted.get(prefix) or by_parameter.get(prefix)
             if layer is None:
                 missing.append(prefix)
-            elif not holds_adapter(layer):
+            elif not holds_adapter(layer, containers):
                 unmounted.append(prefix)
         if missing:
             raise ValueError(f'{len(missing)} LoRA targets in {adapter_dir} have no module in the base model, so '
@@ -341,7 +352,7 @@ class Merger(BaseWeightTransform):
                              'parameter-target form.')
         if unmounted:
             raise ValueError(f'{len(unmounted)} LoRA targets in {adapter_dir} match a base module but peft mounted no '
-                             f"'{adapter_name}' lora_A/lora_B on it, so their trained deltas would be silently "
+                             f"'{adapter_name}' LoRA weights on it, so their trained deltas would be silently "
                              f'dropped: {unmounted[:8]}. The adapter key names must match the base module names.')
 
     @staticmethod

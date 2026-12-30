@@ -57,15 +57,14 @@ class RewardSpec:
     #: Classification-head size for a SCALAR reward model (1 for a seq_cls score head). Carried so the
     #: frozen build re-resolves the SAME head instead of re-inferring causal_lm from the checkpoint.
     num_labels: Optional[int] = None
-    #: Identity overrides for a SCALAR reward model, aligned with the channel's model subsequence.
+    #: Identity overrides for a SCALAR reward model, aligned with the channel's model slots.
     model_type: Optional[str] = None
     revision: Optional[str] = None
     template_name: Optional[str] = None
     parallel_spec: Optional[str] = None
     #: The slot's service name (adapter directory basename, or the full adapter string on a basename
-    #: collision; a bare-model slot's model id). Names the metric column and ``sandbox_rewards``.
-    #: The multi-tenant routing key selecting the adapter's head on a shared frozen model (a
-    #: ``reward_slot_<i>`` group index, or None for a single-adapter model's default group).
+    #: collision; a bare-model slot's model id). Names the metric column and ``sandbox_rewards``; the
+    #: multi-tenant head routing key is a separate ``reward_slot_<i>`` owned by the builder.
     adapter_name: Optional[str] = None
 
     @property
