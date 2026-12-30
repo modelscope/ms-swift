@@ -284,6 +284,11 @@ class Merger(BaseWeightTransform):
             pass
 
 
+def _is_weightless(module) -> bool:
+    """A dummy/meta model without parameters or buffers (no materialized HF architecture)."""
+    return next(iter(module.parameters()), None) is None and next(iter(module.buffers()), None) is None
+
+
 class StreamingLoraMerge(StreamingWeightTransform):
     """Fold LoRA adapters into the base weights one module at a time, never holding the whole model.
 
@@ -383,7 +388,7 @@ class StreamingLoraMerge(StreamingWeightTransform):
         with init_empty_weights():
             base, self._processor = load_model_processor(
                 self.model_config, load_model=True, return_dummy_model=True, download_model=True)
-        if next(iter(base.parameters()), None) is None and next(iter(base.buffers()), None) is None:
+        if _is_weightless(base):
             raise NotImplementedError(
                 'this model family has no materialized HF architecture; merge its Megatron LoRA checkpoint with '
                 '`swift export --to_hf true --mcore_adapter <adapter_dir>` instead of the HF merge path.')

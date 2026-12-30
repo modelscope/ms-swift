@@ -509,9 +509,9 @@ class GlmLoopVisionConfig(PretrainedConfig):
     out_hidden_size: int = 6144
     intermediate_size: int = 4096
     initializer_range: float = 0.02
-    rope_parameters: Optional[dict] = None
+    rope_parameters: dict | None = None
     projection_intermediate_size: int = 10240
-    swiglu_limit: Optional[float] = None
+    swiglu_limit: float | None = None
 
     def __init__(self, **kwargs):
         # GLM-5.4 vision MLP/merger are ordinary SwiGLU: legacy clamp values do not enable clamping.
@@ -623,6 +623,6 @@ class GlmLoopLoader(ModelLoader):
     def resolve_model_cls(cls, config=None) -> type:
         import transformers
 
-        if getattr(transformers, 'GlmLoopForCausalLM', None) is not None:
+        if getattr(transformers, 'GlmLoopForConditionalGeneration', None) is not None:
             return super().resolve_model_cls(config)
         return _GlmLoopMetaModel

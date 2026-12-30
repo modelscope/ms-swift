@@ -53,11 +53,10 @@ def _glm_loop_get_rope_index(input_ids,
     deltas = []
     for batch_idx in range(input_ids.shape[0]):
         token_types = mm_token_type_ids[batch_idx]
-        current_input_ids = input_ids[batch_idx]
-        if attention_mask is not None:
-            mask = attention_mask[batch_idx].bool()
-            current_input_ids = current_input_ids[mask]
+        mask = None if attention_mask is None else attention_mask[batch_idx].bool()
+        if mask is not None:
             token_types = token_types[mask]
+        num_tokens = int(token_types.numel())
         type_groups = []
         for key, group in itertools.groupby(enumerate(token_types.tolist()), lambda item: item[1]):
             group = list(group)
@@ -83,12 +82,12 @@ def _glm_loop_get_rope_index(input_ids,
                 current_pos = int(vision_positions.max()) + 1
         if pieces:
             llm_positions = torch.cat(pieces, dim=1).reshape(3, -1)
-            deltas.append(llm_positions.max() + 1 - len(current_input_ids))
+            deltas.append(llm_positions.max() + 1 - num_tokens)
         else:
             llm_positions = torch.zeros(3, 0, dtype=input_ids.dtype, device=device)
             deltas.append(torch.zeros((), dtype=input_ids.dtype, device=device))
-        if attention_mask is not None:
-            position_ids[:, batch_idx, attention_mask[batch_idx].bool()] = llm_positions.to(device)
+        if mask is not None:
+            position_ids[:, batch_idx, mask] = llm_positions.to(device)
         else:
             position_ids[:, batch_idx] = llm_positions.to(device)
     return position_ids, torch.stack(deltas).unsqueeze(1)
@@ -115,15 +114,11 @@ def _glm_loop_mm_token_type_ids(template, input_ids):
     video_end = getattr(processor, 'video_end_id', None) or getattr(processor, 'video_end_token_id', None)
     if video_end is None:
         video_end = template._tokenize('<|end_of_video|>')[0]
-    result = torch.zeros_like(ids_2d)
-    in_video = torch.zeros(ids_2d.shape[0], dtype=torch.bool, device=ids.device)
-    for idx in range(ids_2d.shape[1]):
-        col = ids_2d[:, idx]
-        in_video = in_video | (col == video_start)
-        is_image = col == image_id
-        result[:, idx] = torch.where(is_image, torch.where(in_video, 2, 1), 0)
-        in_video = in_video & ~(col == video_end)
-    return result.reshape_as(ids)
+    in_video = torch.cumsum(
+        (ids_2d == video_start).to(torch.long), dim=1) > torch.cumsum(
+            (ids_2d == video_end).to(torch.long), dim=1)
+    is_image = ids_2d == image_id
+    return torch.where(is_image, torch.where(in_video, 2, 1), 0).reshape_as(ids)
 
 
 @dataclass
@@ -684,7 +679,7 @@ class GLM5_4Template(GLM4_5VTemplate, GLM5_3Template):
         Template.init_processor(self, processor)
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
-        if not getattr(inputs, 'images', None) and not getattr(inputs, 'videos', None):
+        if not inputs.images and not inputs.videos:
             # Text-only samples keep the plain template path (the media expansion probes
             # placeholder ids that a text-only tokenizer call does not need to resolve).
             return Template._encode(self, inputs)

@@ -1,6 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """GLM-5.4 (``glm_loop``) v4 model registration, config validation, and GLM-5.3-identical template."""
 import pytest
+import torch
+from PIL import Image
 from types import SimpleNamespace
 
 from swift.model import MODEL_MAPPING
@@ -145,9 +147,6 @@ def test_glm5_4_template_matches_glm5_3_and_auto_resolves():
 
 
 # --- multimodal template tests (image + video, MRoPE positions, collation) ---
-
-import torch  # noqa: E402
-from PIL import Image  # noqa: E402
 
 _MM_SPECIAL = {
     '<|endoftext|>': 2,
@@ -298,7 +297,6 @@ def test_glm5_4_template_image_encode_and_rope_positions():
         ],
         'images': [_mm_image()],
     }
-    from swift.template import TemplateInputs
     encoded = template.encode(TemplateInputs(sample))
     input_ids = encoded['input_ids']
     mm_types = encoded['mm_token_type_ids']
@@ -343,7 +341,6 @@ def test_glm5_4_template_video_encode_and_rope_positions(monkeypatch):
         ],
         'videos': [['frame0.png', 'frame1.png']],
     }
-    from swift.template import TemplateInputs
     encoded = template.encode(TemplateInputs(sample))
     input_ids = encoded['input_ids']
     mm_types = encoded['mm_token_type_ids']
@@ -409,7 +406,6 @@ def test_glm_loop_rope_index_mixed_modalities_and_token_type_fallback():
 
 def test_glm5_4_template_multimodal_collator_padded_and_packed():
     template, _, _ = _mm_template()
-    from swift.template import TemplateInputs
     image_row = template.encode(
         TemplateInputs({
             'messages': [

@@ -2,6 +2,9 @@
 """GLM-5.4 (``glm_loop``) v5 loader/config registration and GLM-5.3-identical chat template."""
 import pytest
 import torch
+import transformers
+from PIL import Image
+from transformers import AutoConfig
 from types import SimpleNamespace
 
 from swift.dev.builder import build_template
@@ -67,8 +70,6 @@ def _processor(template='glm5_4'):
 
 
 def test_glm_loop_loader_and_auto_config_registration():
-    from transformers import AutoConfig
-
     loader = get_model_loader('glm_loop')
     assert loader is GlmLoopLoader
     assert loader.template == 'glm5_4'
@@ -83,7 +84,7 @@ def test_glm_loop_loader_and_auto_config_registration():
     assert loader.architectures == ['GlmLoopForConditionalGeneration']
     assert match_model_type('ZhipuAI/GLM-5.4-BF16') == 'glm_loop'
 
-    if not hasattr(__import__('transformers'), 'GlmLoopForCausalLM'):
+    if not hasattr(transformers, 'GlmLoopForConditionalGeneration'):
         assert GlmLoopLoader.resolve_model_cls() is _GlmLoopMetaModel
     config = GlmLoopConfig()
     meta_model = _GlmLoopMetaModel(config)
@@ -202,8 +203,6 @@ def test_glm5_4_template_renders_like_glm5_3():
 
 
 # --- v5 multimodal template tests (image + video, MRoPE positions, packed bounds) ---
-
-from PIL import Image  # noqa: E402
 
 _MM_SPECIAL = {
     '<|endoftext|>': 2,
