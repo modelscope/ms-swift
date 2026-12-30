@@ -437,6 +437,33 @@ def deferred_zero3_load_context():
         hf_deepspeed._hf_deepspeed_config_weak_ref = previous
 
 
+_AUXILIARY_MODEL_LOAD = False
+
+
+@contextmanager
+def auxiliary_model_load_context():
+    """Mark a frozen auxiliary load (ref / reward / teacher) so loaders skip the deferred zero.Init.
+
+    The deferral exists for the trainable policy alone: its tuner places the frozen PLE host table
+    BEFORE partitioning (prepare_model). Auxiliary models never enter prepare_model, so a deferred
+    load would leave them full-parameter and unpartitioned for deepspeed.initialize, which then
+    replicates the whole model onto every rank. Inside this context the loader keeps the
+    construction-time zero.Init those models had before the deferral existed.
+    """
+    global _AUXILIARY_MODEL_LOAD
+    previous = _AUXILIARY_MODEL_LOAD
+    _AUXILIARY_MODEL_LOAD = True
+    try:
+        yield
+    finally:
+        _AUXILIARY_MODEL_LOAD = previous
+
+
+def is_auxiliary_model_load() -> bool:
+    """Whether the current model load is a frozen auxiliary one (see :func:`auxiliary_model_load_context`)."""
+    return _AUXILIARY_MODEL_LOAD
+
+
 def partition_deferred_zero3_model(model: PreTrainedModel, device=None) -> None:
     """Partition a model whose ``zero.Init`` was deferred during load, after frozen host tables are placed.
 

@@ -1948,11 +1948,13 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         # v5/twinkle meta-load-then-partition path): load full parameters so the table stays 2-D, offload
         # it at tuner prepare (prepare_qwen4_ple_model), then partition in prepare_model. The host table
         # is invisible to the partitioner, so this also avoids the full-model materialization OOM.
+        # Frozen auxiliary loads (ref/reward/teacher) never enter prepare_model, so they keep the
+        # construction-time zero.Init instead -- a deferred load would leave them unpartitioned.
         from transformers.integrations import is_deepspeed_zero3_enabled
 
-        from ..utils import deferred_zero3_load_context
+        from ..utils import deferred_zero3_load_context, is_auxiliary_model_load
         defer_zero3 = (not fsdp2 and not self.return_dummy_model and has_ple and parse_cpu_offload()
-                       and is_deepspeed_zero3_enabled())
+                       and is_deepspeed_zero3_enabled() and not is_auxiliary_model_load())
         if defer_zero3:
             with deferred_zero3_load_context():
                 model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)

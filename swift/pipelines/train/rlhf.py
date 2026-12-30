@@ -7,7 +7,7 @@ from typing import List, Optional, Union
 
 from swift.arguments import BaseArguments, RLHFArguments
 from swift.dataset import DatasetLoader, load_dataset
-from swift.model import get_model_info_meta
+from swift.model import auxiliary_model_load_context, get_model_info_meta
 from swift.sequence_parallel import sequence_parallel
 from swift.tuner_plugin import Tuner, tuners_map
 from swift.tuners import Swift
@@ -89,7 +89,11 @@ class SwiftRLHF(SwiftSft):
         if key == 'teacher' and args.teacher_deepspeed:
             if args.teacher_deepspeed.get('zero_optimization', {}).get('stage') != 3:
                 context = disable_deepspeed_zero3()
-        with context:
+        # Frozen auxiliary models never enter prepare_model, so a loader that defers zero.Init for the
+        # trainable policy's host-table placement must not defer here: they keep construction-time
+        # partitioning (B-001).
+        aux_context = auxiliary_model_load_context() if origin_key in {'ref', 'reward', 'teacher'} else nullcontext()
+        with context, aux_context:
             model, processor = args.get_model_processor(
                 model=model_id_or_path,
                 model_type=model_type,

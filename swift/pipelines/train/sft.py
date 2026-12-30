@@ -163,10 +163,8 @@ class SwiftSft(SwiftPipeline, TunerMixin):
     @RayHelper.function(group='default')
     def run(self):
         args = self.args
-        # B-005: torch inductor defaults to 32 subprocess compile workers; on MoE models the vLLM
-        # grouped_topk_router dynamo compile exhausts memory and a worker dies -> subproc_pool
-        # "Attempting to use a closed pool" -> BackendCompilerFailed at engine init. Cap the pool to
-        # one worker by default (mirrors twinkle infra _torch_setup.apply_in_worker); env still overrides.
+        # B-005: under ray this run executes in a worker process, which does not inherit the driver's
+        # SwiftPipeline.main env cap; setdefault is idempotent, so the shared entry and this one agree.
         os.environ.setdefault('TORCHINDUCTOR_COMPILE_THREADS', '1')
         train_dataset, val_dataset = self._prepare_dataset()
 

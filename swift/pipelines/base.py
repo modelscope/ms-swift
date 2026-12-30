@@ -49,6 +49,13 @@ class SwiftPipeline(ABC, ProcessorMixin):
     def main(self):
         logger.info(f'Start time of running main: {dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")}')
         logger.info(f'swift.__version__: {swift.__version__}')
+        # B-005: torch inductor defaults to 32 subprocess compile workers; on MoE models the vLLM
+        # grouped_topk_router dynamo compile exhausts memory and a worker dies -> subproc_pool
+        # "Attempting to use a closed pool" -> BackendCompilerFailed at engine init. Cap the pool to
+        # one worker by default (mirrors twinkle infra _torch_setup.apply_in_worker); env still
+        # overrides. Every pipeline can reach that compile (train / infer / deploy / rollout), so the
+        # cap lives at the shared entry, not in one pipeline's run.
+        os.environ.setdefault('TORCHINDUCTOR_COMPILE_THREADS', '1')
         result = self.run()
         logger.info(f'End time of running main: {dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")}')
         return result
