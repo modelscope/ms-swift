@@ -1666,6 +1666,18 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         self.use_audio_in_video = get_env_args('use_audio_in_video', bool, False)
         self.sampling_rate = get_env_args('sampling_rate', int, self.processor.feature_extractor.sampling_rate)
 
+    def _expected_engine_audio_placeholders(self, media, mm_processor_kwargs=None):
+        expected = len(media.audios)
+        use_audio_in_video = (mm_processor_kwargs or {}).get('use_audio_in_video')
+        if use_audio_in_video is None:
+            # Non-vLLM engine modes drop mm_processor_kwargs from the encoded feature; the
+            # template's own flag still owns whether a video carries its soundtrack.
+            use_audio_in_video = self.use_audio_in_video
+        if use_audio_in_video:
+            # The video placeholder owns its soundtrack; no separate audio placeholder is emitted.
+            expected -= len(media.videos)
+        return expected
+
     def _media_placeholder_text(self, inputs):
         text = ''
         for name, media in (('audio_token', inputs.audios), ('image_token', inputs.images), ('video_token',
@@ -2141,6 +2153,7 @@ class Qwen3TTSTemplate(Template):
         self._tts_bos_token_id = config.tts_bos_token_id
         self._tts_eos_token_id = config.tts_eos_token_id
         talker_config = config.talker_config
+        self._num_code_groups = talker_config.num_code_groups
         self._codec_nothink_id = talker_config.codec_nothink_id
         self._codec_think_bos_id = talker_config.codec_think_bos_id
         self._codec_think_eos_id = talker_config.codec_think_eos_id
@@ -2190,9 +2203,24 @@ class Qwen3TTSTemplate(Template):
             if audio_path:
                 tts_tokenizer = self.processor.tts_tokenizer
                 enc_res = tts_tokenizer.encode([audio_path])
-                audio_codes = enc_res.audio_codes[0].cpu().tolist()
-        assert audio_codes is not None, "Either 'audio_codes' or 'audio'/'audios' must be provided in the dataset."
-        audio_codes = torch.tensor(audio_codes, dtype=torch.long)  # [t, 16]
+                audio_codes = enc_res.audio_codes[0].cpu()
+        if audio_codes is None:
+            raise ValueError("Either 'audio_codes' or 'audio'/'audios' must be provided in the dataset.")
+        # Check before casting or collation: floats truncate and a single column broadcasts to all codebooks.
+        try:
+            codes = np.asarray(audio_codes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('audio_codes must be a rectangular array of integers') from exc
+        if codes.ndim != 2 or codes.shape[0] == 0 or codes.shape[1] != self._num_code_groups:
+            raise ValueError(f'audio_codes must have shape [frames, {self._num_code_groups}] '
+                             f'with at least one frame, got {codes.shape}')
+        if not np.issubdtype(codes.dtype, np.integer):
+            raise ValueError(f'audio_codes must contain integer IDs, got {codes.dtype}')
+        # The 12 Hz codec uses the same codebook size for all groups. The Talker vocabulary also has special tokens.
+        codebook_size = self.config.talker_config.code_predictor_config.vocab_size
+        if codes.min() < 0 or codes.max() >= codebook_size:
+            raise ValueError(f'audio_codes must be in [0, {codebook_size})')
+        audio_codes = torch.tensor(codes, dtype=torch.long)
 
         # Extract mel spectrogram from reference audio
         ref_audios = inputs.extra_kwargs.get('ref_audios')
@@ -2203,7 +2231,7 @@ class Qwen3TTSTemplate(Template):
         return {
             'input_ids': text_ids,  # dummy for length tracking
             'labels': None,
-            'tts_audio_codes': audio_codes,  # [codec_len, 16]
+            'tts_audio_codes': audio_codes,  # [codec_len, num_code_groups]
             'tts_ref_mel': ref_mel,  # [1, mel_len, 128]
         }
 
@@ -2218,7 +2246,7 @@ class Qwen3TTSTemplate(Template):
         b_size, t = len(batch), max_length
 
         input_ids = torch.zeros((b_size, t, 2), dtype=torch.long)
-        codec_ids = torch.zeros((b_size, t, 16), dtype=torch.long)
+        codec_ids = torch.zeros((b_size, t, self._num_code_groups), dtype=torch.long)
         text_embedding_mask = torch.zeros((b_size, t), dtype=torch.bool)
         codec_embedding_mask = torch.zeros((b_size, t), dtype=torch.bool)
         codec_mask = torch.zeros((b_size, t), dtype=torch.bool)
@@ -2227,7 +2255,7 @@ class Qwen3TTSTemplate(Template):
 
         for i, data in enumerate(batch):
             text_ids = torch.tensor(data['input_ids'])  # [text_len]
-            audio_codes = data['tts_audio_codes']  # [codec_len, 16]
+            audio_codes = data['tts_audio_codes']  # [codec_len, num_code_groups]
             audio_codec_0 = audio_codes[:, 0]
 
             text_ids_len = len(text_ids)

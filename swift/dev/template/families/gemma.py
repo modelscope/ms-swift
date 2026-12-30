@@ -11,7 +11,7 @@ from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
 from ..inputs import StdTemplateInputs
 from ..media import load_audio, load_vllm_video
 from ..register import TemplateMeta, register_template
-from ..runtime import get_logger, upper_bound
+from ..runtime import get_logger
 from ..utils import Context, Prompt, Word, findall
 
 logger = get_logger()
@@ -44,20 +44,30 @@ class PaliGemmaTemplate(Template):
             self.prompt = ['{{QUERY}}\n']
             return ['<image>' * self.processor.image_seq_length + '<bos>']
 
+    def _token_type_ids(self, input_ids: List[int]) -> List[int]:
+        image_token_id = getattr(self.processor, 'image_token_id', None)
+        if image_token_id is None:
+            return [1] * len(input_ids)
+        return [0 if token_id == image_token_id else 1 for token_id in input_ids]
+
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
         raw_image = inputs.images
         processor = self.processor
-        if encoded['labels'] is not None:
-            n = upper_bound(0, len(encoded['labels']), lambda idx: encoded['labels'][idx] == -100)
-            n2 = len(encoded['labels']) - n
-            encoded['token_type_ids'] = [0] * n + [1] * n2
-        else:
-            encoded['token_type_ids'] = [0] * len(encoded['input_ids'])
+        # Prefix-LM bidirectional blocks apply only to image tokens; text prompt and
+        # completion tokens stay causal, matching the serving engine's mm-prefix ranges.
+        encoded['token_type_ids'] = self._token_type_ids(encoded['input_ids'])
         if raw_image:
             model_inputs = processor(text='<image>' * len(raw_image), images=raw_image, return_tensors='pt')
             encoded['pixel_values'] = model_inputs['pixel_values'].to(self.model_info.torch_dtype)
         return encoded
+
+    def finalize_appended_features(self, input_features):
+        result = super().finalize_appended_features(input_features)
+        for row in result:
+            if row.get('input_ids') is not None:
+                row['token_type_ids'] = self._token_type_ids([int(token) for token in row['input_ids']])
+        return result
 
 
 register_template(
