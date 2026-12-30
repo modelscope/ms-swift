@@ -273,13 +273,20 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
     if hasattr(model, 'origin_forward'):
         return
 
+    def _flatten_vision_features(features):
+        # Newer Transformers versions return one tensor per image or video.
+        if isinstance(features, tuple):
+            return features[0] if len(features) == 1 else torch.cat(features, dim=0)
+        return features
+
     def _forward_dummy_image(model, inputs_embeds):
         images = [Image.new('RGB', (32, 32), (0, 0, 0))]
         image_inputs = processor.image_processor(images=images, return_tensors='pt')
         image_inputs = to_device(image_inputs, inputs_embeds.device)
         dummy_pixel = image_inputs['pixel_values'].to(model.dtype)
         dummy_pos_ids = image_inputs.get('image_position_ids')
-        image_features = model.get_image_features(dummy_pixel, dummy_pos_ids, return_dict=True).pooler_output
+        image_output = model.get_image_features(dummy_pixel, dummy_pos_ids, return_dict=True)
+        image_features = _flatten_vision_features(image_output.pooler_output)
         inputs_embeds = inputs_embeds + image_features.mean() * 0.
         return inputs_embeds
 
@@ -301,6 +308,8 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         image_position_ids: torch.LongTensor | None = None,
         video_position_ids: torch.LongTensor | None = None,
         per_layer_inputs: torch.Tensor | None = None,
+        num_frames_per_video: torch.LongTensor | None = None,
+        mm_encoder_outputs: dict | None = None,
         **kwargs,
     ) -> Gemma4ModelOutputWithPast:
         r"""
@@ -319,6 +328,8 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         # transformers>=5.24 renames `past_key_values` to `cache`.
         if past_key_values is None:
             past_key_values = cache
+        if mm_encoder_outputs is not None and (pixel_values is not None or pixel_values_videos is not None):
+            raise ValueError('You cannot specify both pixel_values/pixel_values_videos and mm_encoder_outputs')
 
         image_mask, video_mask, audio_mask = self.get_placeholder_mask(input_ids, inputs_embeds)
         multimodal_mask = image_mask | video_mask | audio_mask
@@ -348,9 +359,13 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         if pixel_values is None and pixel_values_videos is None and has_image:
             inputs_embeds = _forward_dummy_image(self, inputs_embeds)
 
-        # Merge text and images
+        # Generation can pass pre-encoded images and videos instead of raw pixels.
+        mm_encoder_outputs = mm_encoder_outputs or {}
+        image_output = mm_encoder_outputs.get('image')
         if pixel_values is not None:
-            image_features = self.get_image_features(pixel_values, image_position_ids, return_dict=True).pooler_output
+            image_output = self.get_image_features(pixel_values, image_position_ids, return_dict=True)
+        if image_output is not None:
+            image_features = _flatten_vision_features(image_output.pooler_output)
             image_features = image_features.to(inputs_embeds.device, inputs_embeds.dtype)
 
             # Confirm the number of soft tokens from the vision tower matches the number of slots in the embeddings.
@@ -365,9 +380,13 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
             inputs_embeds = inputs_embeds.masked_scatter(
                 image_mask.to(inputs_embeds.device), image_features.to(inputs_embeds.device))
 
+        video_output = mm_encoder_outputs.get('video')
         if pixel_values_videos is not None:
-            video_features = self.get_video_features(
-                pixel_values_videos, video_position_ids, return_dict=True).pooler_output
+            video_kwargs = {'num_frames_per_video': num_frames_per_video} if num_frames_per_video is not None else {}
+            video_output = self.get_video_features(
+                pixel_values_videos, video_position_ids, return_dict=True, **video_kwargs)
+        if video_output is not None:
+            video_features = _flatten_vision_features(video_output.pooler_output)
             video_features = video_features.to(inputs_embeds.device, inputs_embeds.dtype)
 
             # Confirm the number of soft tokens from the vision tower matches the number of slots in the embeddings.
@@ -440,18 +459,25 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
                 }
                 # transformers>=5.24 renames the masking `past_key_values` argument to `cache`.
                 mask_kwargs['cache' if transformers_5_24 else 'past_key_values'] = past_key_values
-                if bi_vision_attn:
+                mask_fn = create_masks_for_generate
+                if bi_vision_attn and not is_gemma4_unified:
+                    from transformers.models.gemma4.modeling_gemma4 import Gemma4ForConditionalGeneration
+
+                    # Let Gemma4 apply the same layer-specific vision masks as its native forward.
+                    mask_fn = Gemma4ForConditionalGeneration.create_masks_for_generate
+                    mask_kwargs['mm_token_type_ids'] = mm_token_type_ids
+                elif bi_vision_attn:
                     from transformers.models.gemma4.modeling_gemma4 import get_block_sequence_ids_for_mask
                     block_sequence_ids = torch.full([*inputs_embeds.size()[:-1]], -1, device=inputs_embeds.device)
                     if mm_token_type_ids is not None:
-                        kwargs = {
+                        block_kwargs = {
                             'device': inputs_embeds.device
                         } if 'device' in inspect.signature(get_block_sequence_ids_for_mask).parameters else {}
-                        block_sequence_ids = get_block_sequence_ids_for_mask(mm_token_type_ids, **kwargs)
+                        block_sequence_ids = get_block_sequence_ids_for_mask(mm_token_type_ids, **block_kwargs)
 
                     mask_kwargs['block_sequence_ids'] = block_sequence_ids
 
-                causal_mask_mapping = create_masks_for_generate(**mask_kwargs)
+                causal_mask_mapping = mask_fn(**mask_kwargs)
         kwargs.pop('return_dict', None)
         outputs = self.language_model(
             per_layer_inputs=per_layer_inputs,
@@ -473,12 +499,12 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         if 'cache' in Gemma4ModelOutputWithPast.__dataclass_fields__:
             output_kwargs.update(
                 cache=outputs.cache,
-                image_outputs=image_features if pixel_values is not None else None,
+                image_outputs=image_output,
                 audio_outputs=audio_features if input_features is not None else None)
         else:
             output_kwargs.update(
                 past_key_values=outputs.past_key_values,
-                image_hidden_states=image_features if pixel_values is not None else None,
+                image_hidden_states=image_features if image_output is not None else None,
                 audio_hidden_states=audio_features if input_features is not None else None)
         return Gemma4ModelOutputWithPast(**output_kwargs)
 

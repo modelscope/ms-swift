@@ -348,7 +348,7 @@ class Gemma4Template(Template):
                 input_ids, labels, loss_scale, idx_list, _get_new_tokens, mm_mask=mm_mask)
         for key in [
                 'pixel_values', 'image_position_ids', 'pixel_values_videos', 'video_position_ids', 'input_features',
-                'input_features_mask'
+                'input_features_mask', 'num_frames_per_video'
         ]:
             if key in media_inputs:
                 encoded[key] = media_inputs[key]
@@ -379,7 +379,7 @@ class Gemma4Template(Template):
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
-        for key in ['image_position_ids', 'video_position_ids']:
+        for key in ['image_position_ids', 'video_position_ids', 'num_frames_per_video']:
             value = [b[key] for b in batch if b.get(key) is not None]
             if value:
                 res[key] = torch.concat(value)
