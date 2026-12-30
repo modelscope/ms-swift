@@ -111,6 +111,62 @@ def test_minicpm_nested_pixels_keep_sample_and_slice_axes(family_cls, single, fr
     _same(rows[0]['pixel_values'], [pixels[0]])
 
 
+def test_minicpm_o45_audio_only_fallback_mixes_with_image_rows():
+    template = _template(MiniCPMO4_5Template)
+    template.config = SimpleNamespace(audio_chunk_length=1.0)
+    image_pixels = [torch.arange(24).reshape(3, 2, 4).float(), torch.ones(3, 4, 2)]
+    image_row = {
+        'input_ids': torch.arange(1, 6),
+        'labels': torch.full((5, ), -100),
+        'pixel_values': [image_pixels],
+        'image_bound': [torch.tensor([[1, 2], [3, 4]])],
+        'tgt_sizes': [torch.tensor([[1, 2], [2, 1]])],
+    }
+    audio_row = {
+        'input_ids': torch.arange(1, 5),
+        'labels': torch.full((4, ), -100),
+        'pixel_values': [[]],
+        'image_bound': [[]],
+        'tgt_sizes': None,
+        'audio_features': torch.ones(1, 80, 3),
+        'audio_feature_lens': [torch.tensor([3])],
+        'audio_bounds': [torch.tensor([[1, 2]])],
+    }
+    processor = InputProcessor(template=template, framework='transformers')
+    batch = _pipeline(processor, [image_row, audio_row])[0]
+    assert len(batch['pixel_values']) == 2 and batch['pixel_values'][1] == []
+    assert batch['tgt_sizes'][0].tolist() == [[1, 2], [2, 1]]
+
+    class _FakeModel:
+
+        def __init__(self):
+            self.llm = SimpleNamespace(model=SimpleNamespace(embed_tokens=SimpleNamespace(_forward_hooks={})))
+            self.seen = None
+            self.omni = None
+
+        def get_vllm_embedding(self, data):
+            self.seen = data
+            return torch.zeros(*data['input_ids'].shape, 4), []
+
+        def get_omni_embedding(self, data, input_embeddings, chunk_length):
+            self.omni = (data, chunk_length)
+            return input_embeddings
+
+    fake = _FakeModel()
+    out = template._post_encode(fake, batch)
+    assert out['inputs_embeds'].shape == (2, 5, 4)
+    assert fake.seen['pixel_values'][1] == []
+    assert fake.omni[0]['audio_features'].shape == (1, 80, 3)
+
+    audio_batch = _pipeline(processor, [audio_row])[0]
+    assert audio_batch['pixel_values'] == [[]]
+    assert audio_batch.get('tgt_sizes') is None
+    fake = _FakeModel()
+    out = template._post_encode(fake, audio_batch)
+    assert out['inputs_embeds'].shape == (1, 4, 4)
+    assert fake.seen['pixel_values'] == [[]]
+
+
 def test_worker_collate_keeps_media_on_cpu_and_actor_accepts_precollated_batch(monkeypatch):
     processor = InputProcessor(template=_template(Gemma3VisionTemplate))
     rows = _gemma_rows()
