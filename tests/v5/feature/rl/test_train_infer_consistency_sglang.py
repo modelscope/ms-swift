@@ -12,7 +12,7 @@ import pytest
 from tests.v5.feature.rl.test_train_infer_consistency import (DENSE_P1_BUDGET, QWEN3_5_P1_BUDGET, _assert_same_weight,
                                                               _run_probe)
 
-pytest.importorskip('sglang')
+pytestmark = pytest.mark.requires_sglang
 
 SGLANG_EXTRA = ('--rollout-backend', 'sglang')
 
