@@ -1666,6 +1666,18 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         self.use_audio_in_video = get_env_args('use_audio_in_video', bool, False)
         self.sampling_rate = get_env_args('sampling_rate', int, self.processor.feature_extractor.sampling_rate)
 
+    def _expected_engine_audio_placeholders(self, media, mm_processor_kwargs=None):
+        expected = len(media.audios)
+        use_audio_in_video = (mm_processor_kwargs or {}).get('use_audio_in_video')
+        if use_audio_in_video is None:
+            # Non-vLLM engine modes drop mm_processor_kwargs from the encoded feature; the
+            # template's own flag still owns whether a video carries its soundtrack.
+            use_audio_in_video = self.use_audio_in_video
+        if use_audio_in_video:
+            # The video placeholder owns its soundtrack; no separate audio placeholder is emitted.
+            expected -= len(media.videos)
+        return expected
+
     def _media_placeholder_text(self, inputs):
         text = ''
         for name, media in (('audio_token', inputs.audios), ('image_token', inputs.images), ('video_token',
