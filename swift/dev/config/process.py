@@ -373,6 +373,8 @@ def _resolve_model(model_config: 'ModelConfig', dataset_config: Optional['Datase
     use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
     hub_token = dataset_config.hub_token if dataset_config is not None else None
     model_config.model = model_id
+    # The hub the id was resolved against; the local dir no longer carries the scheme.
+    model_config._use_hf = use_hf
     # Preserve the user-passed id before overwriting with the local dir (args.json records the
     # portable id); the FIRST id wins -- it is the one actually typed by the user.
     model_config._model_id_or_path = getattr(model_config, '_model_id_or_path', None) or model_config.model

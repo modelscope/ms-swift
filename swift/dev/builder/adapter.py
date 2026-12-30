@@ -51,9 +51,7 @@ def _resolve_init_weights(cfg: TunerConfig):
     return init_weights
 
 
-def _lora_common_kwargs(cfg: TunerConfig,
-                        task_type: Optional[str] = None,
-                        model_config: Optional['ModelConfig'] = None) -> dict:
+def _lora_common_kwargs(cfg: TunerConfig, task_type: Optional[str] = None, hf_config: Optional[Any] = None) -> dict:
     """The LoraConfig kwargs shared by every supported tuner here."""
     # A seq_cls / reranker run builds a fresh classification head; LoRA wraps target_modules only, so
     # without the head in modules_to_save the checkpoint reloads with a random head. Copied, not mutated.
@@ -61,19 +59,7 @@ def _lora_common_kwargs(cfg: TunerConfig,
     # The 'all-norm'/'all-embedding' shorthands ride through verbatim and are expanded worker-side
     # (twinkle _expand_modules_to_save) against the real modules; megatron rejects 'all-norm'.
     if task_type in _HEAD_SAVING_TASK_TYPES:
-        # The model layer owns the head names and drops them again when it attaches a readout head.
-        # Register the family's actual native head name (score for Qwen3_5), not every standard name:
-        # vLLM's modules_to_save whitelist is ['classifier', 'score'], so output_layer would be refused.
-        from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES, native_classification_head_spec
-
-        head_names = list(NATIVE_HEAD_MODULE_NAMES)
-        if model_config is not None:
-            from .model import _build_hf_config
-
-            spec = native_classification_head_spec(_build_hf_config(model_config))
-            if spec is not None:
-                head_names = [spec['name']]
-        modules_to_save += [name for name in head_names if name not in modules_to_save]
+        modules_to_save += [name for name in _native_head_names(hf_config) if name not in modules_to_save]
     kwargs = {
         'r': cfg.lora_rank,
         'lora_alpha': cfg.lora_alpha,
@@ -95,10 +81,23 @@ def _lora_common_kwargs(cfg: TunerConfig,
     return kwargs
 
 
-def _build_adapter_config(cfg: TunerConfig,
-                          *,
-                          task_type: Optional[str] = None,
-                          model_config: Optional['ModelConfig'] = None):
+def _native_head_names(hf_config: Optional[Any]) -> List[str]:
+    """The head name(s) to register in ``modules_to_save``: the family's own native head name when it
+    resolves, else every standard name.
+
+    Registering all of them is not harmless: vLLM's modules_to_save whitelist is
+    ['classifier', 'score'], so mcore's ``output_layer`` makes it refuse the whole adapter. The model
+    layer drops these names again when it attaches a readout head instead.
+    """
+    from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES, native_classification_head_spec
+
+    spec = native_classification_head_spec(hf_config) if hf_config is not None else None
+    if spec is not None:
+        return [spec['name']]
+    return list(NATIVE_HEAD_MODULE_NAMES)
+
+
+def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None, hf_config: Optional[Any] = None):
     """Build the peft config for ``cfg.tuner``: lora -> LoraConfig (QLoRA/DoRA/rsLoRA are flags),
     trainable_tokens -> TrainableTokensConfig; anything else raises.
 
@@ -111,7 +110,7 @@ def _build_adapter_config(cfg: TunerConfig,
     if tuner == 'lora':
         from peft import LoraConfig
 
-        return LoraConfig(**_lora_common_kwargs(cfg, task_type=task_type, model_config=model_config))
+        return LoraConfig(**_lora_common_kwargs(cfg, task_type=task_type, hf_config=hf_config))
 
     if tuner == 'trainable_tokens':
         from peft import TrainableTokensConfig
@@ -166,7 +165,7 @@ def apply_tuner(
     head_kwargs = _local_task_head_kwargs(task_type, model_config)
     # The head-saving rule puts the head names in modules_to_save; the model layer drops them again
     # when it attaches a readout head instead (twinkle ``_patch_adapter``).
-    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, model_config=model_config)
+    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, hf_config=getattr(model, 'hf_config', None))
     model.add_adapter_to_model(
         adapter_name,
         adapter_config,
@@ -230,16 +229,22 @@ def _adapter_carries_head_keys(adapter: Optional[str]) -> bool:
     return bool(read_head_adapter_state(adapter, NATIVE_HEAD_MODULE_NAMES))
 
 
-def _headless_fallback_family(model_config: Optional['ModelConfig']) -> bool:
+def _headless_fallback_family(model_config: Optional['ModelConfig'], model: Any = None) -> bool:
     """Whether the model's family has no native classification class (the generation-class fallback
     that rides an attached readout head). A family with a native head keeps the plain peft load."""
-    if model_config is None:
-        return False
+    from .remote import RemoteModel
+
+    # A local model carries the config it was built with; a remote proxy would fetch it over the wire.
+    hf_config = None if isinstance(model, RemoteModel) else getattr(model, 'hf_config', None)
+    if hf_config is None:
+        if model_config is None:
+            return False
+        from .model import _build_hf_config
+
+        hf_config = _build_hf_config(model_config)
     from twinkle.model.tasks import native_classification_head_spec
 
-    from .model import _build_hf_config
-
-    return native_classification_head_spec(_build_hf_config(model_config)) is None
+    return native_classification_head_spec(hf_config) is None
 
 
 def _trained_lora_target_modules(adapter: str) -> list:
@@ -277,7 +282,7 @@ def add_trained_adapter(model: Any,
     from .remote import _remote_task_head_kwargs
 
     needs_attached = attached_head_checkpoint(adapter) or (_adapter_carries_head_keys(adapter)
-                                                           and _headless_fallback_family(model_config))
+                                                           and _headless_fallback_family(model_config, model))
     if not needs_attached:
         model.add_adapter_to_model(adapter_name, adapter, is_trainable=False)
         return
@@ -313,7 +318,7 @@ def configure_frozen_adapter(model: Any,
     # class): the head must be rebuilt and restored through the attached-head channel. A native-head
     # family keeps the plain peft load, which wraps the native head from its modules_to_save keys.
     needs_attached = adapters and (attached_head_checkpoint(
-        adapters[0]) or (_adapter_carries_head_keys(adapters[0]) and _headless_fallback_family(model_config)))
+        adapters[0]) or (_adapter_carries_head_keys(adapters[0]) and _headless_fallback_family(model_config, model)))
     if needs_attached:
         if task is None:
             raise ValueError(f'{role} adapter {adapters[0]!r} carries a trained readout head but no readout '

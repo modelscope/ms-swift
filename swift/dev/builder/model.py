@@ -223,7 +223,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
                 # A use_kernels the user asked for wins over the redirect probe's fallback.
-                for key, value in _hub_kernels_load_kwargs().items():
+                for key, value in _hub_kernels_load_kwargs(getattr(model_config, '_use_hf', None)).items():
                     load_kwargs.setdefault(key, value)
                 with _patch_tp_plan():
                     trust = {} if auto_model_cls is not None else {
@@ -341,16 +341,23 @@ def _forward_experts_impl(load_kwargs: dict, experts_impl) -> None:
     _set_load_kwarg(load_kwargs, 'experts_implementation', experts_impl)
 
 
-def _hub_kernels_load_kwargs() -> dict:
+def _hub_kernels_load_kwargs(use_hf: Optional[bool] = None) -> dict:
     """Route hub-kernel publisher verification through modelscope, or turn hub kernels off.
 
     kernels verifies the publisher over the network and raises when that call fails, so an offline
     host cannot load a kernelized family. Every checkpoint load path needs this, not just the
     loader's: seq_cls / reranker bases load through the direct Auto* call below.
+
+    Only the ModelScope hub is redirected: with ``--use_hf`` (or ``hf://`` on the model id) the
+    kernels keep their original HuggingFace source, which is what the caller asked for.
     """
     import transformers
     from packaging.version import Version
 
+    from swift.dev.utils import use_hf_hub
+
+    if use_hf if use_hf is not None else use_hf_hub():
+        return {}
     if Version(transformers.__version__) < Version('5.25'):
         return {}
     try:
@@ -1579,12 +1586,15 @@ def resolve_mtp_auto(model_config: ModelConfig) -> None:
 
     Runs at the model build (never in config processing): the depth is read from the checkpoint, and a
     served id is only probeable on the backend, so an unresolvable model degrades loudly here instead
-    of downloading or silently dropping MTP.
+    of downloading or silently dropping MTP. The depth and the weight-sharing flag are resolved
+    together -- a checkpoint may store one physical MTP set for several logical depths -- so both
+    reach the bridge unless the user named them.
     """
     if model_config.mtp_num_layers != 'auto':
         return
     model_dir = model_config.model
     num_layers = None
+    shared_weights = None
     if not model_dir or not os.path.isdir(model_dir):
         logger.warning(f"mtp_num_layers='auto' needs a resolved local checkpoint directory, but --model is "
                        f'{model_dir!r} (a served id, or an id the client never resolves). MTP is disabled; '
@@ -1604,12 +1614,19 @@ def resolve_mtp_auto(model_config: ModelConfig) -> None:
                 logger.warning(f'mtp_num_layers=auto: no mcore model meta for {hf_config.model_type!r}, '
                                'so MTP depth cannot be detected and no MTP block is built.')
             else:
-                num_layers, _ = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
-                                                   model_config.mtp_shared_weights)
+                # None asks the bridge to detect sharing from the checkpoint; the field's own default
+                # (False) would suppress that detection and build one weight set per logical depth.
+                requested_shared = (
+                    model_config.mtp_shared_weights
+                    if _field_was_requested(model_config, 'mtp_shared_weights') else None)
+                num_layers, shared_weights = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
+                                                                requested_shared)
         except Exception as exc:  # noqa: BLE001 - checkpoint read is a boundary; degrade loudly, never silently
             logger.warning(f"mtp_num_layers='auto' could not read the checkpoint at {model_dir!r} ({exc}). "
                            'MTP is disabled; pass --mtp_num_layers to set the depth explicitly.')
     model_config.mtp_num_layers = num_layers
+    if shared_weights is not None:
+        model_config.mtp_shared_weights = shared_weights
     if num_layers is None:
         model_config.mtp_loss_scaling_factor = None
 
