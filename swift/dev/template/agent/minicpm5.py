@@ -30,7 +30,7 @@ class MiniCPM5AgentTemplate(BaseAgentTemplate):
         func_pattern = re.compile(r'<function\s+name="([^"]+)">(.*?)</function>', re.DOTALL)
         param_pattern = re.compile(
             r'<param\s+name="([^"]+)">'
-            r'(?:<!\[CDATA\[(.*?)\]\]>|([^<]*))'
+            r'(?:<!\[CDATA\[(.*?)\]\]>|(.*?))'
             r'</param>',
             re.DOTALL,
         )
@@ -108,8 +108,7 @@ class MiniCPM5AgentTemplate(BaseAgentTemplate):
                 for param_name, param_value in arguments.items():
                     value_str = (
                         param_value if isinstance(param_value, str) else json.dumps(param_value, ensure_ascii=False))
-                    if isinstance(param_value, str) and ('<' in param_value or '&' in param_value
-                                                         or '\n' in param_value):
+                    if '<' in value_str or '&' in value_str or '\n' in value_str:
                         params_xml += f'<param name="{param_name}"><![CDATA[{value_str}]]></param>'
                     else:
                         params_xml += f'<param name="{param_name}">{value_str}</param>'
