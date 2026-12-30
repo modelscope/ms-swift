@@ -95,69 +95,16 @@ def load_by_unsloth(args):
     return model, processor
 
 
-def _patch_awq_compat(model_info):
-    if version.parse(transformers.__version__) < version.parse('4.50') or model_info.quant_method != 'awq':
-        return
+def _quant_compat(model_info) -> None:
+    """transformers quantization-loading compat (awq / fp8), owned by twinkle; the loader knows the
+    method from ``model_info`` before any config exists, so it is handed over as the config-like carrier."""
+    from types import SimpleNamespace
 
-    try:
-        # compat transformers>=4.50 (autoawq); get_keys_to_not_convert moved to quantizers.base in transformers>=5.23
-        try:
-            from transformers.quantizers.base import get_keys_to_not_convert
-        except ImportError:
-            from transformers.integrations import get_keys_to_not_convert
-        from transformers.quantizers.quantizer_awq import AwqQuantizer
-        _process_model_before_weight_loading = AwqQuantizer._process_model_before_weight_loading
+    from twinkle.patch.quantization import apply_awq_compat, apply_fp8_compat
 
-        def _new_process_model_before_weight_loading(self, model, *args, **kwargs):
-            modules_to_not_convert = self.quantization_config.modules_to_not_convert
-            if modules_to_not_convert is not None:
-                self.quantization_config.modules_to_not_convert = list(
-                    modules_to_not_convert) + get_keys_to_not_convert(model)
-            return _process_model_before_weight_loading(self, model, *args, **kwargs)
-
-        AwqQuantizer._process_model_before_weight_loading = _new_process_model_before_weight_loading
-    except Exception:
-        pass
-
-
-def _patch_fp8_fused_experts_compat(model_info):
-    # B-003: replace_with_fp8_linear iterates model.named_modules() lazily. Swapping a `.experts`
-    # module for the fused FP8Experts removes its integer-indexed children, yet the generator still
-    # yields stale `experts.<i>` names; set_submodule then raises AttributeError "FP8Experts has no
-    # attribute `0`". The fused module already covers every expert (incl. MXFP4 store_dtype), so skip
-    # its descendants from the iteration. Filter named_modules (startswith on the fused prefixes)
-    # rather than growing modules_to_not_convert: should_convert_module regex-matches every pattern
-    # per module, so a large MoE (48 layers x 256 experts) would turn that list into an O(N^2) scan.
-    if model_info.quant_method != 'fp8':
-        return
-    try:
-        import transformers.integrations.finegrained_fp8 as fp8_module
-        orig = fp8_module.replace_with_fp8_linear
-        if getattr(orig, '_swift_fused_experts_guard', False):
-            return
-
-        def replace_with_fp8_linear(model, modules_to_not_convert=None, quantization_config=None, pre_quantized=False):
-            fused_prefixes = tuple(n + '.' for n, _ in model.named_modules() if n.endswith('.experts'))
-            if not fused_prefixes:
-                return orig(model, modules_to_not_convert, quantization_config, pre_quantized)
-            orig_named_modules = model.named_modules
-
-            def filtered_named_modules(*args, **kwargs):
-                for name, module in orig_named_modules(*args, **kwargs):
-                    if name.startswith(fused_prefixes):
-                        continue
-                    yield name, module
-
-            model.named_modules = filtered_named_modules
-            try:
-                return orig(model, modules_to_not_convert, quantization_config, pre_quantized)
-            finally:
-                model.named_modules = orig_named_modules
-
-        replace_with_fp8_linear._swift_fused_experts_guard = True
-        fp8_module.replace_with_fp8_linear = replace_with_fp8_linear
-    except Exception:
-        pass
+    carrier = SimpleNamespace(quantization_config={'quant_method': model_info.quant_method})
+    apply_awq_compat(carrier)
+    apply_fp8_compat(carrier)
 
 
 def _set_property(model, key):
@@ -263,8 +210,7 @@ class ModelLoader(BaseModelLoader):
                     model_kwargs['use_kernels'] = False
             except (ImportError, AttributeError):
                 model_kwargs['use_kernels'] = False
-        _patch_awq_compat(model_info)
-        _patch_fp8_fused_experts_compat(model_info)
+        _quant_compat(model_info)
 
     def _postprocess_config(self, config):
         # fix prediction_step (internvl2, ovis, ...)

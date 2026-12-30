@@ -309,7 +309,7 @@ def test_auxiliary_adapters_and_channel_companions():
 
     # two model ids in orm, one adapter: misaligned
     reward = RewardConfig(orm=['Qwen/RM-1', 'Qwen/RM-2'], orm_adapters=['only-one'])
-    with pytest.raises(ValueError, match='one entry per model id'):
+    with pytest.raises(ValueError, match='one entry per model slot'):
         _check_channel_companions(reward, 'orm')
     # a rule plus a model: companions align with the MODEL subsequence only
     reward = RewardConfig(orm=['accuracy', 'Qwen/RM-1'], orm_adapters=['a'])

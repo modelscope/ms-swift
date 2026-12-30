@@ -350,6 +350,59 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=True)
     for src_file in _BACKFILL_SIDECAR_FILES:
         _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=False)
+    if model is not None:
+        backfill_ignored_base_weights(model, output_dir)
+
+
+def backfill_ignored_base_weights(model: PreTrainedModel, output_dir: str) -> None:
+    """Carry over base weights the model class refuses to own, so the export is not lossy.
+
+    A class may declare ``_keys_to_ignore_on_load_unexpected`` (Qwen3_5ForConditionalGeneration
+    ignores ``^mtp.*``): those tensors are never instantiated, so saving the materialized model
+    silently drops them even though the saved config still describes them. Only keys matching the
+    class's own patterns AND absent from the output are copied, so owned weights are never touched.
+    """
+    import json
+    import re
+
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    patterns = getattr(model, '_keys_to_ignore_on_load_unexpected', None) or []
+    base_dir = getattr(model, 'model_dir', None)
+    if not patterns or not base_dir:
+        return
+    index_name = 'model.safetensors.index.json'
+    base_index_path = os.path.join(base_dir, index_name)
+    out_index_path = os.path.join(output_dir, index_name)
+    if not os.path.exists(base_index_path) or not os.path.exists(out_index_path):
+        return
+    with open(base_index_path, encoding='utf-8') as handle:
+        base_map = json.load(handle)['weight_map']
+    with open(out_index_path, encoding='utf-8') as handle:
+        out_index = json.load(handle)
+    compiled = [re.compile(pattern) for pattern in patterns]
+    missing = [
+        key for key in base_map
+        if key not in out_index['weight_map'] and any(pattern.search(key) for pattern in compiled)
+    ]
+    if not missing:
+        return
+    shard_name = 'ignored_base_weights.safetensors'
+    tensors = {}
+    for key in sorted(missing):
+        with safe_open(os.path.join(base_dir, base_map[key]), framework='pt') as handle:
+            tensors[key] = handle.get_tensor(key)
+    save_file(tensors, os.path.join(output_dir, shard_name), metadata={'format': 'pt'})
+    for key in tensors:
+        out_index['weight_map'][key] = shard_name
+    metadata = out_index.get('metadata')
+    if isinstance(metadata, dict) and 'total_size' in metadata:
+        metadata['total_size'] += sum(t.numel() * t.element_size() for t in tensors.values())
+    with open(out_index_path, 'w', encoding='utf-8') as handle:
+        json.dump(out_index, handle, indent=2)
+    logger.info(f'Carried over {len(tensors)} base weights the model class ignores on load '
+                f'(e.g. {sorted(tensors)[:3]}); the merged export would otherwise drop them.')
 
 
 def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:

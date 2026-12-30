@@ -688,6 +688,13 @@ def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_conf
     # A served slot's score comes back through the episode_end plugin as an env reward, which
     # --env_reward_weight weights: its driver-side entry leaves the channel with it.
     served = set(rollout_config.sandbox_rewards)
+    dropped = [name for name, weight in zip(entry_names, weights) if name in served and weight != 1.0]
+    if dropped:
+        # Documented behaviour (the entry is narrowed away), but a weight the user set must not go silently.
+        logger.warning(
+            '--orm_weights drops the weights of the served slots %s: their scores reach the advantage as env '
+            'rewards (through episode_end), which --orm_weights does not weight. Weigh them with '
+            '--sandbox_reward_weights instead.', {name: weight for name, weight in zip(entry_names, weights) if name in dropped})
     reward_config.orm_weights = [weight for name, weight in zip(entry_names, weights) if name not in served] or None
 
 
@@ -2226,6 +2233,10 @@ def _check_mtp(model_config: 'ModelConfig', is_megatron: bool, tuner_config: Opt
         return
 
     if not is_megatron:
+        if model_config.mtp_num_layers == 'auto':
+            # The sentinel defers to a checkpoint read that only the megatron backend performs; an HF
+            # model never builds the block, so there is nothing for the depth to resolve to.
+            return
         raise ValueError('ModelConfig.mtp_num_layers is only implemented by the megatron backend, but the active '
                          'backend is transformers. MTP lives in mcore-bridge; the HF path has no equivalent.')
 
@@ -2316,11 +2327,12 @@ def _check_mtp_rollout(
     # EAGLE / ngram / suffix drafters bring their own checkpoint instead.
     if method != 'mtp' and not method.endswith('_mtp'):
         return
-    if model_config.mtp_num_layers is None:
+    if model_config.mtp_num_layers in (None, 'auto'):
         raise ValueError(f"vllm_speculative_config.method={method!r} drafts from the model's own MTP head, but "
-                         'ModelConfig.mtp_num_layers is unset: no head is built, so the weight sync carries no '
-                         'MTP tensors and the draft keeps the checkpoint it was launched with. Set '
-                         '--mtp_num_layers to the depth the checkpoint ships (0 heads means MTP spec cannot run).')
+                         f'ModelConfig.mtp_num_layers={model_config.mtp_num_layers!r}: no head of a known depth is '
+                         'built, so the weight sync carries no MTP tensors and the draft keeps the checkpoint it '
+                         'was launched with. Set --mtp_num_layers to the depth the checkpoint ships (0 heads means '
+                         'MTP spec cannot run).')
     if model_config.mtp_freeze and not has_adapter(tuner_config):
         # A LoRA run never moves the base weights, so its frozen head stays valid there; a full
         # fine-tune does move them, and the draft falls behind one step at a time.
@@ -3014,6 +3026,10 @@ def _check_parallel_axes(distributed_config: 'DistributedConfig', is_megatron: b
     if distributed_config.parallel_spec:
         axes = distributed_config.parallel_axes
         for field_name, axis in _AXIS_SIZE_FIELDS:
+            if field_name == 'virtual_pipeline_model_parallel_size' and distributed_config.pipeline_model_parallel_layout:
+                # A layout declaration carries the virtual pipeline count itself; process derives the
+                # size field from it, so the user never stated the field.
+                continue
             size = getattr(distributed_config, field_name) or 1
             if size > 1 and int(axes.get(axis, 1)) != size:
                 raise ValueError(

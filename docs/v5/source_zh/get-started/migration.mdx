@@ -39,7 +39,7 @@ pip install 'ms-swift>5.0.0-dev'
 - **过程奖励（PRM）通道**：`--prm`，`--prm_weights`，`--prm_scorer`，`--prm_step_delimiter`，`--prm_orm_mix`，与结果奖励按比例逐 token 融合。
 - **多轮，沙箱与 harness**：`--tools`，`--max_turns`，`--max_trajectory_tokens`，`--sandbox_kind` 及 `--sandbox_*`（AgentENV，OpenEnv，本地工作区），`--harness`（codex，ms_agent 等外部 agent 程序），`--segment_policy`，见 [Agentic 训练](../algorithms/agentic.mdx)。
 - **新的算法与目标**：`--rl_type` 新增 `rft`；GKD 与 GRPO 共用由 `--teacher_backend` 选择的 model 或 sampler teacher；GRPO 变体新增 `dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov`；`--enable_sampling_replay` 复用采样 token 训练。
-- **奖励源混排**：`--orm`/`--prm` 的每一项可以是规则名，奖励模型 id 或插件注册名，模型 id 的 LoRA，模板，类型由 `--orm_adapters`，`--orm_template`，`--orm_model_type` 等伴随列表给出；`--judge_template` 配置生成式评审模型；`--env_reward_weight`，`--code_*` 接入环境奖励与代码沙箱奖励。可同时配多个奖励模型；`--orm_adapters` 定义打分槽位：一个基座 id 可广播到多个 adapter（一基座多 LoRA，合并为一个多租户引擎），也可多基座逐位 1:1；同一 (基座, adapter) 槽位不得重复。
+- **奖励源混排**：`--orm`/`--prm` 的每一项可以是规则名，奖励模型 id 或插件注册名，模型 id 的 LoRA，模板，类型由 `--orm_adapters`，`--orm_template`，`--orm_model_type` 等伴随列表给出；`--judge_template` 配置生成式评审模型；`--env_reward_weight`，`--code_*` 接入环境奖励与代码沙箱奖励。可同时配多个奖励模型；`--orm_adapters` 定义打分槽位：一个基座 id 可广播到多个 adapter（一基座多 LoRA，合并为一个多租户引擎；标量 RM 的一基座多 LoRA 需要 `--mode remote`，local 下每个冻结模型只挂一个 adapter），也可多基座逐位 1:1；同一 (基座, adapter) 槽位不得重复。
 
 #### 蒸馏迁移
 

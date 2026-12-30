@@ -601,47 +601,10 @@ def _derive_mtp(model_config: 'ModelConfig',
             # directory is resolved, not in config processing (v4 resolves it in get_mcore_model_config).
             num_layers = 'auto'
     model_config.mtp_num_layers = num_layers
-    if num_layers is None:
-        # No MTP block means the factor scales nothing; validate_configs refuses the pair.
-        model_config.mtp_loss_scaling_factor = None
-
-
-def resolve_mtp_auto(model_config: 'ModelConfig') -> None:
-    """Settle ``mtp_num_layers='auto'`` from the checkpoint once its directory is local.
-
-    Config processing must not reach the hub, and a served id is only probeable on the backend, so an
-    unresolvable model degrades loudly here instead of downloading or silently dropping MTP.
-    """
-    if model_config.mtp_num_layers != 'auto':
-        return
-    model_dir = model_config.model
-    num_layers = None
-    if not model_dir or not os.path.isdir(model_dir):
-        logger.warning(f"mtp_num_layers='auto' needs a resolved local checkpoint directory, but --model is "
-                       f'{model_dir!r} (a served id, or an id the client never resolves). MTP is disabled; '
-                       'pass --mtp_num_layers to set the depth explicitly.')
-    else:
-        from mcore_bridge.model import get_mcore_model_type, get_model_meta, resolve_mtp_config
-        from transformers import AutoConfig
-        try:
-            # None means "keep the family declaration"; passing it through reaches transformers'
-            # interactive confirmation and EOFs in a batch run.
-            hf_config = AutoConfig.from_pretrained(
-                model_dir,
-                trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code)
-            mcore_type = get_mcore_model_type(hf_config.model_type)
-            model_meta = get_model_meta(mcore_type) if mcore_type else None
-            if model_meta is None:
-                logger.warning(f'mtp_num_layers=auto: no mcore model meta for {hf_config.model_type!r}, '
-                               'so MTP depth cannot be detected and no MTP block is built.')
-            else:
-                num_layers, _ = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
-                                                   model_config.mtp_shared_weights)
-        except Exception as exc:  # noqa: BLE001 - checkpoint read is a boundary; degrade loudly, never silently
-            logger.warning(f"mtp_num_layers='auto' could not read the checkpoint at {model_dir!r} ({exc}). "
-                           'MTP is disabled; pass --mtp_num_layers to set the depth explicitly.')
-    model_config.mtp_num_layers = num_layers
-    if num_layers is None:
+    # No MTP block, or a frozen one, leaves the loss factor scaling nothing (validate_configs refuses
+    # the pair), so the default factor is dropped unless the user asked for it by name.
+    explicit = getattr(model_config, '_explicit_fields', None)
+    if num_layers is None or (model_config.mtp_freeze and 'mtp_loss_scaling_factor' not in (explicit or ())):
         model_config.mtp_loss_scaling_factor = None
 
 

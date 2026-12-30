@@ -1109,29 +1109,14 @@ class ModelLoader:
                 generation_config.top_k = 50
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        from twinkle.patch.awq import apply_awq_compat
+        from twinkle.patch.quantization import apply_awq_compat, apply_fp8_compat
 
         from swift.dev.builder.model import _hub_kernels_load_kwargs, _patch_tp_plan
 
+        # Both compat patches gate on the checkpoint config's quant_method (the authoritative source the
+        # quantizers themselves read), so model_info.quant_method being unset at build time is irrelevant.
         apply_awq_compat(config)
-        # B-003: same fp8 fused-experts lazy-iterator guard as the v4 loader (register.py). The v5
-        # model_info.quant_method may still be None at build_model, so derive fp8 from the checkpoint
-        # config (the authoritative source the fp8 quantizer itself reads) rather than model_info.
-        # Import the v4 register helper lazily inside the fp8 gate: swift.model.register pulls the v4
-        # dependency chain (json_repair etc.), so importing it unconditionally breaks non-fp8 v5 builds
-        # in venvs without those v4-only deps (B-003 v5 regression on M1_sglang).
-        quant_method = getattr(self.model_info, 'quant_method', None)
-        if quant_method is None:
-            quant_config = getattr(config, 'quantization_config', None)
-            if isinstance(quant_config, dict):
-                quant_method = quant_config.get('quant_method')
-            else:
-                quant_method = getattr(quant_config, 'quant_method', None)
-        if quant_method == 'fp8':
-            from types import SimpleNamespace
-
-            from swift.model.register import _patch_fp8_fused_experts_compat
-            _patch_fp8_fused_experts_compat(SimpleNamespace(quant_method='fp8'))
+        apply_fp8_compat(config)
         self._apply_trust_remote_code(kwargs)
         self.compat_meta_model(config, model_dir)
         kwargs.update(_hub_kernels_load_kwargs())

@@ -785,24 +785,26 @@ def _sampler_gpus_per_worker(layout: Tuple[int, int, Optional[int]], sampler_gpu
 
 def _reward_device_groups(orm_plan: Any, prm_plan: Any,
                           distributed_config: Optional['DistributedConfig']) -> List[Tuple[str, int, int]]:
-    """(name, world_size, gpus_per_worker) for each GPU-resident reward channel, 'orm' then 'prm'.
+    """(name, world_size, gpus_per_worker) for each GPU-resident reward merge group, 'orm' then 'prm'.
 
-    Only channels keeping weights resident need a group; width/GPUs come from the model's own
-    parallel_spec, else the sampler's width with one GPU per rank.
+    Only merge groups keeping weights resident need a device group (one engine per group); width and
+    GPUs per rank come from the group's parallel_spec, else one GPU per rank on the run's world size.
     """
     from twinkle import DeviceMesh
 
+    from swift.dev.reward.scorer import merge_groups
+
     groups: List[Tuple[str, int, int]] = []
     for plan, name in zip((orm_plan, prm_plan), ('orm', 'prm')):
-        spec = next((spec for spec in plan.specs if spec.kind in ('scalar', 'generative_independent')), None)
-        if spec is None:
-            continue
-        if spec.parallel_spec:
-            mesh = DeviceMesh.from_spec(spec.parallel_spec)
-            groups.append((name, mesh.world_size, mesh.tp_world_size or 1))
-        else:
-            width = distributed_config.world_size if distributed_config is not None else None
-            groups.append((name, width or 1, 1))
+        group_list = merge_groups(plan.specs)
+        for index, group in enumerate(group_list):
+            group_name = name if len(group_list) == 1 else f'{name}{index}'
+            if group[0].parallel_spec:
+                mesh = DeviceMesh.from_spec(group[0].parallel_spec)
+                groups.append((group_name, mesh.world_size, mesh.tp_world_size or 1))
+            else:
+                width = distributed_config.world_size if distributed_config is not None else None
+                groups.append((group_name, width or 1, 1))
     return groups
 
 
@@ -884,9 +886,10 @@ def _build_scorers(
     """
     from twinkle.reward import FunctionWorker
 
-    from swift.dev.builder import build_reward_model
+    from swift.dev.builder import build_reward_group, build_reward_model
     from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
+    from swift.dev.reward.scorer import RESIDENT_KINDS, merge_groups
 
     ray = distributed_config.mode == 'ray'
     dist = distributed_config
@@ -896,24 +899,30 @@ def _build_scorers(
         funcs, names = get_reward_funcs(plan.rules, reward_config)
         funcs = [FunctionWorker(func, instance_id=f'{name}{index}') for index, func in enumerate(funcs)]
         names = list(names)
-        for index, spec in enumerate(plan.specs):
-            remote_group = name if ray and spec.kind in ('scalar', 'generative_independent') else None
-            funcs.append(
-                build_reward_model(
-                    spec,
-                    model_config=model_config,
-                    template_config=template_config,
-                    distributed_config=dist,
-                    rollout_config=rollout_config,
-                    backend=backend,
-                    sampler=sampler,
-                    engine_args=engine_args,
-                    remote_group=remote_group,
-                    judge_template=getattr(reward_config, 'judge_template', None),
-                    quantize_config=quantize_config,
-                    instance_id=f'{name}{index}',
-                ))
-            names.append(spec.display_name)
+        build_kwargs = dict(
+            model_config=model_config,
+            template_config=template_config,
+            distributed_config=dist,
+            rollout_config=rollout_config,
+            backend=backend,
+            sampler=sampler,
+            engine_args=engine_args,
+            judge_template=getattr(reward_config, 'judge_template', None),
+            quantize_config=quantize_config)
+        # One engine per merge group, in the order _reward_device_groups sized them, so remote_group
+        # names the group's device group; a reuse judge or an api endpoint builds per spec.
+        group_list = merge_groups(plan.specs)
+        for index, group in enumerate(group_list):
+            group_name = name if len(group_list) == 1 else f'{name}{index}'
+            funcs.extend(
+                build_reward_group(
+                    group, remote_group=group_name if ray else None, worker_group=None, instance_prefix=f'{group_name}_',
+                    **build_kwargs))
+            names.extend(spec.display_name for spec in group)
+        for spec in plan.specs:
+            if spec.kind not in RESIDENT_KINDS:
+                funcs.append(build_reward_model(spec, **build_kwargs, instance_id=f'{name}{len(funcs)}'))
+                names.append(spec.display_name)
         return funcs, names
 
     orm_funcs, orm_names = _channel_funcs(orm_plan, 'orm')

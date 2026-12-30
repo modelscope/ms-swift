@@ -20,7 +20,8 @@ from swift.dev.config.process import (  # isort: skip
     _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_sandbox_rewards,
     _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
     _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _derive_mtp, _prepare_output_dir, _resolve_adapters, _resolve_model, resolve_mtp_auto, split_served_name)
+    _derive_mtp, _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
+from swift.dev.builder.model import resolve_mtp_auto
 
 
 def _explicit(config, *names):

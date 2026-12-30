@@ -4,6 +4,7 @@ oracles are the dataclass defaults and the literal rules stated in each guard's 
 """
 import ast
 import inspect
+import logging
 import os
 import pytest
 
@@ -188,14 +189,17 @@ def test_reward_channel_names_the_gae_consequence():
         _check_reward_channel(_grpo(advantage_estimator='gae'), RewardConfig(), None)
 
 
-def test_sandbox_rewards_passes_the_served_shape_and_narrows_orm_weights():
+def test_sandbox_rewards_passes_the_served_shape_and_narrows_orm_weights(caplog):
     """_check_sandbox_rewards accepts a policy recipe serving a SUBSET of the --orm models and folds
     exactly the served entries out of orm_weights (their scores return through the episode_end
     plugin as env rewards); the served slot's own weight is irrelevant -- no 1.0 is forced."""
     reward = RewardConfig(orm=['accuracy', 'org/rm-a', 'org/rm-b'], orm_weights=[0.5, 0.7, 0.2])
-    _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/rm-a'], tools=['sandbox']),
-                           RLConfig(rl_type='grpo'))
+    with caplog.at_level(logging.WARNING):
+        _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/rm-a'], tools=['sandbox']),
+                               RLConfig(rl_type='grpo'))
     assert reward.orm_weights == [0.5, 0.2]  # the served 0.7 slot leaves; the rule's 0.5 stays
+    # The dropped 0.7 is reported: a weight the user set never disappears silently.
+    assert any('org/rm-a' in record.getMessage() and '0.7' in record.getMessage() for record in caplog.records)
     # Every entry served: the driver keeps no weight of its own (None, not an empty list).
     reward = RewardConfig(orm=['org/reward-model'], orm_weights=[0.7])
     _check_sandbox_rewards(reward, RolloutConfig(sandbox_rewards=['org/reward-model'], tools=['sandbox']),

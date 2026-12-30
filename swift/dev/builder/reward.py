@@ -8,8 +8,28 @@ if TYPE_CHECKING:
     from swift.dev.config import DistributedConfig, ModelConfig, QuantizeConfig, TemplateConfig
     from swift.dev.reward.scorer import RewardSpec
 
-#: Upper bound on a judge's generation: the verdict is a short analysis plus a ``Reward: <score>`` line.
-JUDGE_MAX_NEW_TOKENS = 512
+
+def _generative_worker(judge_sampler: Any,
+                       spec: 'RewardSpec',
+                       judge_template: Optional[str],
+                       worker_group: Optional[str],
+                       instance_id: str) -> Any:
+    """A LLM-as-judge scorer over ``judge_sampler``: the built-in judge prompt (or ``judge_template``), the
+    ``Reward: <score>`` parser, and the slot's LoRA as the routing key."""
+    import functools
+    from twinkle.reward import GenerativeWorker
+
+    from swift.dev.builder import to_sampling_params
+    from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, JUDGE_MAX_NEW_TOKENS, judge_trajectory, parse_judge_score
+
+    return GenerativeWorker(
+        judge_sampler,
+        functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
+        parse_judge_score,
+        sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
+        adapter_path=spec.adapter,
+        remote_group=worker_group,
+        instance_id=instance_id)
 
 
 def build_reward_model(spec: 'RewardSpec',
@@ -45,25 +65,12 @@ def build_reward_model(spec: 'RewardSpec',
             instance_id=instance_id)
 
     if spec.kind != 'scalar':
-        import functools
-        from twinkle.reward import GenerativeWorker
-
-        from swift.dev.builder import to_sampling_params
-        from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, judge_trajectory, parse_judge_score
-
         judge_sampler = sampler
         if spec.kind != 'generative_reuse':
             judge_sampler = _build_judge_sampler(spec, model_config, template_config, backend,
                                                  _shaped_engine_args(backend, rollout_config, engine_args),
                                                  distributed_config, quantize_config, remote_group)
-        return GenerativeWorker(
-            judge_sampler,
-            functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
-            parse_judge_score,
-            sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
-            adapter_path=spec.adapter,
-            remote_group=worker_group,
-            instance_id=instance_id)
+        return _generative_worker(judge_sampler, spec, judge_template, worker_group, instance_id)
 
     from swift.dev.reward.scorer import RewardModel
 
@@ -271,12 +278,6 @@ def _build_judge_tenants(specs, model_config, template_config, backend, engine_a
                          quantize_config, remote_group, worker_group, judge_template, instance_prefix):
     """One judge engine loading every slot's LoRA (``_enable_lora`` sizes ``max_loras`` for the list); a
     ``GenerativeWorker`` per slot routes its generation by ``adapter_path``."""
-    import functools
-    from twinkle.reward import GenerativeWorker
-
-    from swift.dev.builder import to_sampling_params
-    from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, judge_trajectory, parse_judge_score
-
     judge_sampler = _build_judge_sampler(
         specs[0],
         model_config,
@@ -289,15 +290,7 @@ def _build_judge_tenants(specs, model_config, template_config, backend, engine_a
         adapters=[spec.adapter for spec in specs if spec.adapter])
     scorers = []
     for index, spec in enumerate(specs):
-        scorers.append(
-            GenerativeWorker(
-                judge_sampler,
-                functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
-                parse_judge_score,
-                sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
-                adapter_path=spec.adapter,
-                remote_group=worker_group,
-                instance_id=f'{instance_prefix}{index}'))
+        scorers.append(_generative_worker(judge_sampler, spec, judge_template, worker_group, f'{instance_prefix}{index}'))
     return scorers
 
 

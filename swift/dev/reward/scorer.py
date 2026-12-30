@@ -61,8 +61,9 @@ class RewardSpec:
     template_name: Optional[str] = None
     parallel_spec: Optional[str] = None
     #: The slot's service name (adapter directory basename, or the full adapter string on a basename
-    #: collision; a bare-model slot's model id). Names the metric column, the sandbox scorer endpoint
-    #: and ``sandbox_rewards``; for an adapter slot it is also the multi-tenant routing key.
+    #: collision; a bare-model slot's model id). Names the metric column and ``sandbox_rewards``.
+    #: The multi-tenant routing key selecting the adapter's head on a shared frozen model (a
+    #: ``reward_slot_<i>`` group index, or None for a single-adapter model's default group).
     adapter_name: Optional[str] = None
 
     @property
@@ -190,14 +191,33 @@ def channel_slot_groups(items: List[Any],
     Mirrors :func:`resolve_channel`'s slot construction without resolving model kinds (no hub access),
     so the plan can size one engine group per base before any model is built. ``resolve_channel`` guards
     that a base carries a single kind and a single layout, so grouping by base here matches grouping by
-    (base, kind) there. Adapter-only reuse slots share the policy base (``None`` placeholder here).
+    (base, kind) there. Adapter-only slots reuse the policy sampler and need no group of their own.
     """
     slots, _ = _channel_slots(items, adapters, None, channel)
     layouts = aligned_parallel_specs(parallel_spec, len(slots) or 1)
     groups: Dict[Optional[str], Optional[str]] = {}
     for (base, _adapter), layout in zip(slots, layouts):
-        groups.setdefault(base, layout)
+        if base is not None:
+            groups.setdefault(base, layout)
     return list(groups.items())
+
+
+#: Reward kinds that keep their model resident on a device group of their own.
+RESIDENT_KINDS = frozenset({'scalar', 'generative_independent'})
+
+
+def merge_groups(specs: List[RewardSpec]) -> List[List[RewardSpec]]:
+    """Split resolved specs into merge groups: one group per base id, in first-appearance order.
+
+    ``resolve_channel`` refuses a base carrying two kinds, so every group shares ONE engine (the
+    device-planning counterpart is :func:`channel_slot_groups`). A ``generative_reuse`` judge's base
+    is the policy sampler, which is never grouped.
+    """
+    groups: Dict[Optional[str], List[RewardSpec]] = {}
+    for spec in specs:
+        if spec.kind in RESIDENT_KINDS:
+            groups.setdefault(spec.model_id, []).append(spec)
+    return list(groups.values())
 
 
 def _slot_service_names(slots: List[Tuple[Optional[str], Optional[str]]]) -> List[Optional[str]]:

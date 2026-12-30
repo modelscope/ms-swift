@@ -399,7 +399,9 @@ def denormalize_messages(messages: 'Messages') -> 'Messages':
         elif role == 'tool_response':
             result.append({**message, 'role': 'tool'})
         else:
-            result.append(message)
+            # An assistant dict is copied: a following tool_call message is folded into it, and the
+            # caller's messages (the encoded features) must not be rewritten in place.
+            result.append(dict(message) if role == 'assistant' else message)
     return result
 
 

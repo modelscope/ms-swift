@@ -507,7 +507,9 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
             return super().training_step(model, inputs, *args, **kwargs)
 
     def prediction_step(self, model, inputs, prediction_loss_only=False, *args, **kwargs):
-        with self.template.forward_context(self.model, inputs):
+        # Scores eval batches directly (not through compute_loss), so the fp32 preference upcast is
+        # entered here too, as in compute_loss.
+        with self.template.forward_context(self.model, inputs), self._fp32_preference_logits(model):
             inputs = self._prepare_inputs(inputs)
 
             with torch.no_grad():

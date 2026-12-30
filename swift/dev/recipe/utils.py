@@ -1986,7 +1986,7 @@ def resolve_reward_scorers(
 
     from swift.dev.builder.reward import build_reward_group
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, resolve_channel
+    from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, merge_groups, resolve_channel
 
     plan = resolve_channel(
         list(getattr(reward_config, channel)),
@@ -2020,11 +2020,8 @@ def resolve_reward_scorers(
     # One merge group per base id (resolve_channel guards a base carries one kind/layout): the group
     # shares ONE engine, its slots register as tenants. Group order matches the resource plan's
     # channel_slot_groups, so reward_<i> names the same engine here and in policy_group_requests.
-    groups = {}
-    for spec in plan.specs:
-        groups.setdefault(spec.model_id, []).append(spec)
     scorer_by_spec = {}
-    for group_index, group_specs in enumerate(groups.values()):
+    for group_index, group_specs in enumerate(merge_groups(plan.specs)):
         group_scorers = build_reward_group(
             group_specs,
             remote_group=f'{prefix}_{group_index}',

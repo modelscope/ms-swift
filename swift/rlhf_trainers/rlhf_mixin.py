@@ -167,6 +167,13 @@ class RLHFTrainerMixin:
             return (loss, res[1:]) if return_outputs else loss
         return res
 
+    def prediction_step(self, model, inputs, prediction_loss_only=False, *args, **kwargs):
+        # A trainer may score eval batches itself instead of routing them through compute_loss (DPO's
+        # prediction_step calls get_batch_loss_metrics directly); the eval-side sequence logp sums
+        # cancel in bf16 exactly like the training ones, so the upcast is entered here for all families.
+        with self._fp32_preference_logits(model):
+            return super().prediction_step(model, inputs, prediction_loss_only, *args, **kwargs)
+
     def _get_train_sampler(self, train_dataset=None):
         if train_dataset is None:
             train_dataset = self.train_dataset
