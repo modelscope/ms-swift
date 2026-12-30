@@ -748,7 +748,6 @@ def frozen_auxiliary_distributed_config(
         mode='ray',
         backend=distributed_config.backend,
         bridge_backend=distributed_config.bridge_backend,
-        megatron_adaptor_config=distributed_config.megatron_adaptor_config,
         parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
@@ -1812,17 +1811,6 @@ def _build_megatron_model(
     size is the trainer's card count (== the DeviceGroup size); the driver is not part of the process group.
     """
     from twinkle import Platform
-
-    from swift.dev.config.process import _load_megatron_adaptor
-
-    adaptor_config = distributed_config.megatron_adaptor_config
-    adaptor_module = None
-    if adaptor_config is not None or Platform.device_prefix() == 'npu':
-        adaptor_module = _load_megatron_adaptor(required=adaptor_config is not None)
-    defer_mcore = adaptor_module is not None and distributed_config.mode == 'ray'
-    if adaptor_module is not None and distributed_config.mode == 'local':
-        # Direct build_model callers can bypass process_configs.
-        adaptor_module.initialize_megatron_adaptor(adaptor_config)
     from twinkle.model.megatron import MegatronModel
 
     if not model_config.model:
@@ -1841,6 +1829,8 @@ def _build_megatron_model(
     # High-frequency knobs flow straight into MegatronModel.__init__; forwarded only when set so the
     # bit-exact SFT baseline is unchanged unless opted in (use_distributed_optimizer has a real default).
     bridge_kwargs = _megatron_model_kwargs(megatron_config, moe_config)
+    # Older Twinkle builds expect an enum and filter bridge options on the driver.
+    defer_mcore = getattr(Platform.get_platform(), 'defer_megatron_imports', False)
     if not defer_mcore:
         # The worker also checks these options against its own bridge version.
         bridge_kwargs = _drop_unsupported_bridge_kwargs(bridge_kwargs, distributed_config.bridge_backend)
@@ -1915,8 +1905,6 @@ def _build_megatron_model(
 
     resolve_backend = megatron_attn_backend_name if defer_mcore else resolve_megatron_attn_backend
     extra_kwargs['attention_backend'] = resolve_backend(model_config.attn_impl, mixed_precision=mixed_precision)
-    if adaptor_config is not None:
-        extra_kwargs['megatron_adaptor_config'] = adaptor_config
     if _field_was_requested(model_config, 'attn_impl'):
         strict_model_kwargs.add('attention_backend')
     # A flash_N value also pins the FA VERSION by mutating transformer_engine module globals -- a

@@ -272,12 +272,12 @@ def mcore_version_at_least(min_version: str) -> bool:
 
     ``min_version`` is a release line such as ``'0.16'``; the floor is that line's first release
     candidate (``0.16.0rc0``), so a pre-release of the target line already satisfies it.
-    ``megatron.core`` is imported lazily so this module loads on a transformers-only install.
+    Read distribution metadata so config validation does not import the runtime.
     """
-    import megatron.core
+    from importlib import metadata
     from packaging import version
     floor = min_version if 'rc' in min_version else f'{min_version}.0rc0'
-    return version.parse(megatron.core.__version__) >= version.parse(floor)
+    return version.parse(metadata.version('megatron-core')) >= version.parse(floor)
 
 
 def resolve_megatron_decay_style(swift_name: str) -> str:

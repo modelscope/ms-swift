@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import dataclasses
-import importlib
-import json
 import os
 from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple
 
@@ -88,58 +86,6 @@ def _apply_npu_patches_in_worker() -> None:
     _apply_npu_patches()
 
 
-_ADAPTOR_ENV = 'SWIFT_MEGATRON_ADAPTOR_CONFIG'
-
-
-def _load_megatron_adaptor(*, required: bool):
-    """Older Twinkle builds handle NPU initialization inside MegatronModel."""
-    module = 'twinkle.utils.megatron_adaptor'
-    try:
-        return importlib.import_module(module)
-    except ModuleNotFoundError as exc:
-        if exc.name != module:
-            raise
-        if required:
-            raise ImportError('megatron_adaptor_config requires a twinkle-kit build providing '
-                              'twinkle.utils.megatron_adaptor on the driver and all workers.') from exc
-        return None
-
-
-def _initialize_megatron_worker() -> None:
-    # The Ray hook runs for all actors, including data loaders and inference engines.
-    cluster = os.environ.get('CLUSTER_NAME', '')
-    name = os.environ.get('WORKER_NAME', '')
-    if cluster and name.startswith((f'{cluster}-MegatronModel-', f'{cluster}-MultiLoraMegatronModel-')):
-        adaptor_module = _load_megatron_adaptor(required=True)
-        adaptor_module.initialize_megatron_adaptor(json.loads(os.environ[_ADAPTOR_ENV]))
-
-
-def _prepare_megatron_adaptor(distributed_config: 'DistributedConfig', is_npu: bool) -> None:
-    adaptor_config = distributed_config.megatron_adaptor_config
-    if not distributed_config.is_megatron or distributed_config.mode == 'remote':
-        if adaptor_config is not None:
-            raise ValueError('megatron_adaptor_config requires --backend megatron and --mode local or ray.')
-        return
-    if not is_npu and adaptor_config is None:
-        return
-    adaptor_module = _load_megatron_adaptor(required=adaptor_config is not None)
-    if adaptor_module is None:
-        return
-
-    # Validate the schema here. In Ray the installed packages and device belong to the worker.
-    adaptor_module.MegatronAdaptorConfig.parse(adaptor_config)
-    if distributed_config.mode == 'ray':
-        from swift.dev.utils.plugin import publish_worker_setup_hook
-
-        # Explicit pipeline layouts need MCore's parser on the driver during config processing.
-        if is_npu and distributed_config.pipeline_model_parallel_layout:
-            adaptor_module.initialize_megatron_adaptor(adaptor_config)
-        os.environ[_ADAPTOR_ENV] = json.dumps(adaptor_config)
-        publish_worker_setup_hook(f'{__name__}:_initialize_megatron_worker')
-    else:
-        adaptor_module.initialize_megatron_adaptor(adaptor_config)
-
-
 def process_configs(
     model_config: 'ModelConfig',
     template_config: 'TemplateConfig',
@@ -167,10 +113,6 @@ def process_configs(
     from swift.dev.utils.plugin import PluginRegistry, publish_worker_setup_hook
 
     is_npu = Platform.get_platform().__name__ == 'NPU'
-    if training:
-        _prepare_megatron_adaptor(distributed_config, is_npu)
-    elif distributed_config.megatron_adaptor_config is not None:
-        raise ValueError('megatron_adaptor_config is only supported for training.')
     npu_training = (
         is_npu and training and distributed_config.mode != 'remote' and distributed_config.backend in (None, 'hf'))
     enable_model_patch = is_npu
@@ -594,6 +536,10 @@ def _layout_num_stages(layout: str) -> Optional[int]:
 
     None on ImportError keeps a config-only test / dry run going; Megatron validates at build time.
     """
+    from twinkle.model.megatron.strategy import MegatronStrategy
+
+    if hasattr(MegatronStrategy, 'pipeline_layout_num_stages'):
+        return MegatronStrategy.pipeline_layout_num_stages(layout)
     try:
         from megatron.core.transformer.pipeline_parallel_layer_layout import PipelineParallelLayerLayout
     except ImportError:

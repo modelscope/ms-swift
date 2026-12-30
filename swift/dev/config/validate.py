@@ -2788,7 +2788,6 @@ _MEGATRON_ONLY = (
     ('train_config', 'lr_wsd_decay_iters', None),
     ('train_config', 'lr_wsd_decay_style', 'exponential'),
     ('distributed_config', 'bridge_backend', 'mcore-bridge'),
-    ('distributed_config', 'megatron_adaptor_config', None),
     ('distributed_config', 'tensor_model_parallel_size', 1),
     ('distributed_config', 'pipeline_model_parallel_size', 1),
     ('distributed_config', 'context_parallel_size', 1),

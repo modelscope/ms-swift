@@ -111,9 +111,6 @@ class DistributedConfig(Config):
     # Megatron-only: which bridge converts mcore checkpoints (training load + export).
     bridge_backend: Literal['mcore-bridge', 'megatron-bridge'] = 'mcore-bridge'
 
-    #: Process-local Megatron hardware adaptor. Keys: provider (auto/none/ma/mindspeed), gdn_backend (auto/torch).
-    megatron_adaptor_config: Optional[Dict[str, Any]] = None
-
     # === Parallel layout (backend-agnostic) ===
     # 'dp4tp2pp2' via DeviceMesh.from_spec (dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp + 'sp'); both read it.
     # A bare positive integer N is the same as 'dpN' (N cards, data parallel only).
