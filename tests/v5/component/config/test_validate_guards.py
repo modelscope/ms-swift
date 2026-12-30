@@ -891,7 +891,7 @@ def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
         _check_mtp_rollout(
             head,
             RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec, weight_sync_backend='delta_sharded'))
-    with pytest.raises(ValueError, match='ModelConfig.mtp_num_layers is unset'):
+    with pytest.raises(ValueError, match='no head of a known depth'):
         _check_mtp_rollout(ModelConfig(model='m'), RolloutConfig(vllm_speculative_config=spec))
     # Level 2 discards the weights; vLLM would re-initialise the draft head from its own checkpoint.
     with pytest.raises(ValueError, match='sleep_level <= 1'):

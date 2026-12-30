@@ -332,6 +332,11 @@ def build_reward_group(specs, *, remote_group, worker_group, instance_prefix, **
         ]
     kind = specs[0].kind
     distributed_config = build_kwargs.get('distributed_config')
+    if kind == 'generative_reuse':
+        # Reuse judges are not a merge-group kind: they ride the policy sampler and the caller builds
+        # them per adapter over it. A group here bypasses that contract, so refuse it loudly.
+        raise ValueError(f'{len(specs)} generative-reuse judges cannot share a merge group: they ride the policy '
+                         'sampler and are built per adapter over it, not as one engine group.')
     if kind == 'scalar':
         if distributed_config is not None and distributed_config.mode == 'remote':
             return _build_scalar_tenants_remote(specs, build_kwargs['model_config'], build_kwargs['template_config'],

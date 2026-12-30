@@ -304,24 +304,30 @@ class TestResolveChannelCompanions:
                             sampler_model=None,
                             backend='transformers')
 
-    def test_multiple_bases_each_with_adapter_resolve(self):
+    def test_multiple_bases_each_with_adapter_resolve(self, monkeypatch):
         """N base ids align 1:1 with N adapters -- several LoRA judges on DIFFERENT bases are legal
-        (each its own engine); the old single-base LoRA guard must not refuse this shape."""
-        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+        (each its own engine); the old single-base LoRA guard must not refuse this shape. Local base
+        ids: an api endpoint serves its own weights and refuses a LoRA slot."""
+        import swift.dev.reward.scorer as scorer
+        from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, resolve_channel
 
-        plan = resolve_channel(['http://rm-a:8000/v1', 'http://rm-b:8000/v1'],
+        monkeypatch.setattr(scorer, 'resolve_reward_model',
+                            lambda value, adapter, *a, **kw: RewardSpec('scalar', model_id=value, adapter=adapter))
+        plan = resolve_channel(['rm-a', 'rm-b'],
                                ChannelCompanions(adapters=['adapter-a', 'adapter-b']),
                                channel='orm',
                                sampler_model=None,
                                backend='transformers')
-        assert [(s.model_id, s.adapter) for s in plan.specs] == [('http://rm-a:8000/v1', 'adapter-a'),
-                                                                 ('http://rm-b:8000/v1', 'adapter-b')]
+        assert [(s.model_id, s.adapter) for s in plan.specs] == [('rm-a', 'adapter-a'), ('rm-b', 'adapter-b')]
 
-    def test_lora_adapter_with_one_model_still_resolves(self):
+    def test_lora_adapter_with_one_model_still_resolves(self, monkeypatch):
         """The single-base guard must not widen to the supported shape: one model id + its adapter."""
-        from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+        import swift.dev.reward.scorer as scorer
+        from swift.dev.reward.scorer import ChannelCompanions, RewardSpec, resolve_channel
 
-        plan = resolve_channel(['http://rm-a:8000/v1'],
+        monkeypatch.setattr(scorer, 'resolve_reward_model',
+                            lambda value, adapter, *a, **kw: RewardSpec('scalar', model_id=value, adapter=adapter))
+        plan = resolve_channel(['rm-a'],
                                ChannelCompanions(adapters=['adapter-a']),
                                channel='orm',
                                sampler_model=None,
@@ -378,6 +384,15 @@ def test_aligned_parallel_specs(spec, n, expected):
 # Single base broadcasting to N adapters: the adapter list defines the scoring slots.
 class TestMultiAdapterSlots:
 
+    @pytest.fixture(autouse=True)
+    def _no_hub_resolve(self, monkeypatch):
+        # A LoRA slot needs a LOCAL base (an api endpoint refuses adapters); stub the kind resolution
+        # so the slot plumbing stays testable without a hub read.
+        import swift.dev.reward.scorer as scorer
+        from swift.dev.reward.scorer import RewardSpec
+        monkeypatch.setattr(scorer, 'resolve_reward_model',
+                            lambda value, adapter, *a, **kw: RewardSpec('scalar', model_id=value, adapter=adapter))
+
     def _resolve(self, items, adapters, **kw):
         from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
         companions = ChannelCompanions(adapters=adapters, **kw)
@@ -386,10 +401,9 @@ class TestMultiAdapterSlots:
 
     def test_single_base_broadcasts_across_adapters(self):
         """One base id + N adapters = N slots all on that base (the base is not repeated on the CLI)."""
-        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2', '/ckpts/a3'])
-        assert [(s.model_id, s.adapter) for s in plan.specs] == [('http://rm-a:8000/v1', '/ckpts/a1'),
-                                                                 ('http://rm-a:8000/v1', '/ckpts/a2'),
-                                                                 ('http://rm-a:8000/v1', '/ckpts/a3')]
+        plan = self._resolve(['rm-a'], ['/ckpts/a1', '/ckpts/a2', '/ckpts/a3'])
+        assert [(s.model_id, s.adapter) for s in plan.specs] == [('rm-a', '/ckpts/a1'), ('rm-a', '/ckpts/a2'),
+                                                                 ('rm-a', '/ckpts/a3')]
 
     def test_adapter_only_reuses_policy_for_every_slot(self):
         """No base id: every adapter reuses the policy sampler base (the solo-adapter shape widens to N)."""
@@ -400,39 +414,39 @@ class TestMultiAdapterSlots:
     def test_base_adapter_length_mismatch_refused(self):
         """2 base ids with 3 adapters is neither 1:1 nor a single-base broadcast: refused, not guessed."""
         with pytest.raises(ValueError, match='carries 2 model ids'):
-            self._resolve(['http://rm-a:8000/v1', 'http://rm-b:8000/v1'], ['/a1', '/a2', '/a3'])
+            self._resolve(['rm-a', 'rm-b'], ['/a1', '/a2', '/a3'])
 
     def test_duplicate_base_adapter_slot_refused(self):
         """The same adapter twice on one base is one scoring slot repeated: double-count, refused."""
         with pytest.raises(ValueError, match=r'repeats a \(model, adapter\)'):
-            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a1'])
+            self._resolve(['rm-a'], ['/ckpts/a1', '/ckpts/a1'])
 
     def test_companion_broadcasts_to_slots(self):
         """A single model_type broadcasts to every adapter slot of the base."""
-        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], model_types=['mtype'])
+        plan = self._resolve(['rm-a'], ['/ckpts/a1', '/ckpts/a2'], model_types=['mtype'])
         assert [s.model_type for s in plan.specs] == ['mtype', 'mtype']
 
     def test_companion_length_mismatch_refused(self):
         """A companion list that neither broadcasts nor aligns to the slot count is refused."""
         with pytest.raises(ValueError, match='model_type'):
-            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], model_types=['x', 'y', 'z'])
+            self._resolve(['rm-a'], ['/ckpts/a1', '/ckpts/a2'], model_types=['x', 'y', 'z'])
 
     def test_merge_group_parallel_spec_must_agree(self):
         """Adapters merged on one base share one engine (one mesh): differing layouts are refused."""
         with pytest.raises(ValueError, match='different parallel_spec'):
-            self._resolve(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], parallel_spec=['dp1', 'dp2'])
+            self._resolve(['rm-a'], ['/ckpts/a1', '/ckpts/a2'], parallel_spec=['dp1', 'dp2'])
 
     def test_entries_expand_in_typed_order(self):
         """A base entry expands to its adapter slots in place; rules keep their typed positions, so the
         channel weights align positionally with the resolved scorers."""
-        plan = self._resolve(['accuracy', 'http://rm-a:8000/v1', 'format'], ['/ckpts/a1', '/ckpts/a2'])
+        plan = self._resolve(['accuracy', 'rm-a', 'format'], ['/ckpts/a1', '/ckpts/a2'])
         assert plan.entries[0] == 'accuracy' and plan.entries[3] == 'format'
         assert [s.adapter for s in plan.specs] == ['/ckpts/a1', '/ckpts/a2']
         assert plan.entries[1] is plan.specs[0] and plan.entries[2] is plan.specs[1]
 
     def test_service_name_is_adapter_basename(self):
         """The slot's service name (metric column / sandbox endpoint) is the adapter directory name."""
-        plan = self._resolve(['http://rm-a:8000/v1'], ['/ckpts/rm_page', '/ckpts/rm_style'])
+        plan = self._resolve(['rm-a'], ['/ckpts/rm_page', '/ckpts/rm_style'])
         assert [s.display_name for s in plan.specs] == ['rm_page', 'rm_style']
 
 
@@ -464,8 +478,10 @@ class TestServiceNamesAndGroups:
 
     def test_channel_slot_groups_one_per_base(self):
         from swift.dev.reward.scorer import channel_slot_groups
-        groups = channel_slot_groups(['http://rm-a:8000/v1'], ['/ckpts/a1', '/ckpts/a2'], 'dp1', channel='orm')
-        assert groups == [('http://rm-a:8000/v1', 'dp1')]  # two adapters, ONE engine group
+
+        # A LOCAL base: an api endpoint keeps no weights resident and gets no engine group.
+        groups = channel_slot_groups(['rm-a'], ['/ckpts/a1', '/ckpts/a2'], 'dp1', channel='orm')
+        assert groups == [('rm-a', 'dp1')]  # two adapters, ONE engine group
 
     def test_channel_entry_names_expand_for_narrowing(self):
         from swift.dev.reward.scorer import channel_entry_names
@@ -558,15 +574,23 @@ def test_resolve_reward_scorers_names_follow_typed_entries(monkeypatch):
     """resolve_reward_scorers assembles scorers/names in the typed entries order (rules interleaved with
     expanded adapter slots), which is what the channel weights align against."""
     import swift.dev.builder.reward as br
+    import swift.dev.reward.scorer as scorer
     from swift.dev.config import DistributedConfig, ModelConfig, RewardConfig, RolloutConfig, TemplateConfig
     from swift.dev.recipe.utils import resolve_reward_scorers
+    from swift.dev.reward.scorer import RewardSpec
 
     monkeypatch.setattr(br, 'build_reward_group', lambda specs, **kw: [f'scorer:{s.adapter}' for s in specs])
-    reward = RewardConfig(orm=['accuracy', 'http://rm-a:8000/v1'], orm_adapters=['/ckpts/x', '/ckpts/y'])
+    monkeypatch.setattr(br, 'build_reward_model', lambda spec, **kw: f'scorer:{spec.adapter}')
+    # Kind resolution reads the hub; this test is about assembly order, so stub it to reuse judges.
+    monkeypatch.setattr(
+        scorer, 'resolve_reward_model', lambda value, adapter, *a, **kw: RewardSpec(
+            'generative_reuse', model_id=value, adapter=adapter, task_type='causal_lm'))
+    # Adapter-only slots reuse the policy sampler (a local base): an api endpoint refuses a LoRA slot.
+    reward = RewardConfig(orm=['accuracy'], orm_adapters=['/ckpts/x', '/ckpts/y'])
     scorers, names = resolve_reward_scorers(
         'orm',
         reward_config=reward,
-        model_config=ModelConfig(model='http://policy:8000/v1'),
+        model_config=ModelConfig(model='policy'),
         template_config=TemplateConfig(),
         distributed_config=DistributedConfig(mode='local'),
         rollout_config=RolloutConfig(),

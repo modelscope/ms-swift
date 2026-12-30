@@ -2027,6 +2027,11 @@ def resolve_reward_scorers(
             worker_group=worker_group,
             instance_prefix=f'{prefix}{group_index}_',
             **build_kwargs)
+        # The positional assembly below trusts a 1:1 spec->scorer correspondence; a short return
+        # would silently misalign the channel weights, so refuse it instead of zipping.
+        if len(group_scorers) != len(group_specs):
+            raise ValueError(f'reward group {prefix}_{group_index} built {len(group_scorers)} scorers for '
+                             f'{len(group_specs)} specs; the channel weights would misalign.')
         for spec, scorer in zip(group_specs, group_scorers):
             scorer_by_spec[id(spec)] = scorer
     # A reuse judge rides the policy sampler (its LoRA was loaded with the engine) and an api judge

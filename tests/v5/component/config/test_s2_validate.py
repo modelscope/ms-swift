@@ -307,15 +307,19 @@ def test_auxiliary_adapters_and_channel_companions():
     with pytest.raises(ValueError, match='teacher_adapters requires'):
         _check_auxiliary_adapters(RLConfig(rl_type='gkd', teacher_adapters=['a']))
 
-    # two model ids in orm, one adapter: misaligned
+    # two model ids in orm, one adapter: the slot spelling itself is refused before companion alignment
     reward = RewardConfig(orm=['Qwen/RM-1', 'Qwen/RM-2'], orm_adapters=['only-one'])
-    with pytest.raises(ValueError, match='one entry per model slot'):
+    with pytest.raises(ValueError, match='carries 2 model ids'):
         _check_channel_companions(reward, 'orm')
     # a rule plus a model: companions align with the MODEL subsequence only
     reward = RewardConfig(orm=['accuracy', 'Qwen/RM-1'], orm_adapters=['a'])
     _check_channel_companions(reward, 'orm')
-    # companions with no model at all
+    # a rule plus adapter-only slots: legal since the multi-slot rework -- the adapters reuse the
+    # policy sampler, so companions align to the adapter slots instead of being refused
     reward = RewardConfig(orm=['accuracy'], orm_adapters=['a'])
+    _check_channel_companions(reward, 'orm')
+    # companions with no model slot at all (rules only, no adapters) are still refused
+    reward = RewardConfig(orm=['accuracy'], orm_model_type=['mtype'])
     with pytest.raises(ValueError, match='requires a model id'):
         _check_channel_companions(reward, 'orm')
 

@@ -864,16 +864,13 @@ def _build_scorers(
     from swift.dev.builder import build_reward_group, build_reward_model
     from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import RESIDENT_KINDS, judge_parse_fn, merge_groups
+    from swift.dev.reward.scorer import RESIDENT_KINDS, RewardSpec, judge_parse_fn, merge_groups
 
     ray = distributed_config.mode == 'ray'
     dist = distributed_config
     rollout_config = RolloutConfig()
 
     def _channel_funcs(plan: Any, name: str) -> Tuple[List[Any], List[str]]:
-        funcs, names = get_reward_funcs(plan.rules, reward_config)
-        funcs = [FunctionWorker(func, instance_id=f'{name}{index}') for index, func in enumerate(funcs)]
-        names = list(names)
         build_kwargs = dict(
             model_config=model_config,
             template_config=template_config,
@@ -888,21 +885,42 @@ def _build_scorers(
             parse_fn=judge_parse_fn(reward_config, name))
         # One engine per merge group, in the order _reward_device_groups sized them, so remote_group
         # names the group's device group; a reuse judge or an api endpoint builds per spec.
+        scorer_by_spec = {}
         group_list = merge_groups(plan.specs)
         for index, group in enumerate(group_list):
             group_name = name if len(group_list) == 1 else f'{name}{index}'
-            funcs.extend(
-                build_reward_group(
-                    group,
-                    remote_group=group_name if ray else None,
-                    worker_group=None,
-                    instance_prefix=f'{group_name}_',
-                    **build_kwargs))
-            names.extend(spec.display_name for spec in group)
+            group_scorers = build_reward_group(
+                group,
+                remote_group=group_name if ray else None,
+                worker_group=None,
+                instance_prefix=f'{group_name}_',
+                **build_kwargs)
+            # The positional assembly below trusts a 1:1 spec->scorer correspondence; a short return
+            # would silently misalign orm_weights, so refuse it instead of zipping.
+            if len(group_scorers) != len(group):
+                raise ValueError(f'reward group {group_name!r} built {len(group_scorers)} scorers for '
+                                 f'{len(group)} specs; the channel weights would misalign.')
+            for spec, scorer in zip(group, group_scorers):
+                scorer_by_spec[id(spec)] = scorer
+        rule_count = len(plan.rules)
         for spec in plan.specs:
             if spec.kind not in RESIDENT_KINDS:
-                funcs.append(build_reward_model(spec, **build_kwargs, instance_id=f'{name}{len(funcs)}'))
-                names.append(spec.display_name)
+                scorer_by_spec[id(spec)] = build_reward_model(
+                    spec, **build_kwargs, instance_id=f'{name}{rule_count + len(scorer_by_spec)}')
+        # Assemble in the typed entries order, as resolve_reward_scorers does for training: orm_weights
+        # and the named columns align positionally, so a rule typed after a model or an api judge typed
+        # before a resident RM keeps its place instead of being reshuffled by build kind.
+        funcs, names = [], []
+        rule_index = 0
+        for entry in plan.entries:
+            if isinstance(entry, RewardSpec):
+                funcs.append(scorer_by_spec[id(entry)])
+                names.append(entry.display_name)
+            else:
+                rule_funcs, rule_names = get_reward_funcs([entry], reward_config)
+                funcs.append(FunctionWorker(rule_funcs[0], instance_id=f'{name}{rule_index}'))
+                names.append(rule_names[0])
+                rule_index += 1
         return funcs, names
 
     orm_funcs, orm_names = _channel_funcs(orm_plan, 'orm')
