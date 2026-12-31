@@ -264,6 +264,7 @@ class MLLMTemplateType:
     monkeyocrv2 = 'monkeyocrv2'
     moss_vl = 'moss_vl'
     muse_glimmer = 'muse_glimmer'
+    muse_glimmer_1_5 = 'muse_glimmer_1_5'
     llava_onevision2 = 'llava_onevision2'
 
     mplug_owl2 = 'mplug_owl2'

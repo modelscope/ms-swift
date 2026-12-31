@@ -451,3 +451,87 @@ def test_builder_applies_rope_and_dtype_on_the_prepared_loader_config(tmp_path):
     assert config.torch_dtype == torch.bfloat16
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['type'] == 'linear'
     assert HfConfigFactory.get_config_attr(config, 'rope_scaling')['factor'] == 2.0  # ceil(128 / 64)
+
+
+def test_omni_process_model_initializes_missing_inference_ignore_keys(monkeypatch):
+    """Some transformers 5.x Omni configs omit ``keys_to_ignore_at_inference``; the loader hook must
+    initialize it on the outer and thinker configs without duplicating entries."""
+    from transformers import Qwen2_5OmniConfig
+    from types import SimpleNamespace
+
+    from swift.dev.model.loader.base import ModelLoader
+    from swift.dev.model.loader.qwen import _QwenOmniLoader
+
+    config = Qwen2_5OmniConfig()
+    if hasattr(config, 'keys_to_ignore_at_inference'):
+        pytest.skip('this transformers version declares keys_to_ignore_at_inference')
+
+    class _Thinker:
+
+        def generate(self, *args, **kwargs):
+            pass
+
+        def get_input_embeddings(self, *args, **kwargs):
+            pass
+
+        def gradient_checkpointing_enable(self, *args, **kwargs):
+            pass
+
+        def forward(self, *args, **kwargs):
+            pass
+
+    monkeypatch.setattr(ModelLoader, 'process_model', lambda self, model: model)
+    model = SimpleNamespace(config=config, thinker=_Thinker())
+    loader = _QwenOmniLoader.from_model_dir('/unused')
+    loader.process_model(model)
+    loader.process_model(model)
+    for cfg in (config, config.thinker_config):
+        assert cfg.keys_to_ignore_at_inference.count('hidden_states') == 1
+        assert cfg.keys_to_ignore_at_inference.count('attention_mask') == 1
+    assert model.config.talker_config.pad_token_id is None
+
+
+def test_qwen2_audio_model_arch_follows_transformers_layout(monkeypatch):
+    """The declared 4.x transformers range keeps towers at top level; 5.x uses the ``model.`` prefix."""
+    from swift.dev.model.loader.qwen import Qwen2AudioLoader
+
+    loader = Qwen2AudioLoader(None)
+    for transformer_version, prefix in [('4.46.3', ''), ('5.20.0', 'model.')]:
+        monkeypatch.setattr(sys.modules['transformers'], '__version__', transformer_version)
+        arch = loader.model_arch
+        assert arch.language_model == [f'{prefix}language_model']
+        assert arch.aligner == [f'{prefix}multi_modal_projector']
+        assert arch.vision_tower == [f'{prefix}audio_tower']
+
+
+def test_minicpm_remote_forward_routes_media_kwargs_to_remote_forward():
+    from swift.dev.model.loader.minicpm import _install_remote_forward
+
+    class _FakeLLM:
+
+        def forward(self, **kwargs):
+            return 'llm', kwargs
+
+    class _FakeModel:
+
+        def __init__(self):
+            self.llm = _FakeLLM()
+            self.calls = []
+
+        def forward(self, data=None, **kwargs):
+            self.calls.append((data, kwargs))
+            return 'remote', data, kwargs
+
+    model = _FakeModel()
+    _install_remote_forward(model)
+    audio_features = torch.ones(1, 80, 3)
+    result = model.forward(input_ids=[1], pixel_values=[[]], tgt_sizes=None, audio_features=audio_features)
+    assert result[0] == 'remote'
+    data = result[1]
+    assert data['pixel_values'] == [[]]
+    assert data['tgt_sizes'] is None
+    assert data['audio_features'] is audio_features
+    assert 'pixel_values' not in result[2]
+    assert model.forward(input_ids=[1]) == ('llm', {'input_ids': [1]})
+    assert model.forward(data={'input_ids': [2]}) == ('remote', {'input_ids': [2]}, {})
+    assert model.calls[-1] == ({'input_ids': [2]}, {})

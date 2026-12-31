@@ -166,6 +166,9 @@ class MiniCPMV2_6Template(MiniCPMVTemplate):
         loss_scale = encoded.get('loss_scale', None)
         idx_list = findall(input_ids, -100)
 
+        if not images and not use_video:
+            return encoded
+
         image_processor = self.processor.image_processor
         image_inputs = image_processor([images], return_tensors='pt',
                                        max_slice_nums=max_slice_nums).to(self.model_info.torch_dtype)
@@ -236,6 +239,9 @@ class MiniCPMV4_5Template(MiniCPMV2_6Template):
         labels = encoded['labels']
         loss_scale = encoded.get('loss_scale', None)
         idx_list = findall(input_ids, -100)
+
+        if not images and not use_video:
+            return encoded
 
         image_processor = self.processor.image_processor
         image_inputs = image_processor([images], return_tensors='pt',
@@ -411,19 +417,28 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
         labels = encoded['labels']
         loss_scale = encoded.get('loss_scale', None)
 
+        if not images and not use_video and not inputs.audios:
+            return encoded
+
         # Step 2: Process images — replace -100 tokens with image placeholders
         idx_list = findall(input_ids, -100)
-        image_processor = self.processor.image_processor
-        image_inputs = image_processor([images], return_tensors='pt',
-                                       max_slice_nums=max_slice_nums).to(self.model_info.torch_dtype)
+        image_inputs = None
+        if images or use_video:
+            image_processor = self.processor.image_processor
+            image_inputs = image_processor([images], return_tensors='pt',
+                                           max_slice_nums=max_slice_nums).to(self.model_info.torch_dtype)
 
-        def _get_new_tokens(i):
-            placeholder = image_processor.get_slice_image_placeholder(
-                image_inputs.image_sizes[0][i], image_idx=i, max_slice_nums=max_slice_nums, use_image_id=use_image_id)
-            placeholder += '\n'
-            return self._tokenize(placeholder)
+            def _get_new_tokens(i):
+                placeholder = image_processor.get_slice_image_placeholder(
+                    image_inputs.image_sizes[0][i],
+                    image_idx=i,
+                    max_slice_nums=max_slice_nums,
+                    use_image_id=use_image_id)
+                placeholder += '\n'
+                return self._tokenize(placeholder)
 
-        input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list, _get_new_tokens)
+            input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
+                                                                _get_new_tokens)
 
         # Step 3: Process audios — expand audio_start/audio_end pairs with <unk> tokens
         tokenizer = self.processor.tokenizer
@@ -504,8 +519,8 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
             'labels': labels,
             'loss_scale': loss_scale,
             'image_bound': image_bound,
-            'pixel_values': image_inputs['pixel_values'],
-            'tgt_sizes': image_inputs['tgt_sizes'],
+            'pixel_values': image_inputs['pixel_values'] if image_inputs is not None else [[]],
+            'tgt_sizes': image_inputs['tgt_sizes'] if image_inputs is not None else None,
             'audio_features': audio_features,
             'audio_feature_lens': audio_feature_lens,
             'audio_bounds': audio_bounds,
