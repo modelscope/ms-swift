@@ -276,7 +276,7 @@ def test_attached_head_adapter_without_a_declared_task_is_refused(tmp_path):
     from swift.dev.builder.adapter import configure_frozen_adapter
 
     adapter = _write_adapter(tmp_path, with_head=True)
-    with pytest.raises(ValueError, match='task_head.safetensors.*no readout task'):
+    with pytest.raises(ValueError, match='readout head.*no readout task'):
         configure_frozen_adapter(_FrozenModel(), None, [adapter], role='reward')
 
 
@@ -328,14 +328,17 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     get_peft_model(
         transformers.Qwen2ForCausalLM(config),
         LoraConfig(task_type='CAUSAL_LM', r=4, lora_alpha=8, target_modules=['q_proj'])).save_pretrained(adapter)
-    # The head file must carry EVERY named parameter of the SeqClsHead (weight AND bias of its
-    # nn.Linear classifier); the restore refuses a partial key set.
+    # The attached SeqClsHead mirrors the family's native head bias (native_classification_head_spec):
+    # qwen2's native score head has bias=False, so the head carries weight only. The sidecar must match
+    # the head's named parameters; the restore refuses a mismatched key set.
+    from twinkle.model.tasks import native_classification_head_spec
+    spec = native_classification_head_spec(config)
+    head_bias = torch.tensor([0.5, -0.25]) if (spec is None or spec['bias']) else None
     head_weight = torch.arange(32, dtype=torch.float32).view(2, 16)
-    head_bias = torch.tensor([0.5, -0.25])
-    save_file({
-        'task_head.classifier.weight': head_weight,
-        'task_head.classifier.bias': head_bias
-    }, str(adapter / 'task_head.safetensors'))
+    head_state = {'task_head.classifier.weight': head_weight}
+    if head_bias is not None:
+        head_state['task_head.classifier.bias'] = head_bias
+    save_file(head_state, str(adapter / 'task_head.safetensors'))
 
     loader = _resolve_model_loader(ModelConfig(model=str(base), model_type='qwen2_5'))
     model = TransformersModel(model_id=str(base), model_loader=loader, mixed_precision='no')
@@ -345,4 +348,7 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     assert head is not None and head.classifier.weight.shape == (2, 16)
     # The values read back from disk, not the random init a freshly built Linear carries.
     assert torch.equal(head.classifier.weight.detach().cpu(), head_weight)
-    assert torch.equal(head.classifier.bias.detach().cpu(), head_bias)
+    if head_bias is not None:
+        assert torch.equal(head.classifier.bias.detach().cpu(), head_bias)
+    else:
+        assert head.classifier.bias is None

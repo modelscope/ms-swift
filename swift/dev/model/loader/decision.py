@@ -221,9 +221,10 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
     @classmethod
     def resolve_model_cls(cls, config=None) -> type:
         """Layout-aware: text-only checkpoints (``qwen3_5_text``) load ``Qwen3_5ForCausalLM`` and MoE
-        ones (``qwen3_5_moe``) ``Qwen3_5MoeForConditionalGeneration``, matching ``build_backbone``;
-        the declared default is the dense multimodal class. The weightless dummy build bypasses
-        ``build_backbone``, so it resolves the class here; without a config the default stands."""
+        ones (``qwen3_5_moe``) ``Qwen3_5MoeForConditionalGeneration``; the declared default is the
+        dense multimodal class. One resolution for every build (weightless ``from_config`` included),
+        so the backbone loads through the shared ``ModelLoader.build_model`` tail; without a config
+        the default stands."""
         if config is not None and _is_text_layout(config):
             from transformers import Qwen3_5ForCausalLM
 
@@ -233,17 +234,6 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
 
             return Qwen3_5MoeForConditionalGeneration
         return super().resolve_model_cls()
-
-    def build_backbone(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        if _is_moe_layout(config):
-            from transformers import Qwen3_5MoeForConditionalGeneration
-
-            return Qwen3_5MoeForConditionalGeneration.from_pretrained(model_dir, config=config, **kwargs)
-        if not _is_text_layout(config):
-            return super().build_backbone(model_dir, config, processor, **kwargs)
-        from transformers import Qwen3_5ForCausalLM
-
-        return Qwen3_5ForCausalLM.from_pretrained(model_dir, config=config, **kwargs)
 
 
 @register_model

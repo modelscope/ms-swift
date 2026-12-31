@@ -196,7 +196,7 @@ The base models currently deployed by the hosted service are listed below: the t
 The platform decides what the hosted service exposes. The differences from a self-hosted deployment are:
 
 - **Model**: follow the list returned by the capability query; see "Open models" above for the deployed bases and the task types each of them supports.
-- **Training method**: LoRA only, with a rank upper limit of 32 and no support for `modules_to_save`.
+- **Training method**: LoRA only, with a rank upper limit of 32. `modules_to_save` is accepted only for classification/scoring head names (`score`/`classifier`/`output_layer`, `task_head`/`scoring_head`), which the host rides in its task-head slot and saves as `modules_to_save` keys in the adapter (unified PEFT format); any other name is refused.
 - **Algorithms**: PT, SFT (including Agentic training), self-sampling RL such as GRPO / RLOO, and GKD / On-policy distillation. When distillation needs both a teacher and a student model, the developer prepares the teacher.
 - **loss**: executed on the server; custom client-side losses are not accepted. A needed loss component can be uploaded to ModelScope, and maintainers can be contacted to add it to the allowlist.
 - **Saving**: a Transformers-backend training checkpoint must call `save_state()` or `save(..., save_optimizer=True)` after the current gradient accumulation, optimizer update and `zero_grad` have completed. Exporting model weights only is not subject to this restriction.

@@ -20,13 +20,20 @@ def _restore_trained_head(head, head_weights_path: str) -> None:
     from safetensors.torch import load_file
 
     state = load_file(head_weights_path)
+    _restore_trained_head_from_state(head, state, head_weights_path)
+
+
+def _restore_trained_head_from_state(head, state: Dict[str, Any], source: str) -> None:
+    """Write a trained head's rows (sidecar ``task_head.<sub>.<leaf>`` or unified adapter head keys
+    ``{<leaf>}``, relative to the head) into the model's own classification head, matching parameters by
+    name."""
     for name, parameter in head.named_parameters():
         # The attached head is a SeqClsHead (``classifier.weight`` under ``task_head.``); the
         # model's head names its parameters ``weight`` / ``bias`` directly. Suffix matching cannot
         # tell two head submodules apart, so an ambiguous name is refused rather than guessed.
-        candidates = [value for key, value in state.items() if key.endswith(f'.{name}')]
+        candidates = [value for key, value in state.items() if key == name or key.endswith(f'.{name}')]
         if len(candidates) != 1:
-            raise ValueError(f'{head_weights_path} has {len(candidates)} tensors ending in .{name} for the model '
+            raise ValueError(f'{source} has {len(candidates)} tensors named .{name} for the model '
                              'head; the adapter was trained against a different task head. Merge with the task it '
                              'was trained for.')
         trained = candidates[0]
@@ -35,6 +42,16 @@ def _restore_trained_head(head, head_weights_path: str) -> None:
             raise ValueError(f'the trained head\'s {name} has {trained.shape[0]} rows, fewer than the model head\'s '
                              f'{rows}: --num_labels does not match the adapter.')
         parameter.data.copy_(trained[:rows].to(parameter.dtype))
+
+
+def _adapter_head_state(adapter: str) -> Dict[str, Any]:
+    """The trained head weights carried as modules_to_save keys inside the adapter (unified format;
+    keys relative to the head, e.g. ``weight``), or {} when the adapter has none (legacy sidecar /
+    head-less)."""
+    from twinkle.model.base import read_head_adapter_state
+    from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES
+
+    return read_head_adapter_state(adapter, NATIVE_HEAD_MODULE_NAMES)
 
 
 class Merger(BaseWeightTransform):
@@ -141,44 +158,51 @@ class Merger(BaseWeightTransform):
         # merged into the base weights, and merge_and_unload returns the plain transformers model.
         for adapter in self.tuner_config.adapters:
             peft_model = PeftModel.from_pretrained(model, adapter)
+            self._check_adapter_mounted(peft_model, adapter)
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
 
-        # A trained seq_cls/reranker/decision adapter may carry its head in task_head.safetensors
-        # beside the LoRA weights: the trained rows go into the model's own head, or ride beside the
-        # merged backbone when the model has none (the generation-class fallback).
+        # A trained seq_cls/reranker/decision adapter carries its head either as a legacy
+        # task_head.safetensors sidecar or (unified format) as modules_to_save keys inside the adapter.
+        # The trained rows go into the model's own head, or ride beside the merged backbone when the
+        # model has none (the generation-class fallback).
         head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
         head_weights = [path for path in head_weights if os.path.isfile(path)]
-        if len(head_weights) > 1:
-            raise ValueError(f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
-                             'model has one readout head, so merge one adapter at a time.')
-        # A decision adapter's task_head.safetensors never enters the backbone: it rides its own
-        # sidecar, written below by export_merged_scoring_head. Branch on the task, not on
-        # get_scoring_head presence: that helper matches the generic task_head name seq_cls/reranker
-        # also use.
+        adapter_head_states = [(adapter, _adapter_head_state(adapter)) for adapter in self.tuner_config.adapters]
+        adapter_head_states = [(adapter, state) for adapter, state in adapter_head_states if state]
+        if len(head_weights) + len(adapter_head_states) > 1:
+            raise ValueError('Multiple adapters carry a trained readout head; the merged model has one '
+                             'readout head, so merge one adapter at a time.')
+        # A decision adapter's head never enters the backbone: it rides its own sidecar, written below
+        # by export_merged_scoring_head. Branch on the task, not on get_scoring_head presence: that
+        # helper matches the generic task_head name seq_cls/reranker also use.
         is_decision = self.model_config.task_type == 'decision'
         head_written_into_model = False
-        if head_weights and is_decision:
-            logger.info(f'The decision head of {head_weights[0]} is exported beside the merged weights.')
-        elif head_weights:
+        head_source = head_weights[0] if head_weights else (adapter_head_states[0][0] if adapter_head_states else None)
+        head_state = None
+        if head_source and not is_decision:
+            from safetensors.torch import load_file
             from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES
 
+            head_state = load_file(head_weights[0]) if head_weights else adapter_head_states[0][1]
             heads = {name: module for name, module in model.named_modules() if name in NATIVE_HEAD_MODULE_NAMES}
             if len(heads) == 1:
-                _restore_trained_head(next(iter(heads.values())), head_weights[0])
+                _restore_trained_head_from_state(next(iter(heads.values())), head_state, head_source)
                 head_written_into_model = True
-                logger.info(f'Restored the trained classification head from {head_weights[0]}')
+                logger.info(f'Restored the trained classification head from {head_source}')
             elif not heads and getattr(model, 'task_head', None) is not None:
                 # The twinkle readout head is not a native HF module; its trained rows are re-emitted
                 # as task_head.safetensors below so the merged dir reloads through the attached-head
                 # channel.
-                logger.info(f'The classification head of {head_weights[0]} is re-emitted beside the merged weights.')
+                logger.info(f'The classification head of {head_source} is re-emitted beside the merged weights.')
             else:
                 raise ValueError(
-                    f'The adapter carries a trained task_head.safetensors but the merged model has no single '
+                    f'The adapter carries a trained readout head but the merged model has no single '
                     f'classification head to write it into (found {sorted(heads)}). Merge with the task the '
                     'adapter was trained for (--task_type seq_cls/reranker and --num_labels, or --task_type '
                     'decision for a scoring head).')
+        elif head_source and is_decision:
+            logger.info(f'The decision head of {head_source} is exported beside the merged weights.')
 
         logger.info('Saving merged weights...')
         # The merged dir must ship a pure base; strip EVERY head mount prefix (state_dict emits a
@@ -213,12 +237,18 @@ class Merger(BaseWeightTransform):
             export_merged_scoring_head(model,
                                        getattr(model, 'model_dir', None) or self.model_config.model,
                                        self.tuner_config.adapters, output_dir)
-        elif head_weights and not head_written_into_model:
-            # seq_cls/reranker on a headless fallback model: re-emit the adapter's trained
-            # task_head.safetensors verbatim (canonical ``task_head.<name>`` keys). The merged dir
-            # then reloads through load_model_processor, which rebuilds the head and restores these rows.
-            shutil.copyfile(head_weights[0], os.path.join(output_dir, 'task_head.safetensors'))
-            logger.info(f'Re-emitted the trained classification head sidecar from {head_weights[0]}')
+        elif head_source and not head_written_into_model:
+            # seq_cls/reranker on a headless fallback model: re-emit the trained head as a
+            # task_head.safetensors sidecar (canonical ``task_head.classifier.<leaf>`` keys). The merged
+            # dir then reloads through load_model_processor, which rebuilds the head and restores these
+            # rows. Legacy sidecar copies verbatim; unified adapter keys are mapped to the slot keys.
+            from safetensors.torch import save_file
+            if head_weights:
+                shutil.copyfile(head_weights[0], os.path.join(output_dir, 'task_head.safetensors'))
+            else:
+                sidecar = {f'task_head.classifier.{key.split(".")[-1]}': value for key, value in head_state.items()}
+                save_file(sidecar, os.path.join(output_dir, 'task_head.safetensors'))
+            logger.info(f'Re-emitted the trained classification head sidecar from {head_source}')
         return output_dir
 
     def _load_base_model(self):
@@ -260,6 +290,70 @@ class Merger(BaseWeightTransform):
         if getattr(template, 'use_model', False):
             template.model = model
         return template
+
+    @staticmethod
+    def _check_adapter_mounted(peft_model, adapter_dir: str, adapter_name: str = 'default') -> None:
+        """Refuse a merge that would silently drop adapter weights.
+
+        peft only warns about keys it cannot place. A Megatron per-expert MoE adapter names
+        experts.<i>.<proj>, which a fused-HF base has no module for, so every expert delta would be
+        skipped while the merge still reported success.
+        """
+        from peft.tuners.tuners_utils import BaseTunerLayer
+        from safetensors import safe_open
+
+        # peft writes a Linear / parameter-target delta as '<module>.lora_A.weight' but an Embedding
+        # delta as '<module>.lora_embedding_A' -- a bare Parameter, no '.weight' -- and keeps it in its
+        # own container pair. Read both forms, and check each against the containers that form uses.
+        key_forms = {
+            '.lora_A.weight': ('lora_A', 'lora_B'),
+            '.lora_embedding_A': ('lora_embedding_A', 'lora_embedding_B'),
+        }
+        path = os.path.join(adapter_dir, 'adapter_model.safetensors')
+        if not os.path.isfile(path):
+            return
+        wanted = {}
+        with safe_open(path, 'pt') as handle:
+            for key in handle.keys():
+                for suffix, containers in key_forms.items():
+                    if key.endswith(suffix):
+                        wanted[key[:-len(suffix)]] = containers
+        if not wanted:
+            return
+        mounted = {name: module for name, module in peft_model.named_modules() if isinstance(module, BaseTunerLayer)}
+        # A parameter-target adapter may name the targeted parameter instead of its owning wrapper.
+        by_parameter = {
+            f'{name}.{layer.parameter_name}': layer
+            for name, layer in mounted.items() if getattr(layer, 'parameter_name', None)
+        }
+
+        def holds_adapter(layer, containers):
+            for attr in containers:
+                container = getattr(layer, attr, None)
+                if container is None or adapter_name not in container:
+                    return False
+                entry = container[adapter_name]
+                weight = getattr(entry, 'weight', entry)
+                if weight is None or weight.numel() == 0:
+                    return False
+            return True
+
+        missing, unmounted = [], []
+        for prefix, containers in sorted(wanted.items()):
+            layer = mounted.get(prefix) or by_parameter.get(prefix)
+            if layer is None:
+                missing.append(prefix)
+            elif not holds_adapter(layer, containers):
+                unmounted.append(prefix)
+        if missing:
+            raise ValueError(f'{len(missing)} LoRA targets in {adapter_dir} have no module in the base model, so '
+                             f'their trained deltas would be silently dropped: {missing[:8]}. A per-expert MoE '
+                             'adapter needs a base whose experts are per-expert modules, or the fused '
+                             'parameter-target form.')
+        if unmounted:
+            raise ValueError(f'{len(unmounted)} LoRA targets in {adapter_dir} match a base module but peft mounted no '
+                             f"'{adapter_name}' LoRA weights on it, so their trained deltas would be silently "
+                             f'dropped: {unmounted[:8]}. The adapter key names must match the base module names.')
 
     @staticmethod
     def _check_tie_word_embeddings(model) -> None:
@@ -356,6 +450,12 @@ class StreamingLoraMerge(StreamingWeightTransform):
             # checkpoint, which a writer streaming the base key set cannot reproduce.
             if getattr(config, 'modules_to_save', None):
                 return False
+            if getattr(config, 'target_parameters', None):
+                # A parameter target names a bare parameter (experts.down_proj), not a module's
+                # .weight/.bias, so stream_tensors passes it through and its delta is never folded.
+                logger.warning(f'`{adapter}` targets parameters directly: merging via the materialized path, '
+                               'which folds them through peft instead of dropping them.')
+                return False
             if getattr(config, 'use_dora', False):
                 # DoRA's magnitude vector is derived from the base weight and saved under a bare key
                 # the generic loader cannot place onto a meta base; fall back, do not special-case.
@@ -388,10 +488,12 @@ class StreamingLoraMerge(StreamingWeightTransform):
 
         first, *rest = self.adapters
         peft_model = PeftModel.from_pretrained(base, first, adapter_name='adapter_0', low_cpu_mem_usage=True)
+        Merger._check_adapter_mounted(peft_model, first, 'adapter_0')
         self._rematerialize_adapter(peft_model, first, 'adapter_0')
         for index, adapter in enumerate(rest, start=1):
             name = f'adapter_{index}'
             peft_model.load_adapter(adapter, adapter_name=name, low_cpu_mem_usage=True)
+            Merger._check_adapter_mounted(peft_model, adapter, name)
             self._rematerialize_adapter(peft_model, adapter, name)
         # Every adapter is merged by name per module: PeftModel.set_adapter takes one name, and
         # LoRA deltas are additive, so merging the list per module equals merge-one-then-next.

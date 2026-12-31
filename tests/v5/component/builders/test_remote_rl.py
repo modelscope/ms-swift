@@ -528,14 +528,10 @@ def test_build_ref_model_remote_disable_adapter_returns_the_policy_itself():
     assert out is policy
 
 
-def test_build_rl_sampler_remote_needs_vllm_and_a_template_config():
-    with pytest.raises(ValueError, match="rollout_sampler='vllm'"):
-        build_rl_sampler(
-            model_config=ModelConfig(model='m'),
-            rollout_config=RolloutConfig(rollout_sampler='sglang'),
-            template=None,
-            distributed_config=_remote_dist(),
-            template_config=TemplateConfig())
+def test_build_rl_sampler_remote_needs_a_template_config():
+    # Remote accepts either engine: the client face is engine-agnostic HTTP and the server's
+    # sampler_type decides the engine. It still needs a template_config to rebuild the dev Template
+    # server-side; that refusal is pure config and fires before any server connection.
     with pytest.raises(ValueError, match='template_config'):
         build_rl_sampler(
             model_config=ModelConfig(model='m'),

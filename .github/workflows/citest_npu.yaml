@@ -49,8 +49,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: modelscope/twinkle
-          ref: 4634569b7ab7b6c3028fa1c2a90d28a91ecded74
+          # Track the twinkle trunk instead of a frozen sha: swift/dev is written against its
+          # current main, and a stale pin silently lacks modules the trunk already ships.
+          ref: main
           path: .twinkle
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: modelscope/mcore-bridge
+          ref: main
+          path: .mcore-bridge
           persist-credentials: false
       - name: Run V5 single-NPU tests on A2
         shell: bash

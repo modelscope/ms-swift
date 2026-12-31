@@ -76,8 +76,7 @@ class MathAccuracy(ORM):
             "Please install it using 'pip install math_verify'.")
 
     def __call__(self, completions, solution, **kwargs) -> List[float]:
-        from latex2sympy2_extended import NormalizationConfig
-        from math_verify import LatexExtractionConfig, parse, verify
+        from math_verify import parse, verify
         rewards = []
         for content, sol in zip(completions, solution):
             content_match = re.search(r'<answer>(.*?)</answer>', content, re.DOTALL)
@@ -92,23 +91,9 @@ class MathAccuracy(ORM):
                 if has_answer_tag:
                     answer_parsed = parse(content_to_parse, extraction_mode='first_match')
                 else:
-                    answer_parsed = parse(
-                        content_to_parse,
-                        extraction_config=[
-                            LatexExtractionConfig(
-                                normalization_config=NormalizationConfig(
-                                    nits=False,
-                                    malformed_operators=False,
-                                    basic_latex=True,
-                                    boxed=True,
-                                    units=True,
-                                ),
-                                boxed_match_priority=0,
-                                try_extract_without_anchor=False,
-                            )
-                        ],
-                        extraction_mode='first_match',
-                    )
+                    # first_match on a boxed-priority-0 latex-only config stops at a malformed ',N'
+                    # candidate when the text echoes \boxed{} or writes $N; defaults keep the answer.
+                    answer_parsed = parse(content_to_parse)
                 try:
                     reward = float(verify(gold_parsed, answer_parsed))
                 except Exception:

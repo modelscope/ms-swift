@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import threading
 from typing import Any, Dict, List, Optional
 
+from swift.dev.utils.logger import get_logger
 from ..component import ComponentError, StageComponent, slot_values
 from ..numeric import LaneRef, deref, is_lazy, lane_rows
 from ..registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
 
-logger = logging.getLogger(__name__)
+logger = get_logger()
 
 #: One serialisation gate per model actor: the checkpoint engine's ACTIVE channel is actor-wide
 #: mutable state, so concurrent manager flows on one actor must not interleave activations.
@@ -280,8 +280,6 @@ class TrainStepStage(StageComponent):
         self._configure_optimizer(model)
         from twinkle.processor.tasks import get_task_spec
 
-        from swift.dev.recipe.utils import backend_owns_gradient_accumulation, is_grad_sync_boundary
-
         # The forward task follows the model's task_type; a value loss forces the value task.
         # Tasks marked micro_batchable=False submit the whole batch as one forward.
         model_kv = dict(self.params.get('model_config') or {})
@@ -301,41 +299,28 @@ class TrainStepStage(StageComponent):
             # The sampling temperature the forward logps are read at (the recipes pass
             # ``sampling_params.temperature``); the graph validator keeps it equal to the sampler's.
             task_kwargs['temperature'] = temperature
+        # One update = one whole-group call, the recipe contract: twinkle plans the micro-batches and
+        # normalizes over the whole unit, so ga slices cannot each renormalize to 1 and sum to ga.
+        unit = max(1, micro * ga)
+        bounds = [(start, min(start + unit, len(features))) for start in range(0, len(features), unit)]
+        pieces = {key: _micro_slices(value, bounds) for key, value in loss_kwargs.items()}
         optimizer_steps = 0
         metrics = None
-        if backend_owns_gradient_accumulation(model):
-            # Megatron slices one update batch and accumulates its gradients in forward_backward.
+        for index, (start, stop) in enumerate(bounds):
+            group_kwargs = {key: part[index] for key, part in pieces.items()}
+            # not sync: a worker-side failure surfaces at the next call on the model handle
+            # (twinkle's unread-result check).
             model.forward_backward(
-                inputs=features,
+                inputs=features[start:stop],
                 loss_key=loss_key,
                 micro_batch_size=micro or None,
+                gradient_accumulation_steps=1,
                 return_outputs=False,
                 **task_kwargs,
-                **loss_kwargs)
+                **group_kwargs)
             metrics = model.clip_grad_and_step(
                 max_grad_norm=max_grad_norm, gradient_accumulation_steps=1, return_metrics=True)
-            optimizer_steps = 1
-        else:
-            bounds = [(start, min(start + micro, len(features))) for start in range(0, len(features), micro)]
-            pieces = {key: _micro_slices(value, bounds) for key, value in loss_kwargs.items()}
-            for index, (start, stop) in enumerate(bounds):
-                mini_kwargs = {key: part[index] for key, part in pieces.items()}
-                self._micro_step = getattr(self, '_micro_step', 0) + 1
-                # not sync: a worker-side failure surfaces at the next call on the model handle
-                # (twinkle's unread-result check).
-                model.forward_backward(
-                    inputs=features[start:stop],
-                    loss_key=loss_key,
-                    gradient_accumulation_steps=ga,
-                    return_outputs=False,
-                    **task_kwargs,
-                    **mini_kwargs)
-                if is_grad_sync_boundary(self._micro_step, ga):
-                    optimizer_steps += 1
-                    metrics = model.clip_grad_and_step(
-                        max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga, return_metrics=True)
-                else:
-                    model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga)
+            optimizer_steps += 1
         metric_row = None
         if metrics is not None:
             # The clip result carries the step's failure (including a failed forward/backward
@@ -381,8 +366,7 @@ class TrainStepStage(StageComponent):
         return {
             'step': {
                 'status': 'completed',
-                'optimizer_steps': optimizer_steps,
-                'micro_step': getattr(self, '_micro_step', 0)
+                'optimizer_steps': optimizer_steps
             },
             'model': model,
             'optimizer_steps': optimizer_steps,

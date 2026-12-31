@@ -353,10 +353,6 @@ class SamplerComponent(ResourceComponent):
         if self.remote_target is not None:
             # mode='remote': no engine built here -- an HTTPSampler over the server's served engine.
             # The template spec rebuilds the server-side template; weight sync stamps adapters onto it.
-            if engine != 'vllm':
-                raise ComponentError(
-                    f'{self.node_id}: a remote resource page serves the vLLM stack only -- engine={engine!r} '
-                    'has no served-sampler client face. Use engine=vllm.')
             # engine_args / parallel_spec / the card spec shape a LOCAL engine; the served one keeps its
             # own (the server_config the operator deployed), so they are dropped here and said aloud.
             if self.params.get('engine_args'):

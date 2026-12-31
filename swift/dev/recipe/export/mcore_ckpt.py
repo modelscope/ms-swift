@@ -305,11 +305,13 @@ def load_mcore_dist_checkpoint(models: List[Any],
                                parallel_meta: Dict[str, Any],
                                *,
                                peft_format: bool = False,
-                               adapter_name: str = 'default') -> int:
+                               adapter_name: str = 'default',
+                               hf_model_dir: Optional[str] = None) -> int:
     """Load a ``torch_dist`` checkpoint into bare mcore models; returns the loaded iteration.
 
     TP/PP resharding is native to ``dist_checkpointing.load``; RNG is never restored by a
-    conversion and ``finetune`` is always True.
+    conversion and ``finetune`` is always True. ``hf_model_dir`` repopulates the host-resident
+    tensors a ``torch_dist`` checkpoint leaves out (CPU-offloaded PLE n-gram tables).
     """
     dist_checkpointing = _megatron_dist_checkpointing()
     from megatron.core.dist_checkpointing.strategies.fully_parallel import FullyParallelLoadStrategyWrapper
@@ -371,10 +373,24 @@ def load_mcore_dist_checkpoint(models: List[Any],
             if f'model{i}' in state_dict:
                 model.load_state_dict(state_dict[f'model{i}'])
 
+    if hf_model_dir is not None:
+        reload_offloaded_ple_tables(models, hf_model_dir)
     if torch.distributed.is_initialized():
         torch.distributed.barrier()
     logger.info(f'Successfully loaded Megatron model weights from: {load_dir}')
     return iteration
+
+
+def reload_offloaded_ple_tables(models: List[Any], hf_model_dir: str) -> None:
+    """Repopulate the CPU-offloaded PLE n-gram host tables from the HF model directory.
+
+    With ``NGRAM_EMBEDDING_CPU_OFFLOAD=1`` they are unregistered host tensors, so a Megatron
+    checkpoint never carries them; the bridge of a model without such tables has no loader.
+    """
+    bridge = getattr(getattr(models[0], 'config', None), 'bridge', None)
+    load_tables = getattr(bridge, 'load_offloaded_ple_tables', None)
+    if load_tables is not None:
+        load_tables(models, hf_model_dir)
 
 
 #: Tuner keys plus the non-tuner keys a conversion consumes -- the args.json surface a source

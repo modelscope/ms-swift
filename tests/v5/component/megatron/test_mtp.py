@@ -37,7 +37,9 @@ def test_mtp_off_by_default_is_accepted():
 def test_loading_mtp_without_training_it_is_a_valid_combination():
     """The "carry the heads to the exported checkpoint" case, which serving then uses as a drafter."""
     _validate(mtp_num_layers=1)
-    _validate(mtp_num_layers=1, mtp_freeze=True)
+    # The default loss factor (0.1) is dropped by process_configs when the head is frozen and the
+    # factor was not named by hand; validate sees the normalized None and accepts the frozen head.
+    _validate(mtp_num_layers=1, mtp_freeze=True, mtp_loss_scaling_factor=None)
 
 
 def test_joint_training_is_the_default_when_a_depth_is_set():
@@ -55,7 +57,7 @@ def test_joint_training_is_the_default_when_a_depth_is_set():
 def test_every_dependent_knob_requires_mtp_num_layers(attr, value):
     """Without ``mtp_num_layers`` no MTP block exists, so these would configure nothing at all."""
     with pytest.raises(ValueError, match='mtp_num_layers'):
-        _validate(**{attr: value})
+        _validate(mtp_num_layers=None, **{attr: value})
 
 
 def test_mtp_is_rejected_on_the_transformers_backend():
@@ -111,14 +113,24 @@ def test_no_mtp_kwarg_leaks_when_mtp_is_off():
 
 def test_unset_scaling_factor_is_not_forwarded_as_none():
     """mcore's own default is 0.1; forwarding None would overwrite it with None. The boolean knobs
-    carry their own (False) defaults through -- only None means "leave mcore's default alone"."""
+    carry their own (False) defaults through -- only None means "leave mcore's default alone".
+    mtp_shared_weights defaults to None (auto): unset, it is NOT forwarded, so the bridge detects
+    sharing from the checkpoint even under an explicit --mtp_num_layers."""
     assert _mtp_kwargs(mtp_num_layers=1) == {
         'mtp_num_layers': 1,
+        'mtp_loss_scaling_factor': 0.1,
         'mtp_freeze': False,
         'mtp_decoder_input_detach': False,
-        'mtp_shared_weights': False,
         'mtp_allow_random_init': False,
     }
+
+
+def test_explicit_depth_keeps_shared_weights_auto_unless_named():
+    """An explicit --mtp_num_layers must not forward a False mtp_shared_weights default: that would
+    tell the bridge to skip sharing detection and build one weight set per logical depth on a
+    repeated-field family. Unset stays auto (absent); an explicit False still overrides."""
+    assert 'mtp_shared_weights' not in _mtp_kwargs(mtp_num_layers=3)
+    assert _mtp_kwargs(mtp_num_layers=3, mtp_shared_weights=False)['mtp_shared_weights'] is False
 
 
 def test_each_knob_reaches_the_bridge_under_its_own_name():
@@ -126,12 +138,13 @@ def test_each_knob_reaches_the_bridge_under_its_own_name():
         mtp_num_layers=2,
         mtp_loss_scaling_factor=0.2,
         mtp_decoder_input_detach=True,
+        mtp_shared_weights=True,
     ) == {
         'mtp_num_layers': 2,
         'mtp_loss_scaling_factor': 0.2,
         'mtp_decoder_input_detach': True,
         'mtp_freeze': False,
-        'mtp_shared_weights': False,
+        'mtp_shared_weights': True,
         'mtp_allow_random_init': False,
     }
 
@@ -491,7 +504,7 @@ def test_mtp_spec_without_a_built_head_is_rejected():
     from swift.dev.config import RolloutConfig, validate_configs
     configs = _configs()
     configs['rollout_config'] = RolloutConfig(vllm_speculative_config=_MTP_SPEC)
-    with pytest.raises(ValueError, match='mtp_num_layers is unset'):
+    with pytest.raises(ValueError, match='no head of a known depth'):
         validate_configs(**configs)
 
 
@@ -508,7 +521,7 @@ def test_the_family_spelled_methods_are_recognised_as_model_native():
         'method': 'qwen3_next_mtp',
         'num_speculative_tokens': 1
     })
-    with pytest.raises(ValueError, match='mtp_num_layers is unset'):
+    with pytest.raises(ValueError, match='no head of a known depth'):
         validate_configs(**configs)
 
 
@@ -562,11 +575,13 @@ def test_colocate_sleep_may_offload_but_not_discard():
 
 def test_a_frozen_head_with_a_full_finetune_warns_about_drift():
     """A LoRA run never moves the base weights, so its frozen head stays valid; a full one drifts."""
-    messages = _warnings_from(
-        lambda: _validate_rollout(model={
+    messages = _warnings_from(lambda: _validate_rollout(
+        model={
             'mtp_num_layers': 1,
-            'mtp_freeze': True
-        }, vllm_speculative_config=_MTP_SPEC))
+            'mtp_freeze': True,
+            'mtp_loss_scaling_factor': None
+        },
+        vllm_speculative_config=_MTP_SPEC))
     assert any('acceptance rate decays' in message for message in messages)
 
 

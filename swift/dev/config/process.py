@@ -177,6 +177,7 @@ def process_configs(
     _derive_virtual_pipeline(distributed_config, is_megatron)
     _derive_grad_accum_dtype(model_config, train_config, is_megatron)
     _derive_per_token_loss(model_config, train_config, rl_config, is_megatron)
+    _derive_mtp(model_config, is_megatron, distributed_config)
     if rollout_config is not None:
         # Both entry points run this function (CLI and initialize_rl_devices); a derivation kept
         # only in the CLI path would be a no-op for recipes built in Python.
@@ -184,7 +185,8 @@ def process_configs(
         _derive_colocate_sleep_level(rollout_config)
         _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
-        _derive_vllm_lora(rollout_config, tuner_config)
+        _derive_vllm_lora(rollout_config, tuner_config, model_config, reward_config)
+        _derive_sandbox_rewards(rollout_config, reward_config)
 
 
 def process_and_validate_configs(
@@ -371,6 +373,8 @@ def _resolve_model(model_config: 'ModelConfig', dataset_config: Optional['Datase
     use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
     hub_token = dataset_config.hub_token if dataset_config is not None else None
     model_config.model = model_id
+    # The hub the id was resolved against; the local dir no longer carries the scheme.
+    model_config._use_hf = use_hf
     # Preserve the user-passed id before overwriting with the local dir (args.json records the
     # portable id); the FIRST id wins -- it is the one actually typed by the user.
     model_config._model_id_or_path = getattr(model_config, '_model_id_or_path', None) or model_config.model
@@ -402,6 +406,11 @@ def _resolve_adapters(tuner_config: Optional['TunerConfig'], dataset_config: Opt
         name, path = split_served_name(adapter)
         # `hf://` / `ms://` on an adapter path picks the hub explicitly; the default follows --use_hf.
         scheme_hf, path = split_hub_scheme(path)
+        if path.startswith('twinkle://'):
+            # A server-side checkpoint reference (e.g. a served LoRA the gateway applies via
+            # adapter_uri): the serving endpoint resolves it, not a local/hub download.
+            resolved.append(f'{name}={path}' if name else path)
+            continue
         local = safe_snapshot_download(
             path, use_hf=scheme_hf if scheme_hf is not None else default_hf, hub_token=hub_token)
         resolved.append(f'{name}={local}' if name else local)
@@ -567,6 +576,39 @@ def _derive_per_token_loss(model_config: 'ModelConfig', train_config: 'TrainConf
     train_config.calculate_per_token_loss = is_causal_lm and not is_rl
 
 
+def _derive_mtp(model_config: 'ModelConfig', is_megatron: bool, distributed_config: 'DistributedConfig') -> None:
+    """Settle MTP depth once here so the bridge config only ever sees a concrete int or None.
+
+    v4 spells "disabled" as 0 and "detect from the checkpoint" as 'auto'; mcore-bridge's ModelConfig
+    rejects both, so they are normalized at this boundary rather than at every call site.
+    """
+    num_layers = model_config.mtp_num_layers
+    if isinstance(num_layers, str) and num_layers != 'auto':
+        # The CLI collects this int|str option as a string (see parser._patch_type_hints).
+        try:
+            num_layers = int(num_layers)
+        except ValueError:
+            raise ValueError("`mtp_num_layers` must be an integer or 'auto'.") from None
+    if num_layers == 0:
+        num_layers = None
+    if num_layers == 'auto':
+        num_layers = None
+        if is_megatron and distributed_config.bridge_backend == 'megatron-bridge':
+            logger.warning("mtp_num_layers='auto' is not supported with bridge_backend='megatron-bridge'; "
+                           'MTP is disabled.')
+        elif is_megatron:
+            # Keep the sentinel: detecting the depth reads the checkpoint, which belongs after the model
+            # directory is resolved, not in config processing (v4 resolves it in get_mcore_model_config).
+            num_layers = 'auto'
+    model_config.mtp_num_layers = num_layers
+    # No MTP block, or a frozen one, leaves the loss factor scaling nothing (validate_configs refuses
+    # the pair), so the DEFAULT factor is dropped. A factor the user named by hand is kept: validate's
+    # mtp_dependents check must get to refuse it, not watch the value disappear without a word.
+    explicit = getattr(model_config, '_explicit_fields', None)
+    if 'mtp_loss_scaling_factor' not in (explicit or ()) and (num_layers is None or model_config.mtp_freeze):
+        model_config.mtp_loss_scaling_factor = None
+
+
 def _derive_vit_gradient_checkpointing(train_config: 'TrainConfig', tuner_config: Optional['TunerConfig']) -> None:
     """Follow the LLM tower's gradient checkpointing."""
     if train_config.vit_gradient_checkpointing is not None:
@@ -729,6 +771,36 @@ def _derive_async_mode(rollout_config: 'RolloutConfig') -> None:
         rollout_config.async_mode = 'one_step_off'
 
 
+def _derive_sandbox_rewards(rollout_config: 'RolloutConfig', reward_config: Optional['RewardConfig']) -> None:
+    """Map the legacy ``sandbox_rewards`` bool spellings onto the served slot service-name list.
+
+    ``['true']`` (the old ``--sandbox_rewards true``) serves every --orm model slot (named by adapter
+    directory basename, or model id for a bare RM); ``['false']`` serves nothing. A real name list is
+    left to validate's subset check. Idempotent.
+    """
+    names = rollout_config.sandbox_rewards
+    if isinstance(names, bool):
+        names = ['true'] if names else None
+    if not names:
+        rollout_config.sandbox_rewards = None
+        return
+    lowered = [str(name).lower() for name in names]
+    if lowered == ['false']:
+        rollout_config.sandbox_rewards = None
+        return
+    if lowered == ['true']:
+        from swift.dev.reward.scorer import channel_service_names
+
+        orm = list(reward_config.orm) if reward_config is not None else []
+        adapters = reward_config.orm_adapters if reward_config is not None else None
+        service_names = channel_service_names(orm, adapters, channel='orm')
+        if not service_names:
+            raise ValueError('sandbox_rewards=true serves the reward models of --orm to the sandbox, but --orm '
+                             'names none: add a reward model id (with --orm_adapters for its adapter), or leave '
+                             'sandbox_rewards off.')
+        rollout_config.sandbox_rewards = service_names
+
+
 def _derive_colocate_sleep_level(rollout_config: 'RolloutConfig') -> None:
     """Colocate shares one device, so the engine must sleep unless the caller explicitly said not to.
 
@@ -769,7 +841,9 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
 
     A layout of its own -- ``sampler_parallel_spec`` or an explicitly set engine width knob -- is
     left alone, and so is every non-manual ``resource_mode``, whose estimator owns the layout.
-    Idempotent.
+    Idempotent. Only the axes the sampler engine has (tp/pp/dp) are inherited: the trainer's
+    cp/ep/etp/vpp/sp describe sharding inside the model, which the sampler engine has no such
+    dimension for.
     """
     if (rollout_config.sampler_mode != 'colocate' or rollout_config.resource_mode != 'manual'
             or rollout_config.sampler_parallel_spec is not None):
@@ -784,26 +858,49 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     if distributed_config.world_size is None:
         return
-    rollout_config.sampler_parallel_spec = distributed_config.replica_spec
+    from twinkle import DeviceMesh
+
+    axes = DeviceMesh.parse_spec(distributed_config.replica_spec)
+    spec = ''.join(f'{axis}{axes[kwarg]}' for axis, kwarg in _SAMPLER_SPEC_AXES if kwarg in axes)
+    rollout_config.sampler_parallel_spec = spec or f'dp{distributed_config.world_size}'
 
 
-def _derive_vllm_lora(rollout_config: 'RolloutConfig', tuner_config: Optional[Any]) -> None:
+def _derive_vllm_lora(rollout_config: 'RolloutConfig',
+                      tuner_config: Optional[Any],
+                      model_config: 'ModelConfig',
+                      reward_config: Optional[Any] = None) -> None:
     """Size vLLM's LoRA slots when the engine owns the adapter.
 
-    Set ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone ``--vllm_enable_lora``
-    flag is retired). vLLM needs the slot count and max rank at build time, so this fills
-    ``max_loras`` and ``max_lora_rank`` from the LoRA tuner when omitted.
+    Two paths reach that state: ``enable_lora: true`` in ``--vllm_engine_kwargs`` (the standalone
+    ``--vllm_enable_lora`` flag is retired), and an online-RL policy that publishes its in-process
+    adapter over the weight-sync channel. Both need the slot count and max rank before the first
+    request, so they are normalized here once; an explicit engine arg always wins.
+
+    A sampler-reusing generative judge wears its OWN reward LoRA in the same engine, so each judge
+    takes a slot beside the policy's and the engine reserves the largest rank across all of them.
     """
     kwargs = rollout_config.vllm_engine_kwargs
-    if not kwargs.get('enable_lora'):
+    from swift.dev.builder.sampler import _max_adapter_rank, fused_expert_lora_rank, supports_synced_lora
+    from swift.dev.reward.scorer import reuse_judge_adapters
+    synced = supports_synced_lora(rollout_config.rollout_sampler, tuner_config)
+    if not kwargs.get('enable_lora') and not synced:
         return
     if tuner_config is None or getattr(tuner_config, 'tuner', None) != 'lora':
         raise ValueError('vllm_engine_kwargs.enable_lora needs a LoRA tuner (--tuner lora): the engine hosts '
                          'the trained adapter and a full-parameter run has none to load.')
+    judges = reuse_judge_adapters(reward_config, model_config, rollout_config.rollout_sampler)
     if kwargs.get('max_loras') is None:
-        kwargs['max_loras'] = 1
+        kwargs['max_loras'] = 1 + len(judges)
     if kwargs.get('max_lora_rank') is None:
-        kwargs['max_lora_rank'] = int(tuner_config.lora_rank)
+        base = int(tuner_config.lora_rank)
+        if judges:
+            base = max(base, _max_adapter_rank(judges))
+        required = fused_expert_lora_rank(model_config, tuner_config.target_modules, base)
+        if required > base:
+            logger.warning(f'vllm max_lora_rank {base} -> {required}: peft mounts the fused expert projection '
+                           'at r * fused branches, and the engine reserves the largest rank the adapter carries. '
+                           'Name max_lora_rank in --vllm_engine_kwargs to override.')
+        kwargs['max_lora_rank'] = required
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

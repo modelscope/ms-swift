@@ -157,7 +157,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - mtp_freeze: [v5] exclude the MTP head from the optimizer (it is kept at export, produces no Adam state, and is not affected by weight decay). Default: False.
 - mtp_decoder_input_detach: cut off the MTP gradient at the main hidden states, so that only the MTP head is trained and the policy model is not affected. Safer for RL. Default: False.
 - mtp_allow_random_init: allow training the MTP head with random initialization when the base model has no MTP weights. Default: False.
-- mtp_shared_weights: the output weights of the MTP head are shared with the main output embedding. Default: False.
+- mtp_shared_weights: share the MTP heads' output weights with the main output embedding. Default: None (auto) — the bridge detects sharing from the checkpoint (one physical MTP set may serve several logical depths); an explicit true/false overrides that detection.
 - fp4_format: Megatron FP4 training format. Only `e2m1`. Requires Blackwell and TransformerEngine>=2.7. Default: None.
 - fp4_recipe: FP4 scaling scheme. Only `nvfp4`. Default: `nvfp4`.
 - fp4_param_gather: parameters are also stored in FP4 and all-gathered in FP4. Requires fp4_format and the distributed optimizer. Default: False.
@@ -275,7 +275,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
   - Note: `all-linear` of an LLM automatically finds all linear layers except lm_head. For multimodal LLMs, the default is to attach only on the LLM, controlled by `freeze_llm`, `freeze_vit`, and `freeze_aligner`.
 - 🔥target_regex: use a regular expression to specify the modules the tuner attaches to. When passed, `target_modules` is ignored. Default: None.
 - target_parameters: list of parameter names to replace with LoRA. Similar to `target_modules`, but takes parameter names. Applies when MoE layers do not use nn.Linear. Requires `lora_dropout` of 0. Default: None.
-- 🔥modules_to_save: extra original model modules that are trained and saved after the tuner is attached. Default: `[]`, for example `--modules_to_save embed_tokens lm_head`. The weights are saved in `adapter_model.safetensors`.
+- 🔥modules_to_save: extra original model modules that are trained and saved after the tuner is attached. Default: `[]`, for example `--modules_to_save embed_tokens lm_head`. The weights are saved in `adapter_model.safetensors`. For a `seq_cls`/`reranker` run the classification head name is added automatically (the family's native head, e.g. `score`), so the trained head rides the adapter as `modules_to_save` keys. Under `--mode remote` an explicit `--modules_to_save` is accepted only for classification/scoring head names; the server host binds the readout head from `--task_type` and saves it in the same unified format.
 - 🔥lora_rank: Default: `8`.
 - 🔥lora_alpha: Default: `32`.
 - lora_dropout: Default: `0.05`.
@@ -703,25 +703,27 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 
 - 🔥orm: list of outcome reward sources. Each item can be a built-in rule name, a model id or path, or a reward function name registered in a plugin. Built-in rules are 'accuracy', 'format', 'cosine', 'repetition', 'soft_overlong', 'code_execution'. Custom reward functions are registered through `--external_plugins`. Default: `[]`.
 - orm_weights: weights of the orms. The count must match orm. Default: None, with equal weights for all rewards.
-- orm_adapters: [v5] list of adapter paths loaded by each orm. Default: None.
+- orm_adapters: [v5] list of adapter paths the orm loads, defining the scoring slots: a single base id broadcasts across N adapters (one base, many LoRAs), N base ids align 1:1 with the adapters, and no base id reuses the policy base for all. Several adapters on one base merge into ONE multi-tenant engine (remote scalar by head slots, generative judge by multi-LoRA); local scalar and generative_reuse multi-adapter are refused. A slot's service name is the adapter directory basename (the full path on a basename collision). Default: None.
 - orm_model_type: [v5] list of model_types of the orms. Default: None.
 - orm_task_type: [v5] list of task_types of the orms. Options are 'seq_cls', 'reward_model', etc. Default: None.
 - orm_model_revision: [v5] list of model versions of the orms. Default: None.
 - orm_template: [v5] list of templates used by the orms. Default: None.
-- orm_parallel_spec: [v5] parallel spec of the reward model. Default: None, which takes the trainer's layout under colocate and must be written without it.
+- orm_parallel_spec: [v5] parallel spec of the reward models; a single value broadcasts to all models, or pass one per model as a list. Default: None, which takes the trainer's layout under colocate and must be written without it.
 - prm: list of process reward sources. Same format as orm. Default: `[]`.
 - prm_weights: [v5] weights of the prms. Default: None.
-- prm_adapters: [v5] list of adapter paths loaded by each prm. Default: None.
+- prm_adapters: [v5] list of adapter paths the prm loads; the slot alignment rules match orm_adapters (prm is scalar-only). Default: None.
 - prm_model_type: [v5] list of model_types of the prms. Default: None.
 - prm_task_type: [v5] list of task_types of the prms. Default: None.
 - prm_model_revision: [v5] list of model versions of the prms. Default: None.
 - prm_template: [v5] list of templates used by the prms. Default: None.
-- prm_parallel_spec: [v5] parallel spec of the process reward model. Default: None, which takes the trainer's layout under colocate and must be written without it.
+- prm_parallel_spec: [v5] parallel spec of the process reward models; a single value broadcasts to all models, or pass one per model as a list. Default: None, which takes the trainer's layout under colocate and must be written without it.
 - prm_scorer: [v5] scoring method of the process reward. 'turn' scores by conversation turn, and 'delimiter' splits the steps by a delimiter and scores them. Default: None.
 - prm_step_delimiter: [v5] delimiter that splits the steps when prm_scorer is delimiter. Default: None.
 - prm_orm_mix: [v5] mixing ratio of the process reward and the outcome reward. The final reward is `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`. Default: 0.5.
-- env_reward_weight: [v5] weight of the environment reward (the reward returned by the sandbox in multi-turn interaction). Default: 1.0.
-- judge_template: [v5] template used when a model serves as the judge (LLM-as-a-judge). Default: None.
+- env_reward_weight: [v5] weight of the environment reward (the env's own step/close score plus the score vector returned by the episode_end plugin, written into rewards.env). Default: 1.0.
+- judge_template: [v5] prompt template for a generative/api judge (LLM-as-a-judge), in `str.format` form with placeholders `{prompt}` (the conversation before the candidate) and `{completion}` (the candidate's last assistant turn). Default: None, using the built-in `Reward: <score>` convention.
+- orm_parser: [v5] how a generative judge's verdict is read into a score: a 'reward_parser' plugin name, class, or callable(text)->float|None, registered via `--external_plugins`. Default: None, reading the built-in `Reward: <score>` convention; applies to every generative kind (sampler-reuse, own engine, http endpoint).
+- prm_parser: [v5] same as orm_parser, for the prm channel. Default: None.
 
 ### cosine reward arguments
 
@@ -835,6 +837,9 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - sandbox_memory_limit_gb: [v5] address space limit (GB) of a single LocalEnv call. Default: 2.0.
 - segment_policy: [v5] how context compression boundaries are handled. 'drop' keeps only the last segment trainable, one row per episode. 'collect' makes every segment an independent training row. Multiple rows of the same episode share the same outcome, and the advantage is computed once per episode and broadcast. Default: 'drop'.
 - harness: [v5] name of the 'harness' plugin that runs an external agent program (codex, ms_agent, or a custom plugin registered through `--external_plugins`). Default: None, which uses the built-in tool-call loop.
+- episode_end: [v5] name of the 'episode_end' plugin that runs when an episode ends, before its sandbox session closes (registered through `--external_plugins`). The plugin returns `{'scores': [...], 'evidence': {...}}`; the scores are weighted by sandbox_reward_weights and folded into rewards.env, and the evidence is persisted as the trajectory's episode_end column. If the plugin fails, the trajectory's env reward becomes None with a warning. Default: None, which runs nothing.
+- sandbox_rewards: [v5] subset list of the orm slot service names (an adapter slot by its directory basename or full path, a bare RM by its model id) deciding which reward slots are served into the sandbox over the rollout's HTTP endpoint (`/rewards/<name>`). The endpoint answers with the score and tallies nothing; the score is returned by the episode_end plugin, and the served slot's own orm_weights slot is narrowed away. Requires sandbox in tools. Default: None, which serves nothing.
+- sandbox_reward_weights: [v5] per-slot weights of the score vector returned by the episode_end plugin; the length must match the returned vector. Default: None, which weighs equally.
 
 ## Inference arguments
 

@@ -1232,6 +1232,7 @@ def _build_reverse_renamings(model):
 
     # An attached list is authoritative even when empty; the alias holds text-model rules.
     weight_conversions = getattr(model, '_weight_conversions', None)
+    attached = weight_conversions is not None
     if weight_conversions is None:
         model_type = getattr(getattr(model, 'config', None), 'model_type', None)
         alias = _CONVERSION_MODEL_TYPE_ALIASES.get(model_type)
@@ -1251,6 +1252,14 @@ def _build_reverse_renamings(model):
         return None
 
     renamings = [c for c in weight_conversions if isinstance(c, WeightRenaming)]
+    if attached:
+        # Only reverse renamings actually exercised at load. The DeepSpeed ZeRO-3 path
+        # (transformers integrations/deepspeed.py) attaches the FULL unfiltered mapping,
+        # including no-op sub-module rules whose forward source never matched the checkpoint
+        # (was_used False); reversing those corrupts runtime names that already equal the
+        # checkpoint names vLLM expects (B-002 gemma4 double ``model.``). Mirrors transformers'
+        # own was_used filter in core_model_loading.convert_and_load_state_dict_in_model.
+        renamings = [c for c in renamings if c.was_used()]
     if not renamings:
         return None
 

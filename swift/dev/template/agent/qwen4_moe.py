@@ -9,8 +9,10 @@ from .protocol import Function
 # Text-level mirror of the parse regexes in the checkpoint's `encoding_qwen4.py`
 # (`parse_assistant_response_ids`): parameter values are JSON-decoded when possible
 # and kept verbatim otherwise (no stripping).
+# The <tool_call> wrapper is optional: its opener/closer are single special tokens, and a decoder that
+# strips special tokens (skip_special_tokens=True, e.g. the OpenAI chat surface) leaves the bare body.
 _TOOLCALL_RE = re.compile(
-    r'<tool_call>\r?\n<function=(?P<name>.*?)>\r?\n(?P<body>.*?)</function>\r?\n</tool_call>',
+    r'(?:<tool_call>\r?\n)?<function=(?P<name>.*?)>\r?\n(?P<body>.*?)</function>(?:\r?\n</tool_call>)?',
     re.DOTALL,
 )
 _PARAMETER_RE = re.compile(
@@ -28,19 +30,21 @@ class Qwen4MoeAgentTemplate(BaseAgentTemplate):
     tool_call_start = '<tool_call>'
 
     def get_toolcall(self, response: str, tools: Optional[List[Any]] = None) -> List[Function]:
-        functions = []
-        for match in _TOOLCALL_RE.finditer(response):
-            arguments = {}
-            for parameter in _PARAMETER_RE.finditer(match.group('body')):
-                key, value = parameter.group('key'), parameter.group('value')
-                try:
-                    arguments[key] = json.loads(value)
-                except (json.JSONDecodeError, ValueError):
-                    arguments[key] = value
-            functions.append(Function(name=match.group('name'), arguments=arguments))
+        functions = [self._parse_call(m) for m in _TOOLCALL_RE.finditer(response)]
         if not functions:
             return super().get_toolcall(response, tools)
         return functions
+
+    @staticmethod
+    def _parse_call(match: 're.Match') -> Function:
+        arguments = {}
+        for parameter in _PARAMETER_RE.finditer(match.group('body')):
+            key, value = parameter.group('key'), parameter.group('value')
+            try:
+                arguments[key] = json.loads(value)
+            except (json.JSONDecodeError, ValueError):
+                arguments[key] = value
+        return Function(name=match.group('name'), arguments=arguments)
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         from ..families.qwen import TOOL_CALL_C, TOOL_CALL_EXAMPLE, TOOLS_HEAD, TOOLS_TAIL

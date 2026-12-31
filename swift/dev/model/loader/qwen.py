@@ -290,6 +290,13 @@ class Qwen3_5Loader(Qwen3VLLoader):
         # though the loader inherits from Qwen3VLLoader.
         return Qwen2VLLoader.model_arch.fget(self)
 
+    def process_model(self, model):
+        model = super().process_model(model)
+        # These families use head_dim=256, where cuDNN's SDPA backward returns NaN grad_q
+        # (pytorch#206817); v4 guards every qwen3_5 loader, so skipping it also changes the backend.
+        _disable_cudnn_sdpa_for_head_dim_256(model.config)
+        return model
+
 
 @register_model
 class OvisOcr2Loader(Qwen3_5Loader):
@@ -441,6 +448,14 @@ class Qwen4MoeLoader(Qwen4ExpLoader):
     model_type = 'qwen4_moe'
     model_cls = 'transformers:Qwen4MoeForConditionalGeneration'
     architectures = ['Qwen4MoeForConditionalGeneration']
+    # Qwen4Moe is Qwen4Exp under a second release name: the transformers modeling files are
+    # source-identical after the class rename and the config is a superset (MTP fields). Some vLLM
+    # builds register only Qwen4Exp*; route the checkpoint onto that isomorphic implementation
+    # (model_type included: vLLM selects and type-checks its config class by it).
+    vllm_arch_aliases = {
+        'Qwen4MoeForConditionalGeneration': ('Qwen4ExpForConditionalGeneration', 'qwen4_exp'),
+        'Qwen4MoeForCausalLM': ('Qwen4ExpForCausalLM', 'qwen4_exp_text'),
+    }
     template = 'qwen4_moe'
     requires = ['transformers>=5.26.0', 'qwen_vl_utils>=0.0.14', 'decord', 'tiktoken', 'xgrammar']
     additional_saved_files = ['qwen4_detector.py', 'tokenizer-compat', 'video_preprocessor_config.json']

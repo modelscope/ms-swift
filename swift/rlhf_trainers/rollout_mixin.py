@@ -24,6 +24,7 @@ from queue import Queue
 from torch.nn import ModuleList
 from torch.utils.data import DataLoader
 from transformers import PreTrainedModel, TrainerCallback
+from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import is_torch_npu_available
 from types import MethodType
 from typing import Any, Dict, List, Optional, Union
@@ -550,7 +551,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                   (for vLLM compatibility). Contains None if no batching is configured.
 
         Notes:
-            - If args.move_model_batches is None, all parameters are returned in a single batch
+            - If args.move_model_batches is None, all parameters are returned in a single batch,
+              except under ZeRO-3 where per-layer batches are used to bound the all_gather peak
             - Reference model parameters (containing 'ref_model') are excluded from batching
             - For multi-modal models, components are identified using model_arch metadata
             - LoRA layers are filtered based on the rollout_enable_lora flag
@@ -560,8 +562,9 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         """
         model = self.accelerator.unwrap_model(self.model)
         args = self.args
+        move_model_batches = args.move_model_batches
 
-        if args.move_model_batches is None:
+        if move_model_batches is None and not is_deepspeed_zero3_enabled():
             return [[n for n, p in model.named_parameters() if 'ref_model' not in n]], [None]
 
         model_arch = model.model_meta.model_arch
@@ -588,8 +591,13 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     layer_count = len(module)
         assert layer_count is not None, 'Cannot find ModuleList to split modules.'
 
-        n_layers = ceil(layer_count / args.move_model_batches)
-        for _ in range(args.move_model_batches):
+        # ZeRO-3 gathers each batch with a coalesced all_gather that materializes the whole batch on
+        # every rank; a single full-model batch overlaps the vLLM weights and KV-cache wake and OOMs.
+        # Default to one batch per layer so the gather peak stays at a single layer regardless of size.
+        if move_model_batches is None:
+            move_model_batches = layer_count
+        n_layers = ceil(layer_count / move_model_batches)
+        for _ in range(move_model_batches):
             parameters.append([])
 
         def replace_lora(name):
@@ -1304,17 +1312,20 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         wake_up_supports_tags = (
             colocate_sleeping and 'tags' in inspect.signature(self.engine.engine.wake_up).parameters)
 
-        if colocate_sleeping and needs_weight_sync:
-            kwargs = {'tags': ['weights']} if wake_up_supports_tags else {}
-            aggressive_empty_cache()
-            self.engine.engine.wake_up(**kwargs)
-
-        if needs_weight_sync:
-            self._move_model_to_vllm(skip_async_check=True)
-            self._last_loaded_step = self.state.global_step
-
         context = self.offload_context if self.enable_offload else nullcontext
+        # The sampler's weights wake must not share the card with a resident trainer: offload first,
+        # wake second, and bring the model back only for the export that reads its parameter views.
         with context():
+            if colocate_sleeping and needs_weight_sync:
+                kwargs = {'tags': ['weights']} if wake_up_supports_tags else {}
+                aggressive_empty_cache()
+                self.engine.engine.wake_up(**kwargs)
+
+            if needs_weight_sync:
+                with self._export_device_context():
+                    self._move_model_to_vllm(skip_async_check=True)
+                self._last_loaded_step = self.state.global_step
+
             rollout_failed = False
             try:
                 if colocate_sleeping and self.engine.inner_model_executor.is_sleeping:
@@ -1589,6 +1600,26 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         for buf in model.buffers():
             if buf is not None and buf.device.type == 'cpu':
                 buf.data = buf.data.to(device, non_blocking=True)
+
+    @contextmanager
+    def _export_device_context(self):
+        # The export reads live parameter views and merges LoRA on the base layer's own device, so it
+        # needs the model on the card; hand it back to CPU before the sampler's KV cache wakes.
+        model = self.accelerator.unwrap_model(self.model)
+        offloaded = False
+        if self.enable_offload and self.args.offload_model:
+            for param in model.parameters():
+                tensor = param.ds_tensor if is_deepspeed_enabled() and hasattr(param, 'ds_tensor') else param
+                if tensor.device.type == 'cpu':
+                    offloaded = True
+                    break
+        if offloaded:
+            self.load_model(model)
+        try:
+            yield
+        finally:
+            if offloaded:
+                self.offload_model(model)
 
     @torch.no_grad()
     def offload_optimizer(self):

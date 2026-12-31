@@ -90,17 +90,37 @@ class _RecordingModel:
         self.kwargs = kwargs
 
 
+@pytest.fixture
+def tiny_qwen2_config(monkeypatch):
+    """The family lookup builds a weightless model from the HF config; a tiny Qwen2 config keeps the
+    test off any model download. Qwen2's seq_cls class names its head ``score`` without a bias."""
+    from transformers import Qwen2Config
+
+    import swift.dev.builder.model as builder_model
+
+    config = Qwen2Config(
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        intermediate_size=16,
+        vocab_size=32)
+    monkeypatch.setattr(builder_model, '_build_hf_config', lambda model_config: config)
+    return config
+
+
 @pytest.mark.parametrize('task_type', ['seq_cls', 'reranker'])
-def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type):
+def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type, tiny_qwen2_config):
     """The model layer decides whether the head is the model's own or an attached one; swift only
-    passes the task and keeps the head names in modules_to_save for the native case."""
+    passes the task and lists the family's native head name in modules_to_save for the native case.
+    Exactly that name: vLLM refuses a modules_to_save list naming a module the model lacks."""
     model = _RecordingModel()
     apply_tuner(
         model,
         TunerConfig(),
         task_type=task_type,
         model_config=ModelConfig(model='unused', task_type=task_type, num_labels=3))
-    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(model.config.modules_to_save))
+    assert model.config.modules_to_save == ['score']
     assert model.kwargs['task'] == task_type
     assert model.kwargs['num_labels'] == 3
 

@@ -63,6 +63,12 @@ def sync_weights_on_shared_devices(engine: Any,
     # device with the sampler's weights.
     if not skip_base_sync:
         model.reload_to_gpu()
+    elif sleep_level > 0:
+        # An adapter-only publication reads the adapter alone, and the export brings those tensors
+        # back itself (strategy.reload_params). Training left the whole model and optimizer on the
+        # device; hand them back so the sampler's weights wake beside the adapter, not the base.
+        # A sleep-0 sampler never wakes (its weights stay resident), so there is no room to make.
+        model.offload_to_cpu(**offload_kwargs)
     if sleep_level > 0:
         sampler.wake_up(tags=['weights'])
     result = engine.sync_weights(merge_and_sync=merge_and_sync, skip_base_sync=skip_base_sync)

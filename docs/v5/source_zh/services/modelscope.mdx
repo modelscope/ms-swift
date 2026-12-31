@@ -196,7 +196,7 @@ USE_SWIFT_V5=1 swift sft \
 托管服务由平台决定开放范围，与自建部署的差别如下：
 
 - **模型**：以能力查询返回的列表为准，当前部署的基座与各自支持的任务类型见上文「开放模型」。
-- **训练方式**：仅 LoRA，rank 上限 32，不支持 `modules_to_save`。
+- **训练方式**：仅 LoRA，rank 上限 32。`modules_to_save` 仅接受分类/打分头名（`score`/`classifier`/`output_layer`、`task_head`/`scoring_head`），宿主把它放进任务头槽并以 `modules_to_save` 键存进 adapter（统一 PEFT 格式）；其它名一律拒绝。
 - **算法**：PT、SFT（含 Agentic 训练），GRPO / RLOO 等自采样 RL，GKD / On-policy 蒸馏；蒸馏需要教师与学生两个模型时，教师由开发者自行准备。
 - **loss**：在服务端执行，不接受客户端自定义；需要的 loss 组件可上传到 ModelScope 并联系维护者加入白名单。
 - **保存**：Transformers 后端的训练断点须在当前梯度累积、优化器更新与 `zero_grad` 完成后调用 `save_state()` 或 `save(..., save_optimizer=True)`；仅导出模型权重不受此限制。

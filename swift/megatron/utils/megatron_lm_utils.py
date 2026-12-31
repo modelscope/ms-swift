@@ -194,6 +194,29 @@ def _load_optimizer_state_dict(optimizer, state_dict):
     optimizer.load_state_dict(state_dict)
 
 
+def _load_opt_param_scheduler_state_dict(scheduler, state_dict):
+    """Resume under the current schedule horizon instead of the checkpoint's."""
+    # Megatron defaults to use_checkpoint_opt_param_scheduler=True, so a finished cosine restores its
+    # old decay horizon and pins every resumed step to min_lr. Rewrite the shape entries (not drop:
+    # load_state_dict reads these keys unconditionally) so its closing step() re-applies the live plan.
+    shape_aliases = {
+        'lr_decay_steps': ('end_iter', 'decay_steps', 'lr_decay_steps'),
+        'lr_warmup_steps': ('warmup_iter', 'warmup_steps', 'lr_warmup_steps'),
+        'wd_incr_steps': ('wd_incr_steps', ),
+    }
+    sd = dict(state_dict)
+    for attr, aliases in shape_aliases.items():
+        live = getattr(scheduler, attr)
+        for key in aliases:
+            if key not in sd:
+                continue
+            if sd[key] != live:
+                logger.warning(f'Resume: checkpoint {key}={sd[key]} is discarded in favour of the new plan '
+                               f'{attr}={live}; the schedule horizon follows the current train_iters.')
+            sd[key] = live
+    scheduler.load_state_dict(sd)
+
+
 def _filter_adapter_state_dict(state_dict, peft_format: bool, adapter_name: str = 'default'):
     """
     When peft_format is True, keep only the requested PEFT adapter and map its
@@ -639,7 +662,7 @@ def load_mcore_checkpoint(args,
         if optimizer is not None:
             _load_optimizer_state_dict(optimizer, state_dict['optimizer'])
         if opt_param_scheduler is not None:
-            opt_param_scheduler.load_state_dict(state_dict['opt_param_scheduler'])
+            _load_opt_param_scheduler_state_dict(opt_param_scheduler, state_dict['opt_param_scheduler'])
     elif (args.fp16 or args.bf16) and optimizer is not None:
         optimizer.reload_model_params()
 

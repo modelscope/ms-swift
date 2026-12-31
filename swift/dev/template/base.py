@@ -1559,6 +1559,29 @@ class Template(ProcessorMixin, TwinkleTemplate):
         logprobs = [None] * len(preds)
         return preds, logprobs
 
+    def decision_reward(self, record: List[Dict[str, Any]]) -> Optional[float]:
+        """One decision record's option distribution -> one reward score (the reward-model path only).
+
+        ``record`` is one row of :meth:`decode_decision`'s ``preds``: a single question's
+        ``[{'index': argmax option, 'probs': masked softmax}]``. ``decode_decision`` keeps its
+        ``(preds, logprobs)`` contract for run_infer's metric path; folding a distribution into a
+        reward is a SEPARATE, model-specific convention -- which option's probability to read, or an
+        expectation over the option values -- so it lives here rather than changing that contract.
+
+        A decision reward model's template must override this AND build the question record from the
+        scored row (override ``_preprocess_inputs`` to fill ``kinds`` / ``questions`` / ``options``;
+        the decision templates read those, not the conversation). Return ``None`` when the record
+        carries no score: it is recorded as ``nan`` and skipped by the nan-aware reward fold, rather
+        than ranked as a genuinely bad candidate.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} does not define a decision reward readout. A decision reward model needs a '
+            'custom template that (1) builds the question record from the scored row -- override '
+            '`_preprocess_inputs` to fill `kinds` / `questions` / `options`, which the decision templates read '
+            'instead of the conversation -- and (2) overrides `decision_reward(record)` to fold one question\'s '
+            'option probabilities into a score on the scale this head was trained on. Register it with '
+            '`register_template` and select it with --orm_template / --prm_template.')
+
     def _decode_takes_spaces_kwarg(self) -> bool:
         """Whether this tokenizer's ``decode`` accepts HF's ``spaces_between_special_tokens``.
 

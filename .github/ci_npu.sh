@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Use the two checkouts without replacing the image's matched torch/torch_npu pair.
-export PYTHONPATH="$PWD:$PWD/.twinkle/src:$PWD/.twinkle/twinkle_cs/client/src:$PWD/.twinkle/twinkle_cs/server/src"
+# Use the three checkouts without replacing the image's matched torch/torch_npu pair.
+export PYTHONPATH="$PWD:$PWD/.twinkle/src:$PWD/.twinkle/twinkle_cs/client/src:$PWD/.twinkle/twinkle_cs/server/src:$PWD/.mcore-bridge/src"
 export SWIFT_NPU_CI=1 USE_SWIFT_V5=1 OMP_NUM_THREADS=2
 npu-smi info
 python -m pip install pytest-timeout
