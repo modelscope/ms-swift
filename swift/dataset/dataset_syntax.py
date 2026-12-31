@@ -24,7 +24,7 @@ class DatasetSyntax:
             self.dataset_type = 'repo'
 
     def get_raw(self):
-        subsets = '/'.join(self.subsets)
+        subsets = f':{"/".join(self.subsets)}' if self.subsets else ''
         dataset_sample = '' if self.dataset_sample is None else f'#{self.dataset_sample}'
         return f'{self.dataset}{subsets}{dataset_sample}'
 
