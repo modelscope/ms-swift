@@ -35,6 +35,10 @@ try:
     from vllm import AsyncEngineArgs, AsyncLLMEngine, EngineArgs, LLMEngine, SamplingParams
     from vllm.pooling_params import PoolingParams
     try:
+        from vllm.tasks import POOLING_TASKS
+    except ImportError:
+        POOLING_TASKS = None
+    try:
         # vLLM v0.12+ uses StructuredOutputsParams
         from vllm.sampling_params import StructuredOutputsParams
     except ImportError:
@@ -49,6 +53,10 @@ except ImportError:
     ReasoningParserManager = None
 
 dtype_mapping = {torch.float16: 'float16', torch.bfloat16: 'bfloat16', torch.float32: 'float32'}
+
+# vLLM 0.19 stopped advertising the `score` pooling task and 0.28 rejects it; `classify` is the
+# replacement. Older vLLM releases still use `score` for rerankers.
+RERANKER_POOLING_TASK = 'score' if POOLING_TASKS is None or 'score' in POOLING_TASKS else 'classify'
 
 
 def _patch_vllm_dp_coordinator_timeout():
@@ -296,8 +304,8 @@ class VllmEngine(InferEngine):
         encode_task_mapping = {
             'embedding': 'embed',
             'seq_cls': 'classify',
-            'reranker': 'score',
-            'generative_reranker': 'score',
+            'reranker': RERANKER_POOLING_TASK,
+            'generative_reranker': RERANKER_POOLING_TASK,
         }
         vllm_task = encode_task_mapping.get(self.task_type)
         disable_log_stats = engine_kwargs.pop('disable_log_stats', True)
@@ -502,18 +510,18 @@ class VllmEngine(InferEngine):
             task_mapping = {
                 'embedding': 'embed',
                 'seq_cls': 'classify',
-                'reranker': 'score',
-                'generative_reranker': 'score',
+                'reranker': RERANKER_POOLING_TASK,
+                'generative_reranker': RERANKER_POOLING_TASK,
             }
             if self.task_type in task_mapping:
                 pooling_kwargs = {}
                 if has_task_arg:
                     pooling_kwargs['task'] = task_mapping[self.task_type]
-                if self.task_type in ('reranker', 'generative_reranker') and self.reranker_use_activation:
+                if self.task_type in ('reranker', 'generative_reranker'):
                     if has_use_activation_arg:
-                        pooling_kwargs['use_activation'] = True
+                        pooling_kwargs['use_activation'] = self.reranker_use_activation
                     elif has_activation_arg:
-                        pooling_kwargs['activation'] = True
+                        pooling_kwargs['activation'] = self.reranker_use_activation
                 pooling_kwargs = self.template.prepare_pooling_params(pooling_kwargs)
                 pooling_params = PoolingParams(**pooling_kwargs)
                 if self.use_async_engine:
