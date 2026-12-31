@@ -142,6 +142,58 @@ def test_apply_tuner_resolves_from_model_config_not_a_model_attribute(tiny_qwen2
     assert model.config.modules_to_save == ['score']
 
 
+def test_apply_tuner_ignores_model_head_attribute_when_hf_config_absent(tiny_qwen2_config):
+    """fix (5b1196a1c): under ray the driver-side handle has no hf_config and may expose a foreign
+    family's head module (megatron ``output_layer``). The head name must still ride the ModelConfig
+    standard path ('score'), never a probe of the model's own attributes."""
+    import torch
+
+    model = _RecordingModel()
+    model.hf_config = None  # the ray handle never ran __init__
+    model.output_layer = torch.nn.Linear(8, 3)  # a foreign family's head name on the instance
+    apply_tuner(
+        model,
+        TunerConfig(),
+        task_type='seq_cls',
+        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+    assert model.config.modules_to_save == ['score'], 'must resolve from ModelConfig, not the output_layer attribute'
+
+
+def test_a8_reverse_attribute_probe_picks_wrong_family(monkeypatch):
+    """Reverse control: revert apply_tuner to the pre-fix attribute-preferring resolution (test-local
+    source revert, product untouched). A foreign model.hf_config then wins and the wrong family's
+    head name lands in modules_to_save -- the forward oracle would flip red."""
+    import inspect
+    import textwrap
+
+    import swift.dev.builder.adapter as adapter_mod
+
+    src = inspect.getsource(adapter_mod.apply_tuner)
+    marker = ('    hf_config = None\n'
+              '    if task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:')
+    assert marker in src, 'fix absent from product source; the reverse control cannot be installed'
+    old = ('    hf_config = getattr(model, \'hf_config\', None)\n'
+           '    if hf_config is None and task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:')
+    namespace = dict(vars(adapter_mod))
+    reverted_src = 'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, old))
+    exec(compile(reverted_src, '<reverted apply_tuner>', 'exec'), namespace)
+    reverted = namespace['apply_tuner']
+    monkeypatch.setattr(adapter_mod, 'apply_tuner', reverted)
+    assert adapter_mod.apply_tuner is reverted, 'reverse control not installed'
+
+    from transformers import BertConfig
+
+    model = _RecordingModel()
+    model.hf_config = BertConfig(hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
+    adapter_mod.apply_tuner(
+        model,
+        TunerConfig(),
+        task_type='seq_cls',
+        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+    # The reverted code reads the foreign BertConfig first -> 'classifier', not the Qwen2 'score'.
+    assert model.config.modules_to_save == ['classifier'], 'attribute probe must pick the wrong family head'
+
+
 def test_apply_tuner_seq_cls_requires_num_labels():
     with pytest.raises(ValueError, match='num_labels'):
         apply_tuner(

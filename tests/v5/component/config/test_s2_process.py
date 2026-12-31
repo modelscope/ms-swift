@@ -1109,3 +1109,13 @@ def test_explicit_mtp_depth_is_untouched(monkeypatch):
     _derive_mtp(model, True, DistributedConfig(backend='megatron'))
     resolve_mtp_auto(model)
     assert model.mtp_num_layers == 2 and model.mtp_loss_scaling_factor == 0.1
+
+
+def test_fused_log_probs_option_lands_on_train_config():
+    # D3 (#10951): the fused_log_probs CLI option must land on TrainConfig (not silently dropped),
+    # both explicitly true and default false. The builder reads it at model.py:1406/1984.
+    from swift.dev.cli.sft import parse_sft_configs
+    on = parse_sft_configs(['--model', 'Qwen/Qwen3.5-4B', '--fused_log_probs', 'true'])
+    assert on['train_config'].fused_log_probs is True
+    off = parse_sft_configs(['--model', 'Qwen/Qwen3.5-4B'])
+    assert off['train_config'].fused_log_probs is False
