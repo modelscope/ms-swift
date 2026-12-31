@@ -143,6 +143,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          # the container is root while the checkout belongs to the runner user
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --depth=1 origin "$BASE_SHA"
           echo "CI_SELECT_BASE=$BASE_SHA" >> "$GITHUB_ENV"
       - run: .github/ci_pytest.sh ${{ github.event_name == 'schedule' && '--ignore=tests/v5/webui/test_presets.py' || 'tests/v5 -m "not slow" --ignore=tests/v5/webui/test_presets.py' }}
