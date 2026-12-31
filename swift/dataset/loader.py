@@ -113,7 +113,7 @@ class DatasetLoader(BaseDatasetLoader):
                             streaming=self.streaming,
                             revision=revision,
                             download_mode=self.download_mode,
-                            hub_token=self.hub_token,
+                            token=self.hub_token,
                             num_proc=self.num_proc)
                     except Exception as e:
                         if i == retry:

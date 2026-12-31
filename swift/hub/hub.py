@@ -83,7 +83,9 @@ class HubOperation:
                      subset_name: str,
                      split: str,
                      streaming: bool = False,
-                     revision: Optional[str] = None):
+                     revision: Optional[str] = None,
+                     token: Optional[str] = None,
+                     **kwargs):
         """Load a dataset from the repo
 
         Args:
@@ -92,6 +94,7 @@ class HubOperation:
             split: The split info
             streaming: Streaming mode
             revision: The revision of the dataset
+            token: The hub token for private or gated datasets
 
         Returns:
             The Dataset instance
@@ -424,10 +427,14 @@ class HFHub(HubOperation):
                      revision: Optional[str] = None,
                      download_mode: Literal['force_redownload', 'reuse_dataset_if_exists'] = 'reuse_dataset_if_exists',
                      num_proc: Optional[int] = None,
+                     token: Optional[str] = None,
                      **kwargs):
         from datasets import load_dataset
         if revision is None:
             revision = 'main'
+        # A token is only sent when there is one: passing `token=None` explicitly would override the
+        # credentials the hub client has already cached for the user (private / gated datasets).
+        token_kwargs = {'token': token} if token else {}
         return load_dataset(
             dataset_id,
             name=subset_name,
@@ -436,7 +443,8 @@ class HFHub(HubOperation):
             revision=revision,
             download_mode=download_mode,
             num_proc=num_proc,
-            trust_remote_code=True)
+            trust_remote_code=True,
+            **token_kwargs)
 
     @classmethod
     def download_model(cls,
