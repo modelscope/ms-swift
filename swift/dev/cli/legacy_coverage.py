@@ -104,7 +104,7 @@ EVAL_REMOTE_EVAL_FIELDS: Tuple[str, ...] = ('eval_backend', 'local_dataset')
 # --eval_generation_config) don't consume these per-flag generation options.
 GENERATION_OPTION_FIELDS: Tuple[str, ...] = ('temperature', 'top_p', 'top_k', 'num_beams', 'repetition_penalty',
                                              'stop_words', 'stream', 'logprobs', 'top_logprobs', 'max_new_tokens',
-                                             'structured_outputs_regex')
+                                             'structured_outputs_regex', 'detokenize')
 # Rollout knobs retired together with the gym environments and the pluggable multi-turn scheduler.
 RLHF_REMOVED_ROLLOUT_FIELDS: Tuple[str, ...] = ('gym_env', 'use_gym_env', 'multi_turn_scheduler',
                                                 'completion_length_limit_scope')
@@ -220,7 +220,9 @@ TRAINING_GENERATION_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
     'generation_config',
     # A training run that generates during eval sets the decoding knobs inside --eval_generation_config.
     'temperature',
-    'max_new_tokens')
+    'max_new_tokens',
+    # v4-era vLLM per-request switch: the v5 sampler always detokenizes internally.
+    'detokenize')
 MCORE_TRAINING_CHECKPOINT_FIELDS: Tuple[str, ...] = ('mcore_model', 'mcore_adapter')
 MCORE_REFERENCE_CHECKPOINT_FIELDS: Tuple[str, ...] = ('mcore_ref_model', 'mcore_ref_adapter')
 CHECKPOINT_FIELDS: Tuple[str,
@@ -354,7 +356,7 @@ CLI_LEGACY_ONLY: Dict[str, Mapping[str, Tuple[str, ...]]] = {
         'unsupported_command':
         TRAIN_UNSUPPORTED_DISTRIBUTED_FIELDS,
         'unsupported_training':
-        TRAIN_UNSUPPORTED_FIELDS + TUNER_UNSUPPORTED_FIELDS,
+        TRAIN_UNSUPPORTED_FIELDS + TUNER_UNSUPPORTED_FIELDS + ('detokenize', ),
         'unsupported_checkpoint':
         CHECKPOINT_RUNTIME_UNSUPPORTED_FIELDS + CHECKPOINT_TRANSFORMERS_STATE_FIELDS
         + MCORE_REFERENCE_CHECKPOINT_FIELDS,
@@ -388,7 +390,7 @@ CLI_LEGACY_ONLY: Dict[str, Mapping[str, Tuple[str, ...]]] = {
         # the session (--ray_exp_name -> twinkle.initialize); --ddp_timeout -> the strategy timeout env.
         'unsupported_command':
         TRAIN_UNSUPPORTED_DISTRIBUTED_FIELDS + CHECKPOINT_NON_TRAINING_FIELDS + DECISION_AUGMENT_FIELDS
-        + ENTROPACK_FIELDS + ('min_p', ),
+        + ENTROPACK_FIELDS + ('min_p', 'detokenize'),
         'removed_option':
         REMOVED_OPTION_FIELDS + ('data_range', ),
     },
@@ -397,7 +399,7 @@ CLI_LEGACY_ONLY: Dict[str, Mapping[str, Tuple[str, ...]]] = {
         UNSUPPORTED_SAMPLER_FIELDS,
         'unsupported_command':
         SERVING_DISTRIBUTED_FIELDS + CHECKPOINT_NON_TRAINING_FIELDS + DECISION_AUGMENT_FIELDS + ENTROPACK_FIELDS +
-        ('min_p', ),
+        ('min_p', 'detokenize'),
         # The deploy server owns its request logging and level; both flags are retired with the
         # dead fields.
         'removed_option':
