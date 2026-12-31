@@ -170,11 +170,24 @@ def _requests_remote_mode(argv: List[str]) -> bool:
     return False
 
 
+def _print_usage(route_mapping: Dict[str, str]) -> None:
+    program = os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else 'swift'
+    commands = '\n'.join(f'  {name}' for name in sorted(route_mapping))
+    print(f'usage: {program} <command> [<args>]\n\navailable commands:\n{commands}', flush=True)
+
+
 def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool = False) -> None:
     route_mapping = dict(route_mapping or ROUTE_MAPPING)
     argv = sys.argv[1:]
+    if not argv or argv[0] in ('-h', '--help', 'help'):
+        _print_usage(route_mapping)
+        return
     method_name = argv[0].replace('_', '-')
     argv = argv[1:]
+    if method_name not in route_mapping:
+        print(f"unrecognized command: '{method_name}'", flush=True)
+        _print_usage(route_mapping)
+        sys.exit(1)
     route = resolve_route(method_name, route_mapping, is_megatron)
     is_dev_route = route.startswith('swift.dev.')
     file_path = None if is_dev_route else importlib.util.find_spec(route).origin
