@@ -2064,7 +2064,7 @@ def pad_logps_back_to_batch(logps_rmpad: Optional[torch.Tensor],
             valid_mask[i, pad_len:] = 1.0
         return logps_padded, valid_mask
 
-    lengths = seq_lengths.detach().tolist()
+    lengths = seq_lengths[:batch_size].detach().tolist()
     actual_lengths = []
     remaining = logps_flat.numel()
     for seq_len in lengths:
@@ -2133,7 +2133,7 @@ def build_completion_mask_and_seq_lengths(
             else:
                 cu = get_packed_seq_params(encoded_batch['position_ids'])['cu_seq_lens_q']
             seq_lengths = cu[1:] - cu[:-1]
-            max_seq_len = int(seq_lengths.max().item())
+            max_seq_len = int(seq_lengths[:batch_size].max().item())
             completion_mask_rmpad = (rolled_labels != -100).float()
             completion_mask, _ = pad_logps_back_to_batch(
                 logps_rmpad=completion_mask_rmpad,
