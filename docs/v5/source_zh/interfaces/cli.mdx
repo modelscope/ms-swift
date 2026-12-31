@@ -139,7 +139,27 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - 注意：可用实现取决于模型和硬件。
 - vit_attn_impl: 多模态模型视觉塔的 attention 实现，可与语言塔不同。默认为 None。
 - 🔥experts_impl: MoE 模型的专家实现类型，可选为 `grouped_mm`，`batched_mm`，`eager`。默认为 None。
-- enable_kernel: 是否启用 twinkle kernel 优化：模型构建时调用 twinkle 的 `kernelize()`，替换其支持的算子实现。默认为 False。
+- kernels: 支持 `--kernels default`、算子名列表或目标映射。适用于本地或 Ray 的 Transformers 训练，不支持 Megatron、Unsloth 和 embedding。driver 读取文件，worker 在创建优化器前安装。
+  - `--kernels default` 替代 `--enable_kernel`，启用含 NPU 算子的完整默认表，优先于 Liger 的层算子过滤设置。
+  - `--kernels rms_norm swiglu` 选择指定算子，沿用默认后端优先级。和 Liger 同用时，显式指定的目标优先。
+  - 单独传字典时只替换指定目标。可传内联 YAML/JSON 或文件（如 `--kernels kernels.yaml`）。字典参数也支持 YAML 文件，并检查 JSON 和 YAML 中的重复键。
+  - 冻结的 Transformers 参考模型、教师模型和标量奖励模型沿用策略模型的算子配置，包括跨架构的 Liger 设置。只对匹配目标生效，可能改变教师 logits 和奖励分数。采样引擎单独配置。
+
+  映射文件示例如下。
+
+  ```yaml
+  transformers.models.qwen3.modeling_qwen3.Qwen3RMSNorm:
+    op: rms_norm
+    backends: [liger, npu]
+  transformers.models.qwen3.modeling_qwen3.Qwen3MLP.forward: my_kernels:mlp_forward
+  ```
+
+  上例优先尝试 Liger，再尝试 NPU，都不可用时保留原实现。自定义函数须与原方法签名兼容，每个 worker 都要能导入该模块。Hub 引用可写作 `{hub: "org/repo:Layer", revision: "v1"}`，`revision` 和整数 `version` 二选一，可选 `backend`。worker 需安装 `kernels`。只使用可信实现。
+
+  - 单个算子名优先于同名文件。用 `./rms_norm` 显式指定同名文件。YAML/JSON 不允许重复键。
+  - 默认表中已有的层和 `forward` 必须使用匹配的 `op`。请用列表选择 `rotary` 和 `multimodal_rotary`。自定义输出层或其 `forward` 时，融合损失会保留完整 logits，以确保自定义实现生效，显存占用可能增加。
+
+  自定义目标只支持 `nn.Module` 类或其实例方法。显式配置优先。同一个类不能同时配置类替换和方法替换。为保护同进程的其他模型和打包序列边界，不允许通过映射替换模块级函数或 Twinkle 管理的 GatedDeltaNet 类及其 `forward`。启用专家并行或路由回放时，不能覆盖 MoE 块的类或 `forward`。专家并行还会保护张量形式的专家模块。逻辑算子请用列表，例如 `--kernels sdpa_attention fla`。内置算子仍可能修改进程共享状态。 请在 driver 和所有 worker 上安装支持 `kernels` 字典的 Twinkle。
 - new_special_tokens: 需要新增的特殊 token。默认为 `[]`。
 - num_labels: 分类任务（`--task_type seq_cls`）的标签数量。默认为 None。
 - problem_type: 分类任务（`--task_type seq_cls`）的问题类型，可选为 `regression`，`single_label_classification`，`multi_label_classification`。默认为 None：reward model 或 num_labels 为 1 时为 `regression`，其他情况为 `single_label_classification`。
@@ -371,7 +391,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - seed: 全局随机种子。默认为 42。
   - 注意：与控制数据集随机的 `data_seed` 互不影响。
 - full_determinism: 确保训练结果可复现，会降低性能。默认为 False。
-- use_liger_kernel: 是否启用 [Liger](https://github.com/linkedin/Liger-Kernel) kernel 加速训练并减少显存。默认为 False。
+- use_liger_kernel: 只启用默认表中的 Liger 实现，可用 `liger_kernel_config` 过滤。Liger 不可用时保留原层实现。融合损失开关仍然有效。
   - 注意：liger_kernel 不支持 device_map，只支持 `task_type='causal_lm'`。
 - fused_log_probs: [v5] 是否在 transformers / megatron 后端按 token 分块投影直接计算 per-token logps（及 entropy），避免物化 [tokens, vocab/TP] logits 的显存峰值。默认为 False。
   - 训练 loss 与 ref/old/teacher 打分路径均生效；需要完整 vocab logits 的 loss/功能（score centering、SDAR、GKD、seq_cls/rerank/reward、sampling replay、输出头有 softcap/logits_scaling 等），以及 megatron 的 MTP 训练前向、sequence_parallel、overlap_param_gather、Megatron-FSDP、LoRA 输出层会自动回退到物化 logits 路径。

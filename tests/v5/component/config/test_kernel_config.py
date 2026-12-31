@@ -8,15 +8,18 @@ def test_kernel_disabled_by_default():
 
     config = ModelConfig(model='dummy')
 
-    assert config.enable_kernel is False
+    assert config.kernels is None
 
 
-def test_kernel_can_be_enabled():
+def test_kernel_mapping_config():
     from swift.dev.config import ModelConfig
 
     config = ModelConfig(
         model='dummy',
-        enable_kernel=True,
+        kernels={'pkg.Norm': {
+            'op': 'rms_norm',
+            'backends': ['npu']
+        }},
     )
 
-    assert config.enable_kernel is True
+    assert config.kernels['pkg.Norm']['backends'] == ['npu']

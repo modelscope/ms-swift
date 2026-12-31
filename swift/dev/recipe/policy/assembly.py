@@ -300,6 +300,7 @@ def build_policy_objects(
         params['logprobs'] = rl.score_centering_top_k
     worker_group = None if remote else CONTROL_GROUP
     scorer_kwargs = dict(
+        train_config=configs.train,
         reward_config=reward,
         model_config=configs.model,
         template_config=configs.template,

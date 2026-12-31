@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from dataclasses import MISSING, field, fields, make_dataclass
 from decimal import Decimal, InvalidOperation
 from transformers import HfArgumentParser
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, Union, get_args, get_origin, get_type_hints
+from typing import (Any, Dict, List, Literal, Optional, Sequence, Tuple, Type, Union, get_args, get_origin,
+                    get_type_hints)
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.checkpoint_config import CHECKPOINT_DATA_FIELDS as _CHECKPOINT_DATA_FIELDS
@@ -28,12 +29,12 @@ SHARED_GLOBAL_FIELD_OWNERS: Dict[str, Type] = {'trust_remote_code': ModelConfig}
 
 
 def _mapping_hint(annotation):
-    """Return the mapping member and whether the annotation also permits a string."""
+    """Identify dict fields and their optional string or list-of-strings alternatives."""
     if annotation is dict or get_origin(annotation) is dict:
-        return annotation, False
+        return annotation, False, False
     args = get_args(annotation)
     mapping = next((arg for arg in args if arg is dict or get_origin(arg) is dict), None)
-    return mapping, str in args
+    return mapping, str in args, any(get_origin(arg) is list and get_args(arg) == (str, ) for arg in args)
 
 
 def _nested_list_hint(annotation):
@@ -78,10 +79,12 @@ def _patch_type_hints():
                 hints[k] = Optional[str] if type(None) in get_args(v) else str
                 continue
             union_args = get_args(v)
-            mapping, _ = _mapping_hint(v)
+            mapping, _, allow_list = _mapping_hint(v)
             list_args = [arg for arg in union_args if get_origin(arg) is list]
             scalar_args = [arg for arg in union_args if arg is not type(None) and get_origin(arg) is not list]
-            if mapping is not None:
+            if mapping is not None and allow_list:
+                hints[k] = List[str]
+            elif mapping is not None:
                 hints[k] = Optional[str] if type(None) in union_args else str
             elif v == str_list_none:
                 hints[k] = Optional[str]
@@ -156,6 +159,56 @@ def _restore_scalar_or_list(config, name, annotation) -> None:
         setattr(config, name, value[0])
 
 
+def _unique_pairs(pairs):
+    mapping = {}
+    for key, value in pairs:
+        if key in mapping:
+            raise ValueError(f'Duplicate configuration key {key!r}')
+        mapping[key] = value
+    return mapping
+
+
+def _load_mapping_arg(value: str, *, allow_string: bool, allow_list: bool):
+    """Preserve JSON scalar types, preset strings and JSON repair for existing CLI mappings."""
+    from swift.dev.utils import json_parse_to_dict
+
+    if allow_list and value.isidentifier():
+        return [value]
+    is_file = os.path.isfile(value)
+    yaml_file = is_file and value.lower().endswith(('.yaml', '.yml'))
+    if is_file:
+        with open(value, encoding='utf-8') as file:
+            value = file.read()
+    try:
+        parsed = json.loads(value, object_pairs_hook=_unique_pairs)
+        if allow_list:
+            json.dumps(parsed, allow_nan=False)
+        return parsed
+    except json.JSONDecodeError:
+        if not yaml_file and not allow_list:
+            if is_file:
+                raise
+            return json_parse_to_dict(value, strict=not allow_string)
+
+    import yaml
+
+    class MappingLoader(yaml.SafeLoader):
+
+        def construct_mapping(self, node, deep=False):
+            # Check explicit keys before PyYAML expands merge aliases.
+            _unique_pairs(
+                (self.construct_object(key), None) for key, _ in node.value if key.tag != 'tag:yaml.org,2002:merge')
+            return super().construct_mapping(node, deep=deep)
+
+    try:
+        parsed = yaml.load(value, Loader=MappingLoader)
+        # Exclude YAML-only types and recursive aliases before a config reaches a worker.
+        json.dumps(parsed, allow_nan=False)
+        return parsed
+    except yaml.YAMLError as error:
+        raise ValueError(str(error)) from error
+
+
 def _restore_config_types(config) -> None:
     """Restore CLI strings to the runtime types declared by one Config dataclass."""
     from swift.dev.utils import json_parse_to_dict
@@ -178,7 +231,7 @@ def _restore_config_types(config) -> None:
             except (TypeError, ValueError) as error:
                 raise TypeError(f'Invalid --{config_field.name}: {error}') from error
             continue
-        mapping, allow_string = _mapping_hint(annotation)
+        mapping, allow_string, allow_list = _mapping_hint(annotation)
         if mapping is None:
             _restore_scalar_or_list(config, config_field.name, annotation)
             continue
@@ -187,12 +240,26 @@ def _restore_config_types(config) -> None:
             continue
         original = value
         try:
+            if allow_list and isinstance(value, list) and len(value) == 1:
+                value = value[0]
             if isinstance(value, str):
-                value = json_parse_to_dict(value, strict=not allow_string)
+                value = _load_mapping_arg(value, allow_string=allow_string, allow_list=allow_list)
+            if allow_list:
+                # Preserve declared scalar choices across CLI, config files and checkpoint round-trips.
+                scalar = value[0] if isinstance(value, list) and len(value) == 1 else value
+                if isinstance(scalar, str) and any(
+                        get_origin(arg) is Literal and scalar in get_args(arg) for arg in get_args(annotation)):
+                    setattr(config, config_field.name, scalar)
+                    continue
+                if not isinstance(value, (list, dict)) or not all(isinstance(key, str) for key in value):
+                    raise TypeError('expected a list of strings or a mapping with string keys')
+                if isinstance(value, list):
+                    setattr(config, config_field.name, value)
+                    continue
             if not isinstance(value, dict):
                 if allow_string and isinstance(value, str):
                     continue
-                raise TypeError(f'expected a JSON object or JSON file, got {original!r}')
+                raise TypeError(f'expected a mapping or JSON/YAML file, got {original!r}')
             setattr(config, config_field.name, _coerce_mapping(value, mapping))
         except (TypeError, ValueError) as error:
             raise TypeError(f'Invalid --{config_field.name}: {error}') from error

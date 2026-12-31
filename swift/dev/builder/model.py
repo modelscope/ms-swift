@@ -693,6 +693,8 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
+    if not dist.is_megatron:
+        config = frozen_kernel_config(config, train_config)
     # process.py defaults ref_model_type to the policy's model_type, so an explicit model_type equal to the
     # policy's is still the SAME family (share train_config etc.); only a different ref architecture opts out.
     same_family = model_type is None or model_type == model_config.model_type
@@ -1139,6 +1141,25 @@ def apply_new_special_tokens(model, processor, config, new_special_tokens: List[
     model.resize_token_embeddings(vocab_size)
 
 
+def _merge_liger_options(kwargs: dict, train_config: Optional[TrainConfig]) -> None:
+    if train_config is None:
+        return
+    if train_config.use_liger_kernel or _field_was_requested(train_config, 'use_liger_kernel'):
+        _set_load_kwarg(kwargs, 'use_liger_kernel', train_config.use_liger_kernel)
+    if kwargs.get('use_liger_kernel'):
+        _set_load_kwarg(kwargs, 'liger_kernel_config', train_config.liger_kernel_config)
+
+
+def frozen_kernel_config(model_config: ModelConfig, train_config: Optional[TrainConfig]) -> ModelConfig:
+    """Carry the policy's kernel switches to frozen HF models without forwarding training options."""
+    config = copy.copy(model_config)
+    options = dict(config.model_kwargs or {})
+    _merge_liger_options(options, train_config)
+    if options:
+        config.model_kwargs = options
+    return config
+
+
 def _build_transformers_model(
     model_config: ModelConfig,
     distributed_config: DistributedConfig,
@@ -1367,16 +1388,16 @@ def _build_transformers_model(
             kwargs['new_special_tokens'] = resolve_new_special_tokens(model_config)
         if model_config.init_strategy is not None:
             kwargs['init_strategy'] = model_config.init_strategy
-        if train_config is not None and train_config.use_liger_kernel:
-            kwargs['use_liger_kernel'] = True
-            kwargs['liger_kernel_config'] = train_config.liger_kernel_config
+        _set_load_kwarg(kwargs, 'kernels', model_config.kernels)
+        _merge_liger_options(kwargs, train_config)
+        kernels = kwargs.get('kernels')
+        if isinstance(kernels, dict) or kernels in ('default', ['default']) or kwargs.get('use_liger_kernel'):
+            from twinkle import kernel
+            if not hasattr(kernel, 'build_kernel_mapping'):
+                raise RuntimeError('Upgrade twinkle-kit on the driver and workers for unified kernel selection.')
         if train_config is not None and train_config.fused_log_probs:
             kwargs['fused_log_probs'] = True
         model = TransformersModel(**kwargs)
-
-        if model_config.enable_kernel:
-            from twinkle.kernel import kernelize
-            kernelize(model.model)
 
     # No post-hoc model.model.gradient_checkpointing_disable(): the ctor kwarg already honors it, and
     # under Ray the driver-side proxy has no .model attribute.

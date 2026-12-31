@@ -124,6 +124,7 @@ def initialize_rft_cluster(
         model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate)
     orm_scorers, orm_scorer_names = resolve_reward_scorers(
         'orm',
+        train_config=train_config,
         reward_config=reward_config,
         model_config=model_config,
         template_config=template_config,
