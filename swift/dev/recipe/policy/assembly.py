@@ -54,7 +54,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     # One engine group per base id that keeps weights resident (a base's adapters merge into one
     # multi-tenant engine); the group order matches resolve_reward_scorers, so reward_<i>/prm_<i> name
     # the same engine in both places. A reuse judge / an api endpoint loads no weights and gets none.
-    sampler_model = configs.model.model
+    sampler_model = configs.model.portable_model_id
     backend = (configs.rollout or RolloutConfig()).rollout_sampler
     for i, (_base, spec) in enumerate(
             channel_slot_groups(

@@ -462,7 +462,7 @@ def _build_openai_sampler(model_config: 'ModelConfig', template: Any, is_pooling
     if not base_url:
         raise ValueError('backend="openai" needs --infer_url: the OpenAI-compatible base_url of the served model '
                          '(e.g. http://127.0.0.1:8100/v1, a `swift deploy` or any OpenAI server).')
-    served_name = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    served_name = model_config.portable_model_id
     # Local OpenAI-compatible servers ignore the key value but the client library requires one;
     # the community placeholder keeps a local endpoint key-free.
     api = OpenAI(model=served_name, api_key=api_key or 'EMPTY', base_url=base_url)

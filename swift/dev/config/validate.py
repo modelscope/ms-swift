@@ -357,7 +357,7 @@ def _check_remote_reward(reward_config: Optional['RewardConfig'],
     from swift.dev.reward.scorer import (GENERATIVE_TASK_TYPES, SCALAR_TASK_TYPES, is_api_endpoint, reuses_sampler,
                                          split_channel)
 
-    sampler_model = getattr(model_config, 'model', None)
+    sampler_model = getattr(model_config, 'portable_model_id', None)
     backend = getattr(rollout_config, 'rollout_sampler', 'vllm')
     for channel in ('orm', 'prm'):
         _, model_ids = split_channel(list(getattr(reward_config, channel) or []))

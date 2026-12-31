@@ -79,7 +79,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
 
     # _resolve_model overwrites ModelConfig.model with the local snapshot dir; family matching is
     # by the portable id's basename, so prefer _model_id_or_path when the process kept one.
-    model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    model_ref = model_config.portable_model_id
     info = resolve_model_info(
         model_ref,
         revision=model_config.model_revision,
@@ -568,7 +568,7 @@ def build_model(
             # load, which the decision task's head-attachment guard rejects.
             from swift.dev.model.loader import match_model_type
 
-            model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
+            model_ref = model_config.portable_model_id
             model_config.model_type = match_model_type(model_ref)
         model_config.model = safe_snapshot_download(model_config.model, revision=model_config.model_revision)
     if distributed_config.is_megatron:
@@ -1614,8 +1614,8 @@ def resolve_mtp_auto(model_config: ModelConfig) -> None:
                 logger.warning(f'mtp_num_layers=auto: no mcore model meta for {hf_config.model_type!r}, '
                                'so MTP depth cannot be detected and no MTP block is built.')
             else:
-                # None asks the bridge to detect sharing from the checkpoint; the field's own default
-                # (False) would suppress that detection and build one weight set per logical depth.
+                # None asks the bridge to detect sharing from the checkpoint; only an explicitly
+                # requested value overrides it (the field defaults to None, so unset means detect).
                 requested_shared = (
                     model_config.mtp_shared_weights
                     if _field_was_requested(model_config, 'mtp_shared_weights') else None)

@@ -157,7 +157,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - mtp_freeze: [v5] 将 MTP 头排除出优化器（随导出保留，不产生 Adam 状态，不受 weight decay 影响）。默认为 False。
 - mtp_decoder_input_detach: 在主 hidden states 处截断 MTP 梯度，只训练 MTP 头，策略模型不受影响，RL 更安全。默认为 False。
 - mtp_allow_random_init: 基座模型不含 MTP 权重时，允许随机初始化 MTP 头训练。默认为 False。
-- mtp_shared_weights: MTP 头的输出权重与主输出 embedding 共享。默认为 False。
+- mtp_shared_weights: MTP 头的输出权重与主输出 embedding 共享。默认为 None（自动）：由 bridge 从 checkpoint 检测共享（一套物理 MTP 权重可服务多个逻辑深度）；显式设 true/false 可覆盖该检测。
 - fp4_format: Megatron FP4 训练格式，仅 `e2m1`；需要 Blackwell 与 TransformerEngine>=2.7。默认为 None。
 - fp4_recipe: FP4 缩放方案，仅 `nvfp4`。默认为 `nvfp4`。
 - fp4_param_gather: 参数也以 FP4 存储并以 FP4 all-gather；需要 fp4_format 与分布式优化器。默认为 False。

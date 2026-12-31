@@ -140,8 +140,8 @@ class Inferencer(Recipe):
 
         # Resolve reward channels BEFORE twinkle init and the sampler build: a model spec decides
         # an RM's DeviceGroup (declared at init) and a reuse judge's reward LoRA in the engine.
-        orm_plan = resolve_reward_channel(reward_config, 'orm', model_config.model, self.backend)
-        prm_plan = resolve_reward_channel(reward_config, 'prm', model_config.model, self.backend)
+        orm_plan = resolve_reward_channel(reward_config, 'orm', model_config.portable_model_id, self.backend)
+        prm_plan = resolve_reward_channel(reward_config, 'prm', model_config.portable_model_id, self.backend)
         reuse_adapters = reuse_judge_adapters(reward_config, model_config, self.backend)
         if self.backend == 'openai' and any(spec.kind == 'generative_reuse' for plan in (orm_plan, prm_plan)
                                             for spec in plan.specs):

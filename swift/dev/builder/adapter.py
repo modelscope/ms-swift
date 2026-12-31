@@ -222,11 +222,15 @@ def _adapter_carries_head_keys(adapter: Optional[str]) -> bool:
     """True when the adapter carries a trained readout head as modules_to_save keys inside
     adapter_model.safetensors (unified format, no sidecar)."""
     from twinkle.model.base import read_head_adapter_state
-    from twinkle.model.tasks import NATIVE_HEAD_MODULE_NAMES
+    from twinkle.model.tasks import ALL_HEAD_MODULE_NAMES
 
     if not adapter or adapter.startswith('twinkle://'):
         return False
-    return bool(read_head_adapter_state(adapter, NATIVE_HEAD_MODULE_NAMES))
+    # Recognize every head mount name the save side writes: a native family head (score/classifier/
+    # output_layer) AND an attached decision/custom head (scoring_head). Scanning only the native
+    # names missed the unified decision keys, routing them to the plain load that never restores the
+    # head's calibration buffers. Keep this set identical to read_head_adapter_state's default.
+    return bool(read_head_adapter_state(adapter, ALL_HEAD_MODULE_NAMES))
 
 
 def _headless_fallback_family(model_config: Optional['ModelConfig'], model: Any = None) -> bool:
@@ -323,13 +327,22 @@ def configure_frozen_adapter(model: Any,
     if needs_attached:
         if task is None:
             raise ValueError(f'{role} adapter {adapters[0]!r} carries a trained readout head but no readout '
-                             'task was declared for it; pass task=<seq_cls|reranker> so the head is attached.')
+                             'task was declared for it; pass task=<seq_cls|reranker|decision> so the head is attached.')
         from peft import PeftConfig
 
         adapter_name = f'{role}_adapter'
         adapter_config = PeftConfig.from_pretrained(adapters[0])
         adapter_config.target_modules = _trained_lora_target_modules(adapters[0])
-        model.add_adapter_to_model(adapter_name, adapter_config, is_trainable=False, task=task, num_labels=num_labels)
+        # decision rebuilds its family head from the loader's (module, class) NAME -- a built module
+        # cannot cross Ray -- so ship the loader exactly as the remote/trained path does; without it
+        # twinkle's _build_task_head refuses decision. seq_cls/reranker build a standard head from
+        # num_labels and keep the explicit task/num_labels form.
+        head_kwargs = (
+            _local_task_head_kwargs(task, model_config) if task == 'decision' else {
+                'task': task,
+                'num_labels': num_labels
+            })
+        model.add_adapter_to_model(adapter_name, adapter_config, is_trainable=False, **head_kwargs)
         model.load(adapters[0], adapter_name=adapter_name, load_optimizer=False)
         model.set_template(template, adapter_name=adapter_name)
         return model

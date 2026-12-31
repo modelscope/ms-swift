@@ -113,15 +113,24 @@ def test_no_mtp_kwarg_leaks_when_mtp_is_off():
 
 def test_unset_scaling_factor_is_not_forwarded_as_none():
     """mcore's own default is 0.1; forwarding None would overwrite it with None. The boolean knobs
-    carry their own (False) defaults through -- only None means "leave mcore's default alone"."""
+    carry their own (False) defaults through -- only None means "leave mcore's default alone".
+    mtp_shared_weights defaults to None (auto): unset, it is NOT forwarded, so the bridge detects
+    sharing from the checkpoint even under an explicit --mtp_num_layers."""
     assert _mtp_kwargs(mtp_num_layers=1) == {
         'mtp_num_layers': 1,
         'mtp_loss_scaling_factor': 0.1,
         'mtp_freeze': False,
         'mtp_decoder_input_detach': False,
-        'mtp_shared_weights': False,
         'mtp_allow_random_init': False,
     }
+
+
+def test_explicit_depth_keeps_shared_weights_auto_unless_named():
+    """An explicit --mtp_num_layers must not forward a False mtp_shared_weights default: that would
+    tell the bridge to skip sharing detection and build one weight set per logical depth on a
+    repeated-field family. Unset stays auto (absent); an explicit False still overrides."""
+    assert 'mtp_shared_weights' not in _mtp_kwargs(mtp_num_layers=3)
+    assert _mtp_kwargs(mtp_num_layers=3, mtp_shared_weights=False)['mtp_shared_weights'] is False
 
 
 def test_each_knob_reaches_the_bridge_under_its_own_name():
@@ -129,12 +138,13 @@ def test_each_knob_reaches_the_bridge_under_its_own_name():
         mtp_num_layers=2,
         mtp_loss_scaling_factor=0.2,
         mtp_decoder_input_detach=True,
+        mtp_shared_weights=True,
     ) == {
         'mtp_num_layers': 2,
         'mtp_loss_scaling_factor': 0.2,
         'mtp_decoder_input_detach': True,
         'mtp_freeze': False,
-        'mtp_shared_weights': False,
+        'mtp_shared_weights': True,
         'mtp_allow_random_init': False,
     }
 

@@ -157,7 +157,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - mtp_freeze: [v5] exclude the MTP head from the optimizer (it is kept at export, produces no Adam state, and is not affected by weight decay). Default: False.
 - mtp_decoder_input_detach: cut off the MTP gradient at the main hidden states, so that only the MTP head is trained and the policy model is not affected. Safer for RL. Default: False.
 - mtp_allow_random_init: allow training the MTP head with random initialization when the base model has no MTP weights. Default: False.
-- mtp_shared_weights: the output weights of the MTP head are shared with the main output embedding. Default: False.
+- mtp_shared_weights: share the MTP heads' output weights with the main output embedding. Default: None (auto) — the bridge detects sharing from the checkpoint (one physical MTP set may serve several logical depths); an explicit true/false overrides that detection.
 - fp4_format: Megatron FP4 training format. Only `e2m1`. Requires Blackwell and TransformerEngine>=2.7. Default: None.
 - fp4_recipe: FP4 scaling scheme. Only `nvfp4`. Default: `nvfp4`.
 - fp4_param_gather: parameters are also stored in FP4 and all-gathered in FP4. Requires fp4_format and the distributed optimizer. Default: False.

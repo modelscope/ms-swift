@@ -396,7 +396,7 @@ def write_ckpt_args_json(
                 args[name] = value
     # Resolved metadata and portable ids win over the CLI spellings: the model id re-resolves on
     # any machine, and the template the run actually built reproduces this checkpoint.
-    args['model'] = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    args['model'] = model_config.portable_model_id
     if getattr(model_meta, 'model_type', None) is not None:
         args['model_type'] = model_meta.model_type
     args['template'] = template_config.template or getattr(model_meta, 'template', None)
@@ -1998,7 +1998,7 @@ def resolve_reward_scorers(
     from swift.dev.reward.reward import get_reward_funcs
     from swift.dev.reward.scorer import RESIDENT_KINDS, RewardSpec, judge_parse_fn, merge_groups, resolve_reward_channel
 
-    plan = resolve_reward_channel(reward_config, channel, model_config.model, backend)
+    plan = resolve_reward_channel(reward_config, channel, model_config.portable_model_id, backend)
     prefix = 'reward' if channel == 'orm' else channel
     for spec in plan.specs:
         if channel == 'prm' and spec.kind != 'scalar':

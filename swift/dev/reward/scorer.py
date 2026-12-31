@@ -250,7 +250,7 @@ def reuse_judge_adapters(reward_config: Any, model_config: 'ModelConfig', backen
     for channel in ('orm', 'prm'):
         slots = _classified_slots(
             list(getattr(reward_config, channel, None) or []), getattr(reward_config, f'{channel}_adapters', None),
-            getattr(reward_config, f'{channel}_task_type', None), model_config.model, backend, channel)
+            getattr(reward_config, f'{channel}_task_type', None), model_config.portable_model_id, backend, channel)
         for base, adapter, resident in slots:
             if not resident and adapter and not is_api_endpoint(base) and adapter not in paths:
                 paths.append(adapter)
