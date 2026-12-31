@@ -48,7 +48,7 @@ pip install 'ms-swift>5.0.0-dev'
 - **GKD**：将 `--rlhf_type gkd` 改为 `--rl_type gkd`。`lmbda` 控制 on-policy rollout 与数据集 completion 的混合比例，用法不变。使用 OPSD 式 privileged 监督时，继续在数据中提供 `teacher_prompt` / `teacher_images`；v5 该流程使用 GKD loss。
 - **带 teacher 的 GRPO**：保留 `--rlhf_type grpo` 的用法，参数名改为 `--rl_type grpo`。OPD-RL、RLSD、SDAR 与 self-teacher 监督均保留；仅使用 teacher 信号时，不再要求提供 ORM/PRM reward。
 - **MOPD 路由**：传入多个 `--teacher_model` 与位置对应的 `--teacher_tags`，每条样本只使用一个教师。`teacher_weights`、`teacher_combination` 与教师加权混合不再支持。
-- **Teacher 部署**：`teacher_model_server` 已移除。默认 `teacher_backend=sampler` 会在同一作业内启动 teacher engine；需要 full-vocab logits 时，设置 `teacher_backend=model` 并保持 `gkd_logits_topk` 为空。sampler teacher 必须指定正整数 `gkd_logits_topk`。
+- **Teacher 部署**：`teacher_model_server` 已移除。默认 `teacher_backend=sampler` 会在同一作业内启动 teacher engine；需要 full-vocab logits 时，设置 `teacher_backend=model` 并保持 `gkd_logits_topk` 为空。sampler teacher 必须设置 `gkd_logits_topk >= 2`。
 - **Teacher 并行**：按 backend 将 `teacher_parallel_spec` 替换为 `teacher_model_parallel_spec` 或 `teacher_sampler_parallel_spec`。model teacher 与 policy 目前需要使用相同布局；sampler teacher 的布局只接受 TP/DP。`auxiliary_placement` 与 `opsd_reverse` 已移除。
 - **多教师路由**：`teacher_tags` 与 `teacher_model` 按位置对应，`teacher_tag_key` 指定数据集中用于路由的字段（默认 `dataset`）。tag 缺失或未知时会报错。
 

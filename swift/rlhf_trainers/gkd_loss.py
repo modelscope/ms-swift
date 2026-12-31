@@ -6,6 +6,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List, Optional, Tuple
 
+
+def validate_gkd_logits_topk(topk: Optional[int], *, use_teacher_api: bool = False) -> None:
+    if topk is None:
+        if use_teacher_api:
+            raise ValueError('gkd_logits_topk is required when using teacher_model_server')
+    elif topk < 2:
+        raise ValueError(f'gkd_logits_topk must be >= 2, got {topk}. '
+                         'Top-1 normalizes both distributions to 1, giving zero distillation gradient.')
+
+
 # ---------------------------------------------------------------------------
 # Data types — shared across all backends
 # ---------------------------------------------------------------------------
@@ -264,6 +274,8 @@ def gkd_loss(
         (total_loss, num_valid) — unnormalized total and count of valid positions.
     """
     teacher_output.validate()
+    if teacher_output.is_topk_mode:
+        validate_gkd_logits_topk(teacher_output.topk_indices.size(-1))
     # CPU gather accumulates repeated IDs in higher precision for half and bfloat16.
     can_index = student_logits.is_cuda or (student_logits.device.type == 'cpu'
                                            and student_logits.dtype in (torch.float32, torch.float64))

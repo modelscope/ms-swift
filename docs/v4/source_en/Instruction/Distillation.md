@@ -243,7 +243,7 @@ loss = D(P_teacher(·|x, y), P_student(·|x, y))
 
 ### Top-K KL Computation
 
-By default KL is computed over the full vocabulary, which can OOM on large vocabularies. Use `--gkd_logits_topk`.
+The full vocabulary is used by default. To reduce memory usage, set `--gkd_logits_topk` to at least 2. With only one candidate, both distributions normalize to 1 and the distillation gradient is always zero.
 
 **External teacher API**
 

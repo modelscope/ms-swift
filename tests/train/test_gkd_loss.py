@@ -2,11 +2,31 @@
 import copy
 import torch
 import unittest
+from types import SimpleNamespace
 
+from swift.arguments import RLHFArguments
 from swift.rlhf_trainers.gkd_loss import TeacherOutput, gkd_loss
 
 
 class TestGKDLoss(unittest.TestCase):
+
+    def test_gkd_topk_arguments(self):
+        args = SimpleNamespace(
+            rlhf_type='gkd', use_vllm=False, async_generate=False, seq_kd=False, use_liger_kernel=False)
+        for server in (None, 'http://localhost:8000'):
+            args.teacher_model_server = server
+            for k in (-1, 0, 1):
+                args.gkd_logits_topk = k
+                with self.subTest(server=server, k=k), self.assertRaisesRegex(ValueError, 'gkd_logits_topk'):
+                    RLHFArguments._check_gkd(args)
+            args.gkd_logits_topk = 2
+            RLHFArguments._check_gkd(args)
+            args.gkd_logits_topk = None
+            if server is None:
+                RLHFArguments._check_gkd(args)
+            else:
+                with self.assertRaisesRegex(ValueError, 'required'):
+                    RLHFArguments._check_gkd(args)
 
     def test_empty_loss_dtype_and_vocab_alignment(self):
         for dtype in (torch.float16, torch.bfloat16, torch.float32, torch.float64):

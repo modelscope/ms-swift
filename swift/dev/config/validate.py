@@ -1554,8 +1554,9 @@ def _check_distillation(cfg: 'RLConfig', model_config: Optional['ModelConfig'] =
         raise ValueError('gkd lmbda must be in [0, 1].')
     if cfg.sft_alpha < 0:
         raise ValueError('GKD sft_alpha must be >= 0.')
-    if cfg.gkd_logits_topk is not None and cfg.gkd_logits_topk < 1:
-        raise ValueError('GKD gkd_logits_topk must be >= 1 when set.')
+    if cfg.gkd_logits_topk is not None and cfg.gkd_logits_topk < 2:
+        raise ValueError('gkd_logits_topk must be >= 2 when set. '
+                         'Top-1 normalizes both distributions to 1, giving zero distillation gradient.')
 
 
 def _check_teacher_config(
@@ -1636,7 +1637,7 @@ def _check_teacher_config(
     if cfg.teacher_backend == 'sampler':
         if cfg.rl_type == 'gkd' and cfg.gkd_logits_topk is None:
             raise ValueError("teacher_backend='sampler' cannot provide full-vocab GKD logits; set "
-                             "teacher_backend='model' or choose a positive gkd_logits_topk.")
+                             "teacher_backend='model' or set gkd_logits_topk >= 2.")
         if cfg.teacher_model_parallel_spec is not None:
             raise ValueError("teacher_model_parallel_spec is only valid with teacher_backend='model'.")
         if cfg.teacher_deepspeed or cfg.offload_teacher_model:

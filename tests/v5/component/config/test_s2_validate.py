@@ -266,6 +266,10 @@ def test_distillation_family_and_self_distill():
         _check_distillation(RLConfig(rl_type='gkd', lmbda=1.5))
     with pytest.raises(ValueError, match='sft_alpha'):
         _check_distillation(RLConfig(rl_type='gkd', sft_alpha=-1))
+    for k in (-1, 0, 1):
+        with pytest.raises(ValueError, match='gkd_logits_topk'):
+            _check_distillation(RLConfig(rl_type='gkd', gkd_logits_topk=k))
+    _check_distillation(RLConfig(rl_type='gkd', gkd_logits_topk=2))
     _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1))
 
     from swift.dev.config.validate import _check_rlsd, _check_sdar, _check_self_distillation

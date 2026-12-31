@@ -92,6 +92,19 @@ def test_temperature_scales_the_logits_before_the_jsd():
     assert float(total_1) != pytest.approx(float(total_2))
 
 
+@pytest.mark.parametrize('beta', [0., 0.5, 1.])
+def test_gkd_rejects_singleton_support_and_preserves_top_two_gradients(beta):
+    student = STUDENT.clone().requires_grad_()
+    with pytest.raises(ValueError, match='gkd_logits_topk'):
+        gkd_loss(student, _topk_teacher(k=1), LABELS, beta, 1.)
+
+    teacher = TeacherOutput(full_logits=TEACHER, labels=LABELS).to_topk(2)
+    total, _ = gkd_loss(student, teacher, LABELS, beta, 1.)
+    grad, = torch.autograd.grad(total, student)
+    assert torch.isfinite(grad).all()
+    assert grad[ACTIVE].norm() > 0
+
+
 def test_the_topk_path_gathers_the_students_matching_logits():
     teacher = _topk_teacher()
     total, num_valid = gkd_loss(STUDENT, teacher, LABELS, beta=0.0, temperature=1.0)

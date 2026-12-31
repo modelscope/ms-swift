@@ -224,7 +224,7 @@ GKD 复用同一套共享 teacher 组件。`teacher_backend` 缺省为 `sampler`
     rl_type='gkd',
     teacher_model=['Qwen/Qwen3.5-9B'],
     teacher_backend='model',  # full-vocab；top-k 可省略并改用默认 sampler
-    gkd_logits_topk=None,     # None 为 full-vocab，正整数为 teacher top-K support
+    gkd_logits_topk=None,     # None 表示完整词表。使用 Top-K 时，K 至少为 2。
     lmbda=0.5,                # 每轮以该概率用学生自身采样，否则用数据集自带的 completion
     beta=0.5,                 # 0 为 forward KL，1 为 reverse KL，0.5 为对称 JSD
     num_generations=1, max_completion_length=2048),
@@ -232,12 +232,12 @@ GKD 复用同一套共享 teacher 组件。`teacher_backend` 缺省为 `sampler`
 'reward_config': RewardConfig(),  # 蒸馏不使用奖励通道
 ```
 
-后端选择决定可用的教师分布：
+Top-K 蒸馏至少需要两个候选词元。只有一个候选词元时，学生和教师归一化后的概率均为 1，蒸馏梯度恒为零。
 
 | 参数 | 契约 |
 |---|---|
-| `teacher_backend='sampler'` | 默认值。使用 `prompt_logprobs`，必须设置正整数 `gkd_logits_topk`；引擎 `max_logprobs` 不得小于该值。 |
-| `teacher_backend='model'` | 运行冻结 teacher forward。`gkd_logits_topk=None` 表示 full-vocab logits，正整数表示只保留 teacher top-K support。 |
+| `teacher_backend='sampler'` | 默认值。使用 `prompt_logprobs`，要求 `2 <= gkd_logits_topk <= max_logprobs`。 |
+| `teacher_backend='model'` | 运行冻结教师模型的前向计算。`gkd_logits_topk=None` 表示使用完整词表，`gkd_logits_topk >= 2` 表示仅保留教师的 Top-K 词元。 |
 | `teacher_model_parallel_spec` | model teacher 的训练 mesh。P0 必须与 policy 有效布局一致；省略表示继承。 |
 | `teacher_sampler_parallel_spec` | sampler teacher 的推理 mesh。只接受 TP/DP，PP 固定为 1；省略表示继承 student sampler 的 TP/DP。 |
 | `teacher_tags` + `teacher_tag_key` | 多教师必填。每个样本只路由到一个 teacher；未知或缺失 tag 会 fail-fast。 |

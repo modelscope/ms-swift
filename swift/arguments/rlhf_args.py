@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from swift.model import MODEL_MAPPING
 from swift.rlhf_trainers import GRPOArgumentsMixin
+from swift.rlhf_trainers.gkd_loss import validate_gkd_logits_topk
 from swift.template import TEMPLATE_MAPPING
 from swift.utils import get_current_device, get_logger, is_master, is_mp, json_parse_to_dict, set_default_ddp_config
 from .sft_args import SftArguments
@@ -224,7 +225,7 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
         seq_kd (bool): Deprecated. Sequential KD (teacher-generated responses) is not implemented.
         gkd_logits_topk (Optional[int]): The number of top-k logits to use for KL divergence computation in GKD.
             If None, uses full vocabulary for KL computation (more accurate but memory-intensive).
-            If set to a positive integer, only top-k teacher logits are used (more efficient).
+            If set, K must be at least 2. Only the top-K teacher logits are used.
             When using `teacher_model_server`, this is limited by the server's `max_logprobs` setting
             (vLLM default is 20, can be increased with `--max-logprobs`). Defaults to None.
         max_new_tokens (Optional[int]): A backward-compatibility argument. Please use `max_completion_length` instead.
@@ -760,14 +761,7 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
         if self.seq_kd:
             raise NotImplementedError('seq_kd=True (Sequential KD with teacher generation) is deprecated.')
 
-        # When using teacher_model_server, gkd_logits_topk is required (API only returns top-k logprobs)
-        if self.teacher_model_server is not None:
-            if self.gkd_logits_topk is None:
-                raise ValueError('gkd_logits_topk is required when using teacher_model_server')
-
-        # Validate gkd_logits_topk
-        if self.gkd_logits_topk is not None and self.gkd_logits_topk <= 0:
-            raise ValueError(f'gkd_logits_topk must be a positive integer, got {self.gkd_logits_topk}')
+        validate_gkd_logits_topk(self.gkd_logits_topk, use_teacher_api=self.teacher_model_server is not None)
 
         if self.gkd_logits_topk is not None and self.use_liger_kernel:
             raise ValueError('gkd_logits_topk is not supported when using liger kernel')

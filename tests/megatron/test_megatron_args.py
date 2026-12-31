@@ -34,6 +34,12 @@ class TestMegatronArgs(unittest.TestCase):
         if not self._megatron_available:
             self.skipTest(f'Megatron dependencies not available: {self._skip_reason}')
 
+    def test_gkd_rejects_top_one(self):
+        self._skip_if_no_megatron()
+        from swift.megatron.arguments.megatron_args import RLHFMegatronArgumentsMixin
+        with self.assertRaisesRegex(ValueError, 'gkd_logits_topk'):
+            RLHFMegatronArgumentsMixin(rlhf_type='gkd', gkd_logits_topk=1)
+
     def test_megatron_import(self):
         self._skip_if_no_megatron()
 
