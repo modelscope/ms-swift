@@ -263,10 +263,13 @@ class TemperatureCalibrationCallback(TrainerCallback):
                 'count': len(kind_items),
             }
 
+        # Trainer reloads the best model before on_train_end without changing last_model_checkpoint.
         dirs_to_save = [args.output_dir]
-        last_ckpt = getattr(state, 'last_model_checkpoint', None)
-        if last_ckpt and os.path.isdir(last_ckpt):
-            dirs_to_save.append(last_ckpt)
+        checkpoint = getattr(state, 'last_model_checkpoint', None)
+        if args.load_best_model_at_end and state.best_model_checkpoint:
+            checkpoint = state.best_model_checkpoint
+        if checkpoint and os.path.isdir(checkpoint):
+            dirs_to_save.append(checkpoint)
         for save_dir in dirs_to_save:
             head.save_pretrained(save_dir, save_weights=False)
 
