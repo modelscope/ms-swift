@@ -18,6 +18,7 @@ from copy import copy, deepcopy
 from dacite import from_dict
 from dataclasses import asdict, dataclass
 from math import ceil
+from peft.tuners.tuners_utils import BaseTunerLayer
 from peft.utils.save_and_load import get_peft_model_state_dict
 from queue import Queue
 from torch.nn import ModuleList
@@ -667,46 +668,157 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             if vllm_ge_16:
                 self.engine.engine.reset_encoder_cache()
 
+    def _resolve_adapter_name(self, model: nn.Module) -> str:
+        adapter_name = getattr(self, 'model_adapter_name', None)
+        if not adapter_name:
+            adapter_name = getattr(model, 'active_adapter', None)
+            if isinstance(adapter_name, (list, tuple)):
+                adapter_name = adapter_name[0] if adapter_name else None
+        return adapter_name or 'default'
+
+    @staticmethod
+    def _parse_torch_dtype(dtype: Any) -> Optional[torch.dtype]:
+        if isinstance(dtype, torch.dtype):
+            return dtype if dtype.is_floating_point else None
+        if isinstance(dtype, str):
+            parsed = getattr(torch, dtype.removeprefix('torch.'), None)
+            if isinstance(parsed, torch.dtype) and parsed.is_floating_point:
+                return parsed
+        return None
+
+    def _get_vllm_lora_dtype(self) -> Optional[torch.dtype]:
+        if self.vllm_mode == 'colocate':
+            engine = getattr(getattr(self, 'engine', None), 'engine', None)
+            lora_config = getattr(engine, 'lora_config', None) or getattr(
+                getattr(engine, 'vllm_config', None), 'lora_config', None)
+            return self._parse_torch_dtype(getattr(lora_config, 'lora_dtype', None))
+        if self.vllm_mode == 'server':
+            return self._parse_torch_dtype(getattr(getattr(self, 'vllm_client', None), 'lora_dtype', None))
+        return None
+
+    @staticmethod
+    def _snapshot_adapter_tensor(tensor: torch.Tensor, target_dtype: Optional[torch.dtype],
+                                 to_cpu: bool) -> torch.Tensor:
+        tensor = tensor.detach()
+        copied = False
+        if target_dtype is not None and tensor.is_floating_point() and tensor.dtype != target_dtype:
+            tensor = tensor.to(dtype=target_dtype)
+            copied = True
+        if to_cpu and not tensor.is_cpu:
+            tensor = tensor.cpu()
+            copied = True
+        if not copied:
+            tensor = tensor.clone()
+        return tensor.contiguous()
+
+    def _resolve_adapter_entries(self, model: nn.Module, adapter_name: str):
+        adapter_param_ids = set()
+        for module in model.modules():
+            if isinstance(module, BaseTunerLayer):
+                for attr_name in getattr(module, 'adapter_layer_names', ()):
+                    container = getattr(module, attr_name, None)
+                    if isinstance(container, nn.ModuleDict) and adapter_name in container:
+                        adapter_param_ids.update(id(p) for p in container[adapter_name].parameters())
+                    elif isinstance(container, nn.ParameterDict) and adapter_name in container:
+                        adapter_param_ids.add(id(container[adapter_name]))
+
+        raw_params = {}
+        orig_key_map = {}
+        for orig_k, param in model.named_parameters(remove_duplicate=False):
+            if id(param) not in adapter_param_ids:
+                continue
+            clean_k = self._fix_param_name_to_vllm(orig_k)
+            raw_params[clean_k] = param
+            orig_key_map[orig_k] = clean_k
+
+        if self._is_fsdp2:
+            raw_tensors = {}
+            for orig_k, tensor in model.state_dict().items():
+                clean_k = self._fix_param_name_to_vllm(orig_k)
+                if clean_k in raw_params:
+                    raw_tensors[clean_k] = tensor
+                    orig_key_map[orig_k] = clean_k
+        else:
+            raw_tensors = raw_params
+
+        clean_key_map = {clean_k: clean_k for clean_k in raw_params}
+        exported_map = get_peft_model_state_dict(
+            model,
+            state_dict=clean_key_map,
+            adapter_name=adapter_name,
+            save_embedding_layers=False,
+        )
+        if len(exported_map) < len(raw_params) and orig_key_map != clean_key_map:
+            exported_map = get_peft_model_state_dict(
+                model,
+                state_dict=orig_key_map,
+                adapter_name=adapter_name,
+                save_embedding_layers=False,
+            )
+        if not exported_map:
+            raise ValueError(f'No adapter tensors found for adapter {adapter_name!r}.')
+
+        entries = OrderedDict()
+        for exp_k, clean_k in exported_map.items():
+            exp_k = self._fix_param_name_to_vllm(exp_k)
+            entries[exp_k] = (exp_k, clean_k, raw_params[clean_k], raw_tensors[clean_k])
+        return list(entries.values())
+
     def _move_adapter_to_vllm(self):
         """Transfer LoRA adapter weights to vLLM engine"""
         lora_params = OrderedDict()
         gather_if_zero3 = get_gather_if_zero3_context(self)
-        peft_config = self.model.peft_config.get('default', None)
+        model = self.accelerator.unwrap_model(self.model)
+        adapter_name = self._resolve_adapter_name(model)
+        peft_config = model.peft_config.get(adapter_name)
+        if peft_config is None:
+            raise ValueError(f'Adapter {adapter_name!r} not found in model.peft_config.')
 
-        for i, parameter_group in enumerate(self.parameter_groups):
-            if not self._is_fsdp2:
-                parameters = [
-                    parameter for name, parameter in self.model.named_parameters()
-                    if not parameter_group or name in parameter_group
-                ]
+        adapter_entries = self._resolve_adapter_entries(model, adapter_name)
+        vllm_lora_dtype = self._get_vllm_lora_dtype()
+        to_cpu = self.vllm_mode == 'colocate'
+        is_server_worker = self.vllm_mode == 'server' and not self.accelerator.is_main_process
+
+        grouped_entries = []
+        matched_exp_keys = set()
+        for parameter_group in self.parameter_groups:
+            if not parameter_group:
+                group_entries = [entry for entry in adapter_entries if entry[0] not in matched_exp_keys]
             else:
-                parameters = []
+                group_names = {self._fix_param_name_to_vllm(n) for n in parameter_group}
+                group_param_ids = {
+                    id(entry[2])
+                    for entry in adapter_entries if entry[1] in group_names or (
+                        self._is_fsdp2 and entry[1].removeprefix('base_model.model.') in group_names)
+                }
+                group_entries = [
+                    entry for entry in adapter_entries
+                    if entry[0] not in matched_exp_keys and id(entry[2]) in group_param_ids
+                ]
+            if group_entries:
+                matched_exp_keys.update(entry[0] for entry in group_entries)
+                grouped_entries.append(group_entries)
 
-            with gather_if_zero3(parameters), patch_lora_merge(self.model, parameter_group):
-                if not self._is_fsdp2:
-                    assert len(parameters) == len(parameter_group)
-                    state_dict = {name: p for p, name in zip(parameters, parameter_group)}
-                else:
-                    state_dict = {
-                        k: v
-                        for k, v in self.model.state_dict().items()
-                        if k in parameter_group or k.removeprefix('base_model.model.') in parameter_group
-                    }
+        remaining_entries = [entry for entry in adapter_entries if entry[0] not in matched_exp_keys]
+        if remaining_entries:
+            grouped_entries.append(remaining_entries)
 
-                if not self._is_fsdp2:
-                    self.model.merge_adapter()
-                cur_lora_params = get_peft_model_state_dict(self.model, state_dict)
-                for name, param in cur_lora_params.items():
-                    if hasattr(param, 'full_tensor'):
-                        if param.is_cpu:
-                            param = param.to(get_current_device())
-                        param = param.full_tensor()
-                    cur_lora_params[name] = param.detach()
-                lora_params.update(cur_lora_params)
-                if not self._is_fsdp2:
-                    with patch_lora_unmerge(self.model):
-                        self.model.unmerge_adapter()
-                del cur_lora_params
+        for group_entries in grouped_entries:
+            parameters = [] if self._is_fsdp2 else list(dict.fromkeys(p for _, _, p, _ in group_entries))
+            with gather_if_zero3(parameters):
+                if not self._is_fsdp2 and is_server_worker:
+                    continue
+                for exp_k, _, _, tensor in group_entries:
+                    if self._is_fsdp2 and hasattr(tensor, 'full_tensor'):
+                        if tensor.is_cpu:
+                            tensor = tensor.to(get_current_device())
+                        tensor = tensor.full_tensor()
+                    if not is_server_worker:
+                        lora_params[exp_k] = self._snapshot_adapter_tensor(tensor, vllm_lora_dtype, to_cpu)
+
+        del adapter_entries, grouped_entries
+        if is_server_worker:
+            return
 
         if self.vllm_mode == 'server' and self.accelerator.is_main_process:
             use_flatten = getattr(self.args, 'enable_flattened_weight_sync', True)
