@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[2] / 'examples' / 'ascend' / 'check_env.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'examples' / 'v4' / 'ascend' / 'check_env.py'
 spec = importlib.util.spec_from_file_location('ascend_check_env', SCRIPT)
 check_env = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_env)

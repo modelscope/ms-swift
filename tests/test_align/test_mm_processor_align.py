@@ -528,6 +528,37 @@ def test_gemma4_video():
     )
 
 
+# ---------------------------------------------------------------------------
+# LFM3-VL
+# ---------------------------------------------------------------------------
+
+
+def test_lfm3_vl_image():
+    _assert_mm_align(
+        'LiquidAI/LFM3-VL-2B',
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'describe the image.'
+            }],
+            'images': [CAT_IMAGE]
+        },
+    )
+
+
+def test_lfm3_vl_video():
+    _assert_mm_align(
+        'LiquidAI/LFM3-VL-2B',
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'describe the video.'
+            }],
+            'videos': [BABY_VIDEO]
+        },
+    )
+
+
 if __name__ == '__main__':
     tests = [
         test_qwen2_5_vl_image,
@@ -549,6 +580,8 @@ if __name__ == '__main__':
         test_gemma4_audio,
         test_gemma4_audio_collator_3d,
         test_gemma4_video,
+        test_lfm3_vl_image,
+        test_lfm3_vl_video,
     ]
     passed = xfailed = failed = 0
     for fn in tests:

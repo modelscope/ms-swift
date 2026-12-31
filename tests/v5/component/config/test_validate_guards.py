@@ -650,9 +650,13 @@ def test_attn_impl_availability_points_at_the_package(monkeypatch):
         ('flash_attention_2', 'bfloat16', None),
     ],
 )
-def test_attn_dtype_support_reads_the_family_declaration(impl, dtype, needle):
-    """The Qwen3.5 family declares (sdpa, bf16) and (sdpa, default dtype) broken; an unset dtype
-    resolves to bf16 so it counts as the None entry."""
+def test_attn_dtype_support_reads_the_family_declaration(monkeypatch, impl, dtype, needle):
+    """A family declaring (sdpa, bf16) and (sdpa, default dtype) broken is refused before anything
+    loads; an unset dtype resolves to bf16 so it counts as the None entry. The declaration is set on
+    the matched loader because no shipped family currently declares one."""
+    from swift.dev.model.loader.qwen import Qwen3_5Loader
+
+    monkeypatch.setattr(Qwen3_5Loader, 'unsupported_attn_dtypes', (('sdpa', 'bfloat16'), ('sdpa', None)), raising=False)
     model = ModelConfig(model='Qwen/Qwen3.5-0.8B', attn_impl=impl, torch_dtype=dtype)
     if needle is None:
         _check_attn_dtype_support(model, False)

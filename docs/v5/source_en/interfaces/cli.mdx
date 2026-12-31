@@ -393,6 +393,8 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - full_determinism: make training results reproducible. Lowers performance. Default: False.
 - use_liger_kernel: Select only Liger implementations from the default table, filtered by `liger_kernel_config`. Unavailable Liger kernels leave the original layer intact. Existing fused loss switches still apply.
   - Note: liger_kernel does not support device_map and only supports `task_type='causal_lm'`.
+- fused_log_probs: [v5] whether to compute per-token logps (and entropy) by token-chunked projection on the transformers / megatron backends, avoiding the memory peak of materializing [tokens, vocab/TP] logits. Default: False.
+  - Applies to both training losses and ref/old/teacher scoring forwards; losses or features that need full-vocabulary logits (score centering, SDAR, GKD, seq_cls/rerank/reward, sampling replay, post-head softcap/logits_scaling, ...) and megatron MTP training forwards / sequence_parallel / overlap_param_gather / Megatron-FSDP / LoRA output layers fall back to the materialized-logits path automatically.
 - neftune_noise_alpha: noise coefficient of neftune. Default: 0. It can usually be set to 5, 10, or 15.
 - dp_balance: [v5] whether to reorder the batch after rollout and the forwards of ref/teacher/old-logps, so that the load is balanced across DP ranks (online RL, distillation, RFT). Default: True.
 - router_aux_loss_coef: weight of aux_loss in MoE training. Default: 0.0.

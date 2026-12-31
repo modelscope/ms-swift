@@ -1395,6 +1395,8 @@ def _build_transformers_model(
             from twinkle import kernel
             if not hasattr(kernel, 'build_kernel_mapping'):
                 raise RuntimeError('Upgrade twinkle-kit on the driver and workers for unified kernel selection.')
+        if train_config is not None and train_config.fused_log_probs:
+            kwargs['fused_log_probs'] = True
         model = TransformersModel(**kwargs)
 
     # No post-hoc model.model.gradient_checkpointing_disable(): the ctor kwarg already honors it, and
@@ -1901,6 +1903,8 @@ def _build_megatron_model(
             extra_kwargs['vit_gradient_checkpointing'] = train_config.vit_gradient_checkpointing
             if train_config.vit_gradient_checkpointing_kwargs:
                 extra_kwargs['vit_gradient_checkpointing_kwargs'] = train_config.vit_gradient_checkpointing_kwargs
+        if train_config.fused_log_probs:
+            extra_kwargs['fused_log_probs'] = True
 
     if extra_kwargs.get('recompute_granularity') == 'selective':
         extra_kwargs['recompute_num_layers'] = None

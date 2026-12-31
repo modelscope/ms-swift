@@ -431,16 +431,29 @@ class MuseGlimmerLoader(ModelLoader):
 
 register_model(
     ModelMeta(
-        MLLMModelType.muse_glimmer, [
-            ModelGroup([
-                Model('meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-30B'),
-                Model('meta-models/Muse-Glimmer-1.5-30B', 'meta-models/Muse-Glimmer-1.5-30B'),
-            ])
-        ],
+        MLLMModelType.muse_glimmer,
+        [ModelGroup([
+            Model('meta-models/Muse-Glimmer-30B', 'meta-models/Muse-Glimmer-30B'),
+        ])],
         MuseGlimmerLoader,
         template=TemplateType.muse_glimmer,
         model_arch=ModelArch.muse_glimmer,
         architectures=['MuseGlimmerForConditionalGeneration'],
+        requires=['transformers>=5.15'],
+        tags=['vision', 'video']))
+
+# 1.5 shares the architecture but owns a different chat protocol, so it gets its own template.
+# Keep 1.0 as the single reverse-lookup owner for unnamed checkpoints (architectures=[]).
+register_model(
+    ModelMeta(
+        MLLMModelType.muse_glimmer_1_5,
+        [ModelGroup([
+            Model('meta-models/Muse-Glimmer-1.5-30B', 'meta-models/Muse-Glimmer-1.5-30B'),
+        ])],
+        MuseGlimmerLoader,
+        template=TemplateType.muse_glimmer_1_5,
+        model_arch=ModelArch.muse_glimmer,
+        architectures=[],
         requires=['transformers>=5.15'],
         tags=['vision', 'video']))
 

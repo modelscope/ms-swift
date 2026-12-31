@@ -393,6 +393,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - full_determinism: 确保训练结果可复现，会降低性能。默认为 False。
 - use_liger_kernel: 只启用默认表中的 Liger 实现，可用 `liger_kernel_config` 过滤。Liger 不可用时保留原层实现。融合损失开关仍然有效。
   - 注意：liger_kernel 不支持 device_map，只支持 `task_type='causal_lm'`。
+- fused_log_probs: [v5] 是否在 transformers / megatron 后端按 token 分块投影直接计算 per-token logps（及 entropy），避免物化 [tokens, vocab/TP] logits 的显存峰值。默认为 False。
+  - 训练 loss 与 ref/old/teacher 打分路径均生效；需要完整 vocab logits 的 loss/功能（score centering、SDAR、GKD、seq_cls/rerank/reward、sampling replay、输出头有 softcap/logits_scaling 等），以及 megatron 的 MTP 训练前向、sequence_parallel、overlap_param_gather、Megatron-FSDP、LoRA 输出层会自动回退到物化 logits 路径。
 - neftune_noise_alpha: neftune 的噪声系数。默认为 0，通常可设置为 5，10，15。
 - dp_balance: [v5] 是否重排 rollout 后的 batch 以及 ref/teacher/old-logps 的前向，使各 DP rank 负载均衡（在线 RL，蒸馏，RFT）。默认为 True。
 - router_aux_loss_coef: MoE 训练时 aux_loss 的权重。默认为 0.0。
