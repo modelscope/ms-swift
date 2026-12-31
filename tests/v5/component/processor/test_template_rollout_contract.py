@@ -261,7 +261,7 @@ _ROW_LEVEL_KEYS = {
 }
 
 
-def test_payload_excludes_harness_row_level_keys():
+def test_payload_excludes_harness_row_level_keys(monkeypatch):
     """fix2: sample_index/group_attempt/agent_exit_code/segments/episode_end are row-level facts
     declared on Trajectory; model_payload_keys must exclude them (metadata) and keep only real media."""
     feature = {
@@ -275,10 +275,8 @@ def test_payload_excludes_harness_row_level_keys():
     assert payload == {'pixel_values', 'image_grid_thw'}
     assert not (set(_ROW_LEVEL_KEYS) & payload), 'row-level harness facts must not be read as media'
 
-
-def test_a12_without_trajectory_declarations_row_keys_leak_as_media(monkeypatch):
-    """Reverse control for fix2: drop the five Trajectory annotations (test-local, product untouched);
-    the same keys then fall out of the metadata exclusion and are misclassified as model media."""
+    # Reverse control: drop the five Trajectory annotations (test-local, product untouched) and
+    # the same keys fall out of the metadata exclusion and are misclassified as model media.
     from twinkle.data_format import InputFeature, Trajectory
 
     for key in _ROW_LEVEL_KEYS:

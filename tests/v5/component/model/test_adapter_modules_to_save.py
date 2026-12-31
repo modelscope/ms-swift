@@ -125,49 +125,38 @@ def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type, tiny_qwen
     assert model.kwargs['num_labels'] == 3
 
 
-def test_apply_tuner_resolves_from_model_config_not_a_model_attribute(tiny_qwen2_config):
-    """Reverse verification: a model attribute spelling a DIFFERENT family's head must be ignored.
-    Under ray the driver-side remote_class handle never runs the component __init__, so attribute
-    probes are absent there; the resolution must ride the ModelConfig standard path alone."""
-    from transformers import BertConfig
-
-    model = _RecordingModel()
-    model.hf_config = BertConfig(hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
-    apply_tuner(
-        model,
-        TunerConfig(),
-        task_type='seq_cls',
-        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
-    # BertConfig would resolve 'classifier'; the Qwen2 ModelConfig's 'score' must win.
-    assert model.config.modules_to_save == ['score']
-
-
-def test_apply_tuner_ignores_model_head_attribute_when_hf_config_absent(tiny_qwen2_config):
-    """fix (5b1196a1c): under ray the driver-side handle has no hf_config and may expose a foreign
-    family's head module (megatron ``output_layer``). The head name must still ride the ModelConfig
-    standard path ('score'), never a probe of the model's own attributes."""
-    import torch
-
-    model = _RecordingModel()
-    model.hf_config = None  # the ray handle never ran __init__
-    model.output_layer = torch.nn.Linear(8, 3)  # a foreign family's head name on the instance
-    apply_tuner(
-        model,
-        TunerConfig(),
-        task_type='seq_cls',
-        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
-    assert model.config.modules_to_save == ['score'], 'must resolve from ModelConfig, not the output_layer attribute'
-
-
-def test_a8_reverse_attribute_probe_picks_wrong_family(monkeypatch):
-    """Reverse control: revert apply_tuner to the pre-fix attribute-preferring resolution (test-local
-    source revert, product untouched). A foreign model.hf_config then wins and the wrong family's
-    head name lands in modules_to_save -- the forward oracle would flip red."""
+def test_apply_tuner_resolves_head_from_model_config_not_model_attributes(monkeypatch, tiny_qwen2_config):
+    """Under ray the driver-side remote_class handle never runs the component __init__: it may carry
+    no hf_config but a foreign family's head attribute (megatron ``output_layer``), or a foreign
+    hf_config. The head name must ride the ModelConfig standard path ('score') in both cases; the
+    reverse control reverts apply_tuner to the pre-fix attribute-preferring resolution and the
+    foreign BertConfig then wins with 'classifier'."""
     import inspect
     import textwrap
+    import torch
+    from transformers import BertConfig
 
     import swift.dev.builder.adapter as adapter_mod
 
+    def apply(model):
+        adapter_mod.apply_tuner(
+            model,
+            TunerConfig(),
+            task_type='seq_cls',
+            model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+        return model.config.modules_to_save
+
+    foreign_hf_config = _RecordingModel()
+    foreign_hf_config.hf_config = BertConfig(
+        hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
+    assert apply(foreign_hf_config) == ['score'], 'a foreign hf_config must not win over the ModelConfig'
+
+    ray_handle = _RecordingModel()
+    ray_handle.hf_config = None  # the ray handle never ran __init__
+    ray_handle.output_layer = torch.nn.Linear(8, 3)  # a foreign family's head name on the instance
+    assert apply(ray_handle) == ['score'], 'must resolve from ModelConfig, not the output_layer attribute'
+
+    # Reverse control (test-local source revert, product untouched).
     src = inspect.getsource(adapter_mod.apply_tuner)
     marker = ('    hf_config = None\n'
               '    if task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:')
@@ -177,21 +166,8 @@ def test_a8_reverse_attribute_probe_picks_wrong_family(monkeypatch):
     namespace = dict(vars(adapter_mod))
     reverted_src = 'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, old))
     exec(compile(reverted_src, '<reverted apply_tuner>', 'exec'), namespace)
-    reverted = namespace['apply_tuner']
-    monkeypatch.setattr(adapter_mod, 'apply_tuner', reverted)
-    assert adapter_mod.apply_tuner is reverted, 'reverse control not installed'
-
-    from transformers import BertConfig
-
-    model = _RecordingModel()
-    model.hf_config = BertConfig(hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
-    adapter_mod.apply_tuner(
-        model,
-        TunerConfig(),
-        task_type='seq_cls',
-        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
-    # The reverted code reads the foreign BertConfig first -> 'classifier', not the Qwen2 'score'.
-    assert model.config.modules_to_save == ['classifier'], 'attribute probe must pick the wrong family head'
+    monkeypatch.setattr(adapter_mod, 'apply_tuner', namespace['apply_tuner'])
+    assert apply(foreign_hf_config) == ['classifier'], 'attribute probe must pick the wrong family head'
 
 
 def test_apply_tuner_seq_cls_requires_num_labels():

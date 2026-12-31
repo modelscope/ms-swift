@@ -4,8 +4,8 @@
 The old ``rl_needs_model_config`` gate excluded the preference families (dpo/kto/cpo/orpo/simpo/rm),
 so a local/ray seq_cls reward-model run could not resolve -- or bind -- its native head. The fix rides
 model_config on every adapter path. Forward: an rm seq_cls LoRA config reaches apply_tuner with
-model_config. Reverse: reinstall the old gate and the same rm config drops model_config (control
-marker asserted), proving the gate is what the fix removed.
+model_config. The same test reinstalls the old gate as a reverse control: the rm config then drops
+model_config, proving the gate is what the fix removed.
 """
 import inspect
 import pytest
@@ -43,7 +43,7 @@ def _drive(monkeypatch, configs, apply_tuner_fn):
             configs, SimpleNamespace(task_type='seq_cls'), num_training_steps=1, configure_loss=lambda m: None)
 
 
-def test_preparation_rides_model_config_for_preference_rm(monkeypatch):
+def test_preparation_rides_model_config_for_preference_rm_and_reverse_drops_it(monkeypatch):
     import swift.dev.recipe.preparation as prep
     model_config = object()  # identity oracle: the very ModelConfig object must reach apply_tuner
     captured = {}
@@ -57,9 +57,8 @@ def test_preparation_rides_model_config_for_preference_rm(monkeypatch):
         f'rm preference family must still receive model_config, got {captured}')
     assert captured.get('task_type') == 'seq_cls'
 
-
-def test_a9_reverse_old_gate_drops_model_config_for_rm(monkeypatch):
-    import swift.dev.recipe.preparation as prep
+    # Reverse control: reinstall the old rl_needs_model_config gate (test-local source revert) and
+    # the same rm config drops model_config -- proving the gate is what the fix removed.
     src = inspect.getsource(prep.prepare_training_model)
     old_gate = ('    rl_needs_model_config = remote or configs.rl is None or configs.rl.rl_type not in '
                 "('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm')\n")
@@ -70,14 +69,7 @@ def test_a9_reverse_old_gate_drops_model_config_for_rm(monkeypatch):
     ns = dict(prep.__dict__)
     exec('from __future__ import annotations\n' + textwrap.dedent(buggy), ns)
     monkeypatch.setattr(prep, 'prepare_training_model', ns['prepare_training_model'])
-    assert prep.prepare_training_model is ns['prepare_training_model'], 'reverse control not active'
 
-    model_config = object()
-    captured = {}
-
-    def spy(model, tuner_config, **kw):
-        captured.update(kw)
-        raise _StopAfterApplyTuner()
-
+    captured.clear()
     _drive(monkeypatch, _configs(model_config, 'rm'), spy)
     assert 'model_config' not in captured, (f'old gate must drop model_config for rm, got {captured}')

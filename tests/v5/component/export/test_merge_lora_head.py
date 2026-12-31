@@ -178,53 +178,35 @@ def test_run_materialized_merges_fused_adapter_with_training_dropout(tmp_path, m
     assert not torch.allclose(merged, base_param), 'a non-zero delta must actually fold into the base'
 
 
-def test_a16_reverse_without_dropout_reset_fused_merge_raises(tmp_path, monkeypatch):
-    """Reverse control for fix6: revert the config reconstruction (test-local source revert, product
-    untouched) so PeftModel.from_pretrained reads the on-disk dropout=0.05; the ParamWrapper then raises."""
+def test_reverse_without_dropout_reset_or_with_inverted_layout_flag_fused_merge_raises(tmp_path, monkeypatch):
+    """Reverse controls for the two materialized-merge fixes (test-local source reverts, product
+    untouched): (6) read the on-disk dropout=0.05 -> the ParamWrapper raises; (7) invert the
+    peft-version decision so the owner is flagged under the wrong semantics -> size mismatch."""
+    src = inspect.getsource(Merger._run_materialized)
+
+    def revert(marker, replacement, tag):
+        assert marker in src, f'{tag} absent from product source; the reverse control cannot be installed'
+        namespace = dict(vars(merge_lora_mod))
+        exec(
+            compile('from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, replacement)),
+                    f'<reverted _run_materialized: {tag}>', 'exec'), namespace)
+        monkeypatch.setattr(Merger, '_run_materialized', namespace['_run_materialized'])
+
     adapter_dir = str(tmp_path / 'adapter')
     os.makedirs(adapter_dir)
     _write_fused_adapter(adapter_dir, dropout=0.05)
     base = _FusedTiny(_FusedConfig())
     merger, _ = _fused_merger(adapter_dir, base, monkeypatch)
 
-    src = inspect.getsource(Merger._run_materialized)
-    marker = 'peft_model = PeftModel.from_pretrained(model, adapter, config=merge_config)\n'
-    assert marker in src, 'fix6 absent from product source; the reverse control cannot be installed'
-    old = 'peft_model = PeftModel.from_pretrained(model, adapter)\n'
-    namespace = dict(vars(merge_lora_mod))
-    exec(
-        compile('from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, old)),
-                '<reverted _run_materialized>', 'exec'), namespace)
-    reverted = namespace['_run_materialized']
-    monkeypatch.setattr(Merger, '_run_materialized', reverted)
-    assert Merger._run_materialized is reverted, 'reverse control not installed'
-
+    revert('peft_model = PeftModel.from_pretrained(model, adapter, config=merge_config)\n',
+           'peft_model = PeftModel.from_pretrained(model, adapter)\n', 'dropout reset')
     with pytest.raises(ValueError, match='does not work with lora_dropout'):
         merger._run_materialized(str(tmp_path / 'merged'))
 
-
-def test_a17_reverse_inverted_expert_layout_flag_mismatches(tmp_path, monkeypatch):
-    """Reverse control for the expert-layout flag: invert the peft-version decision (test-local source
-    revert, product untouched) so the owner is flagged under exactly the wrong semantics for the installed
-    peft; peft then derives the swapped features and loading the bridge-layout adapter hits a size mismatch
-    -- the loud failure the version-aware flag prevents."""
-    adapter_dir = str(tmp_path / 'adapter')
-    os.makedirs(adapter_dir)
-    _write_fused_adapter(adapter_dir, dropout=0.0)
-    base = _FusedTiny(_FusedConfig())
-    merger, _ = _fused_merger(adapter_dir, base, monkeypatch)
-
-    src = inspect.getsource(Merger._run_materialized)
+    # A fresh base: the first block's merge flagged the previous owner before peft raised, and the
+    # flag would survive into this block and mask the inverted decision.
+    merger, _ = _fused_merger(adapter_dir, _FusedTiny(_FusedConfig()), monkeypatch)
     marker = "Version(peft.__version__) < Version('0.20.0')"
-    assert marker in src, 'version-aware flag absent from product source; the reverse control cannot be installed'
-    namespace = dict(vars(merge_lora_mod))
-    exec(
-        compile(
-            'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, marker.replace('<', '>='))),
-            '<inverted _run_materialized>', 'exec'), namespace)
-    inverted = namespace['_run_materialized']
-    monkeypatch.setattr(Merger, '_run_materialized', inverted)
-    assert Merger._run_materialized is inverted, 'reverse control not installed'
-
+    revert(marker, marker.replace('<', '>='), 'version-aware layout flag')
     with pytest.raises(RuntimeError, match='size mismatch'):
         merger._run_materialized(str(tmp_path / 'merged'))

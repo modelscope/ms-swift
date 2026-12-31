@@ -709,35 +709,19 @@ def test_e2e_stubbed_varlen_ring(tmp_path):
     mp.spawn(_check_e2e_stubbed_varlen_ring, args=(rendezvous, 2), nprocs=2)
 
 
-@pytest.mark.parametrize('lengths', ([3], [3, 5, 2, 4, 6, 8, 2], [3, 5, 2, 4, 6, 8, 2, 4]))
+@pytest.mark.parametrize(
+    'lengths', ([3, 5, 2, 4, 6, 8, 2], [3, 5, 2, 4, 6, 8, 2, 4]), ids=['scalar_branch', 'vector_branch'])
 @pytest.mark.parametrize('front', (True, False))
 def test_get_half_lse_odd_lengths_raise(lengths, front):
     # zigzag requires even segment lengths (split asserts cu_seqlens % 2 == 0 upstream). An odd
     # packed segment makes the half-length bookkeeping inconsistent, so get_half_lse fails loudly
     # rather than silently writing overlapping/garbage slices -- on both the scalar (numel <= 8)
-    # and the vectorized (numel >= 9) branch.
+    # and the vectorized (numel >= 9) branch. Even-length parity across the 8/9 boundary,
+    # zero-length segments included, is test_get_half_lse_matches_reference.
     cu_seqlens = _make_cu_seqlens(lengths, dtype=torch.int32)
     lse = torch.randn((2, sum(lengths)), dtype=torch.float32)
     with pytest.raises(RuntimeError):
         get_half_lse(lse, cu_seqlens, front=front)
-
-
-@pytest.mark.parametrize('lengths', ([4, 0, 2, 8, 6, 2, 4], [4, 0, 2, 8, 6, 2, 4, 2]))
-@pytest.mark.parametrize('front', (True, False))
-def test_get_half_lse_numel_8_9_boundary_parity(lengths, front):
-    # numel == 8 takes the scalar branch, numel == 9 the vectorized branch; both must match the
-    # independent scalar reference exactly, forward and backward, with zero-length segments present.
-    cu_seqlens = _make_cu_seqlens(lengths, dtype=torch.int32)
-    assert cu_seqlens.numel() == len(lengths) + 1
-    lse = torch.randn((3, sum(lengths)), dtype=torch.float32, requires_grad=True)
-    lse_ref = lse.detach().clone().requires_grad_(True)
-    actual = get_half_lse(lse, cu_seqlens, front=front)
-    expected = _reference_get_half_lse(lse_ref, cu_seqlens, front)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    grad = torch.randn_like(actual)
-    actual.backward(grad)
-    expected.backward(grad)
-    torch.testing.assert_close(lse.grad, lse_ref.grad, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize('front', (True, False))

@@ -436,35 +436,24 @@ def test_frozen_reward_clears_policy_padding_free(monkeypatch):
     assert captured['config'].max_length is None
     assert policy_template.padding_free is True, 'the policy template config is copied, not mutated'
 
-
-def test_a13_reverse_without_clear_padding_free_leaks(monkeypatch):
-    """Reverse control for fix3a: revert the two padding_free=False assignments (test-local source
-    revert, product untouched); the policy's padding_free=True then leaks into the reward template."""
+    # Reverse control: with the two clearing assignments removed (test-local source revert), the
+    # policy's padding_free=True leaks into the reward template.
     import inspect
     import textwrap
 
     import swift.dev.builder.reward as reward_mod
-    from swift.dev.config import ModelConfig, TemplateConfig
-    from swift.dev.reward.scorer import RewardSpec
-
-    captured = _fake_frozen_reward_seams(monkeypatch)
     src = inspect.getsource(reward_mod._frozen_reward_setup)
     marker_a = '    reward_template_config.padding_free = False\n'
     marker_b = '    reward_template.padding_free = False\n'
     assert marker_a in src and marker_b in src, 'fix3a absent from product source; control cannot be installed'
-    reverted = src.replace(marker_a, '').replace(marker_b, '')
     namespace = dict(vars(reward_mod))
     exec(
-        compile('from __future__ import annotations\n' + textwrap.dedent(reverted), '<reverted _frozen_reward_setup>',
-                'exec'), namespace)
+        compile(
+            'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker_a, '').replace(marker_b, '')),
+            '<reverted _frozen_reward_setup>', 'exec'), namespace)
     reverted_fn = namespace['_frozen_reward_setup']
-    monkeypatch.setattr(reward_mod, '_frozen_reward_setup', reverted_fn)
-    assert reward_mod._frozen_reward_setup is reverted_fn, 'reverse control not installed'
-
-    spec = RewardSpec(kind='scalar', model_id='rm', task_type='seq_cls', num_labels=1)
-    _, template, _ = reverted_fn(spec, ModelConfig(model='policy'), TemplateConfig(padding_free=True, max_length=4096))
-    assert template.padding_free is True, 'without the clearing the policy padding_free leaks into the RM template'
-    assert captured['config'].padding_free is True
+    _, leaked, _ = reverted_fn(spec, ModelConfig(model='policy'), policy_template)
+    assert leaked.padding_free is True and captured['config'].padding_free is True
 
 
 # ---------------------------------------------------------------- engine args / sampling
