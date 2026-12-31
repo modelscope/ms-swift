@@ -1,10 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 import torch
 from transformers import PreTrainedTokenizerBase, StoppingCriteria
 from typing import Any, Dict, List, Optional, Set, Tuple, Type, Union
 
 from .runtime import get_logger
+from .tool_messages import expand_openai_tools
 
 logger = get_logger()
 
@@ -299,67 +301,29 @@ def messages_to_history(messages: 'Messages') -> Dict[str, Any]:
     }
 
 
-# Per-message fields that stay with an assistant turn when it is split into content + calls.
-_TURN_FIELDS = ('loss', 'loss_scale')
-
-
 def normalize_messages(messages: 'Messages') -> 'Messages':
-    """Rewrite OpenAI assistant extensions into swift's internal messages; others pass through.
-
-    OpenAI form (what twinkle's Trajectory, samplers and endpoints speak): calls in ``tool_calls``,
-    reasoning in ``reasoning_content``. Each ``tool_calls`` entry becomes a ``tool_call`` message after
-    the turn's own content; ``reasoning_content`` stays on the turn until the family folds it into
-    ``content`` at encode time (``Template._fold_reasoning_content``). The conversion is idempotent;
-    a message may also carry swift's per-message ``loss`` / ``loss_scale``.
-    """
-    messages = list(messages)
-    normalized: List[Dict[str, Any]] = []
+    """Expand OpenAI calls and resolve missing tool names, including calls already split by the dataset."""
+    normalized = expand_openai_tools(messages)
     call_names: Dict[str, str] = {}
-    for index, message in enumerate(messages):
-        if message.get('role') != 'assistant':
-            # the tool name is only implied by `tool_call_id`; resolve what the agent templates render
-            if message.get('role') in {'tool', 'tool_response'} and not message.get('name'):
-                name = call_names.get(message.get('tool_call_id'))
-                if name:
-                    message = {**message, 'name': name}
-            normalized.append(message)
+    for index, message in enumerate(normalized):
+        call_id = message.get('tool_call_id')
+        if not call_id:
             continue
-        tool_calls = message.get('tool_calls')
-        if not tool_calls:
-            normalized.append(message)
-            continue
-        # Canonical tool responses are positional, so align a complete parallel result batch
-        # before the call IDs are discarded. Keep incomplete or ID-less batches as-is.
-        call_order = {call.get('id'): i for i, call in enumerate(tool_calls)}
-        end = index + 1
-        while end < len(messages) and messages[end].get('role') in {'tool', 'tool_response'}:
-            end += 1
-        responses = messages[index + 1:end]
-        if (None not in call_order and len(call_order) == len(tool_calls) == len(responses)
-                and set(call_order) == {response.get('tool_call_id')
-                                        for response in responses}):
-            messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
-        for call in tool_calls:
-            function = call.get('function', call)
-            if call.get('id') and function.get('name'):
-                call_names[call['id']] = function['name']
-        turn_fields = {key: message[key] for key in _TURN_FIELDS if key in message}
-        turn = {key: value for key, value in message.items() if key != 'tool_calls'}
-        if turn.get('content') or turn.get('reasoning_content'):
-            normalized.append(turn)
-        normalized.extend({'role': 'tool_call', 'content': _call_payload(call), **turn_fields} for call in tool_calls)
+        role = message.get('role')
+        if role == 'tool_call':
+            call = message.get('content')
+            if isinstance(call, str):
+                try:
+                    call = json.loads(call)
+                except json.JSONDecodeError:
+                    continue
+            if isinstance(call, dict):
+                function = call.get('function') or call
+                if function.get('name'):
+                    call_names[call_id] = function['name']
+        elif role in {'tool', 'tool_response'} and not message.get('name') and call_id in call_names:
+            normalized[index] = {**message, 'name': call_names[call_id]}
     return normalized
-
-
-def _call_payload(tool_call: Dict[str, Any]) -> Dict[str, Any]:
-    """``{'name', 'arguments'}`` of one call; OpenAI wraps it under ``function`` and JSON-encodes arguments.
-
-    The arguments form is preserved as given: the model jinja renders a str via ``tojson`` (an
-    escaped JSON string) and a dict inline, so parsing here would fork training and inference
-    tokens on spec-form messages. Renderers that want the parsed dict use ``_parse_tool_call``.
-    """
-    function = tool_call.get('function', tool_call)
-    return {'name': function['name'], 'arguments': function.get('arguments', {})}
 
 
 def update_generation_config_eos_token(generation_config, template):

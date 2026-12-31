@@ -54,7 +54,8 @@ The standard row is built around `messages`, with other columns added per task. 
 General conventions:
 
 - `role` takes one of `system`, `user`, `assistant`, `tool_call`, `tool_response`, `tool`; `tool_response` and `tool` are equivalent. `content` cannot be `null`.
-- The only keys allowed on each message are `role`, `content`, `loss`, `loss_scale` and `reasoning_content`; other keys are removed during preprocessing.
+- Preprocessing keeps `role`, `content`, `loss`, `loss_scale` and `reasoning_content`. Tool messages also keep `name`, `tool_call_id`, `toolset_name`, `status`, `is_error`, `namespace`, `caller` and `async` when present.
+- The template uses `tool_call_id` to look up a missing response name. An explicit `name` takes precedence. Parallel results are aligned with calls only when the two batches have matching, unique IDs.
 - The system message is optional. A system message in the data takes precedence over the command-line `--system`; if neither is given, the template default is used.
 - Multimodal media is written inside a message's `content` using OpenAI content parts. This is the standard form; see [Multimodal](#multimodal). Top-level `images`/`videos`/`audios` columns combined with `<image>` placeholders are the compatible form; see [Compatible common formats](#compatible-common-formats) below. Only one of the two can be used in a single row; using both together raises an error.
 - Unrecognized columns are not deleted. They are passed through with the sample to the reward function, metrics and other downstream components.
@@ -377,13 +378,15 @@ All of the following formats are converted into the standard `messages` and can 
 {"conversations": [{"from": "system", "value": "你是一个有用的助手"}, {"from": "human", "value": "你好"}, {"from": "gpt", "value": "你好！"}]}
 ```
 
-Aliases of role values are mapped automatically: `user`, `human` → user; `assistant`, `gpt`, `bot`, `chatgpt` → assistant; `tool_call`, `function_call` → tool_call; `tool_response`, `tool`, `function_response`, `observation`, `observations` → tool_response; `system` → system. `loss`, `loss_scale` and `reasoning_content` on each message are kept.
+Aliases of role values are mapped automatically: `user`, `human` → user; `assistant`, `gpt`, `bot`, `chatgpt` → assistant; `tool_call`, `function_call` → tool_call; `tool_response`, `tool`, `function`, `function_response`, `observation`, `observations` → tool_response; `system` → system. `loss`, `loss_scale` and `reasoning_content` on each message are kept.
 
 **OpenAI tool call format**. The `tool_calls` of an assistant message are expanded into several `tool_call` messages whose `content` is a `{"name": ..., "arguments": ...}` object; `arguments` is parsed when it is a JSON string. When the assistant's own `content` is not empty, it is kept as an assistant message immediately before them:
 
 ```jsonl
-{"messages": [{"role": "user", "content": "天气如何？"}, {"role": "assistant", "content": null, "tool_calls": [{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "content": "晴"}]}
+{"messages": [{"role": "user", "content": "天气如何？"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "晴"}]}
 ```
+
+Chat Completions also accepts legacy `function_call` with a `function` result. For the Responses API, place the ordered `function_call`, `custom_tool_call` and corresponding `*_output` items in the dataset’s `messages` array. Use `call_id` for pairing. The item’s own `id` identifies that item only. Custom tools in both formats use a single string argument `{"input": "..."}` that preserves the original text. Custom grammars are not enforced.
 
 **OpenAI multimodal content parts**. When `content` is a list of `{"type": "text"|"image_url"|"video_url"|"audio_url", ...}`, the `*_url` blocks are rewritten in their original order into `<image>`, `<video>` and `<audio>` placeholders, and the media addresses are lifted to the top-level `images`, `videos` and `audios` columns for the template to encode:
 
@@ -396,6 +399,8 @@ Aliases of role values are mapped automatically: `user`, `human` → user; `assi
 ```jsonl
 {"messages": [{"role": "user", "content": [{"type": "text", "text": "图片中有什么？"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "<base64>"}}]}, {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "inspect_image", "input": {}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "阳光明媚的海滩。"}]}]}
 ```
+
+The converter maps Anthropic `id` and `tool_use_id` to `tool_call_id` and keeps `status` or `is_error` as metadata. Tool declarations with `input_schema` use that schema for the function parameters. Search results, text documents, tool references and provider file IDs are retained as JSON text. The converter does not fetch files or reproduce server-side rendering. Supply text for binary documents and browser state.
 
 **query-response format**:
 

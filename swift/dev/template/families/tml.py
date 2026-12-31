@@ -96,6 +96,11 @@ class Inkling2LoopTemplate(Template):
                 if isinstance(content, str):
                     content = json.loads(content)
                 call = self._normalize_tool_call(content)
+                if message.get('tool_call_id') and not call.get('id'):
+                    call['id'] = message['tool_call_id']
+                for key in ('toolset_name', 'namespace', 'caller', 'async', 'status'):
+                    if message.get(key) is not None and call.get(key) is None:
+                        call[key] = message[key]
                 # The canonical pipeline splits `tool_calls` into `tool_call` messages, so the
                 # frame they belong to is simply the preceding assistant turn.
                 if frames and frames[-1]['role'] == 'assistant':
@@ -111,22 +116,25 @@ class Inkling2LoopTemplate(Template):
                 pending_calls.extend(message['tool_calls'])
             if role == 'tool' and pending_calls:
                 name, call_id = message.get('name'), message.get('tool_call_id')
-                if name is not None:
-                    matched = next((call for call in pending_calls if call['function']['name'] == name), None)
-                elif call_id is not None:
+                if call_id is not None:
                     matched = next((call for call in pending_calls if call.get('id') == call_id), None)
+                elif name is not None:
+                    matched = next((call for call in pending_calls if call['function']['name'] == name), None)
                 elif len(pending_calls) > 1:
                     raise ValueError('A tool message has neither `name` nor `tool_call_id` while several tool calls '
                                      'are pending; the answer cannot be attributed safely.')
                 else:
                     matched = pending_calls[0]
-                if matched is None and len(pending_calls) == 1:
-                    # `from_dict` drops ids when splitting the calls; the only pending call applies.
+                if matched is None and len(pending_calls) == 1 and not pending_calls[0].get('id'):
+                    # Legacy calls without IDs can still be associated by position.
                     matched = pending_calls[0]
                 if matched is not None:
-                    pending_calls.remove(matched)
+                    if message.get('status') not in {'running', 'in_progress'}:
+                        pending_calls.remove(matched)
                     if name is None:
                         message['name'] = matched['function']['name']
+                    if message.get('toolset_name') is None and matched.get('toolset_name') is not None:
+                        message['toolset_name'] = matched['toolset_name']
             frames.append(message)
         return frames
 

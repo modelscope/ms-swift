@@ -233,7 +233,16 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
     @staticmethod
     def wrap_tool(tool):
         assert isinstance(tool, dict), f'tool: {tool}'
-        if 'type' not in tool and 'function' not in tool:
+        if tool.get('input_schema') is not None and tool.get('name'):
+            tool = {
+                'type': 'function',
+                'function': {
+                    'name': tool['name'],
+                    'description': tool.get('description') or '',
+                    'parameters': tool['input_schema'],
+                },
+            }
+        elif 'type' not in tool and 'function' not in tool:
             tool = {'type': 'function', 'function': tool}
         return tool
 
