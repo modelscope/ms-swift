@@ -165,7 +165,14 @@ def apply_tuner(
     head_kwargs = _local_task_head_kwargs(task_type, model_config)
     # The head-saving rule puts the head names in modules_to_save; the model layer drops them again
     # when it attaches a readout head instead (twinkle ``_patch_adapter``).
-    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, hf_config=getattr(model, 'hf_config', None))
+    hf_config = getattr(model, 'hf_config', None)
+    if hf_config is None and task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:
+        # The model does not expose its HF config (e.g. a megatron chunk): resolve it from the
+        # ModelConfig so modules_to_save names the family's own head only -- registering every
+        # candidate name makes vLLM refuse the adapter over 'output_layer'.
+        from .model import _build_hf_config
+        hf_config = _build_hf_config(model_config)
+    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, hf_config=hf_config)
     model.add_adapter_to_model(
         adapter_name,
         adapter_config,
