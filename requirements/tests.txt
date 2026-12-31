@@ -1,6 +1,7 @@
 evalscope==1.11.0  # tests/v5/eval runs the real Evaluator; the CI image stopped bundling it
 expecttest
 flake8
+grimp>=3.0  # .github/ci_select.py builds the import graph for the PR test selection
 isort>=4.3.21
 keye-vl-utils  # tests/v5 processor cases load the Keye VL processor; remote code imports it
 modelscope
