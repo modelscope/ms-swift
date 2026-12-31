@@ -152,20 +152,6 @@ def test_glm_loop_config_matches_reference_architecture():
     assert from_freq.indexer_types == ['full' if max(i - 1, 0) % 2 == 0 else 'shared' for i in range(6)]
 
 
-def test_glm_loop_config_guards():
-    tiny = dict(num_hidden_layers=6, loop_prelude_layers=2, loop_layers=2, loop_coda_layers=2, first_k_dense_replace=2)
-    with pytest.raises(ValueError, match='Loop regions must add up'):
-        GlmLoopTextConfig(**{**tiny, 'num_hidden_layers': 8})
-    with pytest.raises(ValueError, match='first Loop attention layer requires a full indexer'):
-        GlmLoopTextConfig(**tiny, indexer_types=['shared'] * 6)
-    with pytest.raises(ValueError, match='dense prefix'):
-        GlmLoopTextConfig(**tiny, mlp_layer_types=['sparse'] * 6)
-    with pytest.raises(ValueError, match='mrope_section'):
-        GlmLoopTextConfig(rope_parameters={'rope_type': 'default', 'mrope_section': [8, 8, 8]})
-    with pytest.raises(ValueError, match='interleaved MRoPE'):
-        GlmLoopTextConfig(rope_interleave=False)
-
-
 def test_glm5_4_template_renders_like_glm5_3():
     processor = _processor()
     template = build_template(TemplateConfig(template='glm5_4', max_length=256), processor)

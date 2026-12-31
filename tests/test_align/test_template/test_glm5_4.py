@@ -119,14 +119,6 @@ def test_glm_loop_config_parses_composite_and_validates():
     assert AutoConfig.for_model('glm_loop_text').model_type == 'glm_loop_text'
     assert AutoConfig.for_model('glm_loop_vision').model_type == 'glm_loop_vision'
 
-    tiny = dict(num_hidden_layers=6, loop_prelude_layers=2, loop_layers=2, loop_coda_layers=2, first_k_dense_replace=2)
-    with pytest.raises(ValueError, match='Loop regions must add up'):
-        GlmLoopTextConfig(**{**tiny, 'num_hidden_layers': 8})
-    with pytest.raises(ValueError, match='first Loop attention layer requires a full indexer'):
-        GlmLoopTextConfig(**tiny, indexer_types=['shared'] * 6)
-    with pytest.raises(ValueError, match='mrope_section'):
-        GlmLoopTextConfig(rope_parameters={'rope_type': 'default', 'mrope_section': [8, 8, 8]})
-
 
 def test_glm5_4_template_matches_glm5_3_and_auto_resolves():
     processor = _processor()

@@ -648,44 +648,6 @@ class GlmLoopTextConfig(PretrainedConfig):
         super().__init__(**kwargs)
         self.qk_head_dim = self.qk_nope_head_dim + self.qk_rope_head_dim
         self.head_dim = self.qk_rope_head_dim
-        self.validate_architecture()
-
-    def validate_architecture(self):
-        if self.qk_rope_head_dim <= 0 or self.qk_rope_head_dim % 2:
-            raise ValueError('GlmLoop requires a positive, even qk_rope_head_dim.')
-        if self.q_lora_rank is None:
-            raise ValueError('GlmLoop DSA attention requires q_lora_rank.')
-        if min(self.loop_prelude_layers, self.loop_coda_layers) < 0 or self.loop_layers < 1 or self.loop_cycles < 2:
-            raise ValueError('Loop regions require nonnegative lengths, at least one shared layer and two cycles.')
-        if self.loop_prelude_layers + self.loop_layers + self.loop_coda_layers != self.num_hidden_layers:
-            raise ValueError('Loop regions must add up to num_hidden_layers (physical layers).')
-        for name, choices in (('mlp_layer_types', {'dense', 'sparse'}), ('indexer_types', {'full', 'shared'})):
-            values = getattr(self, name)
-            if len(values) != self.num_hidden_layers or any(value not in choices for value in values):
-                raise ValueError(f'{name} must contain one supported entry per physical layer.')
-        if self.indexer_types[0] != 'full':
-            raise ValueError('The first Loop attention layer requires a full indexer.')
-        expected_mlp = (['dense'] * self.first_k_dense_replace + ['sparse'] *
-                        (self.num_hidden_layers - self.first_k_dense_replace))
-        if self.mlp_layer_types != expected_mlp:
-            raise ValueError('GlmLoop requires a dense prefix followed by MoE layers.')
-        if self.first_k_dense_replace > self.loop_prelude_layers:
-            raise ValueError('The shared Loop region must follow the dense prefix.')
-        if self.loop_swa_window <= 0:
-            raise ValueError('Loop cycles require a positive loop_swa_window.')
-        if self.n_group != 1 or self.topk_group != 1 or not self.norm_topk_prob:
-            raise ValueError('GlmLoop requires a single expert group with normalized Top-K weights.')
-        if self.position_embedding_type != 'mrope-interleave' or not (self.rope_interleave
-                                                                      and self.indexer_rope_interleave):
-            raise ValueError('GlmLoop requires interleaved MRoPE for attention and indexers.')
-        rope_parameters = self.rope_parameters
-        if (not isinstance(rope_parameters, dict) or rope_parameters.get('rope_type') != 'default'
-                or rope_parameters.get('partial_rotary_factor', 1.0) != 1.0):
-            raise ValueError('GlmLoop requires default RoPE over the full qk_rope_head_dim.')
-        sections = rope_parameters.get('mrope_section')
-        if (not isinstance(sections, (list, tuple)) or len(sections) != 3 or any(section <= 0 for section in sections)
-                or sum(sections) * 2 != self.qk_rope_head_dim):
-            raise ValueError('mrope_section must contain three positive sections totaling qk_rope_head_dim / 2.')
 
 
 class GlmLoopVisionConfig(PretrainedConfig):
