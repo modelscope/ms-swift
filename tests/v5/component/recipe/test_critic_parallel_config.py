@@ -23,12 +23,24 @@ def _configs(policy_dist, critic_spec):
 
 def _capture_critic_dist(configs, device_mesh):
     """Run build_critic's local branch and return (value_dist, processor_kwargs) it produced."""
+    from transformers import Qwen2Config
     from unittest.mock import MagicMock, patch
 
     from swift.dev.recipe.policy.assembly import build_critic
 
     value = MagicMock()
-    with patch('swift.dev.builder.build_model', return_value=value) as build:
+    # The critic is a seq_cls head task: apply_tuner resolves the family's native head name from
+    # the ModelConfig through the builder's standard config path. Isolate that resolution (the
+    # fixture model id is 'unused'); this test is about the parallel axes, not the head name.
+    tiny_config = Qwen2Config(
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        intermediate_size=16,
+        vocab_size=32)
+    with patch('swift.dev.builder.build_model', return_value=value) as build, \
+            patch('swift.dev.builder.model._build_hf_config', return_value=tiny_config):
         build_critic(configs, None, 4, device_mesh=device_mesh)
     assert build.call_args is not None, 'build_model was never called for the critic'
     value_dist = build.call_args.args[1]

@@ -52,6 +52,12 @@ class DecisionCheckpointCallback(TrainCallback):
             return
         save_weights = self._save_weights
         if save_weights is None:
+            # Auto-detection reads the live module graph, which only exists in-process. Under ray
+            # the driver-side remote_class handle never runs the component __init__, so the probe
+            # would silently answer 'full' and drop the head weights -- refuse instead.
+            if getattr(self._model, '_actors', None) is not None:
+                raise ValueError('decision_checkpoint: pass save_weights explicitly under ray; the '
+                                 'driver-side handle exposes no live module to auto-detect the adapter wrap.')
             save_weights = _is_adapter_model(self._model)
         # The write lease is taken where the head lives: the worker stages/uploads checkpoint_dir
         # itself; a driver-side staging dir would be unwritable from a worker on another node.

@@ -125,6 +125,23 @@ def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type, tiny_qwen
     assert model.kwargs['num_labels'] == 3
 
 
+def test_apply_tuner_resolves_from_model_config_not_a_model_attribute(tiny_qwen2_config):
+    """Reverse verification: a model attribute spelling a DIFFERENT family's head must be ignored.
+    Under ray the driver-side remote_class handle never runs the component __init__, so attribute
+    probes are absent there; the resolution must ride the ModelConfig standard path alone."""
+    from transformers import BertConfig
+
+    model = _RecordingModel()
+    model.hf_config = BertConfig(hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
+    apply_tuner(
+        model,
+        TunerConfig(),
+        task_type='seq_cls',
+        model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+    # BertConfig would resolve 'classifier'; the Qwen2 ModelConfig's 'score' must win.
+    assert model.config.modules_to_save == ['score']
+
+
 def test_apply_tuner_seq_cls_requires_num_labels():
     with pytest.raises(ValueError, match='num_labels'):
         apply_tuner(
