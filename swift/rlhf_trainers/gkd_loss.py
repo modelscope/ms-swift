@@ -243,6 +243,7 @@ def gkd_loss(
     log_softmax_fn: Callable = default_log_softmax,
     kl_div_fn: Callable = default_kl_div,
     chunk_size: int = 512,
+    gather_rows_fn: Optional[Callable] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Full GKD loss pipeline. Returns (total_loss, num_valid).
 
@@ -256,6 +257,7 @@ def gkd_loss(
         beta: JSD interpolation coefficient
         temperature: temperature scaling
         gather_fn: (logits[N,V], indices[N,K]) -> [N,K], for topk gather
+        gather_rows_fn: optional compact gather on logits[B,S,V], flat rows[N] and global indices[N,K]
         log_softmax_fn: logits -> log_probs (may be TP-aware for full-vocab)
         kl_div_fn: (input_log, target_log) -> per_position KL (may be TP-aware)
         chunk_size: chunk size for memory efficiency
@@ -264,18 +266,20 @@ def gkd_loss(
         (total_loss, num_valid) — unnormalized total and count of valid positions.
     """
     teacher_output.validate()
+    if gather_rows_fn is None and gather_fn is default_gather:
+        gather_rows_fn = _gather_topk_rows
     # CPU gather accumulates repeated IDs in higher precision for half and bfloat16.
     can_index = student_logits.is_cuda or (student_logits.device.type == 'cpu'
                                            and student_logits.dtype in (torch.float32, torch.float64))
     # Keep K below 1/64 of the vocabulary. For wider top-k, CUDA index buffers and backward
     # temporaries can exceed the memory saved by avoiding full BF16 rows.
-    if (gather_fn is default_gather and teacher_output.is_topk_mode and can_index and labels.ndim == 2
+    if (gather_rows_fn is not None and teacher_output.is_topk_mode and can_index and labels.ndim == 2
             and labels.shape == student_logits.shape[:-1] and teacher_output.topk_indices.ndim == 3
             and 64 * teacher_output.topk_indices.size(-1) < student_logits.size(-1)):
         # Apply the same OPSD masks and teacher coverage filter to row numbers instead of full logits.
         positions = torch.arange(labels.numel(), device=student_logits.device).view_as(labels)
         rows, t_active, num_valid = extract_active(positions, teacher_output, labels)
-        s_logits = _gather_topk_rows(student_logits, rows, t_active.topk_indices)
+        s_logits = gather_rows_fn(student_logits, rows, t_active.topk_indices)
     else:
         s_logits, t_active, num_valid = extract_active(student_logits, teacher_output, labels)
         if t_active.is_topk_mode:

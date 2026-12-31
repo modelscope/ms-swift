@@ -3,8 +3,9 @@
 import torch
 from mcore_bridge import split_cp_inputs
 from megatron.core import mpu
+from typing import Optional
 
-from swift.rlhf_trainers.gkd_loss import TeacherOutput
+from swift.rlhf_trainers.gkd_loss import TeacherOutput, _gather_topk_rows
 
 
 def vocab_parallel_topk(logits: torch.Tensor, k: int) -> tuple:
@@ -34,9 +35,20 @@ def vocab_parallel_topk(logits: torch.Tensor, k: int) -> tuple:
 
 def tp_gather_topk(logits: torch.Tensor, indices: torch.Tensor) -> torch.Tensor:
     """Gather logits at global top-k indices with TP-aware partitioning."""
+    return tp_gather_topk_rows(logits, None, indices)
+
+
+def tp_gather_topk_rows(logits: torch.Tensor, rows: Optional[torch.Tensor], indices: torch.Tensor) -> torch.Tensor:
+    """Gather owned candidates directly, or use preselected vocabulary rows when rows is None."""
+
+    def gather(ids):
+        if rows is None:
+            return torch.gather(logits, dim=-1, index=ids)
+        return _gather_topk_rows(logits, rows, ids)
+
     tp_size = mpu.get_tensor_model_parallel_world_size()
     if tp_size == 1:
-        return torch.gather(logits, dim=-1, index=indices)
+        return gather(indices)
 
     tp_rank = mpu.get_tensor_model_parallel_rank()
     partition_vocab_size = logits.shape[-1]
@@ -44,7 +56,7 @@ def tp_gather_topk(logits: torch.Tensor, indices: torch.Tensor) -> torch.Tensor:
 
     in_range = (indices >= vocab_start) & (indices < vocab_start + partition_vocab_size)
     local_indices = (indices - vocab_start).clamp(0, partition_vocab_size - 1)
-    gathered = torch.gather(logits, dim=-1, index=local_indices)
+    gathered = gather(local_indices)
     gathered = gathered.masked_fill(~in_range, float('-inf'))
 
     gathered_for_reduce = gathered.detach()
