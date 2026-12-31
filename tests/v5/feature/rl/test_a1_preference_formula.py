@@ -484,3 +484,48 @@ def test_dpo_requires_reference_unless_reference_free():
     expected = float(_neg_logsigmoid_np(np.float32(0.1) * (seq[0::2] - seq[1::2])).mean())
     _close(free, expected, TOL, 'a1.dpo_reference_free')
     _record('a1.dpo_reference_free', expected, free, TOL)
+
+
+def test_fp32_preference_logits_upcast_contract():
+    # D1 (#10947): preference eval/train logits must upcast bf16->fp32 inside the context so the
+    # sequence logp sums do not cancel in bf16. Oracle = the dtype contract the fix documents.
+    from swift.rlhf_trainers.rlhf_mixin import RLHFTrainerMixin
+
+    class _Out:
+
+        def __init__(self, logits):
+            self.logits = logits
+
+    class _Model(torch.nn.Module):
+
+        def forward(self, x):
+            return _Out(x.new_zeros(2, 3, 5, dtype=torch.bfloat16) + 1000.0)
+
+    def make(name):
+        cls = type(name, (RLHFTrainerMixin, ), {})
+        t = cls.__new__(cls)
+        t.ref_model = None
+        return t
+
+    model = _Model()
+    x = torch.zeros(1)
+    for name in ('DPOTrainer', 'KTOTrainer', 'CPOTrainer', 'ORPOTrainer'):
+        t = make(name)
+        with t._fp32_preference_logits(model):
+            assert model(x).logits.dtype == torch.float32, name
+        assert model(x).logits.dtype == torch.bfloat16  # hook removed after context
+    sft = make('SFTTrainer')
+    with sft._fp32_preference_logits(model):
+        assert model(x).logits.dtype == torch.bfloat16  # non-preference family: no upcast
+
+    # Reverse control: empty the preference-family gate -> DPO no longer upcasts (test detects absence).
+    dpo = make('DPOTrainer')
+    orig = RLHFTrainerMixin._FP32_LOGITS_TRAINERS
+    try:
+        RLHFTrainerMixin._FP32_LOGITS_TRAINERS = ()
+        with dpo._fp32_preference_logits(model):
+            assert model(x).logits.dtype == torch.bfloat16
+    finally:
+        RLHFTrainerMixin._FP32_LOGITS_TRAINERS = orig
+    with dpo._fp32_preference_logits(model):
+        assert model(x).logits.dtype == torch.float32  # restored

@@ -144,7 +144,7 @@ class Merger(BaseWeightTransform):
         write_ckpt_args_json(output_dir, None, model_config, self.template_config or TemplateConfig())
 
     def _run_materialized(self, output_dir: str) -> str:
-        from peft import PeftModel
+        from peft import PeftConfig, PeftModel
 
         from swift.dev.model import save_checkpoint
 
@@ -154,10 +154,31 @@ class Merger(BaseWeightTransform):
         self._build_template(processor, model)
 
         logger.info('Merge LoRA...')
+        # The exported fused-expert LoRA follows the HF experts' [E, out, in] (F.linear) layout. peft < 0.20
+        # read a 3D parameter as [E, in, out] unless its owner was flagged `is_transposed`; 0.20 (#3165)
+        # aligned the flag with transformers (flagged == [E, in, out]) and reads [E, out, in] by default, so
+        # the owner is flagged only for the older semantics. Either way a wrong reading fails peft's
+        # lora_A/B size check loudly instead of folding a transposed delta.
+        import peft
+        from packaging.version import Version
+
+        flag_expert_owner_transposed = Version(peft.__version__) < Version('0.20.0')
         # dev ships only peft adapters, so merge with peft directly: each adapter is wrapped,
         # merged into the base weights, and merge_and_unload returns the plain transformers model.
         for adapter in self.tuner_config.adapters:
-            peft_model = PeftModel.from_pretrained(model, adapter)
+            merge_config = PeftConfig.from_pretrained(adapter)
+            # Merge folds the deterministic B@A delta into the base; dropout is an input-side training
+            # regulariser that merge_and_unload already ignores. peft's parameter-target wrapper (fused
+            # MoE experts) refuses dropout!=0 at construction, so reconstruct with dropout disabled.
+            merge_config.lora_dropout = 0.0
+            if flag_expert_owner_transposed:
+                for target in getattr(merge_config, 'target_parameters', None) or []:
+                    parent, _, param_name = target.rpartition('.')
+                    module = model.get_submodule(parent) if parent else model
+                    param = getattr(module, param_name, None)
+                    if param is not None and param.ndim == 3:
+                        module.is_transposed = True
+            peft_model = PeftModel.from_pretrained(model, adapter, config=merge_config)
             self._check_adapter_mounted(peft_model, adapter)
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
