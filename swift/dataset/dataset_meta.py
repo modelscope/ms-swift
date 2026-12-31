@@ -73,7 +73,8 @@ class BaseDatasetLoader(ABC):
             The dataset dir
         """
         assert isinstance(files, list)
-        url = f'http://www.modelscope.cn/api/v1/datasets/{ms_dataset_id}/repo?Revision=master&FilePath={{fpath}}'
+        url_template = (f'http://www.modelscope.cn/api/v1/datasets/{ms_dataset_id}/repo'
+                        '?Revision=master&FilePath={fpath}')
         cache_dir = os.path.join(MS_CACHE_HOME, 'datasets', ms_dataset_id, 'master')
         local_dir = os.path.join(cache_dir, 'raw')
         tmp_dir = os.path.join(cache_dir, 'tmp')
@@ -82,11 +83,13 @@ class BaseDatasetLoader(ABC):
         cookies = ModelScopeConfig.get_cookies()
         with TemporaryDirectory(dir=tmp_dir) as temp_dir:
             for remote_fpath in files:
-                url = url.format(fpath=remote_fpath)
+                url = url_template.format(fpath=remote_fpath)
                 temp_fpath = os.path.join(temp_dir, remote_fpath)
                 local_fpath = os.path.join(local_dir, remote_fpath)
                 if not force_download and os.path.exists(local_fpath):
                     continue
+                os.makedirs(os.path.dirname(temp_fpath), exist_ok=True)
+                os.makedirs(os.path.dirname(local_fpath), exist_ok=True)
                 download_ms_file(url, temp_fpath, cookies)
                 shutil.copy2(temp_fpath, local_fpath)
 
