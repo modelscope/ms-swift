@@ -1830,8 +1830,10 @@ class Template(ProcessorMixin):
             res_context_list, loss_scale_list = self._simplify_context_list(res_context_list, loss_scale_list, inputs)
             input_ids, labels, loss_scale = self._encode_context_list(res_context_list, loss_scale_list,
                                                                       protected_boundaries)
-        suffix = self._encode_context_list(self._get_response_suffix())[0]
-        self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
+        # 'all' already trains separators. Restoring them can unmask a stop inside an excluded reply.
+        if self.loss_scale.base_strategy != 'all':
+            suffix = self._encode_context_list(self._get_response_suffix())[0]
+            self._add_dynamic_eos(input_ids, labels, loss_scale, suffix, protected_boundaries)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels

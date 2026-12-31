@@ -78,6 +78,7 @@ General conventions:
 
 - **loss**: written on an assistant message; decides whether that turn's reply takes part in the loss. `false` forces no loss, `true` forces loss, and leaving it out follows the base policy of the command-line `--loss_scale` (`default` supervises all assistant replies, `last_round` supervises only the last turn, `all` supervises the whole sequence). It only takes effect on assistant messages.
 - **loss_scale**: written on an assistant message; a numeric weight. When the turn takes part in the loss, every token of that turn's reply is multiplied by this weight, and the weighting configuration selected through `--loss_scale` (for example `ignore_empty_think`, which down-weights empty think blocks) is no longer applied segment by segment. Writing it on a turn with `loss: false` has no effect. To use non-binary weights such as 0.5 or 2.0, set `--is_binary_loss_scale false`; otherwise the weight is binarized into whether the loss is computed, and lowering or raising the weight cannot be expressed.
+- For a final text reply with `"loss": false` or `"loss_scale": 0`, any turn-ending tokens appended by the template stay in the input but are excluded from the loss.
 - **Consecutive tool_call**: several `tool_call` messages are merged into one assistant message, and `loss`/`loss_scale` are taken only from the first one.
 - **reasoning_content**: written on an assistant message; folded into a think block at encoding time, consistent with the template convention at deployment.
 
