@@ -81,3 +81,23 @@ def test_gemma4_video_frame_counts(gemma4_model):
     expected = gemma4_model.origin_forward(**inputs)
     actual = gemma4_model(**inputs)
     torch.testing.assert_close(actual.last_hidden_state, expected.last_hidden_state)
+
+
+@pytest.mark.parametrize('modality,token,type_id', [('image', 29, 1), ('video', 30, 2)])
+def test_gemma4_expanded_vision_features(gemma4_model, modality, token, type_id):
+    pytest.importorskip('transformers', minversion='5.20')
+    from transformers.modeling_outputs import BaseModelOutputWithPooling
+
+    ids = torch.tensor([[1, token, token, 2, token, token, token, 3]])
+    types = (ids == token).long() * type_id
+    hidden = gemma4_model.config.text_config.hidden_size
+    features = (torch.rand(2, hidden), torch.rand(3, hidden))
+    original = {modality: BaseModelOutputWithPooling(pooler_output=features)}
+    expected = gemma4_model.origin_forward(
+        input_ids=ids, mm_token_type_ids=types, mm_encoder_outputs=original, use_cache=False)
+
+    # generate() expands both items together for each beam, producing a list in A, B, A, B order.
+    expanded = {modality: BaseModelOutputWithPooling(pooler_output=list(features) * 2)}
+    actual = gemma4_model(
+        input_ids=ids.repeat(2, 1), mm_token_type_ids=types.repeat(2, 1), mm_encoder_outputs=expanded, use_cache=False)
+    torch.testing.assert_close(actual.last_hidden_state, expected.last_hidden_state.repeat(2, 1, 1))

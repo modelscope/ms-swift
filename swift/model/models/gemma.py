@@ -274,8 +274,8 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         return
 
     def _flatten_vision_features(features):
-        # Newer Transformers versions return one tensor per image or video.
-        if isinstance(features, tuple):
+        # generate() expands the tuple of per-image or per-video features into a list.
+        if isinstance(features, (tuple, list)):
             return features[0] if len(features) == 1 else torch.cat(features, dim=0)
         return features
 
