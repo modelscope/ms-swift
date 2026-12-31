@@ -5,10 +5,14 @@ The pull-request CI tier passes ``CI_SELECT_BASE`` (the PR's base sha); this scr
 against HEAD and prints one path per line for pytest:
 
 * every test file the PR touches, plus the test files importing those;
-* every test file that imports -- directly or through the package import graph -- a module the PR
-  touched, including non-.py resources inside a package and ``import_module('swift.…')`` targets;
+* every test file that imports -- directly or through the import graph -- a module the PR touched,
+  including non-.py resources inside a package and ``import_module('swift.…')`` targets;
 * every test file with no static import of the packages (CLI / subprocess end-to-end tests and the
   source-text architecture guards), because the graph cannot see what they depend on.
+
+The graph is one AST scan over every package file, so namespace subpackages (directories without
+``__init__.py``) and imports crossing package boundaries are followed like any other edge; a module
+the PR deleted stays resolvable, so the tests importing it are selected too.
 
 A change to the CI, dependency or pytest configuration runs the whole suite instead, and so does a
 selection that already reaches ``--threshold`` of the test tree. A PR touching only docs or examples
@@ -16,7 +20,6 @@ runs ``SMOKE``. Output on stderr explains the selection; the push / schedule tie
 """
 import argparse
 import ast
-import grimp
 import os
 import re
 import subprocess
@@ -24,7 +27,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# (package name, directory holding it); every directory goes on sys.path so grimp can find the package.
+# (package name, directory holding it); the graph spans all of them as one import space.
 PACKAGES = [('swift', '.')]  # the package directory is the repository root
 TESTS_ROOT = 'tests/v5'
 SMOKE = ['tests/v5/test_s0_infra.py']
@@ -54,15 +57,45 @@ def to_module(path):
     return None
 
 
-def static_imports(path, modules, prefixes):
-    """Modules (in ``modules``) that the file imports, resolved to the longest known prefix."""
+def package_files():
+    """Every importable module file under the packages, namespace subpackages included."""
+    for pkg, directory in PACKAGES:
+        base = REPO if directory == '.' else os.path.join(REPO, directory)
+        for dirpath, dirs, files in os.walk(os.path.join(base, pkg)):
+            dirs[:] = [d for d in dirs if d.isidentifier() and not d.startswith('.')]
+            for filename in files:
+                if not filename.endswith('.py') or not filename[:-3].isidentifier():
+                    continue
+                path = os.path.join(dirpath, filename)
+                name = os.path.relpath(path, base).replace(os.sep, '/')[:-3].replace('/', '.')
+                if name.endswith('.__init__'):
+                    name = name[:-len('.__init__')]
+                yield name, path
+
+
+def imports_of(text, modules, prefixes, package=None):
+    """Modules (in ``modules``) the source imports, resolved to the longest known prefix.
+
+    ``package`` is the importing module's own package; given it, relative imports resolve too
+    (product code uses them). Without it only absolute imports count, as for the test files.
+    """
     found = set()
-    tree = ast.parse(open(path, encoding='utf-8').read())
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names = [node.module] + [f'{node.module}.{a.name}' for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                if package is None:
+                    continue
+                base = package
+                for _ in range(node.level - 1):
+                    base = base.rpartition('.')[0]
+                stem = f'{base}.{node.module}' if node.module else base
+                names = [stem] + [f'{stem}.{a.name}' for a in node.names]
+            elif node.module:
+                names = [node.module] + [f'{node.module}.{a.name}' for a in node.names]
+            else:
+                continue
         else:
             continue
         for name in names:
@@ -76,13 +109,19 @@ def static_imports(path, modules, prefixes):
     return found
 
 
+def resolve(name, modules):
+    parts = name.split('.')
+    while parts and '.'.join(parts) not in modules:
+        parts.pop()
+    return '.'.join(parts) if parts else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--base', required=True, help='commit the pull request is compared against')
     opt = parser.parse_args()
 
-    changed = [p for p in git('diff', '--name-only', '--no-renames', '--diff-filter=ADMR', '-z', opt.base,
-                              'HEAD').split('\0') if p]
+    changed = [p for p in git('diff', '--name-only', '--no-renames', '-z', opt.base, 'HEAD').split('\0') if p]
     test_files = sorted(
         os.path.relpath(os.path.join(root, f), REPO).replace(os.sep, '/')
         for root, _, files in os.walk(os.path.join(REPO, TESTS_ROOT)) for f in files
@@ -94,61 +133,48 @@ def main():
         print(f'ci_select: {why}; pytest gets {len(paths)} path(s) under {TESTS_ROOT}', file=sys.stderr)
         print('\n'.join(paths or SMOKE))
 
-    harness = [p for p in changed if p.startswith('.github/') or os.path.basename(p) in HARNESS_BASENAMES
-               or (os.path.basename(p).startswith('requirements') and p.endswith('.txt'))]
+    harness = [
+        p for p in changed if p.startswith('.github/') or os.path.basename(p) in HARNESS_BASENAMES or (
+            os.path.basename(p).startswith('requirements') and p.endswith('.txt'))
+    ]
     if harness:
         return emit([TESTS_ROOT], f'harness file changed ({harness[0]}) -> full suite')
     if not changed:
         return emit(SMOKE, 'no changes')
 
-    for _, directory in PACKAGES:
-        sys.path.insert(0, os.path.join(REPO, directory))
-    graphs = {pkg: grimp.build_graph(pkg) for pkg, _ in PACKAGES}
-    modules = set().union(*(set(g.modules) for g in graphs.values()))
     prefixes = {pkg for pkg, _ in PACKAGES}
-
-    # import_module('pkg.x') inside a module makes that module depend on the target, like a static import.
-    dynamic = {}
-    package_dirs = [d for _, d in PACKAGES]
-    for path in git('ls-files', '-z', '--', *package_dirs).split('\0'):
-        if not path.endswith('.py') or not to_module(path):
-            continue
-        for target in DYNAMIC_IMPORT.findall(open(os.path.join(REPO, path), encoding='utf-8').read()):
-            parts = target.split('.')
-            while parts and '.'.join(parts) not in modules:
-                parts.pop()
-            if parts:
-                dynamic.setdefault('.'.join(parts), set()).add(to_module(path))
-
-    def downstream(module):
-        out = {module}
-        graph = graphs.get(module.split('.')[0])
-        if graph is not None and module in graph.modules:
-            out |= set(graph.find_descendants(module))
-            out |= set(graph.find_downstream_modules(module, as_package=True)) - {module}
-        return out
-
+    files = dict(package_files())
     product_modules = {to_module(p) for p in changed} - {None}
-    affected = set().union(*(downstream(m) for m in product_modules)) if product_modules else set()
-    while dynamic:
-        importers_of_hit = set().union(*(as_ for t, as_ in dynamic.items() if t in affected))
-        extra = set().union(*(downstream(a) for a in importers_of_hit)) - affected
-        if not extra:
-            break
-        affected |= extra
+    # A deleted module is gone from the tree, but the tests importing it must still resolve to it.
+    modules = set(files) | product_modules
+
+    # One reverse import graph over all packages: static imports plus import_module('pkg.x') literals.
+    imported_by = {}
+    for name, path in files.items():
+        text = open(path, encoding='utf-8').read()
+        package = name if path.endswith('__init__.py') else name.rpartition('.')[0]
+        deps = imports_of(text, modules, prefixes, package=package)
+        deps.update(filter(None, (resolve(t, modules) for t in DYNAMIC_IMPORT.findall(text))))
+        for dep in deps:
+            imported_by.setdefault(dep, set()).add(name)
+
+    # Downstream closure of the changed modules; a changed package also covers its submodules.
+    affected, frontier = set(), list(product_modules)
+    while frontier:
+        module = frontier.pop()
+        if module in affected:
+            continue
+        affected.add(module)
+        frontier.extend(imported_by.get(module, ()))
+        frontier.extend(m for m in modules if m.startswith(module + '.'))
 
     # test file -> product modules it imports; test files with none are always run (the graph is blind to them)
-    importers, blind, test_imports = {}, set(), {}
+    selected, touched_tests, test_imports = set(), set(), {}
     for t in test_files:
-        imports = static_imports(os.path.join(REPO, t), modules, prefixes)
+        imports = imports_of(open(os.path.join(REPO, t), encoding='utf-8').read(), modules, prefixes)
         test_imports[t] = imports
-        if not imports:
-            blind.add(t)
-        for m in imports:
-            importers.setdefault(m, set()).add(t)
-
-    selected = set(blind)
-    touched_tests = set()
+        if not imports or imports & affected:
+            selected.add(t)
     for path in changed:
         if not path.startswith(TESTS_ROOT + '/'):
             continue
@@ -158,15 +184,19 @@ def main():
             # a fixture / data file next to the tests: run the tests that share its directory
             selected |= {t for t in test_files if t.startswith(path.rsplit('/', 1)[0] + '/')}
     selected |= touched_tests
-    selected |= {t for t in test_files if test_imports[t] & affected}
     # test files importing a touched test file (fixtures shared between test modules)
     test_pkg = TESTS_ROOT.replace('/', '.')
     touched_modules = {f'{test_pkg}.{p[len(TESTS_ROOT) + 1:-3].replace("/", ".")}' for p in touched_tests}
-    selected |= {t for t in test_files if static_imports(os.path.join(REPO, t), touched_modules, {test_pkg})}
+    for t in test_files:
+        text = open(os.path.join(REPO, t), encoding='utf-8').read()
+        if imports_of(text, touched_modules, {test_pkg}):
+            selected.add(t)
     if len(selected) >= THRESHOLD * len(test_files):
         return emit([TESTS_ROOT], f'selection reaches {len(selected)} test files -> full suite')
-    emit(selected, f'{len(changed)} changed files, {len(product_modules)} product modules, '
-                   f'{len(affected)} affected modules, {len(blind)} graph-blind test files')
+    blind = {t for t in test_files if not test_imports[t]}
+    emit(
+        selected, f'{len(changed)} changed files, {len(product_modules)} product modules, '
+        f'{len(affected)} affected modules, {len(blind)} graph-blind test files')
 
 
 if __name__ == '__main__':
