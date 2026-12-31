@@ -2590,23 +2590,21 @@ class Template(ProcessorMixin):
         if len(input_ids) == 0:
             return ''
         result_str = ''
-        for i in range(len(input_ids)):
-            if i == 0:
-                if _is_special(input_ids[i]):
-                    s = 0
-                else:
-                    e = 0
-                continue
-            if _is_special(input_ids[i]) and not _is_special(input_ids[i - 1]):
-                s = i
-                result_str += tokenizer.decode(input_ids[e:s], **kwargs)
-            if not _is_special(input_ids[i]) and _is_special(input_ids[i - 1]):
-                e = i
-                result_str += f'[{input_ids[i - 1]} * {e - s}]'
-        if _is_special(input_ids[i]):
-            result_str += f'[{input_ids[i]} * {len(input_ids) - s}]'
-        else:
-            result_str += tokenizer.decode(input_ids[e:], **kwargs)
+        i, n = 0, len(input_ids)
+        while i < n:
+            token = input_ids[i]
+            if _is_special(token):
+                # Collapse a run of the same placeholder token, e.g. `[<image> * 576]`.
+                j = i + 1
+                while j < n and input_ids[j] == token:
+                    j += 1
+                result_str += f'[{token} * {j - i}]'
+            else:
+                j = i + 1
+                while j < n and not _is_special(input_ids[j]):
+                    j += 1
+                result_str += tokenizer.decode(input_ids[i:j], **kwargs)
+            i = j
         return result_str
 
     @staticmethod
