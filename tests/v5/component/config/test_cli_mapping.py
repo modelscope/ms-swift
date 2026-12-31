@@ -109,6 +109,32 @@ def test_mapping_annotations_parse_stably_after_other_typing_imports():
     assert dist.fsdp_config == {'limit_all_gathers': True}
 
 
+def test_mapping_fields_share_yaml_and_duplicate_checks(tmp_path):
+    from swift.dev.cli.parser import parse_configs
+
+    path = tmp_path / 'options.yaml'
+    path.write_text('lr: 0.125')
+    (model, ), _ = parse_configs([ModelConfig], ['--model_kwargs', str(path), '--rope_scaling', 'linear'])
+    assert model.model_kwargs == {'lr': 0.125}
+    assert model.rope_scaling == 'linear'
+    path.write_text('nested: {lr: 1, lr: 2}')
+    for arg in (str(path), '{"nested": {"lr": 1, "lr": 2}}'):
+        with pytest.raises(TypeError, match='--model_kwargs.*Duplicate.*lr'):
+            parse_configs([ModelConfig], ['--model_kwargs', arg])
+
+
+def test_mapping_or_names_uses_field_type():
+    from swift.dev.cli.parser import parse_configs
+
+    @dataclasses.dataclass
+    class Options:
+        plugins: list[str] | dict[str, bool] = None
+
+    for args, expected in [(['a', 'b'], ['a', 'b']), (['a'], ['a']), (['{"a":true}'], {'a': True})]:
+        (config, ), remaining = parse_configs([Options], ['--plugins', *args])
+        assert config.plugins == expected and not remaining
+
+
 def test_legacy_precision_aliases_map_to_torch_dtype():
     model = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16',
                                'true'])['model_config']

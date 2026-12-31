@@ -15,6 +15,19 @@ def test_kernel_cli_names(args):
     assert configs['model_config'].kernels == ['rms_norm', 'swiglu']
 
 
+def test_kernel_default(tmp_path):
+    from swift.dev.config.validate import _check_kernels
+
+    configs = parse_sft_configs(['--model', 'm', '--dataset', 'd', '--load_args', 'false', '--kernels', 'default'])
+    model = configs['model_config']
+    assert model.kernels == 'default'
+    _check_kernels(model, DistributedConfig(), False)
+    path = tmp_path / 'kernels.yaml'
+    path.write_text('default')
+    configs = parse_sft_configs(['--model', 'm', '--dataset', 'd', '--load_args', 'false', '--kernels', str(path)])
+    assert configs['model_config'].kernels == 'default'
+
+
 def test_kernel_cli_rejects_duplicate_keys():
     with pytest.raises(TypeError, match='Duplicate.*pkg.Norm'):
         parse_sft_configs(['--model', 'm', '--dataset', 'd', '--kernels', '{"pkg.Norm":"a:b","pkg.Norm":"c:d"}'])
@@ -29,7 +42,6 @@ def test_kernel_worker_kwargs(monkeypatch, tmp_path):
     def capture(**kwargs):
         return kwargs
 
-    capture.supports_kernels_dict = True
     monkeypatch.setattr('swift.dev.model.TransformersModel', capture)
     path = tmp_path / 'kernels.yaml'
     path.write_text('pkg.Layer.forward: worker_only:replacement')

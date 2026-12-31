@@ -139,9 +139,13 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - Note: the available implementations depend on the model and the hardware.
 - vit_attn_impl: attention implementation of the vision tower of a multimodal model. It can differ from the language tower. Default: None.
 - 🔥experts_impl: expert implementation type of an MoE model. Options are `grouped_mm`, `batched_mm`, `eager`. Default: None.
-- kernels: Accepts either a list of op names or a target mapping. Pass `--kernels rms_norm swiglu`, inline YAML/JSON or a file such as `--kernels kernels.yaml`. Supported for local and Ray Transformers training, excluding Megatron, Unsloth and embedding. The driver reads files and the worker installs kernels before optimizer construction. Separate reference, teacher and scalar reward models use the same configuration.
-  - A list selects ops from the default table with their existing backend priorities. With `--use_liger_kernel`, the worker installs defaults filtered by `liger_kernel_config` first, then the named ops.
-  - A mapping replaces only the specified dotted targets. With `--use_liger_kernel`, explicit targets override or extend the filtered defaults. Example mapping file below.
+- kernels: Pass `--kernels default`, operator names, or a target mapping. Local and Ray Transformers training support this option. Megatron, Unsloth and embedding models do not. The driver reads files and the worker installs kernels before optimizer construction.
+  - `--kernels default` replaces `--enable_kernel` and selects the full default table, including NPU entries. It takes precedence over Liger's layer filters.
+  - `--kernels rms_norm swiglu` selects those operators with the default backend priorities. With Liger enabled, explicit selections override the corresponding Liger entries.
+  - A dictionary alone replaces only the specified targets. Pass inline YAML/JSON or a file such as `--kernels kernels.yaml`. Dictionary arguments also accept YAML files and reject duplicate keys in JSON and YAML.
+  - Frozen Transformers reference, teacher and scalar reward models inherit the policy's kernel options, including Liger settings across model families. This can change teacher logits or reward scores. Only matching targets apply. Sampler configuration is independent.
+
+  Example mapping file below.
 
   ```yaml
   transformers.models.qwen3.modeling_qwen3.Qwen3RMSNorm:
@@ -387,7 +391,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - seed: global random seed. Default: 42.
   - Note: does not affect `data_seed`, which controls the dataset shuffle, and vice versa.
 - full_determinism: make training results reproducible. Lowers performance. Default: False.
-- use_liger_kernel: Enable the default kernels with `liger_kernel_config` and fused loss settings. Defaults may prefer NPU. Set `backends: [liger]` for a target in `--kernels` to try only Liger.
+- use_liger_kernel: Select only Liger implementations from the default table, filtered by `liger_kernel_config`. Unavailable Liger kernels leave the original layer intact. Existing fused loss switches still apply.
   - Note: liger_kernel does not support device_map and only supports `task_type='causal_lm'`.
 - neftune_noise_alpha: noise coefficient of neftune. Default: 0. It can usually be set to 5, 10, or 15.
 - dp_balance: [v5] whether to reorder the batch after rollout and the forwards of ref/teacher/old-logps, so that the load is balanced across DP ranks (online RL, distillation, RFT). Default: True.

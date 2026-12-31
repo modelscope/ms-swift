@@ -1389,10 +1389,12 @@ def _build_transformers_model(
         if model_config.init_strategy is not None:
             kwargs['init_strategy'] = model_config.init_strategy
         _set_load_kwarg(kwargs, 'kernels', model_config.kernels)
-        if isinstance(kwargs.get('kernels'), dict) and not getattr(TransformersModel, 'supports_kernels_dict', False):
-            raise RuntimeError('--kernels mappings require a newer twinkle-kit. Upgrade twinkle-kit on the driver '
-                               'and workers.')
         _merge_liger_options(kwargs, train_config)
+        kernels = kwargs.get('kernels')
+        if isinstance(kernels, dict) or kernels in ('default', ['default']) or kwargs.get('use_liger_kernel'):
+            from twinkle import kernel
+            if not hasattr(kernel, 'build_kernel_mapping'):
+                raise RuntimeError('Upgrade twinkle-kit on the driver and workers for unified kernel selection.')
         model = TransformersModel(**kwargs)
 
     # No post-hoc model.model.gradient_checkpointing_disable(): the ctor kwarg already honors it, and

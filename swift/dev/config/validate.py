@@ -2043,15 +2043,15 @@ def _check_kernels(model_config: 'ModelConfig', distributed_config: 'Distributed
         raise ValueError('--kernels conflicts with model_kwargs.kernels.')
     if kernels is None:
         return
-    if not isinstance(kernels, (list, dict)) or not all(isinstance(key, str) for key in kernels):
-        raise ValueError('--kernels expects a list of op names or a mapping of dotted targets.')
+    if kernels != 'default' and (not isinstance(kernels, (list, dict)) or not all(isinstance(k, str) for k in kernels)):
+        raise ValueError("--kernels expects 'default', a list of op names or a mapping of dotted targets.")
     if not kernels:
         return
     if is_megatron:
         raise ValueError('--kernels is not supported on the Megatron backend.')
     if distributed_config.backend == 'unsloth' or model_config.task_type == 'embedding':
         raise ValueError('--kernels is not supported on this build branch (unsloth or embedding).')
-    if isinstance(kernels, list):
+    if isinstance(kernels, list) and kernels != ['default']:
         from twinkle.kernel import select_kernel_ops
         select_kernel_ops(kernels)
 

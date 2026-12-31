@@ -139,9 +139,13 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - 注意：可用实现取决于模型和硬件。
 - vit_attn_impl: 多模态模型视觉塔的 attention 实现，可与语言塔不同。默认为 None。
 - 🔥experts_impl: MoE 模型的专家实现类型，可选为 `grouped_mm`，`batched_mm`，`eager`。默认为 None。
-- kernels: 支持算子名列表或目标映射，二选一。可直接传 `--kernels rms_norm swiglu`，也可传内联 YAML/JSON 或文件（如 `--kernels kernels.yaml`）。适用于本地或 Ray 的 Transformers 训练，不支持 Megatron、Unsloth 和 embedding。driver 读取文件，worker 在创建优化器前安装。参考模型、教师模型和标量奖励模型沿用相同配置。
-  - 列表按名称筛选默认表，沿用各目标的后端优先级。若同时开启 `--use_liger_kernel`，先应用经过 `liger_kernel_config` 过滤的默认表，再安装列表中的算子。
-  - 字典以目标点路径为键，单独使用时只替换列出的目标。若同时开启 `--use_liger_kernel`，显式目标覆盖或补充过滤后的默认表。以下为映射文件示例。
+- kernels: 支持 `--kernels default`、算子名列表或目标映射。适用于本地或 Ray 的 Transformers 训练，不支持 Megatron、Unsloth 和 embedding。driver 读取文件，worker 在创建优化器前安装。
+  - `--kernels default` 替代 `--enable_kernel`，启用含 NPU 算子的完整默认表，优先于 Liger 的层算子过滤设置。
+  - `--kernels rms_norm swiglu` 选择指定算子，沿用默认后端优先级。和 Liger 同用时，显式指定的目标优先。
+  - 单独传字典时只替换指定目标。可传内联 YAML/JSON 或文件（如 `--kernels kernels.yaml`）。字典参数也支持 YAML 文件，并检查 JSON 和 YAML 中的重复键。
+  - 冻结的 Transformers 参考模型、教师模型和标量奖励模型沿用策略模型的算子配置，包括跨架构的 Liger 设置。只对匹配目标生效，可能改变教师 logits 和奖励分数。采样引擎单独配置。
+
+  映射文件示例如下。
 
   ```yaml
   transformers.models.qwen3.modeling_qwen3.Qwen3RMSNorm:
@@ -387,7 +391,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - seed: 全局随机种子。默认为 42。
   - 注意：与控制数据集随机的 `data_seed` 互不影响。
 - full_determinism: 确保训练结果可复现，会降低性能。默认为 False。
-- use_liger_kernel: 启用默认算子表，保留 `liger_kernel_config` 和融合损失设置。默认表可能优先选 NPU。若只尝试 Liger，在 `--kernels` 对应目标下设置 `backends: [liger]`。
+- use_liger_kernel: 只启用默认表中的 Liger 实现，可用 `liger_kernel_config` 过滤。Liger 不可用时保留原层实现。融合损失开关仍然有效。
   - 注意：liger_kernel 不支持 device_map，只支持 `task_type='causal_lm'`。
 - neftune_noise_alpha: neftune 的噪声系数。默认为 0，通常可设置为 5，10，15。
 - dp_balance: [v5] 是否重排 rollout 后的 batch 以及 ref/teacher/old-logps 的前向，使各 DP rank 负载均衡（在线 RL，蒸馏，RFT）。默认为 True。
