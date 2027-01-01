@@ -31,7 +31,8 @@ class SafeMediaPath:
             if not allowed_dir:
                 continue
             allowed_dir = os.path.realpath(os.path.expanduser(allowed_dir))
-            if real_path == allowed_dir or real_path.startswith(allowed_dir + os.sep):
+            prefix = allowed_dir if allowed_dir.endswith(os.sep) else allowed_dir + os.sep
+            if real_path == allowed_dir or real_path.startswith(prefix):
                 return path
         raise ValueError(f'Refusing to read the media file {path!r}: it is outside the directories listed in '
                          'the `SWIFT_MEDIA_ALLOWED_DIRS` environment variable.')
