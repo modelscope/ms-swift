@@ -1399,10 +1399,13 @@ def _run_qwen3_5_gated_delta_net_sequence_parallel_forward(
                 f'linear_num_key_heads ({mod.num_k_heads}) and linear_num_value_heads ({mod.num_v_heads}).')
         local_num_k_heads = mod.num_k_heads // sp_world_size
         local_num_v_heads = mod.num_v_heads // sp_world_size
-        # Pack each destination's Q/K/V channels as one head, in convolution order.
+        # Pack Q/K/V directly in send order [destination, batch, local sequence, local channels].
         widths = (mod.key_dim, mod.key_dim, mod.value_dim)
-        mixed_qkv = torch.cat([x.unflatten(-1, (sp_world_size, -1)) for x in mixed_qkv.split(widths, dim=-1)], dim=-1)
-        mixed_qkv = seq_to_head_shard(mixed_qkv).squeeze(2)
+        mixed_qkv = torch.cat(
+            [x.unflatten(-1, (sp_world_size, -1)).movedim(-2, 0) for x in mixed_qkv.split(widths, dim=-1)], dim=-1)
+        # Singleton batch and sequence axes let Ulysses exchange each block as one head without another transpose copy.
+        mixed_qkv = seq_to_head_shard(mixed_qkv.reshape(1, 1, sp_world_size, -1)).view_as(mixed_qkv)
+        mixed_qkv = mixed_qkv.transpose(0, 1).contiguous().flatten(1, 2)
         # Pack compatible gates along the batch axis so both gates and their gradients stay contiguous.
         if b.dtype == a.dtype and b.requires_grad == a.requires_grad:
             gates = seq_to_head_shard(torch.cat((b, a), dim=0).unsqueeze(-1))
