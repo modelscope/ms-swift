@@ -71,6 +71,8 @@ class PerfMetricsLogCallback(TrainerCallback):
         self.elapsed += time.time() - self.step_start_time
 
     def on_log(self, args: 'TrainingArguments', state: TrainerState, control: TrainerControl, logs=None, **kwargs):
+        if logs is None or self.elapsed <= 0 or not self.max_tflops:
+            return
         total_flos = getattr(state, 'total_flos', 0)
         actual_flops = total_flos / self.elapsed
         theoretical_max_flops = self.max_tflops * 1e12
