@@ -159,6 +159,8 @@ def download_ms_file(url: str, local_path: str, cookies=None) -> None:
         cookies = ModelScopeConfig.get_cookies()
     with requests.get(url, cookies=cookies, stream=True) as resp:
         resp.raise_for_status()
+        parent_dir = os.path.dirname(os.path.abspath(local_path))
+        os.makedirs(parent_dir, exist_ok=True)
         total_size = int(resp.headers.get('content-length', 0))
         with open(local_path, 'wb') as f, tqdm(
                 total=total_size, unit='B', unit_scale=True, unit_divisor=1024,

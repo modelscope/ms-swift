@@ -41,6 +41,18 @@ class TestHubUtils(unittest.TestCase):
         response.raise_for_status.assert_called_once_with()
         response.__exit__.assert_called_once()
 
+    @patch('swift.utils.hub_utils.ModelScopeConfig.get_cookies', return_value={'session': 'test'})
+    @patch('swift.utils.hub_utils.requests.get')
+    def test_download_ms_file_creates_parent_dirs(self, mock_get, mock_cookies):
+        response = self._mock_response([b'nested content'])
+        mock_get.return_value = response
+        local_path = os.path.join(self.tmp_dir, 'sub', 'dir', 'artifact.bin')
+
+        download_ms_file('https://example.com/artifact.bin', local_path)
+
+        with open(local_path, 'rb') as f:
+            self.assertEqual(f.read(), b'nested content')
+
     @patch('swift.utils.hub_utils.requests.get')
     @patch('swift.utils.hub_utils.get_cache_dir')
     def test_download_file_closes_response(self, mock_cache_dir, mock_get):
