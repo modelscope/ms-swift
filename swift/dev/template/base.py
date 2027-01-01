@@ -40,6 +40,7 @@ from twinkle.template.contract.output import _reasoning_is_open, split_reasoning
 from twinkle.utils import to_device
 from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple, Union
 
+from swift._visual_embeddings import merge_visual_embeddings
 from .constant import TemplateCapability
 from .conventions import NO_SHIFT_TASK_TYPES
 from .inputs import (SampleInput, StdTemplateInputs, TemplateInputs, kto_sample_from_row, normalize_sample,
@@ -3641,29 +3642,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
             mixed_embeds = visual(pixel_values_mixed, grid_thw=grid_thw)
             if hasattr(mixed_embeds, 'pooler_output'):
                 mixed_embeds = mixed_embeds.pooler_output
-            if pixel_values is None:
-                image_embeds = None
-                video_embeds = mixed_embeds
-            elif pixel_values_videos is None:
-                image_embeds = mixed_embeds
-                video_embeds = None
-            else:
-                merge_length = processor.image_processor.merge_size**2
-                image_tokens = (image_grid_thw.prod(dim=-1) // merge_length).sum()
-                image_embeds = mixed_embeds[:image_tokens]
-                video_embeds = mixed_embeds[image_tokens:]
-
-            if image_embeds is not None:
-                image_mask = (input_ids == config.image_token_id).unsqueeze(-1).expand_as(inputs_embeds)
-                image_embeds = image_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
-                image_mask = image_mask.to(inputs_embeds.device)
-                inputs_embeds = inputs_embeds.masked_scatter(image_mask, image_embeds)
-
-            if video_embeds is not None:
-                video_mask = (input_ids == config.video_token_id).unsqueeze(-1).expand_as(inputs_embeds)
-                video_embeds = video_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
-                video_mask = video_mask.to(inputs_embeds.device)
-                inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
+            inputs_embeds = merge_visual_embeddings(inputs_embeds, mixed_embeds, inputs, processor, config)
         return inputs_embeds
 
     @staticmethod

@@ -6,6 +6,7 @@ import copy
 import numpy as np
 import pytest
 import torch
+from types import SimpleNamespace
 
 VL_MODEL = 'Qwen/Qwen2.5-VL-3B-Instruct'
 _ENGINE_MODE_CASES = {
@@ -54,6 +55,51 @@ def vl():
     legacy = get_template(proc, template_type='qwen2_5_vl', max_length=1024)
     legacy.set_mode('train')
     return dev, legacy
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_vl_merge_uses_token_masks_and_preserves_gradients(legacy):
+    if legacy:
+        from swift.template.base import Template
+    else:
+        from swift.dev.template.base import Template
+
+    class Visual:
+        dtype = torch.float32
+
+        def __call__(self, pixels, grid_thw):
+            return pixels.mean(dim=1)
+
+    ids = torch.tensor([[8, 0, 7], [7, 8, 0]])
+    text = torch.arange(18.).view(2, 3, 3).requires_grad_()
+    pixels = torch.arange(84.).view(7, 4, 3).requires_grad_()
+    inputs = {
+        'input_ids': ids,
+        'pixel_values': pixels[:3],
+        'image_grid_thw': torch.tensor([[1, 2, 6]]),
+        'pixel_values_videos': pixels[3:],
+        'video_grid_thw': torch.tensor([[2, 2, 4]]),
+    }
+    processor = SimpleNamespace(image_processor=SimpleNamespace(merge_size=2))
+    config = SimpleNamespace(image_token_id=7, video_token_id=8)
+
+    def pack(tensor):
+        if tensor.dtype == torch.bool:
+            assert tensor.numel() <= ids.numel()
+        return tensor.detach()
+
+    with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
+        actual = Template._get_inputs_embeds_hf(text, inputs, Visual(), processor, config)
+    # Video comes first in the prompt. Truncation leaves unused rows in both modalities.
+    rows = pixels.mean(dim=1)
+    expected = torch.stack([rows[3], text[0, 1], rows[0], rows[1], rows[4], text[1, 2]]).view_as(text)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    grad = torch.arange(1., 19.).view_as(text)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, (text, pixels), grad),
+        torch.autograd.grad(expected, (text, pixels), grad),
+        rtol=0,
+        atol=0)
 
 
 def test_vl_train_encode_matches_legacy_bit_exact(vl):
