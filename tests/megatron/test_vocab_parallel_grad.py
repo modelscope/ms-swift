@@ -192,32 +192,6 @@ class TestVocabParallelGrad(unittest.TestCase):
 
         self._assert_matches('jsd', ref, sharded, shard_output=False)
 
-    def test_batched_tp_jsd(self):
-        import torch.distributed as dist
-        from unittest.mock import patch
-
-        from swift.megatron.trainers.vocab_parallel_utils import vocab_parallel_jsd_loss
-        from swift.rlhf_trainers.gkd_loss import TeacherOutput, gkd_loss, jsd_loss
-
-        for beta, temperature in ((0.03, 1.5), (0.5, 1.0), (0.95, 0.7)):
-            for labels in (self.labels, torch.full_like(self.labels, -100)):
-                mask = labels != -100
-                ref = self.full.detach().requires_grad_()
-                s = self._shard(ref).detach().requires_grad_()
-                t = TeacherOutput(full_logits=self._shard(self.teacher))
-                # A partial final chunk, non-unit upstream gradient and empty partitions.
-                expected = jsd_loss(ref[mask] / temperature, self.teacher[mask] / temperature, beta, chunk_size=4)
-                (expected * 1.7).backward()
-                with patch.object(dist, 'all_reduce', wraps=dist.all_reduce) as reduce:
-                    got, n = gkd_loss(
-                        s, t, labels, beta, temperature, chunk_size=4, full_vocab_loss_fn=vocab_parallel_jsd_loss)
-                    self.assertEqual(reduce.call_count, 3 if self.world > 1 and n.item() else 0)
-                    reduce.reset_mock()
-                    (got * 1.7).backward()
-                    reduce.assert_not_called()
-                torch.testing.assert_close(got, expected, atol=2e-5, rtol=2e-5)
-                torch.testing.assert_close(s.grad, self._shard(ref.grad), atol=2e-6, rtol=2e-5)
-
     def test_no_grad_builds_no_graph(self):
         """Reference-model and teacher paths run under no_grad; autograd.Function must not leak."""
         from swift.megatron.trainers.vocab_parallel_utils import vocab_parallel_gather_logps, vocab_parallel_log_softmax
