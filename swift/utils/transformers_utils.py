@@ -41,9 +41,10 @@ def get_model_parameter_info(model: nn.Module, name: Optional[str] = None) -> st
     n_params /= 1e6
     n_grads /= 1e6
     n_buffers /= 1e6
+    trainable_pct = 100 * n_grads / n_params if n_params else 0.
     s = (f'{name}: '
          f'{n_params:.4f}M Params ({n_grads:.4f}M Trainable '
-         f'[{100 * n_grads / n_params:.4f}%]), '
+         f'[{trainable_pct:.4f}%]), '
          f'{n_buffers:.4f}M Buffers.')
     return s
 
