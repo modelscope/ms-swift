@@ -334,12 +334,13 @@ def get_last_valid_indices(attention_mask: torch.Tensor) -> torch.Tensor:
 
     # Flip the mask horizontally to bring the last elements to the front.
     # `argmax` will then find the index of the first '1', which corresponds to the last valid token.
-    last_valid_indices = torch.fliplr(attention_mask).argmax(dim=1)
+    flipped = torch.fliplr(attention_mask)
+    last_valid_indices = flipped.argmax(dim=1)
 
     # Convert the index from the right-to-left frame to the original left-to-right frame.
     indices = seq_len - 1 - last_valid_indices
-
-    return indices
+    # argmax returns 0 on an all-padding row, which would otherwise point at a padding token.
+    return torch.where(flipped.any(dim=1), indices, torch.full_like(indices, -1))
 
 
 class Serializer:
