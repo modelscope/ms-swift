@@ -1,7 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import sys
+import types
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from swift.infer_engine import InferRequest
 from swift.rewards.prm import ClientPRM, QwenMaxPRM
@@ -34,8 +36,10 @@ class TestPRMRewardParsing(unittest.TestCase):
 
     def test_qwen_max_prm_uses_robust_parsing(self):
         contents = ['Thinking Reward: uncertain\n**Reward: 0.75**', 'Reward: 0.8\nExplanation follows', None]
-        with patch('openai.OpenAI') as mock_openai:
-            mock_openai.return_value.chat.completions.create.side_effect = [_completion(c) for c in contents]
+        fake_openai = types.ModuleType('openai')
+        fake_openai.OpenAI = MagicMock()
+        fake_openai.OpenAI.return_value.chat.completions.create.side_effect = [_completion(c) for c in contents]
+        with patch.dict(sys.modules, {'openai': fake_openai}):
             prm = QwenMaxPRM()
             requests = [
                 InferRequest(messages=[{
