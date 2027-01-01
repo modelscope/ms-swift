@@ -180,29 +180,40 @@ class Gemma4AgentTemplate(BaseAgentTemplate):
         return assistant_content, res
 
     @classmethod
-    def _gemma_to_json(cls, s: str) -> str:
-        # `<|"|>` -> `"`; bare keys preceded by `{` or `,` get JSON-quoted.
-        s = s.replace(QUOTE, '"')
-        s = re.sub(r'(?<=[\{,])([A-Za-z_][\w\-]*)(?=:)', r'"\1"', s)
-        return s
+    def _gemma_to_json(cls, s: str) -> Optional[str]:
+        # String values sit between `<|"|>` delimiters unescaped; JSON-encode odd segments
+        # and quote bare object keys only in structural segments outside string values.
+        parts = s.split(QUOTE)
+        if len(parts) % 2 == 0:
+            return None
+        for i, part in enumerate(parts):
+            if i % 2 == 1:
+                parts[i] = json.dumps(part, ensure_ascii=False)
+            else:
+                parts[i] = re.sub(r'([\{,]\s*)([A-Za-z0-9_.\-]+)(\s*:)', r'\1"\2"\3', part)
+        return ''.join(parts)
 
     @classmethod
-    def _parse_arguments(cls, args_body: str) -> Dict[str, Any]:
+    def _parse_arguments(cls, args_body: str) -> Optional[Dict[str, Any]]:
         json_str = cls._gemma_to_json('{' + args_body + '}')
+        if json_str is None:
+            return None
         try:
             parsed = json.loads(json_str)
             if isinstance(parsed, dict):
                 return parsed
         except json.JSONDecodeError:
             pass
-        return {}
+        return None
 
     def get_toolcall(self, response: str) -> List[Function]:
-        pattern = re.compile(r'<\|tool_call>call:([^\{]+)\{(.*?)\}<tool_call\|>', re.DOTALL)
+        pattern = re.compile(r'<\|tool_call>call:([^\{<]+)\{(.*?)\}<tool_call\|>', re.DOTALL)
         functions: List[Function] = []
         for match in pattern.finditer(response):
             name = match.group(1).strip()
             arguments = self._parse_arguments(match.group(2))
+            if arguments is None:
+                continue
             functions.append(Function(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
         if not functions:
             return super().get_toolcall(response)
