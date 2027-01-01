@@ -34,7 +34,9 @@ def deserialize_ndarray(value):
         return None
     if isinstance(value, dict) and value.get('__ndarray__'):
         data = base64.b64decode(value['data'])
-        return np.frombuffer(data, dtype=value['dtype']).reshape(value['shape'])
+        # np.frombuffer returns a read-only view over the bytes buffer; copy so callers can
+        # mutate the deserialized array (e.g. in-place normalization) like a normal ndarray.
+        return np.frombuffer(data, dtype=value['dtype']).reshape(value['shape']).copy()
     return value
 
 
