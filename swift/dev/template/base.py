@@ -1012,7 +1012,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
         # Only serving engines re-expand media placeholders, so only they need the
         # one-placeholder-per-image prompt; transformers consumes the expanded feature ids.
         if backend != 'transformers' and feature_has_media(feature):
-            self._check_engine_placeholders(engine_input_ids(feature), media)
+            self._check_engine_placeholders(
+                engine_input_ids(feature), media, mm_processor_kwargs=feature.get('mm_processor_kwargs'))
         if backend == 'vllm' and media.videos and feature.get('mm_processor_kwargs'):
             # The rollout hands vLLM the original videos to process itself: drop the processor
             # flags describing the template's own pre-processing of them.
@@ -1211,15 +1212,38 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     break
         return ids
 
-    def _check_engine_placeholders(self, engine_ids: List[int], media: MediaBundle) -> None:
-        """Verify the ENGINE encoding left one image placeholder per image; videos may legitimately split."""
-        token = self._media_token_ids().get('image')
-        if token is None or media.videos:
-            return
-        found = engine_ids.count(token)
-        if found != len(media.images):
-            raise ValueError(f'{type(self).__name__}: engine prompt holds {found} image placeholder(s) for '
-                             f'{len(media.images)} image(s); the expanded media cannot be collapsed faithfully.')
+    def _expected_engine_audio_placeholders(self,
+                                            media: MediaBundle,
+                                            mm_processor_kwargs: Optional[Dict[str, Any]] = None) -> int:
+        del mm_processor_kwargs
+        return len(media.audios)
+
+    def _check_engine_placeholders(self,
+                                   engine_ids: List[int],
+                                   media: MediaBundle,
+                                   *,
+                                   mm_processor_kwargs: Optional[Dict[str, Any]] = None) -> None:
+        """Verify the ENGINE encoding left one placeholder per media item the engine expands; videos may
+        legitimately split."""
+        ids = self._media_token_ids()
+        if not media.videos:
+            token = ids.get('image')
+            if token is not None:
+                found = engine_ids.count(token)
+                if found != len(media.images):
+                    raise ValueError(
+                        f'{type(self).__name__}: engine prompt holds {found} image placeholder(s) for '
+                        f'{len(media.images)} image(s); the expanded media cannot be collapsed faithfully.')
+        token = ids.get('audio')
+        if token is not None and media.audios:
+            expected = self._expected_engine_audio_placeholders(media, mm_processor_kwargs)
+            if expected < 0:
+                raise ValueError(f'{type(self).__name__}: negative audio placeholder expectation ({expected}) '
+                                 f'for {len(media.audios)} audio(s) and {len(media.videos)} video(s).')
+            found = engine_ids.count(token)
+            if found != expected:
+                raise ValueError(f'{type(self).__name__}: engine prompt holds {found} audio placeholder(s) for '
+                                 f'{expected} audio(s); the expanded media cannot be collapsed faithfully.')
 
     def preprocess_image(self, image):
         image = self._load_image(image, True)
@@ -1534,6 +1558,29 @@ class Template(ProcessorMixin, TwinkleTemplate):
             start += int(count)
         logprobs = [None] * len(preds)
         return preds, logprobs
+
+    def decision_reward(self, record: List[Dict[str, Any]]) -> Optional[float]:
+        """One decision record's option distribution -> one reward score (the reward-model path only).
+
+        ``record`` is one row of :meth:`decode_decision`'s ``preds``: a single question's
+        ``[{'index': argmax option, 'probs': masked softmax}]``. ``decode_decision`` keeps its
+        ``(preds, logprobs)`` contract for run_infer's metric path; folding a distribution into a
+        reward is a SEPARATE, model-specific convention -- which option's probability to read, or an
+        expectation over the option values -- so it lives here rather than changing that contract.
+
+        A decision reward model's template must override this AND build the question record from the
+        scored row (override ``_preprocess_inputs`` to fill ``kinds`` / ``questions`` / ``options``;
+        the decision templates read those, not the conversation). Return ``None`` when the record
+        carries no score: it is recorded as ``nan`` and skipped by the nan-aware reward fold, rather
+        than ranked as a genuinely bad candidate.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} does not define a decision reward readout. A decision reward model needs a '
+            'custom template that (1) builds the question record from the scored row -- override '
+            '`_preprocess_inputs` to fill `kinds` / `questions` / `options`, which the decision templates read '
+            'instead of the conversation -- and (2) overrides `decision_reward(record)` to fold one question\'s '
+            'option probabilities into a score on the scale this head was trained on. Register it with '
+            '`register_template` and select it with --orm_template / --prm_template.')
 
     def _decode_takes_spaces_kwarg(self) -> bool:
         """Whether this tokenizer's ``decode`` accepts HF's ``spaces_between_special_tokens``.

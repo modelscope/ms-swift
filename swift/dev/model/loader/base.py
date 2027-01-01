@@ -10,7 +10,7 @@ import re
 import torch
 from dataclasses import dataclass, field
 from transformers import AutoConfig, AutoProcessor, AutoTokenizer, PretrainedConfig, PreTrainedModel
-from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, Union
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple, Type, Union
 
 from swift.dev.utils import get_logger
 from swift.dev.utils.tags import validate_tags
@@ -636,6 +636,10 @@ class ModelLoader:
     # ``module:attr`` worker-startup hooks: the process-local Auto* registrations build_config performs on the
     # driver, run once in every worker before the pickled config is deserialised (published before Ray starts).
     worker_setup_hooks: Sequence[str] = ()
+    # Checkpoint architecture -> (vLLM architecture, model_type) for an isomorphic implementation,
+    # consulted by build_sampler only when the installed vLLM does not register the checkpoint's own
+    # architecture. Family knowledge lives here; the builder carries no model-specific routing.
+    vllm_arch_aliases: Mapping[str, Tuple[str, str]] = {}
 
     # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
     # Each may be an ordered spec sequence: the first that resolves wins (see `_import_candidates`).
@@ -1105,24 +1109,17 @@ class ModelLoader:
                 generation_config.top_k = 50
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        from twinkle.patch.awq import apply_awq_compat
+        from twinkle.patch.quantization import apply_awq_compat, apply_fp8_compat
 
-        from swift.dev.builder.model import _patch_tp_plan
+        from swift.dev.builder.model import _hub_kernels_load_kwargs, _patch_tp_plan
 
+        # Both compat patches gate on the checkpoint config's quant_method (the authoritative source the
+        # quantizers themselves read), so model_info.quant_method being unset at build time is irrelevant.
         apply_awq_compat(config)
+        apply_fp8_compat(config)
         self._apply_trust_remote_code(kwargs)
         self.compat_meta_model(config, model_dir)
-        import transformers
-        from packaging.version import Version
-        if Version(transformers.__version__) >= Version('5.25'):
-            try:
-                from modelscope_hub.kernels import patch_kernels_hub
-                patch_kernels_hub()
-                import kernels._internals.hf_hub as kernels_hf_hub
-                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
-                    kwargs['use_kernels'] = False
-            except (ImportError, AttributeError):
-                kwargs['use_kernels'] = False
+        kwargs.update(_hub_kernels_load_kwargs())
         # Map the sampler engine's raw experts_impl to from_pretrained's experts_implementation; the
         # training builder pre-maps it, so its experts_implementation kwarg passes through untouched.
         experts_impl = kwargs.pop('experts_impl', None)

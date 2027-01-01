@@ -410,8 +410,12 @@ def _sampler_engine_args(
         if backend == 'vllm':
             # A multimodal-family seq_cls checkpoint must load vLLM's multimodal architecture, not the
             # text backbone its suffix normalization would pick (weight names model.language_model.*).
-            from swift.dev.builder.sampler import _route_multimodal_seq_cls
+            from swift.dev.builder.sampler import _route_multimodal_seq_cls, _route_vllm_arch_alias
             _route_multimodal_seq_cls(model_config, model_config.task_type or 'causal_lm', resolved)
+            # Deploy builds its sampler here, not through build_sampler, so the family's isomorphic
+            # architecture declaration needs applying here too; without it vLLM silently serves a
+            # checkpoint it does not register through its generic Transformers wrapper.
+            _route_vllm_arch_alias(model_config, loader, resolved)
     return resolved
 
 

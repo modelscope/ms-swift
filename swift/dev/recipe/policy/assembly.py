@@ -37,7 +37,8 @@ def _uses_reference(rl: RLConfig) -> bool:
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
-    from swift.dev.reward.scorer import split_channel
+    from swift.dev.config import RolloutConfig
+    from swift.dev.reward.scorer import channel_slot_groups
 
     rl, reward = configs.rl, configs.reward
     assert rl is not None and reward is not None
@@ -50,10 +51,29 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         parallel_spec = reference_parallel_spec(configs)
         requests.append((REF_GROUP, parallel_spec))
     requests.extend(teacher_group_requests(configs))
-    requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
-    # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
-    for index in range(len(split_channel(list(reward.prm))[1])):
-        requests.append((f'prm_{index}', reward.prm_parallel_spec))
+    # One engine group per base id that keeps weights resident (a base's adapters merge into one
+    # multi-tenant engine); the group order matches resolve_reward_scorers, so reward_<i>/prm_<i> name
+    # the same engine in both places. A reuse judge / an api endpoint loads no weights and gets none.
+    sampler_model = configs.model.portable_model_id
+    backend = (configs.rollout or RolloutConfig()).rollout_sampler
+    for i, (_base, spec) in enumerate(
+            channel_slot_groups(
+                reward.orm,
+                reward.orm_adapters,
+                reward.orm_parallel_spec,
+                sampler_model=sampler_model,
+                backend=backend,
+                task_types=reward.orm_task_type)):
+        requests.append((f'reward_{i}', spec))
+    for i, (_base, spec) in enumerate(
+            channel_slot_groups(
+                reward.prm,
+                reward.prm_adapters,
+                reward.prm_parallel_spec,
+                sampler_model=sampler_model,
+                backend=backend,
+                task_types=reward.prm_task_type)):
+        requests.append((f'prm_{i}', spec))
     return requests
 
 
@@ -161,16 +181,6 @@ def build_critic(configs: RecipeConfigs,
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
-        # The per-axis knobs still describe the policy; other readers (processor padding width,
-        # DeepSpeed batch size) consult them, so spell the critic's layout there too.
-        from twinkle import DeviceMesh
-
-        axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
-        value_dist.tensor_model_parallel_size = axes.get('tp_size', 1)
-        value_dist.pipeline_model_parallel_size = axes.get('pp_size', 1)
-        value_dist.context_parallel_size = axes.get('cp_size', 1)
-        value_dist.expert_model_parallel_size = axes.get('ep_size', 1)
-        value_dist.sequence_parallel = bool(axes.get('sequence_parallel', False))
         if has_adapter(configs.tuner) and configs.tuner.tuner == 'lora':
             value_tuner = configs.tuner
         # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
@@ -238,6 +248,7 @@ def build_policy_objects(
     from swift.dev.builder.teacher import build_teacher_cluster
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.reward.prm import build_prm_segment
+    from swift.dev.reward.scorer import reuse_judge_adapters
     from swift.dev.utils.scoring import PrivilegedView
 
     rl, rollout_config, reward = configs.rl, configs.rollout, configs.reward
@@ -291,6 +302,7 @@ def build_policy_objects(
         distributed_config=configs.distributed,
         template_config=configs.template,
         tuner_config=configs.tuner,
+        adapters=reuse_judge_adapters(reward, configs.model, rollout_config.rollout_sampler),
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(
@@ -313,13 +325,12 @@ def build_policy_objects(
     orm_scorers, orm_names = resolve_reward_scorers('orm', **scorer_kwargs)
     scorers = {}
     if rollout_config.sandbox_rewards:
-        # The reward models answer the sandbox over the rollout's endpoint; rules stay with the driver.
-        from swift.dev.reward.scorer import split_channel
-
-        _, model_ids = split_channel(list(reward.orm))
-        scorers = {name: scorer for name, scorer in zip(orm_names, orm_scorers) if name in model_ids}
-        orm_scorers = [scorer for name, scorer in zip(orm_names, orm_scorers) if name not in scorers]
-        orm_names = [name for name in orm_names if name not in scorers]
+        # The named reward models answer the sandbox over the rollout's endpoint; the rest stay
+        # with the driver (validate already checked the names against --orm).
+        served = set(rollout_config.sandbox_rewards)
+        scorers = {name: scorer for name, scorer in zip(orm_names, orm_scorers) if name in served}
+        orm_scorers = [scorer for name, scorer in zip(orm_names, orm_scorers) if name not in served]
+        orm_names = [name for name in orm_names if name not in served]
     rollout = build_rollout(
         sampler,
         template,

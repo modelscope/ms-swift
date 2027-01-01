@@ -127,9 +127,9 @@ class PluginKind:
 
 #: Modules whose import declares swift's built-in plugin kinds; must be imported BEFORE any user
 #: plugin file so its ``@register`` calls find the kinds declared.
-_BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm', 'swift.dev.builder.sandbox',
-                         'swift.dev.callback', 'swift.dev.builder.optimizer_plugins', 'swift.dev.harness',
-                         'swift.dev.episode_end')
+_BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm', 'swift.dev.reward.parser',
+                         'swift.dev.builder.sandbox', 'swift.dev.callback', 'swift.dev.builder.optimizer_plugins',
+                         'swift.dev.harness', 'swift.dev.episode_end')
 
 
 def _declare_builtin_kinds() -> None:

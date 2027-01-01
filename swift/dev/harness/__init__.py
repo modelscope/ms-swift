@@ -19,6 +19,12 @@ class HarnessPlugin(SwiftPlugin):
     def build(self) -> CliAgent:
         raise NotImplementedError
 
+    def _agent_kwargs(self) -> dict:
+        # RolloutConfig.harness_timeout overrides the CliAgent default episode bound when set.
+        if self.args is not None and getattr(self.args, 'harness_timeout', None) is not None:
+            return {'timeout': self.args.harness_timeout}
+        return {}
+
 
 #: The kind: selected by ``RolloutConfig.harness``.
 harness = PluginRegistry.register_kind('harness', HarnessPlugin, config_field='harness')
@@ -30,7 +36,7 @@ class _Codex(HarnessPlugin):
 
     def build(self) -> CliAgent:
         from twinkle_agentic.harness.codex import CodexAgent
-        return CodexAgent()
+        return CodexAgent(**self._agent_kwargs())
 
 
 @PluginRegistry.register('harness', 'ms_agent')
@@ -38,4 +44,4 @@ class _MSAgent(HarnessPlugin):
 
     def build(self) -> CliAgent:
         from twinkle_agentic.harness.ms_agent import MsAgent
-        return MsAgent()
+        return MsAgent(**self._agent_kwargs())

@@ -79,7 +79,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
 
     # _resolve_model overwrites ModelConfig.model with the local snapshot dir; family matching is
     # by the portable id's basename, so prefer _model_id_or_path when the process kept one.
-    model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    model_ref = model_config.portable_model_id
     info = resolve_model_info(
         model_ref,
         revision=model_config.model_revision,
@@ -222,6 +222,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 with _patch_tp_plan():
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
+                # A use_kernels the user asked for wins over the redirect probe's fallback.
+                for key, value in _hub_kernels_load_kwargs(getattr(model_config, '_use_hf', None)).items():
+                    load_kwargs.setdefault(key, value)
                 with _patch_tp_plan():
                     trust = {} if auto_model_cls is not None else {
                         'trust_remote_code':
@@ -336,6 +339,36 @@ def _forward_experts_impl(load_kwargs: dict, experts_impl) -> None:
             raise ValueError('experts_impl is only supported in "transformers>=5.0.0".')
         return
     _set_load_kwarg(load_kwargs, 'experts_implementation', experts_impl)
+
+
+def _hub_kernels_load_kwargs(use_hf: Optional[bool] = None) -> dict:
+    """Route hub-kernel publisher verification through modelscope, or turn hub kernels off.
+
+    kernels verifies the publisher over the network and raises when that call fails, so an offline
+    host cannot load a kernelized family. Every checkpoint load path needs this, not just the
+    loader's: seq_cls / reranker bases load through the direct Auto* call below.
+
+    Only the ModelScope hub is redirected: with ``--use_hf`` (or ``hf://`` on the model id) the
+    kernels keep their original HuggingFace source, which is what the caller asked for.
+    """
+    import transformers
+    from packaging.version import Version
+
+    from swift.dev.utils import use_hf_hub
+
+    if use_hf if use_hf is not None else use_hf_hub():
+        return {}
+    if Version(transformers.__version__) < Version('5.25'):
+        return {}
+    try:
+        from modelscope_hub.kernels import patch_kernels_hub
+        patch_kernels_hub()
+        import kernels._internals.hf_hub as kernels_hf_hub
+        if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+            return {'use_kernels': False}
+    except (ImportError, AttributeError):
+        return {'use_kernels': False}
+    return {}
 
 
 @contextmanager
@@ -535,7 +568,7 @@ def build_model(
             # load, which the decision task's head-attachment guard rejects.
             from swift.dev.model.loader import match_model_type
 
-            model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
+            model_ref = model_config.portable_model_id
             model_config.model_type = match_model_type(model_ref)
         model_config.model = safe_snapshot_download(model_config.model, revision=model_config.model_revision)
     if distributed_config.is_megatron:
@@ -1370,6 +1403,8 @@ def _build_transformers_model(
         if train_config is not None and train_config.use_liger_kernel:
             kwargs['use_liger_kernel'] = True
             kwargs['liger_kernel_config'] = train_config.liger_kernel_config
+        if train_config is not None and train_config.fused_log_probs:
+            kwargs['fused_log_probs'] = True
         model = TransformersModel(**kwargs)
 
         if model_config.enable_kernel:
@@ -1546,6 +1581,56 @@ def _resolve_deepspeed_config(distributed_config: DistributedConfig) -> Optional
     return config
 
 
+def resolve_mtp_auto(model_config: ModelConfig) -> None:
+    """Settle ``mtp_num_layers='auto'`` from the checkpoint once its directory is local.
+
+    Runs at the model build (never in config processing): the depth is read from the checkpoint, and a
+    served id is only probeable on the backend, so an unresolvable model degrades loudly here instead
+    of downloading or silently dropping MTP. The depth and the weight-sharing flag are resolved
+    together -- a checkpoint may store one physical MTP set for several logical depths -- so both
+    reach the bridge unless the user named them.
+    """
+    if model_config.mtp_num_layers != 'auto':
+        return
+    model_dir = model_config.model
+    num_layers = None
+    shared_weights = None
+    if not model_dir or not os.path.isdir(model_dir):
+        logger.warning(f"mtp_num_layers='auto' needs a resolved local checkpoint directory, but --model is "
+                       f'{model_dir!r} (a served id, or an id the client never resolves). MTP is disabled; '
+                       'pass --mtp_num_layers to set the depth explicitly.')
+    else:
+        from mcore_bridge.model import get_mcore_model_type, get_model_meta, resolve_mtp_config
+        from transformers import AutoConfig
+        try:
+            # None means "keep the family declaration"; passing it through reaches transformers'
+            # interactive confirmation and EOFs in a batch run.
+            hf_config = AutoConfig.from_pretrained(
+                model_dir,
+                trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code)
+            mcore_type = get_mcore_model_type(hf_config.model_type)
+            model_meta = get_model_meta(mcore_type) if mcore_type else None
+            if model_meta is None:
+                logger.warning(f'mtp_num_layers=auto: no mcore model meta for {hf_config.model_type!r}, '
+                               'so MTP depth cannot be detected and no MTP block is built.')
+            else:
+                # None asks the bridge to detect sharing from the checkpoint; only an explicitly
+                # requested value overrides it (the field defaults to None, so unset means detect).
+                requested_shared = (
+                    model_config.mtp_shared_weights
+                    if _field_was_requested(model_config, 'mtp_shared_weights') else None)
+                num_layers, shared_weights = resolve_mtp_config(model_meta, hf_config, model_dir, 'auto',
+                                                                requested_shared)
+        except Exception as exc:  # noqa: BLE001 - checkpoint read is a boundary; degrade loudly, never silently
+            logger.warning(f"mtp_num_layers='auto' could not read the checkpoint at {model_dir!r} ({exc}). "
+                           'MTP is disabled; pass --mtp_num_layers to set the depth explicitly.')
+    model_config.mtp_num_layers = num_layers
+    if shared_weights is not None:
+        model_config.mtp_shared_weights = shared_weights
+    if num_layers is None:
+        model_config.mtp_loss_scaling_factor = None
+
+
 def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> None:
     """Forward the Multi-Token Prediction knobs to the worker-side model.
 
@@ -1553,6 +1638,8 @@ def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
     field (forwarding it into the config is a TypeError). ``mtp_num_layers`` gates the rest; each
     knob is forwarded only when set so unset values keep mcore's own defaults.
     """
+    # 'auto' survives config processing on purpose; the model directory is local by now.
+    resolve_mtp_auto(model_config)
     if model_config.mtp_num_layers is None:
         return
     values = {
@@ -1794,6 +1881,46 @@ def _megatron_model_kwargs(megatron_config: Optional[MegatronConfig], moe_config
     return kwargs
 
 
+def _distributed_model_kwargs(distributed_config: DistributedConfig) -> dict:
+    """ModelParallelConfig/TransformerConfig fields DistributedConfig owns, plus the CP layout.
+
+    The spelling translation stays next to the DeviceMesh translation so a parsed field reaches
+    the worker. Fields set on purpose ride ``_strict_distributed_kwargs`` so an installed bridge
+    lacking one cannot drop it silently.
+    """
+    kwargs = {
+        name: getattr(distributed_config, name)
+        for name in (
+            'recompute_granularity',
+            'recompute_method',
+            'recompute_num_layers',
+            'recompute_modules',
+            'cp_comm_type',
+            'pipeline_model_parallel_layout',
+            'decoder_first_pipeline_num_layers',
+            'decoder_last_pipeline_num_layers',
+            'account_for_embedding_in_pipeline_split',
+            'account_for_loss_in_pipeline_split',
+            'overlap_p2p_comm',
+            'batch_p2p_comm',
+            'tp_comm_overlap',
+        )
+    }
+    kwargs = {name: value for name, value in kwargs.items() if value is not None}
+    # The CP layout reaches the model as the one the processor cuts the batch in; the bridge mirrors
+    # it to the core's layouts and rejects it when the installed core cannot run it.
+    if _field_was_requested(distributed_config, 'cp_partition_mode'):
+        kwargs['cp_partition_mode'] = distributed_config.cp_partition_mode
+    aliases = {
+        'decoder_first_pipeline_num_layers': 'num_layers_in_first_pipeline_stage',
+        'decoder_last_pipeline_num_layers': 'num_layers_in_last_pipeline_stage',
+    }
+    strict = {aliases.get(name, name) for name in kwargs if _field_was_requested(distributed_config, name)}
+    if strict:
+        kwargs['_strict_distributed_kwargs'] = tuple(sorted(strict))
+    return {aliases.get(name, name): value for name, value in kwargs.items()}
+
+
 def _build_megatron_model(
     model_config: ModelConfig,
     distributed_config: DistributedConfig,
@@ -1838,34 +1965,8 @@ def _build_megatron_model(
             _megatron_model_kwargs(megatron_config, moe_config), distributed_config.bridge_backend),
     }
     strict_model_kwargs = set(extra_kwargs.pop('_strict_model_kwargs', ()))
-    # ModelParallelConfig/TransformerConfig fields owned by DistributedConfig; the spelling
-    # translation stays next to the DeviceMesh translation so a parsed field reaches the worker.
-    model_field_aliases = {
-        'decoder_first_pipeline_num_layers': 'num_layers_in_first_pipeline_stage',
-        'decoder_last_pipeline_num_layers': 'num_layers_in_last_pipeline_stage',
-    }
-    model_fields = (
-        'recompute_granularity',
-        'recompute_method',
-        'recompute_num_layers',
-        'recompute_modules',
-        'cp_comm_type',
-        'pipeline_model_parallel_layout',
-        'decoder_first_pipeline_num_layers',
-        'decoder_last_pipeline_num_layers',
-        'account_for_embedding_in_pipeline_split',
-        'account_for_loss_in_pipeline_split',
-        'overlap_p2p_comm',
-        'batch_p2p_comm',
-        'tp_comm_overlap',
-    )
-    for name in model_fields:
-        value = getattr(distributed_config, name)
-        if value is not None:
-            target = model_field_aliases.get(name, name)
-            extra_kwargs[target] = value
-            if _field_was_requested(distributed_config, name):
-                strict_model_kwargs.add(target)
+    extra_kwargs.update(_distributed_model_kwargs(distributed_config))
+    strict_model_kwargs.update(extra_kwargs.pop('_strict_distributed_kwargs', ()))
 
     if train_config is not None:
         if train_config.calculate_per_token_loss is not None:
@@ -1880,6 +1981,8 @@ def _build_megatron_model(
             extra_kwargs['vit_gradient_checkpointing'] = train_config.vit_gradient_checkpointing
             if train_config.vit_gradient_checkpointing_kwargs:
                 extra_kwargs['vit_gradient_checkpointing_kwargs'] = train_config.vit_gradient_checkpointing_kwargs
+        if train_config.fused_log_probs:
+            extra_kwargs['fused_log_probs'] = True
 
     if extra_kwargs.get('recompute_granularity') == 'selective':
         extra_kwargs['recompute_num_layers'] = None

@@ -157,7 +157,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - mtp_freeze: [v5] 将 MTP 头排除出优化器（随导出保留，不产生 Adam 状态，不受 weight decay 影响）。默认为 False。
 - mtp_decoder_input_detach: 在主 hidden states 处截断 MTP 梯度，只训练 MTP 头，策略模型不受影响，RL 更安全。默认为 False。
 - mtp_allow_random_init: 基座模型不含 MTP 权重时，允许随机初始化 MTP 头训练。默认为 False。
-- mtp_shared_weights: MTP 头的输出权重与主输出 embedding 共享。默认为 False。
+- mtp_shared_weights: MTP 头的输出权重与主输出 embedding 共享。默认为 None（自动）：由 bridge 从 checkpoint 检测共享（一套物理 MTP 权重可服务多个逻辑深度）；显式设 true/false 可覆盖该检测。
 - fp4_format: Megatron FP4 训练格式，仅 `e2m1`；需要 Blackwell 与 TransformerEngine>=2.7。默认为 None。
 - fp4_recipe: FP4 缩放方案，仅 `nvfp4`。默认为 `nvfp4`。
 - fp4_param_gather: 参数也以 FP4 存储并以 FP4 all-gather；需要 fp4_format 与分布式优化器。默认为 False。
@@ -275,7 +275,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
   - 注意：LLM 的 `all-linear` 自动寻找除 lm_head 外的 linear；多模态 LLM 默认只在 LLM 上附加，由 `freeze_llm`，`freeze_vit`，`freeze_aligner` 控制。
 - 🔥target_regex: 用正则表达式指定 tuner 附加的模块，传入后 `target_modules` 失效。默认为 None。
 - target_parameters: 要替换为 LoRA 的参数名 list，与 `target_modules` 类似但传入参数名。MoE 层未使用 nn.Linear 时适用，需要 `lora_dropout` 为 0。默认为 None。
-- 🔥modules_to_save: 附加 tuner 后额外参与训练并保存的原模型模块。默认为 `[]`，例如 `--modules_to_save embed_tokens lm_head`，权重保存在 `adapter_model.safetensors` 中。
+- 🔥modules_to_save: 附加 tuner 后额外参与训练并保存的原模型模块。默认为 `[]`，例如 `--modules_to_save embed_tokens lm_head`，权重保存在 `adapter_model.safetensors` 中。`seq_cls`/`reranker` 训练会自动加入分类头名（家族原生头，如 `score`），训好的头以 `modules_to_save` 键随 adapter 保存。`--mode remote` 下显式 `--modules_to_save` 仅接受分类/打分头名；服务端宿主按 `--task_type` 绑定读出头并以同一统一格式保存。
 - 🔥lora_rank: 默认为 `8`。
 - 🔥lora_alpha: 默认为 `32`。
 - lora_dropout: 默认为 `0.05`。
@@ -373,6 +373,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - full_determinism: 确保训练结果可复现，会降低性能。默认为 False。
 - use_liger_kernel: 是否启用 [Liger](https://github.com/linkedin/Liger-Kernel) kernel 加速训练并减少显存。默认为 False。
   - 注意：liger_kernel 不支持 device_map，只支持 `task_type='causal_lm'`。
+- fused_log_probs: [v5] 是否在 transformers / megatron 后端按 token 分块投影直接计算 per-token logps（及 entropy），避免物化 [tokens, vocab/TP] logits 的显存峰值。默认为 False。
+  - 训练 loss 与 ref/old/teacher 打分路径均生效；需要完整 vocab logits 的 loss/功能（score centering、SDAR、GKD、seq_cls/rerank/reward、sampling replay、输出头有 softcap/logits_scaling 等），以及 megatron 的 MTP 训练前向、sequence_parallel、overlap_param_gather、Megatron-FSDP、LoRA 输出层会自动回退到物化 logits 路径。
 - neftune_noise_alpha: neftune 的噪声系数。默认为 0，通常可设置为 5，10，15。
 - dp_balance: [v5] 是否重排 rollout 后的 batch 以及 ref/teacher/old-logps 的前向，使各 DP rank 负载均衡（在线 RL，蒸馏，RFT）。默认为 True。
 - router_aux_loss_coef: MoE 训练时 aux_loss 的权重。默认为 0.0。
@@ -701,25 +703,27 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 
 - 🔥orm: 结果奖励来源列表，每项可以是内置规则名，模型 id 或路径，plugin 中注册的奖励函数名。内置规则可选为'accuracy'，'format'，'cosine'，'repetition'，'soft_overlong'，'code_execution'；自定义奖励函数通过 `--external_plugins` 注册。默认为 `[]`。
 - orm_weights: 各 orm 的权重，数量需与 orm 一致。默认为 None，各奖励权重相等。
-- orm_adapters: [v5] 各 orm 加载的 adapter 路径列表。默认为 None。
+- orm_adapters: [v5] orm 加载的 adapter 路径列表，定义打分槽位：单个基座 id 广播到 N 个 adapter（一基座多 LoRA），N 个基座 id 与 adapter 逐位 1:1，不给基座 id 则全部复用 policy 基座。同基座的多个 adapter 合并为一个多租户引擎（remote 标量按 head 槽、生成式 judge 按多 LoRA）；local 标量与 generative_reuse 的多 adapter 会报错。槽位服务名＝adapter 目录 basename（撞名退回全路径）。默认为 None。
 - orm_model_type: [v5] 各 orm 的 model_type 列表。默认为 None。
 - orm_task_type: [v5] 各 orm 的 task_type 列表，可选为'seq_cls'，'reward_model'等，默认为 None。
 - orm_model_revision: [v5] 各 orm 的模型版本列表。默认为 None。
 - orm_template: [v5] 各 orm 使用的 template 列表。默认为 None。
-- orm_parallel_spec: [v5] 奖励模型的并行规格。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
+- orm_parallel_spec: [v5] 奖励模型的并行规格，单值广播到全部模型，或按模型传列表。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - prm: 过程奖励来源列表，格式同 orm。默认为 `[]`。
 - prm_weights: [v5] 各 prm 的权重。默认为 None。
-- prm_adapters: [v5] 各 prm 加载的 adapter 路径列表。默认为 None。
+- prm_adapters: [v5] prm 加载的 adapter 路径列表，槽位对齐规则同 orm_adapters（prm 仅标量）。默认为 None。
 - prm_model_type: [v5] 各 prm 的 model_type 列表。默认为 None。
 - prm_task_type: [v5] 各 prm 的 task_type 列表。默认为 None。
 - prm_model_revision: [v5] 各 prm 的模型版本列表。默认为 None。
 - prm_template: [v5] 各 prm 使用的 template 列表。默认为 None。
-- prm_parallel_spec: [v5] 过程奖励模型的并行规格。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
+- prm_parallel_spec: [v5] 过程奖励模型的并行规格，单值广播到全部模型，或按模型传列表。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - prm_scorer: [v5] 过程奖励的打分方式：'turn'按对话轮次打分，'delimiter'按分隔符切分步骤打分。默认为 None。
 - prm_step_delimiter: [v5] prm_scorer 为 delimiter 时切分步骤的分隔符。默认为 None。
 - prm_orm_mix: [v5] 过程奖励与结果奖励的混合比例，最终奖励为 `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`。默认为 0.5。
-- env_reward_weight: [v5] 环境奖励（多轮交互中沙箱返回的奖励）的权重。默认为 1.0。
-- judge_template: [v5] 使用模型作为裁判（LLM-as-a-judge）时的 template。默认为 None。
+- env_reward_weight: [v5] 环境奖励（env 自身 step/close 返回的分数与 episode_end 插件返回的分数向量之和，写入 rewards.env）的权重。默认为 1.0。
+- judge_template: [v5] 生成式/api 裁判（LLM-as-a-judge）的提问模板，`str.format` 格式，占位符 `{prompt}`（候选前的对话）与 `{completion}`（候选最后一轮 assistant）。默认为 None，用内置 `Reward: <score>` 约定。
+- orm_parser: [v5] 生成式裁判 verdict 的读取方式：'reward_parser' 插件名、类或 callable(text)->float|None，经 `--external_plugins` 注册。默认为 None，读内置 `Reward: <score>` 约定；适用于全部生成式 kind（复用采样器、独立引擎、http 端点）。
+- prm_parser: [v5] 同 orm_parser，作用于 prm 通道。默认为 None。
 
 ### cosine奖励参数
 
@@ -833,6 +837,9 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - sandbox_memory_limit_gb: [v5] LocalEnv 单次调用的地址空间上限（GB）。默认为 2.0。
 - segment_policy: [v5] 上下文压缩边界的处理方式：'drop'只保留最后一段可训练，每个 episode 一行；'collect'把每一段都作为独立的训练行，同一 episode 的多行共享同一结果，优势按 episode 计算一次后广播。默认为'drop'。
 - harness: [v5] 运行外部 agent 程序的'harness'插件名（codex，ms_agent，或通过 `--external_plugins` 注册的自定义插件）。默认为 None，使用内置的工具调用循环。
+- episode_end: [v5] episode 结束、沙箱 session 关闭之前运行的'episode_end'插件名（通过 `--external_plugins` 注册）。插件返回 `{'scores': [...], 'evidence': {...}}`，scores 按 sandbox_reward_weights 加权折进 rewards.env，evidence 落盘为轨迹的 episode_end 列；插件失败时该轨迹的 env 奖励置 None 并告警。默认为 None，不运行。
+- sandbox_rewards: [v5] orm 槽位服务名的子集列表（adapter 槽用目录 basename 或全路径，裸 RM 用模型 id），决定哪些奖励槽位经 rollout 的 HTTP 端点（`/rewards/<name>`）服务进沙箱；端点只回分不记账，分数由 episode_end 插件返回，被服务槽位自身的 orm_weights 槽位会被收窄丢弃。需要 tools 包含 sandbox。默认为 None，不服务。
+- sandbox_reward_weights: [v5] episode_end 插件返回的分数向量各槽位的权重，长度需与返回向量一致。默认为 None，等权。
 
 ## 推理参数
 

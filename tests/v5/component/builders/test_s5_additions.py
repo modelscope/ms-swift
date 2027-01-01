@@ -391,6 +391,71 @@ def test_build_reward_model_dispatches_by_kind(monkeypatch):
     assert RewardSpec(kind='api').display_name == 'judge'
 
 
+# ------------------------------------------------- frozen reward padding_free isolation (fix3a)
+
+
+def _fake_frozen_reward_seams(monkeypatch):
+    """Stub the heavy model/processor/template seams (NOT the changed padding_free logic), so the
+    real _frozen_reward_setup runs its config processing. The fake build_template inherits
+    padding_free from the config it is handed, mirroring the real builder, so the clearing is observable."""
+    import swift.dev.builder as builder
+    import swift.dev.model.loader as loader
+
+    captured = {}
+
+    def fake_resolve_model_info(model_id, **kwargs):
+        return SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1)
+
+    def fake_load_model_processor(cfg, **kwargs):
+        return None, SimpleNamespace()
+
+    def fake_build_template(cfg, processor, task_type=None):
+        captured['config'] = cfg
+        return SimpleNamespace(padding_free=cfg.padding_free, max_length=cfg.max_length)
+
+    monkeypatch.setattr(loader, 'resolve_model_info', fake_resolve_model_info)
+    monkeypatch.setattr(builder, 'load_model_processor', fake_load_model_processor)
+    monkeypatch.setattr(builder, 'build_template', fake_build_template)
+    return captured
+
+
+def test_frozen_reward_clears_policy_padding_free(monkeypatch):
+    """fix3a: a frozen scalar RM scores inference-side rows; the policy's padding_free/packing (a
+    training-only THD representation) must not leak into the reward template, even when the policy
+    enables it. Both the handed config and the built template end up padding_free=False."""
+    from swift.dev.builder.reward import _frozen_reward_setup
+    from swift.dev.config import ModelConfig, TemplateConfig
+    from swift.dev.reward.scorer import RewardSpec
+
+    captured = _fake_frozen_reward_seams(monkeypatch)
+    spec = RewardSpec(kind='scalar', model_id='rm', task_type='seq_cls', num_labels=1)
+    policy_template = TemplateConfig(padding_free=True, max_length=4096)
+    _, template, _ = _frozen_reward_setup(spec, ModelConfig(model='policy'), policy_template)
+    assert template.padding_free is False, 'the frozen reward template must drop the policy packing'
+    assert captured['config'].padding_free is False, 'the config handed to build_template is cleared too'
+    assert captured['config'].max_length is None
+    assert policy_template.padding_free is True, 'the policy template config is copied, not mutated'
+
+    # Reverse control: with the two clearing assignments removed (test-local source revert), the
+    # policy's padding_free=True leaks into the reward template.
+    import inspect
+    import textwrap
+
+    import swift.dev.builder.reward as reward_mod
+    src = inspect.getsource(reward_mod._frozen_reward_setup)
+    marker_a = '    reward_template_config.padding_free = False\n'
+    marker_b = '    reward_template.padding_free = False\n'
+    assert marker_a in src and marker_b in src, 'fix3a absent from product source; control cannot be installed'
+    namespace = dict(vars(reward_mod))
+    exec(
+        compile(
+            'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker_a, '').replace(marker_b, '')),
+            '<reverted _frozen_reward_setup>', 'exec'), namespace)
+    reverted_fn = namespace['_frozen_reward_setup']
+    _, leaked, _ = reverted_fn(spec, ModelConfig(model='policy'), policy_template)
+    assert leaked.padding_free is True and captured['config'].padding_free is True
+
+
 # ---------------------------------------------------------------- engine args / sampling
 
 

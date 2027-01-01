@@ -102,6 +102,7 @@ class Inferencer(Recipe):
         # transformers>=5.2 pulls kernel repos from the Hub during a kernelized load; route them
         # through ModelScope (USE_HF=1 keeps the original HF source).
         from swift.dev.patch.transformers_hub_kernels import TransformersHubKernelPatch
+        from swift.dev.reward.scorer import resolve_reward_channel, reuse_judge_adapters
 
         apply_patch(None, TransformersHubKernelPatch())
 
@@ -126,7 +127,11 @@ class Inferencer(Recipe):
 
         num_return = infer_config.num_return_sequences
         output_format = infer_config.output_format
-        multi_turn_enabled = bool(self.rollout_config and self.rollout_config.max_turns is not None)
+        # A harness rollout (agent runs its own multi-request loop) is multi-turn even without max_turns,
+        # which under harness is only a tool-loop bound; record its episode evidence in the multi-turn shape.
+        multi_turn_enabled = bool(
+            self.rollout_config
+            and (self.rollout_config.max_turns is not None or self.rollout_config.harness is not None))
         self._validate_sampling(num_return, output_format, multi_turn_enabled)
         # Fill unset knobs from the model's generation_config.json baseline; the OpenAI backend has
         # no local model (--model is only the served name), so the server keeps its own defaults.
@@ -135,12 +140,9 @@ class Inferencer(Recipe):
 
         # Resolve reward channels BEFORE twinkle init and the sampler build: a model spec decides
         # an RM's DeviceGroup (declared at init) and a reuse judge's reward LoRA in the engine.
-        orm_plan = _resolve_channel(reward_config, 'orm', model_config.model, self.backend)
-        prm_plan = _resolve_channel(reward_config, 'prm', model_config.model, self.backend)
-        reuse_adapters = [
-            spec.adapter for plan in (orm_plan, prm_plan) for spec in plan.specs
-            if spec.kind == 'generative_reuse' and spec.adapter
-        ]
+        orm_plan = resolve_reward_channel(reward_config, 'orm', model_config.portable_model_id, self.backend)
+        prm_plan = resolve_reward_channel(reward_config, 'prm', model_config.portable_model_id, self.backend)
+        reuse_adapters = reuse_judge_adapters(reward_config, model_config, self.backend)
         if self.backend == 'openai' and any(spec.kind == 'generative_reuse' for plan in (orm_plan, prm_plan)
                                             for spec in plan.specs):
             # A judge reusing the sampler scores through a reward LoRA resident in the engine; a served
@@ -215,16 +217,22 @@ class Inferencer(Recipe):
             if reward_adapter not in sampler_adapters:
                 sampler_adapters.append(reward_adapter)
         if self.backend == 'openai':
-            # No engine/mesh/LoRA/local model: --model is the served name and the server applies its
-            # own chat template; no template is handed downstream, so replies carry no token ids.
+            # No engine/mesh/local weights: --model is the served name and the server applies its own
+            # chat template for generation. --adapters are SERVER-side LoRA references (twinkle:// or a
+            # served weight dir) the rollout forwards as adapter_uri; nothing loads into a local engine.
+            # A token budget needs token-level accounting: build the local swift template (tokenizer
+            # only, no GPU) so the rollout uses TurnLedger and enforces max_trajectory_tokens / truncation
+            # exactly as a training rollout does. Without a budget the reply stays text-only.
+            if getattr(self.rollout_config, 'max_trajectory_tokens', None):
+                _, processor = load_model_processor(model_config)
+                template = build_template(self.template_config, processor)
             sampler = build_sampler(
                 model_config,
                 backend='openai',
-                # Passed so the builder's own refusal fires: a local adapter cannot load
-                # into a served model, and dropping the flag here would ignore it silently.
                 adapters=sampler_adapters or None,
                 base_url=infer_config.infer_url,
                 api_key=infer_config.infer_api_key,
+                template=template,
             )
         elif self.backend != 'no':
             _, processor = load_model_processor(model_config)
@@ -445,9 +453,9 @@ class Inferencer(Recipe):
             candidates = answered
             if index is not None and candidates:
                 state['prompts'] += 1
-                state['tokens'] += sum(len(candidate.get('response_token_ids') or []) for candidate in candidates)
+                state['tokens'] += sum(_generated_token_count(candidate) for candidate in candidates)
                 trajectory, ground_truth = prompt(index)
-                scores = self._score_group(candidates, rows[index], trajectory, ground_truth)
+                scores, named_orm = self._score_group(candidates, rows[index], trajectory, ground_truth)
                 out_rows = emit(
                     rows[index],
                     trajectory,
@@ -456,6 +464,7 @@ class Inferencer(Recipe):
                     scores,
                     infer_config,
                     multi_turn=multi_turn_enabled,
+                    named_orm=named_orm,
                 )
                 results.extend(out_rows)
             # Written even for empty groups: under torchrun gather every rank must enter the same
@@ -644,14 +653,15 @@ class Inferencer(Recipe):
                                          self.infer_config.metric)
 
     def _score_group(self, candidates: List[Any], row: Dict[str, Any], trajectory: Dict[str, Any],
-                     ground_truth: Optional[str]) -> Optional[List[float]]:
-        """Score one prompt's candidates -> one float each, or None when no channel is configured.
+                     ground_truth: Optional[str]) -> Tuple[Optional[List[float]], Optional[List[Dict[str, Any]]]]:
+        """Score one prompt's candidates -> (one combined float each, named ORM scores each).
 
         A scored ground truth is appended as the normalisation anchor, then trimmed back off --
-        it is never emitted as a candidate.
+        it is never emitted as a candidate. The named ORM block is the per-channel evidence the
+        multi-turn emit records as ``rewards.orm`` (the same column RL's CompletionLog reads).
         """
         if not self._scorers:
-            return None
+            return None, None
         columns = {key: value for key, value in row.items() if key != 'messages'}
         scored = [{**columns, **candidate} for candidate in candidates]
         if self.infer_config.score_ground_truth and ground_truth:
@@ -668,7 +678,9 @@ class Inferencer(Recipe):
         from swift.dev.utils.scoring import collect
 
         matrix = [list(values) for values in zip(*(collect(scorer(scored)) for scorer in self._scorers))]
-        return self._combined(matrix)[:len(candidates)]
+        orm_names = self._scorer_names[:self._orm_count]
+        named_orm = [dict(zip(orm_names, row[:self._orm_count])) for row in matrix[:len(candidates)]]
+        return self._combined(matrix)[:len(candidates)], named_orm
 
     def _combined(self, matrix: List[List[Optional[float]]]) -> List[float]:
         """The matrix's two channel blocks -> one score per candidate (weight, normalise, sum).
@@ -714,30 +726,6 @@ class Inferencer(Recipe):
         return scores
 
 
-def _resolve_channel(reward_config: Optional['RewardConfig'], channel: str, sampler_model: Optional[str],
-                     backend: str) -> Any:
-    """One merged ``--orm`` / ``--prm`` list resolved into an ordered ChannelPlan.
-
-    A None RewardConfig means "no reward channel at all": every field reads as its empty default.
-    """
-    from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
-
-    return resolve_channel(
-        list(getattr(reward_config, channel, None) or []),
-        ChannelCompanions(
-            adapters=getattr(reward_config, f'{channel}_adapters', None),
-            model_types=getattr(reward_config, f'{channel}_model_type', None),
-            task_types=getattr(reward_config, f'{channel}_task_type', None),
-            model_revisions=getattr(reward_config, f'{channel}_model_revision', None),
-            template_names=getattr(reward_config, f'{channel}_template', None),
-            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec', None),
-        ),
-        channel=channel,
-        sampler_model=sampler_model,
-        backend=backend,
-    )
-
-
 def _sampler_mesh_config(distributed_config: 'DistributedConfig',
                          sampler_world_size: Optional[int]) -> 'DistributedConfig':
     """The DistributedConfig the sampler mesh is built from: one rank per sampler worker.
@@ -772,24 +760,26 @@ def _sampler_gpus_per_worker(layout: Tuple[int, int, Optional[int]], sampler_gpu
 
 def _reward_device_groups(orm_plan: Any, prm_plan: Any,
                           distributed_config: Optional['DistributedConfig']) -> List[Tuple[str, int, int]]:
-    """(name, world_size, gpus_per_worker) for each GPU-resident reward channel, 'orm' then 'prm'.
+    """(name, world_size, gpus_per_worker) for each GPU-resident reward merge group, 'orm' then 'prm'.
 
-    Only channels keeping weights resident need a group; width/GPUs come from the model's own
-    parallel_spec, else the sampler's width with one GPU per rank.
+    Only merge groups keeping weights resident need a device group (one engine per group); width and
+    GPUs per rank come from the group's parallel_spec, else one GPU per rank on the run's world size.
     """
     from twinkle import DeviceMesh
 
+    from swift.dev.reward.scorer import merge_groups
+
     groups: List[Tuple[str, int, int]] = []
     for plan, name in zip((orm_plan, prm_plan), ('orm', 'prm')):
-        spec = next((spec for spec in plan.specs if spec.kind in ('scalar', 'generative_independent')), None)
-        if spec is None:
-            continue
-        if spec.parallel_spec:
-            mesh = DeviceMesh.from_spec(spec.parallel_spec)
-            groups.append((name, mesh.world_size, mesh.tp_world_size or 1))
-        else:
-            width = distributed_config.world_size if distributed_config is not None else None
-            groups.append((name, width or 1, 1))
+        group_list = merge_groups(plan.specs)
+        for index, group in enumerate(group_list):
+            group_name = name if len(group_list) == 1 else f'{name}{index}'
+            if group[0].parallel_spec:
+                mesh = DeviceMesh.from_spec(group[0].parallel_spec)
+                groups.append((group_name, mesh.world_size, mesh.tp_world_size or 1))
+            else:
+                width = distributed_config.world_size if distributed_config is not None else None
+                groups.append((group_name, width or 1, 1))
     return groups
 
 
@@ -871,36 +861,66 @@ def _build_scorers(
     """
     from twinkle.reward import FunctionWorker
 
-    from swift.dev.builder import build_reward_model
+    from swift.dev.builder import build_reward_group, build_reward_model
     from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
+    from swift.dev.reward.scorer import RESIDENT_KINDS, RewardSpec, judge_parse_fn, merge_groups
 
     ray = distributed_config.mode == 'ray'
     dist = distributed_config
     rollout_config = RolloutConfig()
 
     def _channel_funcs(plan: Any, name: str) -> Tuple[List[Any], List[str]]:
-        funcs, names = get_reward_funcs(plan.rules, reward_config)
-        funcs = [FunctionWorker(func, instance_id=f'{name}{index}') for index, func in enumerate(funcs)]
-        names = list(names)
-        for index, spec in enumerate(plan.specs):
-            remote_group = name if ray and spec.kind in ('scalar', 'generative_independent') else None
-            funcs.append(
-                build_reward_model(
-                    spec,
-                    model_config=model_config,
-                    template_config=template_config,
-                    distributed_config=dist,
-                    rollout_config=rollout_config,
-                    backend=backend,
-                    sampler=sampler,
-                    engine_args=engine_args,
-                    remote_group=remote_group,
-                    judge_template=getattr(reward_config, 'judge_template', None),
-                    quantize_config=quantize_config,
-                    instance_id=f'{name}{index}',
-                ))
-            names.append(spec.display_name)
+        build_kwargs = dict(
+            model_config=model_config,
+            template_config=template_config,
+            distributed_config=dist,
+            rollout_config=rollout_config,
+            backend=backend,
+            sampler=sampler,
+            engine_args=engine_args,
+            judge_template=getattr(reward_config, 'judge_template', None),
+            judge_model=getattr(reward_config, 'judge_model', None),
+            quantize_config=quantize_config,
+            parse_fn=judge_parse_fn(reward_config, name))
+        # One engine per merge group, in the order _reward_device_groups sized them, so remote_group
+        # names the group's device group; a reuse judge or an api endpoint builds per spec.
+        scorer_by_spec = {}
+        group_list = merge_groups(plan.specs)
+        for index, group in enumerate(group_list):
+            group_name = name if len(group_list) == 1 else f'{name}{index}'
+            group_scorers = build_reward_group(
+                group,
+                remote_group=group_name if ray else None,
+                worker_group=None,
+                instance_prefix=f'{group_name}_',
+                **build_kwargs)
+            # The positional assembly below trusts a 1:1 spec->scorer correspondence; a short return
+            # would silently misalign orm_weights, so refuse it instead of zipping.
+            if len(group_scorers) != len(group):
+                raise ValueError(f'reward group {group_name!r} built {len(group_scorers)} scorers for '
+                                 f'{len(group)} specs; the channel weights would misalign.')
+            for spec, scorer in zip(group, group_scorers):
+                scorer_by_spec[id(spec)] = scorer
+        rule_count = len(plan.rules)
+        for spec in plan.specs:
+            if spec.kind not in RESIDENT_KINDS:
+                scorer_by_spec[id(spec)] = build_reward_model(
+                    spec, **build_kwargs, instance_id=f'{name}{rule_count + len(scorer_by_spec)}')
+        # Assemble in the typed entries order, as resolve_reward_scorers does for training: orm_weights
+        # and the named columns align positionally, so a rule typed after a model or an api judge typed
+        # before a resident RM keeps its place instead of being reshuffled by build kind.
+        funcs, names = [], []
+        rule_index = 0
+        for entry in plan.entries:
+            if isinstance(entry, RewardSpec):
+                funcs.append(scorer_by_spec[id(entry)])
+                names.append(entry.display_name)
+            else:
+                rule_funcs, rule_names = get_reward_funcs([entry], reward_config)
+                funcs.append(FunctionWorker(rule_funcs[0], instance_id=f'{name}{rule_index}'))
+                names.append(rule_names[0])
+                rule_index += 1
         return funcs, names
 
     orm_funcs, orm_names = _channel_funcs(orm_plan, 'orm')
@@ -981,6 +1001,17 @@ def _candidate_messages(candidate: Dict[str, Any]) -> List[Dict[str, Any]]:
     return copy.deepcopy(candidate['messages'])
 
 
+def _generated_token_count(candidate: Dict[str, Any]) -> int:
+    """Tokens the policy generated this episode: the positions labelled for loss (``labels != -100``).
+
+    ``response_token_ids`` is the RL-completion view (labels intersected with ``completion_mask``);
+    the chat-gateway APISampler appends demonstration turns whose mask is zero, so that view is empty
+    even though the model generated a full reply. Labels mark the generated assistant tokens in both
+    that path and the vLLM completion path, where the count equals ``len(response_token_ids)``.
+    """
+    return sum(1 for label in (candidate.get('labels') or []) if label != -100)
+
+
 def _emit_all(
     row: Dict[str, Any],
     trajectory: Dict[str, Any],
@@ -990,6 +1021,7 @@ def _emit_all(
     infer_config: 'InferConfig',
     *,
     multi_turn: bool = False,
+    named_orm: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """'all' format: one row per prompt carrying every candidate (the plain-inference / eval shape).
 
@@ -1005,6 +1037,17 @@ def _emit_all(
         # Each multi-turn candidate is a distinct trajectory (its own tool calls); ``messages`` keeps
         # only the first, so store every candidate's full trajectory rather than losing all but one.
         out['all_messages'] = [_candidate_messages(candidate) for candidate in candidates]
+        # Record the rollout's per-episode evidence in the same shape RL's CompletionLog writes, so a
+        # frozen-policy eval reads truncation / census identically across the two entries.
+        primary = candidates[0]
+        out['prompt'] = trajectory.get('messages')
+        rewards = dict(named_orm[0]) if named_orm else {}
+        rewards.update({k: v for k, v in (primary.get('rewards') or {}).items() if k not in ('orm', 'baseline')})
+        out['rewards'] = rewards
+        out['episode_end'] = primary.get('episode_end')
+        out['truncated'] = bool(primary.get('truncated'))
+        out['stop_reason'] = primary.get('stop_reason')
+        out['completion_length'] = _generated_token_count(primary)
     if candidates[0].get('rollout_logps'):
         # Present for a generated candidate (a cached one has none); logprobs for the response
         # this row keeps.
@@ -1027,6 +1070,7 @@ def _emit_dpo(
     infer_config: 'InferConfig',
     *,
     multi_turn: bool = False,
+    named_orm: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """'dpo' format: best-of-n chosen/rejected pairs for DPO training.
 

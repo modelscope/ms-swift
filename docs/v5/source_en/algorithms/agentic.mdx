@@ -114,6 +114,8 @@ Whichever placement is used, `weight_sync_backend` decides how weights are synch
 | `openenv` | OpenEnv environment package embedded in the training process | None | `--sandbox_env_name` | Pure computation environments (board games, text games), no deployment needed |
 | `openenv_client` | Connects to a running OpenEnv server (WebSocket) | Process / container | `--sandbox_env_name` + `--sandbox_api_url` (or the environment variable `OPENENV_BASE_URL`) | Needs to execute code but the standard library is enough. Far less resource overhead than a microVM |
 
+Each `agentenv` sample sandbox is a microVM booted from a template, and `--sandbox_template` names the image to boot. The image is prebuilt on the AgentEnv server (e.g. `aenv pull ubuntu:22.04 --name my-env`); rollout passes the name to the server's sandbox-create API, and the server brings up the microVM. Dependencies must be installed when the image is built — no `pip install` runs at runtime; a scoring script referenced by `code_path` must likewise be placed in the image beforehand, outside the workspace.
+
 Common parameters:
 
 - `--sandbox_num_envs`: the upper bound on sessions held at the same time across all replicas, that is, the maximum number of concurrent samples. `--sandbox_num_workers`: the number of Ray CPU replicas the environment runs on, each holding `ceil(num_envs / num_workers)` sessions. Only Ray placement shards them. In the client process (remote) there is always one replica.
@@ -135,15 +137,37 @@ GRPO/PPO needs at least one reward channel, otherwise the advantage of every gro
 
 1. **ORM (outcome reward)**: each item of `--orm` can be a registered rule name (`accuracy`, `format`, `repetition`, `soft_overlong`, `code_execution`), a plugin name registered through `--external_plugins`, or a frozen reward model ID. `--orm_weights` weights and sums them, with equal weights by default. A model ID can be configured with `--orm_task_type seq_cls` (scalar head), `--orm_template`, and `--orm_parallel_spec`.
 2. **PRM (process reward)**: `--prm` has the same syntax as above. It scores every closed segment and blends into the reward of each response token through `--prm_orm_mix` (`mix × process + (1 - mix) × orm`). If `--prm` is set and `prm_orm_mix` is less than 1, `--orm` must be set as well. How segments are split is decided by `--prm_scorer turn|delimiter` (multi-turn defaults to splitting by assistant turn, single-turn defaults to splitting by `--prm_step_delimiter`).
-3. **Environment reward**: the `checks` column of the data row runs in the same sandbox when the sample ends, before the env session is closed, and the score is written into `rewards.check`. The score returned by the env's own `step` / `close` is written into `rewards.env` (local and agentenv do not score). `--env_reward_weight` controls whether this kind of reward counts toward training (1.0 counts, 0.0 only records to metrics). Configuring `--tools sandbox` counts as already having a reward channel.
+3. **Environment reward**: the score returned by the env's own `step` / `close`, plus the score vector returned by the `--episode_end` plugin, is written into `rewards.env` (local and agentenv do not score themselves). The plugin is called once when the sample ends, before the env session is closed, and returns `{'scores': [float, ...], 'evidence': {...}}`: the scores are weighted by `--sandbox_reward_weights` (equal weights when unset) and summed, and the evidence is persisted as the trajectory's `episode_end` column. A dict without `scores` only records evidence and scores nothing. If the plugin raises or returns a malformed shape, the trajectory's whole env reward becomes None (not a zero score; downstream drops it as NaN) with a warning. `--env_reward_weight` controls whether this kind of reward counts toward training (1.0 counts, 0.0 only records to metrics). Configuring `--tools sandbox` counts as already having a reward channel.
 
-`checks` is programmatic verification. It does not go through a judge model, and the same trajectory always gets the same score:
+When an `--orm` model item resolves to a generative judge, both prompting and parsing happen inside the driver-side scorer worker. `--judge_template` is the prompt content (a `str.format` template, `{prompt}`=the conversation before the candidate, `{completion}`=the candidate's last assistant turn); by default it asks the judge to answer in the `Reward: <score>` convention. `--orm_parser` decides how the score is read from the judge's free text; the default `parse_judge_score` extracts `Reward: <0~1>`. If the judge answers in another format, register a `reward_parser` plugin and load it via `--external_plugins`:
+
+```python
+from swift.dev.utils.plugin import PluginRegistry
+from swift.dev.reward.parser import RewardParser
+
+@PluginRegistry.register('reward_parser', 'json_verdict')
+class JsonVerdict(RewardParser):
+    def __call__(self, text):
+        import json
+        try:
+            return float(json.loads(text)['score'])
+        except (ValueError, KeyError, TypeError):
+            return None   # unreadable -> nan, never guess 0
+```
+
+`--orm_parser json_verdict` selects that plugin. What the sandbox gets over `/rewards/<name>` is already the parsed float; neither prompting nor parsing happens inside the sandbox. To customize prompting and parsing inside the sandbox, call the model yourself from an `--episode_end` plugin.
+
+`--sandbox_rewards` is a subset list of the `--orm` slot service names (an adapter slot by its directory basename or full path, a bare RM by its model id). It only decides which reward slots are served into the sandbox over the rollout's HTTP endpoint (`/rewards/<name>`) for scripts running inside the env to call. The endpoint answers with the score and tallies nothing; the score must still be returned by the `--episode_end` plugin and folded into `rewards.env`, and the served slot's own `--orm_weights` slot is narrowed away. The three weight layers each govern one stage: `--orm_weights` is the driver-side channel weight, `--sandbox_reward_weights` weighs the slots of the episode_end score vector, and `--env_reward_weight` is the family-level scalar of the environment reward.
+
+`checks` is programmatic verification. It does not go through a judge model, and the same trajectory always gets the same score. The dataset's `checks` column is packed into the trajectory's `user_data`; an `--episode_end` plugin reads it and calls `run_checks` from `twinkle_agentic.verifier` inside the same sandbox session:
 
 ```jsonl
 {"messages": [{"role": "user", "content": "在仓库里实现 utils/parse.py 的 parse_config 函数，并通过 tests/test_parse.py。"}], "checks": [{"kind": "shell", "code": "python -m pytest tests/test_parse.py -q", "timeout": 120}, {"kind": "file_exists", "path": "utils/parse.py", "weight": 0.2}]}
 ```
 
 Supported `kind` values: `file_exists`, `file_absent`, `file_contains`, `file_equals`, `file_json`, `shell`, `python`, `answer_contains`, `answer_equals`, `answer_regex`. The score is the pass ratio weighted by `weight`.
+
+Besides inline `code`, the `shell`/`python`/`hidden_python` kinds can use `code_path` to point at an existing script file on the env filesystem (mutually exclusive with `code`). `code_path` is resolved inside the env: it must exist and must not resolve inside the sample workspace (the model can write the workspace and could edit its own grader), otherwise it is rejected.
 
 A successful tool execution is not the same as a completed task. Rewarding only "called a tool" encourages useless calls, and a format-only reward does not guarantee correctness either. When combining task correctness, format, and failure penalties, record each item separately and watch the reward trend, task success rate, tool error rate, trajectory length, timeouts, grad_norm, and KL. Identical rewards within a group produce zero advantage, so adjust the difficulty or the reward discrimination.
 
@@ -203,7 +227,28 @@ At the resource level there are three `--resource_mode` levels:
 
 ## Complete example: code-task GRPO on AgentENV
 
-The task: the model reads files, writes code, and runs tests inside a microVM. `checks` runs `pytest` in the same microVM, and the pass ratio is the reward. First prepare the data `swe_tasks.jsonl` (format as in the `checks` example above), deploy AgentENV, and build a template (dependencies are preinstalled in the template, and no `pip install` runs at run time). Then:
+The task: the model reads files, writes code, and runs tests inside a microVM. An `--episode_end` plugin runs `pytest` in the same microVM, and the pass ratio is the reward. First prepare the data `swe_tasks.jsonl` (format as in the `checks` example above), deploy AgentENV, and build a template (dependencies are preinstalled in the template, and no `pip install` runs at run time). Then write the scoring plugin `score_checks.py`:
+
+```python
+from swift.dev.episode_end import EpisodeEndPlugin
+from swift.dev.utils.plugin import PluginRegistry
+from twinkle.data_format import ground_truth, last_assistant_text
+from twinkle_agentic.verifier import CheckContext, checks_from_dicts, run_checks
+
+
+@PluginRegistry.register('episode_end', 'score_checks')
+class ScoreChecks(EpisodeEndPlugin):
+
+    def __call__(self, trajectory, env, episode_id):
+        report = run_checks(
+            checks_from_dicts(ground_truth(trajectory, 'checks') or []),
+            CheckContext(
+                workspace=env.workspace(episode_id), final_answer=last_assistant_text(trajectory),
+                env=env, episode_id=episode_id))
+        return {'scores': [report.score], 'evidence': {'check_report': report.to_dict()}}
+```
+
+Then:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
@@ -229,6 +274,8 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --sandbox_command_timeout 120 \
     --sandbox_num_envs 16 \
     --sandbox_num_workers 4 \
+    --external_plugins score_checks.py \
+    --episode_end score_checks \
     --env_reward_weight 1.0 \
     --num_generations 8 \
     --generation_batch_size 4 \
@@ -246,6 +293,8 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
 The same pipeline implemented with components, with the training loop fully visible:
 
 ```python
+import score_checks  # noqa: F401  registers the episode_end plugin (score_checks.py above)
+
 import math
 import os
 
@@ -294,7 +343,8 @@ def build_configs() -> RecipeConfigs:
             rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
             max_completion_length=1024, log_completions=True,
         ),
-        # Rewards come from the ``checks`` column of the dataset (rewards.check, executed inside the same sandbox session); no ORM is configured
+        # Rewards come from the episode_end plugin: it reads the checks column from user_data, runs
+        # run_checks inside the same sandbox session, and folds the score into rewards.env; no ORM is configured
         reward=RewardConfig(env_reward_weight=1.0),
         # Sandbox tools are bound to the AgentENV microVM; max_turns limits the number of tool-call rounds per episode,
         # max_trajectory_tokens limits the whole trajectory, and sandbox_num_envs decides the number of concurrent environments
@@ -303,7 +353,7 @@ def build_configs() -> RecipeConfigs:
             tools=['sandbox'], max_turns=8, max_trajectory_tokens=8192,
             sandbox_kind='agentenv', sandbox_template='swift-code', sandbox_api_url='http://10.0.1.20:8000',
             sandbox_timeout=900, sandbox_command_timeout=120, sandbox_num_envs=16, sandbox_num_workers=4,
-            generation_batch_size=4),
+            episode_end='score_checks', generation_batch_size=4),
         generation=GenerationConfig(temperature=1.0),
     )
 

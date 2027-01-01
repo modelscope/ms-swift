@@ -108,17 +108,17 @@ def prepare_training_model(
             'enable_router_replay': True
         } if enable_router_replay else {}),
     )
-    rl_needs_model_config = remote or configs.rl is None or configs.rl.rl_type not in ('dpo', 'kto', 'cpo', 'orpo',
-                                                                                       'simpo', 'rm')
     if has_adapter(tuner_config):
+        # model_config rides unconditionally: apply_tuner resolves the family's native head name
+        # from it (the driver-side standard config path), and a head task without it cannot bind
+        # its head. The old preference-family exclusion left local/ray seq_cls (rm) runs unable
+        # to resolve -- or even bind -- their head.
         apply_tuner(
             model,
             tuner_config,
             gradient_accumulation_steps=1,
             task_type=template.task_type,
-            **({
-                'model_config': model_config
-            } if rl_needs_model_config else {}),
+            model_config=model_config,
         )
     else:
         # freeze_llm / freeze_vit / freeze_aligner are forwarded as freeze_towers and resolved

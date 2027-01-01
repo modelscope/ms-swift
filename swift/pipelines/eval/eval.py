@@ -93,7 +93,9 @@ class SwiftEval(SwiftPipeline):
         work_dir = os.path.join(args.eval_output_dir, 'native')
         return TaskConfig(
             model=args.model_suffix,
-            eval_type=EvalType.SERVICE,
+            # evalscope>=1.0 (the declared floor) renamed the service type: 'server' now maps to
+            # OPENAI_API and EvalType.SERVICE no longer exists, so the old name raised AttributeError.
+            eval_type=EvalType.OPENAI_API,
             api_url=url,
             api_key=args.api_key or 'EMPTY',
             datasets=dataset,

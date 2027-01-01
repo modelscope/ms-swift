@@ -5,8 +5,8 @@ id), never a class name like 'FunctionWorker'."""
 import pytest
 
 from swift.dev.config import DistributedConfig, InferConfig, ModelConfig, RewardConfig, TemplateConfig
-from swift.dev.recipe.infer.inferencer import Inferencer, _build_scorers, _resolve_channel
-from swift.dev.reward.scorer import ChannelPlan, RewardSpec
+from swift.dev.recipe.infer.inferencer import Inferencer, _build_scorers
+from swift.dev.reward.scorer import ChannelPlan, RewardSpec, resolve_reward_channel
 from swift.dev.utils.scoring import build_reward_weights
 
 PRM_ID = 'Qwen/Qwen2.5-Math-PRM-7B'
@@ -21,8 +21,11 @@ def _build(monkeypatch, orm_items, prm_entries):
     import swift.dev.builder as builders
 
     monkeypatch.setattr(builders, 'build_reward_model', lambda spec, **kwargs: _ModelScorerStandIn())
+    # A single-spec group goes through build_reward_group since the multi-LoRA rework; stub that layer
+    # too so no real frozen model is built.
+    monkeypatch.setattr(builders, 'build_reward_group', lambda specs, **kwargs: [_ModelScorerStandIn()] * len(specs))
     reward_config = RewardConfig(orm=list(orm_items))
-    orm_plan = _resolve_channel(reward_config, 'orm', None, 'no')
+    orm_plan = resolve_reward_channel(reward_config, 'orm', None, 'no')
     prm_plan = ChannelPlan(entries=list(prm_entries))
     orm_funcs, prm_funcs, names = _build_scorers(
         InferConfig(),
@@ -76,3 +79,33 @@ def test_dead_prm_model_refusal_names_the_model_id(monkeypatch):
     msg = str(exc.value)
     assert f"PRM scorer '{PRM_ID}'" in msg
     assert 'FunctionWorker' not in msg and '_ModelScorerStandIn' not in msg
+
+
+def test_build_scorers_keeps_the_typed_entries_order(monkeypatch):
+    """An api judge typed BEFORE a resident RM, and a rule typed AFTER a model, keep their places:
+    orm_weights and the named columns align positionally, so a build-kind reshuffle (rules first,
+    resident groups next, non-resident last) would weigh the wrong scorer."""
+    import swift.dev.builder as builders
+
+    monkeypatch.setattr(builders, 'build_reward_model', lambda spec, **kwargs: _ModelScorerStandIn())
+    monkeypatch.setattr(builders, 'build_reward_group', lambda specs, **kwargs: [_ModelScorerStandIn()] * len(specs))
+    judge = RewardSpec(kind='api', model_id='http://rm-a:8000/v1')
+    rm = RewardSpec(kind='scalar', model_id='Qwen/RM-1')
+    entries = [judge, rm, 'accuracy']
+    reward_config = RewardConfig(orm=['http://rm-a:8000/v1', 'Qwen/RM-1', 'accuracy'])
+    orm_funcs, _, names = _build_scorers(
+        InferConfig(),
+        reward_config,
+        ChannelPlan(entries=list(entries)),
+        ChannelPlan(entries=[]),
+        sampler=None,
+        model_config=ModelConfig(),
+        template_config=TemplateConfig(),
+        backend='no',
+        engine_args=None,
+        distributed_config=DistributedConfig(mode='local'),
+        quantize_config=None,
+    )
+    assert names == ['http://rm-a:8000/v1', 'Qwen/RM-1', 'MathAccuracy']
+    # The pre-fix build-kind order (rules, resident, non-resident) is exactly what must NOT happen.
+    assert names != ['MathAccuracy', 'Qwen/RM-1', 'http://rm-a:8000/v1']

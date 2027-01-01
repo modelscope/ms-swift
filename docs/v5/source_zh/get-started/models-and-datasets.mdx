@@ -42,7 +42,7 @@ CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
 {/* BEGIN AUTO-GENERATED: models */}
 ### 模型列表
 
-共 287 个模型系列、1050 个模型，其中 317 个支持 Megatron 训练。
+共 288 个模型系列、1050 个模型，其中 316 个支持 Megatron 训练。
 
 下表介绍了 ms-swift 接入的模型的相关信息:
 - Model ID: ModelScope 模型 id（链接）
@@ -949,7 +949,7 @@ CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
 |[openmoss/MOSS-VL-Instruct-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Instruct-0708)|moss_vl|moss_vl|causal_lm|`transformers>=4.57.1,<5`, `torchcodec`, `joblib`|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Instruct-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Instruct-0708)|
 |[openmoss/MOSS-VL-Base-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Base-0708)|moss_vl|moss_vl|causal_lm|`transformers>=4.57.1,<5`, `torchcodec`, `joblib`|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Base-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Base-0708)|
 |[meta-models/Muse-Glimmer-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-30B)|muse_glimmer|muse_glimmer|causal_lm|`transformers>=5.15`|&#x2714;|vision, video|[meta-models/Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B)|
-|[meta-models/Muse-Glimmer-1.5-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-1.5-30B)|muse_glimmer|muse_glimmer|causal_lm|`transformers>=5.15`|&#x2714;|vision, video|[meta-models/Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)|
+|[meta-models/Muse-Glimmer-1.5-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-1.5-30B)|muse_glimmer_1_5|muse_glimmer_1_5|causal_lm|`transformers>=5.15`|&#x2718;|vision, video|[meta-models/Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)|
 |[nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|nemo_speechlm|nemo_speechlm|causal_lm|`transformers>5.21`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|audio|[nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|nemotron_h_omni|nemotron_h_omni|causal_lm|`transformers>=5.16.1`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|nemotron_h_omni|nemotron_h_omni|causal_lm|`transformers>=5.16.1`, `mamba-ssm`, `causal-conv1d>=1.2.0`|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|
@@ -1144,7 +1144,7 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 {/* BEGIN AUTO-GENERATED: datasets */}
 ### 数据集列表
 
-共 217 个数据集。
+共 210 个数据集。
 
 下表介绍了 ms-swift 接入的数据集的相关信息:
 - Dataset ID: ModelScope 数据集 id（链接）
@@ -1246,17 +1246,7 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 |[YorickHe/CoT](https://modelscope.cn/datasets/YorickHe/CoT)|default|74771|141.6±45.5, min=58, max=410|chat, general|-|
 |[YorickHe/CoT_zh](https://modelscope.cn/datasets/YorickHe/CoT_zh)|default|74771|129.1±53.2, min=51, max=401|chat, general|-|
 |[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, jev|-|
-|[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, clef|-|
-|[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, omnijev|-|
-|[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, kev|-|
-|[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, laya|-|
-|[ZefanCai/Open-Jev](https://modelscope.cn/datasets/ZefanCai/Open-Jev)|release-v2-redistributable<br/>browser-drone-expansion-v1-redistributable<br/>citation-control-v1<br/>entity-alignment-control-v1<br/>amount-extraction-control-v1<br/>email-selection-control-v1<br/>phone-extraction-control-v1<br/>context-retention-control-v1<br/>sponsor-segment-control-v1<br/>silent-failure-control-v1<br/>ir-control-v1<br/>mailroom-control-v1|345909|85.0±70.3, min=29, max=532|decision, startlux|-|
 |[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, jev|-|
-|[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, clef|-|
-|[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, omnijev|-|
-|[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, kev|-|
-|[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, laya|-|
-|[ZefanCai/Open-Jev-v1.1](https://modelscope.cn/datasets/ZefanCai/Open-Jev-v1.1)|community-hard-mix-v2-redistributable|147139|117.9±120.7, min=29, max=812|decision, startlux|-|
 |[ZhipuAI/LongWriter-6k](https://modelscope.cn/datasets/ZhipuAI/LongWriter-6k)|default|6000|5009.0±2932.8, min=117, max=30354|long, chat, sft, 🔥|[zai-org/LongWriter-6k](https://huggingface.co/datasets/zai-org/LongWriter-6k)|
 |c4|default|huge dataset|-|pretrain, quality|[allenai/c4](https://huggingface.co/datasets/allenai/c4)|
 |[bespokelabs/Bespoke-Stratos-17k](https://modelscope.cn/datasets/bespokelabs/Bespoke-Stratos-17k)|default|16710|480.7±236.1, min=266, max=3556|chat, sft, cot, r1|[bespokelabs/Bespoke-Stratos-17k](https://huggingface.co/datasets/bespokelabs/Bespoke-Stratos-17k)|
@@ -1367,6 +1357,9 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 |[tastelikefeet/competition_math](https://modelscope.cn/datasets/tastelikefeet/competition_math)|default|12000|101.9±87.3, min=36, max=1683|qa, math|-|
 |thx02_decision|default|-|-|decision|-|
 |falcon-refinedweb|default|huge dataset|-|pretrain, quality|[tiiuae/falcon-refinedweb](https://huggingface.co/datasets/tiiuae/falcon-refinedweb)|
+|[uchicagobooth/SWE-Decision](https://modelscope.cn/datasets/uchicagobooth/SWE-Decision)|default<br/>routing<br/>programming|huge dataset|-|decision|[uchicagobooth/SWE-Decision](https://huggingface.co/datasets/uchicagobooth/SWE-Decision)|
+|[uchicagobooth/SWE-Decision](https://modelscope.cn/datasets/uchicagobooth/SWE-Decision)|default<br/>routing<br/>programming|huge dataset|-|decision|[uchicagobooth/SWE-Decision](https://huggingface.co/datasets/uchicagobooth/SWE-Decision)|
+|[uchicagobooth/SWE-Decision](https://modelscope.cn/datasets/uchicagobooth/SWE-Decision)|default<br/>routing<br/>programming|huge dataset|-|decision|[uchicagobooth/SWE-Decision](https://huggingface.co/datasets/uchicagobooth/SWE-Decision)|
 |[wyj123456/GPT4all](https://modelscope.cn/datasets/wyj123456/GPT4all)|default|806199|97.3±20.9, min=62, max=414|chat, general|-|
 |[wyj123456/code_alpaca_en](https://modelscope.cn/datasets/wyj123456/code_alpaca_en)|default|20022|99.3±57.6, min=30, max=857|chat, coding|[sahil2801/CodeAlpaca-20k](https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k)|
 |[wyj123456/finance_en](https://modelscope.cn/datasets/wyj123456/finance_en)|default|68912|264.5±207.1, min=30, max=2268|chat, financial|[ssbuild/alpaca_finance_en](https://huggingface.co/datasets/ssbuild/alpaca_finance_en)|

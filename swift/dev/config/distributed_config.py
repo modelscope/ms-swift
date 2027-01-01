@@ -44,6 +44,8 @@ def normalize_parallel_spec(value: Any) -> Any:
     fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
     parser. Idempotent.
     """
+    if isinstance(value, list):
+        return [normalize_parallel_spec(item) for item in value]
     count = bare_card_count(value)
     if count is None:
         return value

@@ -290,6 +290,13 @@ class Qwen3_5Loader(Qwen3VLLoader):
         # though the loader inherits from Qwen3VLLoader.
         return Qwen2VLLoader.model_arch.fget(self)
 
+    def process_model(self, model):
+        model = super().process_model(model)
+        # These families use head_dim=256, where cuDNN's SDPA backward returns NaN grad_q
+        # (pytorch#206817); v4 guards every qwen3_5 loader, so skipping it also changes the backend.
+        _disable_cudnn_sdpa_for_head_dim_256(model.config)
+        return model
+
 
 @register_model
 class OvisOcr2Loader(Qwen3_5Loader):
@@ -441,6 +448,14 @@ class Qwen4MoeLoader(Qwen4ExpLoader):
     model_type = 'qwen4_moe'
     model_cls = 'transformers:Qwen4MoeForConditionalGeneration'
     architectures = ['Qwen4MoeForConditionalGeneration']
+    # Qwen4Moe is Qwen4Exp under a second release name: the transformers modeling files are
+    # source-identical after the class rename and the config is a superset (MTP fields). Some vLLM
+    # builds register only Qwen4Exp*; route the checkpoint onto that isomorphic implementation
+    # (model_type included: vLLM selects and type-checks its config class by it).
+    vllm_arch_aliases = {
+        'Qwen4MoeForConditionalGeneration': ('Qwen4ExpForConditionalGeneration', 'qwen4_exp'),
+        'Qwen4MoeForCausalLM': ('Qwen4ExpForCausalLM', 'qwen4_exp_text'),
+    }
     template = 'qwen4_moe'
     requires = ['transformers>=5.26.0', 'qwen_vl_utils>=0.0.14', 'decord', 'tiktoken', 'xgrammar']
     additional_saved_files = ['qwen4_detector.py', 'tokenizer-compat', 'video_preprocessor_config.json']
@@ -497,11 +512,14 @@ class Qwen2AudioLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # Bare top-level parts.
+        # transformers 5 wraps the towers under ``model.``; the declared transformers range is 4.x,
+        # where they stay at the top level. Keep both layouts version-aware.
+        import transformers
+        prefix = 'model.' if version.parse(transformers.__version__).major >= 5 else ''
         return ModelArch(
-            language_model='language_model',
-            aligner='multi_modal_projector',
-            vision_tower='audio_tower',
+            language_model=f'{prefix}language_model',
+            aligner=f'{prefix}multi_modal_projector',
+            vision_tower=f'{prefix}audio_tower',
         )
 
 
@@ -1169,7 +1187,17 @@ class _QwenOmniLoader(Qwen2VLLoader):
         model = super().process_model(model)
         self.delegate_to_submodel(model, 'thinker')
         # These intermediates are not returnable tensors; keep them out of the inference outputs.
-        model.config.keys_to_ignore_at_inference += ['hidden_states', 'attention_mask']
+        # Some transformers 5.x Omni configs (e.g. 5.20.2) no longer declare `keys_to_ignore_at_inference`.
+        configs = [model.config]
+        thinker_config = getattr(model.config, 'thinker_config', None)
+        if thinker_config is not None:
+            configs.append(thinker_config)
+        for config in configs:
+            if not hasattr(config, 'keys_to_ignore_at_inference'):
+                config.keys_to_ignore_at_inference = []
+            for key in ('hidden_states', 'attention_mask'):
+                if key not in config.keys_to_ignore_at_inference:
+                    config.keys_to_ignore_at_inference.append(key)
         model.config.talker_config.pad_token_id = None
         return model
 

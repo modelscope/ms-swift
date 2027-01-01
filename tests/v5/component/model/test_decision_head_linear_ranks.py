@@ -143,3 +143,39 @@ def test_export_fallback_rebuilds_via_loader_when_no_artifacts(tmp_path, monkeyp
     assert dh.export_merged_scoring_head(model, str(tmp_path / 'base'), [str(adapter)], str(out)) is True
     exported = load_file(str(out / dh.HEAD_EXPORT_SUBDIR / 'scoring_head.safetensors'))
     assert torch.equal(exported['bias'], trained_bias)
+
+
+def test_load_pretrained_reads_unified_adapter_modules_to_save_keys(tmp_path):
+    """Unified format: the decision head rides adapter_model.safetensors as
+    base_model.model.scoring_head.<rel> modules_to_save keys (params + non-persistent buffers), with
+    NO scoring_head.safetensors / task_head.safetensors weight sidecar. load_pretrained restores the
+    trained bias and calibration buffers from the adapter keys."""
+    from safetensors.torch import save_file
+    head = _jev_head()
+    trained_bias = torch.linspace(-1.0, 1.0, 24)
+    adapter = {
+        'base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight': torch.zeros(4, 16),
+        'base_model.model.scoring_head.bias': trained_bias.clone(),
+        'base_model.model.scoring_head.verbalizer_ids': torch.arange(200, 224),
+        'base_model.model.scoring_head.ranges': torch.tensor([[0, 2], [8, 24], [2, 8]]),
+        'base_model.model.scoring_head.head_temperature': torch.tensor(2.0),
+        'base_model.model.scoring_head.temperatures': torch.tensor([1.0, 0.5, 3.0]),
+    }
+    save_file(adapter, str(tmp_path / 'adapter_model.safetensors'))
+    assert head.load_pretrained(str(tmp_path)) is True
+    assert torch.equal(head.bias.detach(), trained_bias)
+    assert head.verbalizer_ids.tolist() == list(range(200, 224))
+    assert float(head.head_temperature) == 2.0
+    assert head.temperatures.tolist() == [1.0, 0.5, 3.0]
+
+
+def test_canonical_sidecar_wins_over_unified_adapter_keys(tmp_path):
+    """Transition priority: a canonical scoring_head.safetensors sidecar (local checkpoint) remains
+    authoritative when present; the unified adapter keys are the no-sidecar source."""
+    from safetensors.torch import save_file
+    head = _jev_head()
+    canonical = torch.full((24, ), 7.0)
+    save_file({'bias': canonical}, str(tmp_path / 'scoring_head.safetensors'))
+    save_file({'base_model.model.scoring_head.bias': torch.zeros(24)}, str(tmp_path / 'adapter_model.safetensors'))
+    assert head.load_pretrained(str(tmp_path)) is True
+    assert torch.equal(head.bias.detach(), canonical)

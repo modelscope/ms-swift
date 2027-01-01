@@ -268,6 +268,48 @@ def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwarg
     kwargs.setdefault('convert', 'classify')
 
 
+def _route_vllm_arch_alias(model_config: 'ModelConfig', loader: Any, kwargs: Dict[str, Any]) -> None:
+    """Route a checkpoint onto the family-declared isomorphic vLLM implementation.
+
+    A family may publish ``vllm_arch_aliases`` (checkpoint architecture -> (vLLM architecture,
+    model_type)) when its checkpoint is the same network another release name already implements
+    in vLLM. The override fires only when the installed vLLM lacks the checkpoint's own
+    architecture and registers the declared target; ``model_type`` travels with it because vLLM
+    selects its config class by ``model_type`` and type-checks it in ``get_hf_config``. An explicit
+    caller ``hf_overrides`` wins, and a vLLM that registers the checkpoint natively needs no route.
+    """
+    aliases = getattr(loader, 'vllm_arch_aliases', None) or {}
+    if not aliases or 'hf_overrides' in kwargs:
+        return
+    from swift.dev.builder.model import _build_hf_config
+    try:
+        config = _build_hf_config(model_config)
+    except Exception as exc:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+        logger.warning(f'vLLM arch alias routing: config probe failed ({exc!r}); leaving architecture unchanged.')
+        return
+    archs = getattr(config, 'architectures', None) or []
+    if not archs or archs[0] not in aliases:
+        return
+    from vllm.model_executor.models.registry import ModelRegistry
+    supported = ModelRegistry.get_supported_archs()
+    if archs[0] in supported:
+        return
+    target, model_type = aliases[archs[0]]
+    if target not in supported:
+        logger.warning(f'vLLM arch alias routing: vLLM has no {target} implementation; '
+                       'leaving architecture unchanged.')
+        return
+    kwargs.setdefault('hf_overrides', {'architectures': [target], 'model_type': model_type})
+    # The route lands on a GENERATION architecture, so vLLM's suffix normalization no longer sees a
+    # *ForSequenceClassification name and will not convert on its own. _route_multimodal_seq_cls
+    # cannot supply it either: it gates on the checkpoint's OWN multimodal arch being registered,
+    # which is exactly what this route exists to work around. Carry the pooling conversion here.
+    if model_config.task_type in ('seq_cls', 'reranker'):
+        kwargs.setdefault('convert', 'classify')
+    logger.info(f'vLLM arch alias routing: vLLM lacks {archs[0]}; serving it as {target} '
+                '(family-declared isomorphic implementation).')
+
+
 def build_sampler(
     model_config: ModelConfig,
     *,
@@ -363,6 +405,8 @@ def build_sampler(
                 # A class name survives Ray/JSON and replays the full family construction lifecycle.
                 cls = type(loader)
                 kwargs.setdefault('model_loader', f'{cls.__module__}:{cls.__name__}')
+            elif engine == 'vllm':
+                _route_vllm_arch_alias(model_config, loader, kwargs)
 
     validate_capabilities = getattr(template, 'require_capabilities', None)
     if validate_capabilities is not None:
@@ -403,7 +447,10 @@ def _build_openai_sampler(model_config: 'ModelConfig', template: Any, is_pooling
 
     No engine and no local model: ``model`` is the name the server routes on, and the server
     applies its own chat template. A reply carries token ids only when a local ``template`` is
-    passed; logprobs are None. Pooling and local LoRA have no OpenAI surface.
+    passed; logprobs are None. Pooling has no OpenAI surface. ``adapters`` are SERVER-side LoRA
+    references (a ``twinkle://`` checkpoint or a served weight directory), not a local engine load:
+    the rollout forwards each generation's ``adapter_path`` as the request's ``adapter_uri`` and the
+    gateway applies the served adapter, so nothing is loaded here.
     """
     from twinkle_agentic.protocol.api_sampler import APISampler
     from twinkle_agentic.protocol.openai import OpenAI
@@ -412,14 +459,10 @@ def _build_openai_sampler(model_config: 'ModelConfig', template: Any, is_pooling
         raise ValueError('backend="openai" cannot serve the pooling task_type='
                          f'{model_config.task_type!r}: the OpenAI API generates text only. Run pooling locally, or '
                          "serve it through the gateway's OpenAI-compatible /embeddings route.")
-    if adapters:
-        raise ValueError(f'backend="openai" received local adapters {adapters!r}: a local adapter directory cannot '
-                         'load into a served model. Serve the merged or LoRA-loaded model with `swift deploy` and '
-                         'point --infer_url at it, or run the local backends.')
     if not base_url:
         raise ValueError('backend="openai" needs --infer_url: the OpenAI-compatible base_url of the served model '
                          '(e.g. http://127.0.0.1:8100/v1, a `swift deploy` or any OpenAI server).')
-    served_name = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    served_name = model_config.portable_model_id
     # Local OpenAI-compatible servers ignore the key value but the client library requires one;
     # the community placeholder keeps a local endpoint key-free.
     api = OpenAI(model=served_name, api_key=api_key or 'EMPTY', base_url=base_url)
@@ -461,20 +504,54 @@ def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) ->
     return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
 
 
-def enable_synced_lora(kwargs: Dict[str, Any], backend: str, tuner_config: 'TunerConfig') -> None:
+def enable_synced_lora(kwargs: Dict[str, Any],
+                       backend: str,
+                       tuner_config: 'TunerConfig',
+                       extra_adapters: Optional[List[str]] = None,
+                       model_config: Optional['ModelConfig'] = None) -> None:
     """Turn on the engine's LoRA machinery for an adapter that arrives over the weight-sync channel.
 
     Unlike :func:`_enable_lora` there is no adapter directory to read ``r`` from -- the policy trains
     its adapter in process -- so the engine is sized from the tuner config that built it. Callers
     gate on :func:`supports_synced_lora`; explicit engine_args still win via setdefault.
+
+    ``extra_adapters`` are reward LoRAs resident alongside the synced one (a sampler-reusing judge
+    scores through its own adapter): each takes a slot of its own, and the engine must reserve the
+    largest rank and the union of trained targets across all of them. ``model_config`` lets the
+    sglang rank account for peft mounting LoRA on FUSED expert parameters at r * branches.
     """
+    extra_adapters = extra_adapters or []
+    rank = tuner_config.lora_rank
+    if extra_adapters:
+        rank = max(rank, _max_adapter_rank(extra_adapters))
     kwargs.setdefault('enable_lora', True)
-    kwargs.setdefault('max_lora_rank', tuner_config.lora_rank)
     if backend == 'sglang':
-        kwargs.setdefault('lora_target_modules', _synced_lora_target_modules(tuner_config))
-    # One resident adapter is all a synced policy needs; the sampler maps this engine-neutral cap to the
-    # installed engine's own knob.
-    kwargs.setdefault('max_loras', 1)
+        kwargs.setdefault('lora_target_modules', _synced_lora_targets_with(tuner_config, extra_adapters))
+        if model_config is not None:
+            # sglang has no engine_kwargs surface, so this rank was derived from the tuner, never
+            # named by the user; vLLM's own derivation happens at the config boundary instead.
+            required = fused_expert_lora_rank(model_config, kwargs['lora_target_modules'], rank)
+            if required > rank:
+                logger.warning(f'sglang max_lora_rank {rank} -> {required}: peft mounts the fused expert '
+                               'projection at r * fused branches, and the engine reserves the largest rank '
+                               'the adapter carries.')
+                rank = required
+    kwargs.setdefault('max_lora_rank', rank)
+    # The synced policy adapter plus one slot per reward LoRA; the sampler maps this engine-neutral
+    # cap to the installed engine's own knob.
+    kwargs.setdefault('max_loras', 1 + len(extra_adapters))
+
+
+def _synced_lora_targets_with(tuner_config: 'TunerConfig', extra_adapters: List[str]) -> List[str]:
+    """sglang's ``lora_target_modules`` covering the in-process adapter AND the resident reward LoRAs:
+    a module any of them trains must be declared, or that adapter's weights have nowhere to land."""
+    synced = _synced_lora_target_modules(tuner_config)
+    if not extra_adapters or 'all' in synced:
+        return synced
+    resident = _sglang_lora_target_modules(extra_adapters)
+    if 'all' in resident:
+        return ['all']
+    return sorted(set(synced) | set(resident))
 
 
 def _synced_lora_target_modules(tuner_config: 'TunerConfig') -> List[str]:
@@ -505,8 +582,41 @@ def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
     return sorted(modules) if modules else ['all']
 
 
+def fused_expert_lora_rank(model_config: 'ModelConfig', targets: Optional[List[str]], base_rank: int) -> int:
+    """Rank an engine must reserve when peft mounts LoRA on FUSED expert parameters.
+
+    peft's transformers-v5 MoE converter writes ``rank_pattern[fused] = r * len(branches)``
+    (gate_up_proj carries w1+w3), and the engines size against max(r, *rank_pattern.values()).
+    Reads peft's own fusion tables so the multiplier is not restated here; a peft without that
+    converter has no fused targets, so the base rank is already correct.
+    """
+    try:
+        from peft.utils.transformers_weight_conversion import _MODEL_TO_CONVERSION_PATTERN, _MOE_FUSED_TARGETS
+    except ImportError:
+        return base_rank
+    from transformers import PretrainedConfig
+    try:
+        config_dict, _ = PretrainedConfig.get_config_dict(model_config.model, revision=model_config.model_revision)
+    except Exception:
+        # A hub id or remote config that cannot be read here: keep the base rank, and the engine
+        # refuses loudly at the first adapter if it turns out to need more.
+        return base_rank
+    fused = _MOE_FUSED_TARGETS.get(_MODEL_TO_CONVERSION_PATTERN.get(config_dict.get('model_type')), {})
+    names = [t for t in (targets or []) if t]
+    covers_all = not names or any(t in ('all', 'all-linear') for t in names)
+    multiplier = 1
+    for branches in fused.values():
+        if covers_all or all(any(t == b or t.endswith(f'.{b}') for t in names) for b in branches):
+            multiplier = max(multiplier, len(branches))
+    return base_rank * multiplier
+
+
 def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
-    """Largest ``r`` across the adapters, from their configs; ``default`` when none can be read."""
+    """Largest EFFECTIVE rank across the adapters; ``default`` when none can be read.
+
+    vLLM reserves against max(r, *rank_pattern.values()) (PEFTHelper.validate_legal), and peft's fused
+    MoE converter writes r*branches into rank_pattern, so reading r alone under-reserves the engine.
+    """
     ranks = []
     for adapter in adapters:
         config_path = os.path.join(adapter, 'adapter_config.json')
@@ -515,7 +625,8 @@ def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
             logger.warning(f'No adapter_config.json under {adapter}; falling back to max_lora_rank={default}.')
             continue
         with open(config_path, encoding='utf-8') as f:
-            ranks.append(int(json.load(f).get('r', default)))
+            config = json.load(f)
+        ranks.append(max([int(config.get('r', default)), *(config.get('rank_pattern') or {}).values()]))
     return max(ranks) if ranks else default
 
 
