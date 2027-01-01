@@ -1,0 +1,13 @@
+{
+    "_description": "Aligned 27B Swift FSDP2 preset. Wrapping and mixed-precision policy are applied by the MindSpeed-MM FSDP2 plan bridge instead of Accelerate auto-wrap.",
+    "_requires": "torch>=2.4.0",
+    "fsdp": "full_shard",
+    "fsdp_config": {
+        "fsdp_version": 2,
+        "reshard_after_forward": true,
+        "auto_wrap_policy": "no_wrap",
+        "cpu_ram_efficient_loading": false,
+        "state_dict_type": "SHARDED_STATE_DICT",
+        "activation_checkpointing": false
+    }
+}
