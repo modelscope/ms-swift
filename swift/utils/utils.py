@@ -52,10 +52,13 @@ def check_json_format(obj: Any, token_safe: bool = True) -> Any:
     elif isinstance(obj, Mapping):
         res = {}
         for k, v in obj.items():
-            if token_safe and isinstance(k, str) and '_token' in k and isinstance(v, str):
-                res[k] = None
+            key = check_json_format(k, token_safe)
+            if not isinstance(key, (str, int, float, bool, type(None))):
+                key = str(key)
+            if token_safe and isinstance(key, str) and '_token' in key and isinstance(v, str):
+                res[key] = None
             else:
-                res[k] = check_json_format(v, token_safe)
+                res[key] = check_json_format(v, token_safe)
     else:
         if token_safe and hasattr(obj, '__dict__'):
             unsafe_items = {}
