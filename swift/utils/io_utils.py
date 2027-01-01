@@ -18,6 +18,8 @@ def read_from_jsonl(fpath: str, encoding: str = 'utf-8') -> List[Any]:
     res: List[Any] = []
     with open(fpath, 'r', encoding=encoding) as f:
         for line in f:
+            if not line.strip():
+                continue
             res.append(json.loads(line))
     return res
 
