@@ -151,7 +151,7 @@ class InfonceMetrics(EvalMetrics, EmbedddingMetricMixin):
         similarity_matrix = np.concatenate(all_similarity_matrix, axis=0)
         labels = np.concatenate(all_labels, axis=0)
         if can_batched:
-            pos_scores = similarity_matrix[labels == 1].reshape(similarity_matrix.shape[0], -1)
+            pos_scores = similarity_matrix[labels == 1]
             neg_scores = similarity_matrix[labels == 0].reshape(similarity_matrix.shape[0], -1)
             max_neg_scores = np.max(neg_scores, axis=-1)
             pos_neg_margin = np.mean(pos_scores - max_neg_scores).item()
