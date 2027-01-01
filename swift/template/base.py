@@ -1716,10 +1716,15 @@ class Template(ProcessorMixin):
             loss_scale = torch.tensor(loss_scale)[protected].tolist()
             loss_scale[0] = 0
             encoded['loss_scale'] = loss_scale
-        for key in ('mm_token_type_ids', 'image_token_types'):
+        for key in ('token_type_ids', 'mm_token_type_ids', 'image_token_types'):
             token_types = encoded.get(key)
-            if token_types is not None:
-                encoded[key] = token_types[protected]
+            if token_types is None:
+                continue
+            if isinstance(token_types, torch.Tensor):
+                # ERNIE-VL keeps a leading batch dimension: [1, seq_len].
+                encoded[key] = token_types[..., protected]
+            else:
+                encoded[key] = torch.tensor(token_types)[protected].tolist()
         return input_ids, labels
 
     @staticmethod
