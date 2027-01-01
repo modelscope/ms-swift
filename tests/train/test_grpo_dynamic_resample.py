@@ -110,7 +110,8 @@ def test_dynamic_resample_iterator_does_not_repeat_batches(
     assert len(set(resample_batches)) == 4
 
 
-def test_dynamic_sampling_replaces_std_zero_groups_with_fresh_prompts():
+@pytest.mark.parametrize('max_resample_times,good_after,expected_calls', [(1, 0, 1), (2, 4, 2), (3, 4, 2)])
+def test_dynamic_sampling_replaces_std_zero_groups_with_fresh_prompts(max_resample_times, good_after, expected_calls):
     trainer = _make_trainer(
         num_items=24,
         per_device_train_batch_size=4,
@@ -119,8 +120,8 @@ def test_dynamic_sampling_replaces_std_zero_groups_with_fresh_prompts():
         num_iterations=1,
         shuffle_dataset=False,
         seed=42,
-        max_resample_times=3,
-        good_after=4,
+        max_resample_times=max_resample_times,
+        good_after=good_after,
     )
     trainer._prepare_resample_data_iterator()
 
@@ -158,8 +159,8 @@ def test_dynamic_sampling_replaces_std_zero_groups_with_fresh_prompts():
 
     out_samples, out_rewards = trainer._dynamic_sampling(origin_samples, origin_rewards)
 
-    assert len(seen_resample_batches) >= 2
-    assert seen_resample_batches[0] != seen_resample_batches[1]
+    assert len(seen_resample_batches) == expected_calls
+    assert len(set(seen_resample_batches)) == expected_calls
     assert len(out_samples) == 16
     assert torch.all(trainer.compute_std(out_samples, out_rewards) > 0)
 

@@ -631,18 +631,18 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         """
         # DAPO https://arxiv.org/abs/2503.14476
         # Replaces samples with zero-reward-variance groups (std=0)
-        resample_count = 0
         valid_samples = []
         valid_rewards_per_func = []
         origin_data = (samples, rewards_per_func)
 
-        while resample_count < self.max_resample_times:
+        # Round zero checks the original batch. Check the last retry before falling back.
+        for resample_count in range(self.max_resample_times + 1):
             rewards_std = self.compute_std(samples, rewards_per_func)
             valid_mask = (rewards_std > 0)
             all_samples = gather_object(samples)
             valid_samples.extend([s for s, mask in zip(all_samples, valid_mask) if mask])
             valid_rewards_per_func.append(rewards_per_func[valid_mask])
-            if len(valid_samples) >= self.args.generation_batch_size:
+            if len(valid_samples) >= self.args.generation_batch_size or resample_count >= self.max_resample_times:
                 break
 
             inputs = next(self.dynamic_resample_iterator)
@@ -651,7 +651,6 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             samples = self.to_samples(inputs)
             samples = self._generate_completions(samples)
             rewards_per_func = self._compute_rewards_per_func(samples)
-            resample_count += 1
 
         if len(valid_samples) >= self.args.generation_batch_size:
             process_slice = slice(
