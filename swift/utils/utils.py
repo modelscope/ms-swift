@@ -610,7 +610,8 @@ def remove_response(messages) -> Optional[str]:
     """
     last_role = messages[-1]['role'] if messages else None
     if last_role == 'assistant':
-        return messages.pop()['content']
+        # An assistant message carrying only `tool_calls` may omit `content`.
+        return messages.pop().get('content')
 
 
 def to_abspath(path: Union[str, List[str], None], check_path_exist: bool = False) -> Union[str, List[str], None]:
