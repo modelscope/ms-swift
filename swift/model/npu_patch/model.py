@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 import torch
 import torch.nn.functional as F
 from functools import wraps
@@ -349,6 +350,77 @@ def _patch_transformers_flash_linear_attention_available_for_npu() -> None:
         setattr(module, 'is_flash_linear_attention_available', _is_flash_linear_attention_available)
 
 
+# Qwen3.5 linear attention (GDN) AscendC patch
+# ---------------------------------------------------------------------------
+
+_NPU_GDN_IMPLEMENTATION_ENV = 'SWIFT_NPU_GDN_IMPLEMENTATION'
+
+
+def _is_npu_gdn_ascendc_enabled() -> bool:
+    return os.environ.get(_NPU_GDN_IMPLEMENTATION_ENV, '').lower() == 'ascendc'
+
+
+def _load_ascendc_gdn():
+    """Return mindspeed_mm's GDN entry backed by the fla_npu AscendC ops, or None when not installed."""
+    try:
+        import fla_npu  # noqa: F401
+        from mindspeed_mm.fsdp.ops.gdn import flash_gated_delta_rule
+    except Exception as exc:  # noqa: BLE001
+        logger.debug('Failed to import the AscendC GDN implementation: %s', exc)
+        return None
+    return flash_gated_delta_rule.flash_gated_delta_rule
+
+
+def _make_ascendc_chunk_gated_delta_rule(ascendc_fn):
+
+    def torch_chunk_gated_delta_rule(query,
+                                     key,
+                                     value,
+                                     g,
+                                     beta,
+                                     chunk_size=64,
+                                     initial_state=None,
+                                     output_final_state=False,
+                                     use_qk_l2norm_in_kernel=False,
+                                     **kwargs):
+        # Grouped value attention: each q/k head serves num_v_heads // num_k_heads consecutive value heads.
+        if query.shape[2] != value.shape[2]:
+            ratio = value.shape[2] // query.shape[2]
+            query = query.repeat_interleave(ratio, dim=2)
+            key = key.repeat_interleave(ratio, dim=2)
+        # transformers passes q/k/v as [B, T, H, D]; the AscendC port takes [B, H, T, D].
+        return ascendc_fn(
+            q=query.transpose(1, 2),
+            k=key.transpose(1, 2),
+            v=value.transpose(1, 2),
+            g=g,
+            beta=beta,
+            chunk_size=chunk_size,
+            initial_state=initial_state,
+            output_final_state=output_final_state,
+            use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
+            **kwargs,
+        )
+
+    return torch_chunk_gated_delta_rule
+
+
+def _patch_qwen3_5_linear_attention_ascendc() -> None:
+    if not _is_npu_gdn_ascendc_enabled():
+        return
+
+    modeling_qwen3_5 = import_optional_module('transformers.models.qwen3_5.modeling_qwen3_5')
+    ascendc_fn = _load_ascendc_gdn()
+    if modeling_qwen3_5 is None or ascendc_fn is None:
+        logger.warning(f'{_NPU_GDN_IMPLEMENTATION_ENV}=ascendc is set, but transformers Qwen3.5, mindspeed-mm or '
+                       'fla_npu is missing; fall back to the default linear attention implementation.')
+        return
+
+    modeling_qwen3_5.torch_chunk_gated_delta_rule = _make_ascendc_chunk_gated_delta_rule(ascendc_fn)
+    logger.info('Patched transformers Qwen3.5 torch_chunk_gated_delta_rule '
+                'to the mindspeed-mm fla_npu AscendC implementation.')
+
+
 QWEN3_5_PATCHES = {
     'Qwen3_5RMSNorm': NpuQwen3_5RMSNorm,
     'apply_rotary_pos_emb': npu_apply_rotary_pos_emb_qwen3_5,
@@ -677,6 +749,7 @@ def apply_patch() -> None:
     ]
 
     _patch_transformers_flash_linear_attention_available_for_npu()
+    _patch_qwen3_5_linear_attention_ascendc()
 
     modeling_qwen3_5 = import_optional_module('transformers.models.qwen3_5.modeling_qwen3_5')
     modeling_qwen3_5_moe = import_optional_module('transformers.models.qwen3_5_moe.modeling_qwen3_5_moe')
