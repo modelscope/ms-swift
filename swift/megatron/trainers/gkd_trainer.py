@@ -16,7 +16,7 @@ from swift.rl_core.data import GKDSample
 from swift.rl_core.resample import resample_encode_failed_inputs
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_output, build_opsd_samples, build_teacher_requests,
                                              encode_gkd_samples, fetch_teacher_parsed_by_routing)
-from swift.rlhf_trainers.gkd_loss import DataSource, TeacherOutput, gkd_loss
+from swift.rlhf_trainers.gkd_loss import DataSource, TeacherOutput, extract_active, gkd_loss
 from swift.template import Template
 from swift.utils import get_logger, to_device
 from ..utils import forward_step_helper, get_padding_to
@@ -24,7 +24,7 @@ from .gkd_utils import cp_slice_teacher_output, tp_gather_topk, vocab_parallel_t
 from .rlhf_mixin import MegatronRLHFTrainer
 from .rollout_mixin import MegatronRolloutMixin
 from .utils import gather_object
-from .vocab_parallel_utils import vocab_parallel_kl_div, vocab_parallel_log_softmax
+from .vocab_parallel_utils import batched_tp_jsd, vocab_parallel_kl_div, vocab_parallel_log_softmax
 
 logger = get_logger()
 
@@ -353,15 +353,25 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         """Compute GKD loss (JSD + optional SFT loss)."""
         student_logits = output_tensor
 
-        jsd_total, jsd_num_valid = gkd_loss(
-            student_logits,
-            teacher_output,
-            labels,
-            self.beta,
-            self.temperature,
-            gather_fn=tp_gather_topk,
-            log_softmax_fn=vocab_parallel_log_softmax,
-            kl_div_fn=vocab_parallel_kl_div)
+        # All ranks in the TP group must take the same branch.
+        teacher = teacher_output.full_logits
+        if (os.getenv('SWIFT_BATCHED_TP_JSD') == '1' and mpu.get_tensor_model_parallel_world_size() > 1
+                and not teacher_output.is_topk_mode and teacher is not None and not teacher.requires_grad
+                and teacher.dtype == student_logits.dtype == torch.float32
+                and student_logits.size(-1) == teacher.size(-1) and 0 < self.beta < 1 and self.temperature > 0):
+            active, targets, jsd_num_valid = extract_active(student_logits, teacher_output, labels)
+            jsd_total = batched_tp_jsd(active, targets.full_logits, self.beta, self.temperature,
+                                       mpu.get_tensor_model_parallel_group())
+        else:
+            jsd_total, jsd_num_valid = gkd_loss(
+                student_logits,
+                teacher_output,
+                labels,
+                self.beta,
+                self.temperature,
+                gather_fn=tp_gather_topk,
+                log_softmax_fn=vocab_parallel_log_softmax,
+                kl_div_fn=vocab_parallel_kl_div)
 
         loss = jsd_total
 
