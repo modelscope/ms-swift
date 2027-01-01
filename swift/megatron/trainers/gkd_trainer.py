@@ -24,7 +24,7 @@ from .gkd_utils import cp_slice_teacher_output, tp_gather_topk, vocab_parallel_t
 from .rlhf_mixin import MegatronRLHFTrainer
 from .rollout_mixin import MegatronRolloutMixin
 from .utils import gather_object
-from .vocab_parallel_utils import vocab_parallel_kl_div, vocab_parallel_log_softmax
+from .vocab_parallel_utils import vocab_parallel_jsd_loss
 
 logger = get_logger()
 
@@ -360,8 +360,7 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             self.beta,
             self.temperature,
             gather_fn=tp_gather_topk,
-            log_softmax_fn=vocab_parallel_log_softmax,
-            kl_div_fn=vocab_parallel_kl_div)
+            full_vocab_loss_fn=vocab_parallel_jsd_loss)
 
         loss = jsd_total
 

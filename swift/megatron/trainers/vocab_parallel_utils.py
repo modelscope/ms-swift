@@ -15,9 +15,12 @@ whether a raw call is correct depends on what consumes the reduced value. See
 ``_AllReduceAcrossVocabShards`` and the comments on each reduction below.
 """
 
+import math
 import torch
 from megatron.core import mpu, tensor_parallel
 from typing import Optional, Tuple
+
+from swift.rlhf_trainers.gkd_loss import default_kl_div, jsd_loss
 
 
 class _AllReduceAcrossVocabShards(torch.autograd.Function):
@@ -174,6 +177,70 @@ def vocab_parallel_kl_div(input_log_probs: torch.Tensor, target_log_probs: torch
         torch.distributed.all_reduce(partial_kl, op=torch.distributed.ReduceOp.SUM, group=tp_group)
 
     return partial_kl
+
+
+def _jsd_chunks(student, teacher, peak, log_z, beta, temperature, chunk_size):
+    log_s, log_t = math.log1p(-beta), math.log(beta)
+    for start in range(0, student.size(0), chunk_size):
+        rows = slice(start, start + chunk_size)
+        log_p = (student[rows] - peak[0, rows, None]).div_(temperature).sub_(log_z[0, rows, None])
+        log_q = (teacher[rows] - peak[1, rows, None]).div_(temperature).sub_(log_z[1, rows, None])
+        yield rows, log_p, log_q, torch.logaddexp(log_p + log_s, log_q + log_t)
+
+
+class _VocabParallelJSD(torch.autograd.Function):
+    """Reduce row maxima, normalizers and KL terms once each across all active tokens."""
+
+    @staticmethod
+    def forward(ctx, student, teacher, beta, temperature, chunk_size):
+        group = mpu.get_tensor_model_parallel_group()
+        peak = torch.stack((student.amax(-1), teacher.amax(-1)))
+        torch.distributed.all_reduce(peak, op=torch.distributed.ReduceOp.MAX, group=group)
+        # FP32 row statistics promote low-precision logits one chunk at a time.
+        output_dtype = peak.dtype
+        peak = peak.to(torch.promote_types(output_dtype, torch.float32))
+        denom = torch.empty_like(peak)
+        for start in range(0, student.size(0), chunk_size):
+            rows = slice(start, start + chunk_size)
+            for i, x in enumerate((student, teacher)):
+                denom[i, rows] = (x[rows] - peak[i, rows, None]).div_(temperature).exp_().sum(-1)
+        torch.distributed.all_reduce(denom, group=group)
+        log_z = denom.log_()
+
+        ctx.params = beta, temperature, chunk_size
+        kl = torch.empty_like(peak)
+        for rows, log_p, log_q, log_m in _jsd_chunks(student, teacher, peak, log_z, *ctx.params):
+            kl[0, rows] = default_kl_div(log_m, log_p)
+            kl[1, rows] = default_kl_div(log_m, log_q)
+            del log_p, log_q, log_m
+        torch.distributed.all_reduce(kl, group=group)
+        ctx.save_for_backward(student, teacher, peak, log_z, kl[0].clone())
+        return ((1 - beta) * kl[0] + beta * kl[1]).sum().to(output_dtype)
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, grad_loss):
+        student, teacher, peak, log_z, student_kl = ctx.saved_tensors
+        beta, temperature, _ = ctx.params
+        grad = torch.empty_like(student)
+        scale = grad_loss.to(peak.dtype) * ((1 - beta) / temperature)
+        # E_p[log(p/m)] is the student KL already reduced in forward.
+        for rows, log_p, log_q, log_m in _jsd_chunks(student, teacher, peak, log_z, *ctx.params):
+            grad[rows] = scale * log_p.exp() * (log_p - log_m - student_kl[rows, None])
+            del log_p, log_q, log_m
+        return grad, None, None, None, None
+
+
+def vocab_parallel_jsd_loss(student, teacher, beta, temperature, chunk_size=512):
+    """Sum GKD losses over active rows, batching the full-vocabulary JSD reductions across TP."""
+    if not student.shape[0]:
+        return student.sum()
+    # Vocabulary alignment can copy student logits into the teacher, creating a second gradient path.
+    if (mpu.get_tensor_model_parallel_world_size() == 1 or teacher.requires_grad or not 0 < beta < 1
+            or temperature <= 0):
+        return jsd_loss(student / temperature, teacher / temperature, beta, vocab_parallel_log_softmax,
+                        vocab_parallel_kl_div, chunk_size)
+    return _VocabParallelJSD.apply(student, teacher, beta, temperature, chunk_size)
 
 
 def vocab_parallel_gather_logps(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
