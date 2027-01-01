@@ -152,6 +152,65 @@ register_model(
         tags=['vision', 'decision']))
 
 
+def _qwen_audio_jev_forward(self, records, labels=None):
+    """Use the SDK training path. Its public inference forward rejects gradients."""
+    from qwen_audio_jev.training import decision_states
+
+    from swift.model.decision_head import QUESTION_TYPES, ScoringOutput, pad_option_logits
+
+    values, kinds = [], []
+    for task, width, features in records:
+        states = decision_states(self, features)
+        logits = getattr(self.jev_decision_head, task)(states)[0]
+        if task == 'noul':
+            # softmax([0, z])[1] equals the SDK's sigmoid(z).
+            logits = torch.cat((logits.new_zeros(1), logits))
+        if width > logits.numel():
+            raise ValueError(f'Qwen-Audio-Jev {task} head supports at most {logits.numel()} options')
+        values.append(logits[:width])
+        kinds.append(QUESTION_TYPES[task])
+    logits, mask = pad_option_logits(values)
+    kinds = logits.new_tensor(kinds, dtype=torch.long)
+    return ScoringOutput(logits=logits, option_mask=mask, kinds=kinds, counts=torch.ones_like(kinds))
+
+
+class QwenAudioJevLoader(ModelLoader):
+
+    def get_config(self, model_dir):
+        try:
+            from qwen_audio_jev.hf import JevConfig
+        except ModuleNotFoundError as e:
+            if e.name != 'qwen_audio_jev':
+                raise
+            raise ImportError('Install Qwen-Audio-Jev with the [hf] extra as shown in the Decision guide.') from e
+        config = JevConfig.from_pretrained(model_dir)
+        if config.variant != 'tiny':
+            raise ValueError('qwen_audio_jev training supports Qwen-Audio-3.1-Jev-Tiny')
+        return config
+
+    def get_processor(self, model_dir, config):
+        from transformers import AutoTokenizer
+        return AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
+
+    def get_model(self, model_dir, config, processor, model_kwargs):
+        from qwen_audio_jev.hf import JevForAudioDecision
+        model = JevForAudioDecision.from_pretrained(model_dir, config=config, **model_kwargs)
+        patch_module_forward(model, _qwen_audio_jev_forward)
+        return model
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.qwen_audio_jev,
+        [ModelGroup([Model('FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny', 'FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny')])],
+        QwenAudioJevLoader,
+        template=TemplateType.qwen_audio_jev,
+        task_type='decision',
+        additional_saved_files=['mel_filters.npz', 'configuration_jev.py', 'modeling_jev.py', 'audio_jev.py'],
+        requires=['transformers>=5.3.0'],
+        tags=['audio', 'decision']))
+
+
 class ClefModelLoader(ScoringModelLoader, Qwen3_5Loader):
     head_cls = ClefJointSchemaHead
 
