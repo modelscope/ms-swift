@@ -165,7 +165,15 @@ def apply_tuner(
     head_kwargs = _local_task_head_kwargs(task_type, model_config)
     # The head-saving rule puts the head names in modules_to_save; the model layer drops them again
     # when it attaches a readout head instead (twinkle ``_patch_adapter``).
-    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, hf_config=getattr(model, 'hf_config', None))
+    # Resolve the family's native head name from the ModelConfig through the builder's standard
+    # config path -- never from a model attribute: under ray the driver-side remote_class handle
+    # does not run the component __init__ (twinkle infra/dispatch.py), so instance attributes such
+    # as hf_config simply do not exist there and probing them silently degrades to every head name.
+    hf_config = None
+    if task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:
+        from .model import _build_hf_config
+        hf_config = _build_hf_config(model_config)
+    adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type, hf_config=hf_config)
     model.add_adapter_to_model(
         adapter_name,
         adapter_config,

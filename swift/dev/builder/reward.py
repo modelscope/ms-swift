@@ -122,8 +122,13 @@ def _frozen_reward_setup(spec: 'RewardSpec', model_config: 'ModelConfig', templa
     reward_template_config = copy.copy(template_config)
     reward_template_config.template = spec.template_name
     reward_template_config.max_length = None
+    # padding_free/packing is a TRAINING choice too: it encodes a packed THD row that only a
+    # FlashAttention backend can split, while the forward-only RM loads with its own safe default
+    # (often SDPA). Scoring rows are inference-side encode, so drop the policy's packing.
+    reward_template_config.padding_free = False
     reward_template = build_template(reward_template_config, processor, task_type=reward_model_config.task_type)
     reward_template.max_length = None
+    reward_template.padding_free = False
     return reward_model_config, reward_template, model_info
 
 
