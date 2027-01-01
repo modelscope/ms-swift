@@ -3641,29 +3641,33 @@ class Template(ProcessorMixin, TwinkleTemplate):
             mixed_embeds = visual(pixel_values_mixed, grid_thw=grid_thw)
             if hasattr(mixed_embeds, 'pooler_output'):
                 mixed_embeds = mixed_embeds.pooler_output
-            if pixel_values is None:
-                image_embeds = None
-                video_embeds = mixed_embeds
-            elif pixel_values_videos is None:
-                image_embeds = mixed_embeds
-                video_embeds = None
-            else:
+
+            # Scan token IDs only. Text and visual rows occupy disjoint slots.
+            input_ids = input_ids.expand(inputs_embeds.shape[:-1]).reshape(-1).to(inputs_embeds.device)
+            hidden_size = inputs_embeds.shape[-1]
+            mixed_embeds = mixed_embeds.reshape(-1, hidden_size).to(inputs_embeds)
+            num_tokens = input_ids.numel()
+            num_slots = num_tokens + mixed_embeds.shape[0]
+            positions = torch.arange(num_tokens, device=input_ids.device)
+            slots = positions.clone()
+            image_rows = video_rows = torch.arange(num_tokens, num_slots, device=input_ids.device)
+            if pixel_values is not None and pixel_values_videos is not None:
                 merge_length = processor.image_processor.merge_size**2
-                image_tokens = (image_grid_thw.prod(dim=-1) // merge_length).sum()
-                image_embeds = mixed_embeds[:image_tokens]
-                video_embeds = mixed_embeds[image_tokens:]
+                image_tokens = (image_grid_thw.prod(dim=-1) // merge_length).sum().to(input_ids.device)
+                # Keep the split on device and prevent excess image placeholders from consuming video rows.
+                video_rows = image_rows + image_tokens
+                image_rows = image_rows.masked_fill(image_rows >= num_tokens + image_tokens, num_slots)
+            if pixel_values is not None:
+                slots.masked_scatter_(input_ids == config.image_token_id, image_rows)
+            if pixel_values_videos is not None:
+                slots.masked_scatter_(input_ids == config.video_token_id, video_rows)
 
-            if image_embeds is not None:
-                image_mask = (input_ids == config.image_token_id).unsqueeze(-1).expand_as(inputs_embeds)
-                image_embeds = image_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
-                image_mask = image_mask.to(inputs_embeds.device)
-                inputs_embeds = inputs_embeds.masked_scatter(image_mask, image_embeds)
-
-            if video_embeds is not None:
-                video_mask = (input_ids == config.video_token_id).unsqueeze(-1).expand_as(inputs_embeds)
-                video_embeds = video_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
-                video_mask = video_mask.to(inputs_embeds.device)
-                inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
+            # Invert the map. Unused features after truncation target a discarded row with zero gradient.
+            destinations = positions.new_full((num_slots, ), num_tokens)
+            destinations.scatter_(0, slots, positions)
+            output = torch.cat((inputs_embeds.reshape(-1, hidden_size), inputs_embeds.new_empty((1, hidden_size))))
+            output.index_copy_(0, destinations[num_tokens:], mixed_embeds)
+            inputs_embeds = output[:-1].view_as(inputs_embeds)
         return inputs_embeds
 
     @staticmethod
