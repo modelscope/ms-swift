@@ -163,9 +163,9 @@ class PackingDataset(SwiftDataset):
                                 strategy: str = 'binpack') -> Tuple[List[List[Weighted]], List[Weighted]]:
         """Group ``(item, length)`` pairs into packs of at most ``packing_length``.
 
-        Returns ``(packs, leftover)``; a false ``is_finished`` carries the last still-fillable pack
-        into the next window. ``'binpack'`` (best-fit-decreasing) fills fullest but reorders;
-        ``'sequential'`` (next-fit) preserves order -- use with ``packing_num_proc=1``.
+        Returns ``(packs, leftover)``. When ``is_finished`` is false, ``'binpack'`` carries the last
+        pack into the next window. It may reorder samples. Use ``'sequential'`` (next-fit) with
+        ``packing_num_proc=1`` to preserve order.
         """
         if len(sequences) == 0:
             return [], []
@@ -189,9 +189,9 @@ class PackingDataset(SwiftDataset):
                 return packs, []
             return packs, cur
 
-        import binpacking
+        from swift.utils.np_utils import binpack_sequences
 
-        grouped = binpacking.to_constant_volume(sequences, packing_length, weight_pos=1)
+        grouped = binpack_sequences(sequences, packing_length)
         if grouped and not is_finished:
             grouped, leftover = grouped[:-1], grouped[-1]
         else:

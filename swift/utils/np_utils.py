@@ -1,7 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import numpy as np
 import pandas as pd
-from typing import Any, Dict, List, Optional, Tuple, Union
+from heapq import heappush, heapreplace
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
+
+if TYPE_CHECKING:
+    import torch
 
 
 def transform_jsonl_to_df(dict_list: List[Dict[str, Any]]) -> pd.DataFrame:
@@ -37,3 +41,28 @@ def stat_array(array: Union[np.ndarray, List[int], 'torch.Tensor']) -> Tuple[Dic
     size = array.shape[0]
     string = f'{mean:.6f}±{std:.6f}, min={min_:.6f}, max={max_:.6f}, size={size}'
     return {'mean': mean, 'std': std, 'min': min_, 'max': max_, 'size': size}, string
+
+
+def binpack_sequences(sequences: Sequence[Tuple[Any, int]], packing_length: int) -> List[List[Tuple[Any, int]]]:
+    """Group weighted rows using the installed binpacking version's placement rule."""
+    import binpacking
+
+    # Only these releases are verified to choose the least loaded bin. Version 1.5.x prefers the fullest.
+    if getattr(binpacking, '__version__', None) not in ('2.0.0', '2.0.1'):
+        return binpacking.to_constant_volume(sequences, packing_length, weight_pos=1)
+
+    groups = []
+    heap = []
+    for row in sorted(sequences, key=lambda row: -row[1]):
+        weight = row[1]
+        # If the lightest bin cannot fit this row, none can. Creation order breaks ties.
+        if heap:
+            used, index = heap[0]
+            updated = used + weight
+            if updated <= packing_length:
+                heapreplace(heap, (updated, index))
+                groups[index].append(row)
+                continue
+        heappush(heap, (0.0 + weight, len(groups)))
+        groups.append([row])
+    return groups
