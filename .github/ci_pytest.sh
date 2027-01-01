@@ -67,4 +67,20 @@ else
   echo "ci_pytest: modern GPU or CI_LEGACY_GPU=0: full suite, no exclusions"
 fi
 
+if [ -n "${CI_SELECT_BASE:-}" ]; then
+  # Pull-request tier: ci_select.py replaces the positional test tree with the test files the PR
+  # touches (or hands back the tree itself when the change is too broad to narrow down).
+  mapfile -t selected < <(python .github/ci_select.py --base "$CI_SELECT_BASE")
+  if [ "${#selected[@]}" -eq 0 ] || [ -z "${selected[0]}" ]; then
+    echo "ci_pytest: ci_select produced no test paths" >&2
+    exit 1
+  fi
+  args=()
+  for a in "$@"; do
+    case "$a" in tests | tests/*) ;; *) args+=("$a") ;; esac
+  done
+  set -- "${args[@]}" "${selected[@]}"
+  echo "ci_pytest: running ${#selected[@]} selected test path(s)"
+fi
+
 exec pytest "${args[@]}" "$@"

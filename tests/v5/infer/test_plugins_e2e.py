@@ -266,16 +266,16 @@ def test_tool_plugin_runs_the_real_multiturn_loop(example_plugins, tokenizer_pro
 
 
 def test_per_channel_parallel_spec_attaches_to_the_model_slot_only(example_plugins):
-    """``_resolve_channel`` attaches the parallel spec to a reward-model slot only; a rule-only
+    """``resolve_reward_channel`` attaches the parallel spec to a reward-model slot only; a rule-only
     channel stays model-less and the spec is inert there."""
-    from swift.dev.recipe.infer.inferencer import _resolve_channel
+    from swift.dev.reward.scorer import resolve_reward_channel
 
     # a rule-only channel holds no model, so the spec stays inert (no spec to attach anywhere)
-    plan = _resolve_channel(RewardConfig(orm=['length_bonus'], orm_parallel_spec='dp2'), 'orm', MODEL, 'no')
+    plan = resolve_reward_channel(RewardConfig(orm=['length_bonus'], orm_parallel_spec='dp2'), 'orm', MODEL, 'no')
     assert [type(entry).__name__ for entry in plan.entries] == ['str']  # just the rule name
 
     # an adapter with no model id resolves to a sampler-reusing generative judge, which DOES carry the spec
-    plan = _resolve_channel(
+    plan = resolve_reward_channel(
         RewardConfig(prm_adapters=['/tmp/reward_adapter'], prm_parallel_spec='dp2'), 'prm', MODEL, 'transformers')
     (spec, ) = plan.specs
     assert spec.kind == 'generative_reuse'

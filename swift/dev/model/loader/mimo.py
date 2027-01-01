@@ -13,6 +13,11 @@ class MiMoV2Loader(ModelLoader):
     template = 'mimo_v2'
     is_multimodal = True
     is_moe = True
+    # B-010: the remote MiMoV2 modeling _init_weights zeros embedding.weight[padding_idx]; under
+    # ZeRO-3 zero.Init the embedding is already partitioned (dim 0 size 0) when post_init runs, so
+    # that index raises IndexError. Defer partitioning until after load (wrap_model) so the embedding
+    # is materialized when _init_weights runs, mirroring the Qwen4 PLE needs_full_params_during_load.
+    needs_full_params_during_load = True
     mcore_model_type = 'mimo_v2'
     requires = ['transformers>=4.57', 'qwen_vl_utils>0.0.6', 'decord', 'torchaudio']
     tags = ['vision', 'video', 'audio']

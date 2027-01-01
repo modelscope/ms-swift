@@ -31,12 +31,28 @@ class KTOPreprocessor(RowPreprocessor):
 def _get_kl_dataset(dataset: Optional[HfDataset],
                     total_batch_size: int,
                     num_proc: int,
-                    seed: Optional[int] = None) -> Optional[HfDataset]:
+                    seed: Optional[int] = None,
+                    shuffle: bool = True) -> Optional[HfDataset]:
     # Shift one position to the right in each batch.
     if dataset is None:
         return
-    dataset = dataset.shuffle(seed)
-    return KTOPreprocessor()(dataset, batch_size=total_batch_size, num_proc=num_proc)
+    own_response = None
+    if shuffle:
+        dataset = dataset.shuffle(seed)
+    else:
+        # Natural order can place identical completions in one block, which makes the KL term equal
+        # the implied reward. Read the own responses before the roll so the pairing can be checked.
+        own_response = [m[-1]['content'] for m in dataset['messages']]
+    kl_dataset = KTOPreprocessor()(dataset, batch_size=total_batch_size, num_proc=num_proc)
+    if own_response is not None:
+        kl_response = kl_dataset['rejected_response']
+        degenerate = [i for i, (own, kl) in enumerate(zip(own_response, kl_response)) if own == kl]
+        if degenerate:
+            raise ValueError(f'KTO with dataset_shuffle=False: {len(degenerate)} row(s) got a KL completion '
+                             f'identical to their own (first indices {degenerate[:8]}), so the KL term would '
+                             'equal the implied reward. Give distinct completions within each block of '
+                             f'{total_batch_size} rows, or leave dataset_shuffle=True.')
+    return kl_dataset
 
 
 def prepare_kto_dataset(args, train_dataset, val_dataset):
@@ -49,8 +65,14 @@ def prepare_kto_dataset(args, train_dataset, val_dataset):
         if total_batch_size <= 1:
             raise ValueError('Batch size is 1 (too small). KTO will not work properly because the KL term '
                              'will be equivalent to the implied reward.')
-        train_dataset = _get_kl_dataset(train_dataset, total_batch_size, args.dataset_num_proc, args.data_seed)
-        val_dataset = _get_kl_dataset(val_dataset, total_batch_size, args.dataset_num_proc, args.data_seed)
+        train_dataset = _get_kl_dataset(train_dataset, total_batch_size, args.dataset_num_proc, args.data_seed,
+                                        args.dataset_shuffle)
+        # The KL permutation is what keeps a row from being paired with its own completion, so this
+        # call always shuffled before val_dataset_shuffle existed. Keep that and say so explicitly.
+        if not args.val_dataset_shuffle:
+            logger.warning('val_dataset_shuffle=False does not apply to the KTO validation KL dataset: '
+                           'unshuffled blocks can pair a row with its own completion. Shuffling it anyway.')
+        val_dataset = _get_kl_dataset(val_dataset, total_batch_size, args.dataset_num_proc, args.data_seed, True)
 
     label = train_dataset['label']
     num_desirable = max(sum(label), 1)

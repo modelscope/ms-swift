@@ -38,16 +38,18 @@ class ModelConfig(Config):
     vision_process_kwargs: Optional[Dict[str, Any]] = None
     # Build only the language tower (train a multimodal checkpoint on text alone).
     language_model_only: bool = False
-    # Tie the MTP heads' weights to the main output embedding instead of their own.
-    mtp_shared_weights: bool = False
+    # Tie the MTP heads' weights to the main output embedding instead of their own. None (auto) lets
+    # the bridge detect sharing from the checkpoint (one physical set may serve several logical
+    # depths); an explicit True/False overrides that detection. A False default would suppress it.
+    mtp_shared_weights: Optional[bool] = None
     init_strategy: Literal['zero', 'uniform', 'normal', 'xavier_uniform', 'xavier_normal', 'kaiming_uniform',
                            'kaiming_normal', 'orthogonal', None] = None
 
     # === Multi-Token Prediction (Megatron only) ===
-    # Depths from the checkpoint; unset silently drops the MTP weights on load.
-    mtp_num_layers: Optional[int] = None
+    # 'auto' detects the depth from the checkpoint (v4's default); 0 or None disables MTP.
+    mtp_num_layers: Optional[Union[int, str]] = 'auto'
     # MTP loss weight against the main loss
-    mtp_loss_scaling_factor: Optional[float] = None
+    mtp_loss_scaling_factor: Optional[float] = 0.1
     mtp_freeze: bool = False
     # Stop the MTP gradient at the main hidden states: only the heads
     # learn; safer for RL -- the policy is provably unaffected.
@@ -78,3 +80,14 @@ class ModelConfig(Config):
     fp8_amax_history_len: int = 1024
     # 'max' is legacy's default; megatron's is 'most_recent' (same rationale as above).
     fp8_amax_compute_algo: Literal['most_recent', 'max'] = 'max'
+
+    @property
+    def portable_model_id(self) -> Optional[str]:
+        """The user-typed model identity, stable across resolution.
+
+        ``_resolve_model`` overwrites ``model`` with the local snapshot dir but keeps the original id
+        in ``_model_id_or_path``. Identity comparisons (reward-channel sampler reuse, family
+        matching, args.json) must read this portable id, not the resolved path, or a hub id stops
+        matching itself once the policy model has been downloaded.
+        """
+        return getattr(self, '_model_id_or_path', None) or self.model

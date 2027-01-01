@@ -89,3 +89,13 @@ def test_reverse_no_sidecar_face_is_a_noop(log_records):
     cb = _callback(_Remote())
     _run(cb, 'ckpt')
     assert not log_records
+
+
+def test_bind_requires_save_weights_from_the_run_configuration():
+    """The adapter/full choice comes from the run config, never from probing the model's module
+    graph (which only exists in-process): one code path for local/ray/remote. Omitting it fails
+    loudly at bind time instead of silently guessing."""
+    from swift.dev.callback.decision_checkpoint import DecisionCheckpointCallback
+    cb = DecisionCheckpointCallback(args=None)
+    with pytest.raises(ValueError, match='save_weights is required'):
+        cb.bind(_SidecarModel(True))

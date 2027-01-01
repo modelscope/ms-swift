@@ -144,9 +144,10 @@ class CheckpointConverter(BaseWeightTransform):
         models = strategy.create_megatron_model(load_weights=base_from_hf)
         parallel_meta = self._parallel_meta(strategy, source_args)
         if not base_from_hf:
-            load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
+            load_mcore_dist_checkpoint(
+                models, self.convert_config.mcore_model, parallel_meta, hf_model_dir=processor.model_info.model_dir)
         if self.convert_config.mcore_adapter is not None:
-            models = self._merge_lora_adapter(models, source_args, parallel_meta)
+            models = self._merge_lora_adapter(models, source_args, parallel_meta, processor)
         logger.info('Megatron model created successfully.')
 
         if self.convert_config.to_hf:
@@ -354,8 +355,8 @@ class CheckpointConverter(BaseWeightTransform):
 
     # -- LoRA merge --------------------------------------------------------------------------
 
-    def _merge_lora_adapter(self, models: List[Any], source_args: Dict[str, Any],
-                            parallel_meta: Dict[str, Any]) -> List[Any]:
+    def _merge_lora_adapter(self, models: List[Any], source_args: Dict[str, Any], parallel_meta: Dict[str, Any],
+                            processor) -> List[Any]:
         """Rebuild the source checkpoint's LoRA, load its weights, merge, and unload.
 
         peft's ``get_peft_model`` on an mcore model produces ``LoraParallelLinear`` layers; the
@@ -371,7 +372,12 @@ class CheckpointConverter(BaseWeightTransform):
         # Load into the BARE models: peft injects the LoRA modules into the shared module tree,
         # so the wrapper and the bare model see the same parameters.
         load_mcore_dist_checkpoint(
-            models, self.convert_config.mcore_adapter, parallel_meta, peft_format=True, adapter_name='default')
+            models,
+            self.convert_config.mcore_adapter,
+            parallel_meta,
+            peft_format=True,
+            adapter_name='default',
+            hf_model_dir=processor.model_info.model_dir)
         logger.info('Merge LoRA...')
         return [peft_model.merge_and_unload() for peft_model in peft_models]
 

@@ -247,7 +247,6 @@ CHANNEL_SCHEMAS: dict[str, ChannelSchema] = {
         '真实训练完成回执，不把提交视作更新。',
         profiles=(_scalar_profile('step', '模型共享步数与本次批次消费状态。', (
             ChannelField('model_id', '实际更新模型身份', 'str'),
-            ChannelField('micro_step', '已确认 backward 微步数', 'int'),
             ChannelField('global_step', '该模型已确认 optimizer 总步数', 'int'),
             ChannelField('optimizer_steps', '本次实际完成更新数', 'int'),
             ChannelField('batch_id', '所属当前批次', 'str'),

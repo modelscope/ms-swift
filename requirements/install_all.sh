@@ -9,7 +9,10 @@ pip install -e ".[all,megatron]"
 pip install timm "deepspeed>=0.19.3,<0.20" -U
 pip install qwen_vl_utils qwen_omni_utils keye_vl_utils -U
 pip install torchvision decord librosa icecream soundfile -U
-pip install pybind11 liger_kernel nvitop pre-commit math_verify py-spy wandb swanlab -U
+# math_verify's latex parse depends on the antlr4 runtime version (4.9.3/4.11/4.13.2 produce
+# different parses for %/\dfrac/\approx); pin the antlr4-9-3 extra so MathAccuracy rewards are
+# deterministic across envs (B-004: unpinned antlr4 made train vs judge rewards diverge).
+pip install pybind11 liger_kernel nvitop pre-commit "math_verify[antlr4-9-3]" py-spy wandb swanlab -U
 pip install "flash-attn==2.8.3" --no-build-isolation
 
 # megatron (not covered by any extra: every item below compiles from source)

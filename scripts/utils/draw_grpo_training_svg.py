@@ -21,9 +21,9 @@ TEXT = {
         'performance': '122B LoRA GRPO · 迭代耗时与生成长度',
         'subtitle': '32 卡 · 16 卡训练 + 16 卡 rollout · 50 次更新',
         'gradient': '梯度范数',
-        'loss': 'GRPO 代理损失（×10⁻⁵）',
+        'reward': '训练 reward（MathAccuracy）',
         'gradient_note': '均值 0.013；第 26 步零优势，梯度为 0',
-        'loss_note': '损失在 0 附近；学习效果应结合 reward 判断',
+        'reward_note': 'reward 从 {first:.3f} 升至 {last:.3f}，峰值 {peak:.3f}',
         'step_time': '每步耗时（秒）',
         'length': '平均响应长度（token）',
         'time_note': '橙色点：保存 checkpoint；第 50 步未发布权重',
@@ -36,9 +36,9 @@ TEXT = {
         'performance': '122B LoRA GRPO · Step time and response length',
         'subtitle': '32 devices · 16 training + 16 rollout devices · 50 updates',
         'gradient': 'Gradient norm',
-        'loss': 'GRPO surrogate loss (×10⁻⁵)',
+        'reward': 'Training reward (MathAccuracy)',
         'gradient_note': 'Mean 0.013; zero advantage gives zero gradient at step 26',
-        'loss_note': 'Loss is centred near zero; read learning progress from reward',
+        'reward_note': 'Reward rises from {first:.3f} to {last:.3f}; peak {peak:.3f}',
         'step_time': 'Step time (seconds)',
         'length': 'Mean response length (tokens)',
         'time_note': 'Orange dots: checkpoint steps; no weight publication at step 50',
@@ -120,7 +120,7 @@ def load(run_dir):
     rollout.sort(key=lambda r: r['training/optimizer_step'])
     assert [r['step'] for r in records] == list(range(1, 51))
     assert [r['training/optimizer_step'] for r in rollout] == list(range(1, 51))
-    assert all(math.isfinite(v) for r in records for v in (r['loss'], r['grad_norm']))
+    assert all(math.isfinite(v) for r in records for v in (r['train/MathAccuracy_reward'], r['grad_norm']))
     assert rollout[-1]['training/weight_publications_this_iteration'] == 0
     return records, rollout
 
@@ -131,7 +131,7 @@ def main():
     args = parser.parse_args()
     records, rollout = load(args.run_dir)
     grad = [r['grad_norm'] for r in records]
-    loss = [r['loss'] * 1e5 for r in records]
+    reward = [r['train/MathAccuracy_reward'] for r in records]
     times = [r['timing_s/step'] for r in rollout]
     lengths = [r['train/completion_length'] for r in records]
     for lang, t in TEXT.items():
@@ -144,9 +144,10 @@ def main():
                 BLUE,
                 lang,
                 mean_line=True),
-            panel(580, t['loss'], t['loss_note'], loss, (-4, 6), (-4, -2, 0, 2, 4, 6), TEAL, lang),
+            panel(580, t['reward'], t['reward_note'].format(first=reward[0], last=reward[-1], peak=max(reward)), reward,
+                  (0, 1), (0, .2, .4, .6, .8, 1), TEAL, lang),
         ]
-        (ASSETS / f'grpo-122b-stability.{lang}.svg').write_text(svg(lang, t['stability'], panels))
+        (ASSETS / f'grpo-122b-stability.{lang}.svg').write_text(svg(lang, t['stability'], panels) + '\n')
         panels = [
             panel(
                 0,
@@ -165,7 +166,7 @@ def main():
                 lang,
                 limit_line=8192),
         ]
-        (ASSETS / f'grpo-122b-performance.{lang}.svg').write_text(svg(lang, t['performance'], panels))
+        (ASSETS / f'grpo-122b-performance.{lang}.svg').write_text(svg(lang, t['performance'], panels) + '\n')
     steady = [r for r in rollout if 2 <= r['training/optimizer_step'] <= 49 and r['training/optimizer_step'] % 4]
     assert len(steady) == 36
     print(f'稳态 {len(steady)} 步：{mean(r["timing_s/step"] for r in steady):.3f} s/步')

@@ -396,7 +396,7 @@ def write_ckpt_args_json(
                 args[name] = value
     # Resolved metadata and portable ids win over the CLI spellings: the model id re-resolves on
     # any machine, and the template the run actually built reproduces this checkpoint.
-    args['model'] = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    args['model'] = model_config.portable_model_id
     if getattr(model_meta, 'model_type', None) is not None:
         args['model_type'] = model_meta.model_type
     args['template'] = template_config.template or getattr(model_meta, 'template', None)
@@ -1714,10 +1714,8 @@ def initialize_rl_devices(
                          "sampler needs a CheckpointEngineMixin engine. Use 'vllm' or 'sglang'.")
     if distributed_config.mode == 'remote':
         # Single-process client run: the server owns the trainer and sampler; no local runtime,
-        # DeviceGroups, perf actors or placement plan to initialize.
-        if backend != 'vllm':
-            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                             f'for the vLLM serving stack only (got {backend!r}).')
+        # DeviceGroups, perf actors or placement plan to initialize. The served client face is
+        # engine-agnostic HTTP, so the server's sampler_type decides the engine, not this flag.
         return template, None, {}
     raw_requests = group_requests()
     requests = []
@@ -1871,17 +1869,20 @@ def build_rl_sampler(
     distributed_config: Optional['DistributedConfig'] = None,
     template_config: Optional['TemplateConfig'] = None,
     tuner_config: Optional['TunerConfig'] = None,
+    adapters: Optional[List[str]] = None,
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
     Colocate pins the sleep/save knob. Under mode='remote' the sampler is an HTTPSampler over the
     server's served engine (no local engine args or replicas); the dev TemplateSpec rebuilds the
     server-side template.
+
+    ``adapters`` are the reward LoRAs of sampler-reusing judges, resident from the engine's first
+    request alongside the synced policy adapter. Under remote they are not loaded here: the judge
+    passes its own ``adapter_path`` per request and the server mounts it, so the served slot needs
+    ``max_loras`` >= number of judges + 1.
     """
     if distributed_config is not None and distributed_config.mode == 'remote':
-        if rollout_config.rollout_sampler != 'vllm':
-            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                             f'for the vLLM serving stack only (got {rollout_config.rollout_sampler!r}).')
         if template_config is None:
             raise ValueError('build_rl_sampler needs template_config under mode=remote: the client '
                              'sampler rebuilds the dev Template server-side from its serialized spec.')
@@ -1907,10 +1908,12 @@ def build_rl_sampler(
     if router_replay_mode == 'R3' and backend == 'vllm':
         # R3 replays the sampler-reported MoE routing, which the engine exports only on request.
         sampler_engine_args.setdefault('enable_return_routed_experts', True)
+    # RL implements DP with independently dispatched sampler actors, so the replica count belongs to
+    # the device mesh only: forwarding it as the engine's own DP size makes every replica launch that
+    # many engines again outside its device range. Both engines spell it data_parallel_size here
+    # (build_engine_args renames sglang's dp_size), and the teacher sampler normalizes the same way.
+    sampler_engine_args['data_parallel_size'] = 1
     if backend == 'vllm':
-        # RL implements DP with independently dispatched sampler actors; forwarding the outer DP
-        # size would make every vLLM engine launch that many replicas again outside its device range.
-        sampler_engine_args['data_parallel_size'] = 1
         # Install the quant-aware worker extension so an FP8/MXFP4 engine can absorb the trainer's
         # BF16 stream (pass-through when unquantized); an explicit engine arg wins.
         from twinkle.sampler.vllm_sampler.quant_sync import QUANT_SYNC_WORKER_EXTENSION
@@ -1941,7 +1944,8 @@ def build_rl_sampler(
         # The policy trains its adapter in process and publishes it over the weight-sync channel, so
         # the engine has to accept LoRA before its first request; the protocol half of the same
         # decision (merge_and_sync) is taken where the run publishes.
-        enable_synced_lora(sampler_engine_args, backend, tuner_config)
+        enable_synced_lora(
+            sampler_engine_args, backend, tuner_config, extra_adapters=adapters, model_config=model_config)
     if resource_plan is not None:
         return build_sampler(
             model_config,
@@ -1949,6 +1953,7 @@ def build_rl_sampler(
             engine_args=dict(sampler_engine_args),
             device_mesh=DeviceMesh.from_sizes(dp_size=resource_plan.sampler.replica_count),
             template=template,
+            adapters=adapters or None,
             remote_group=SAMPLER_GROUP,
             instance_id='adaptive-sampler',
         )
@@ -1962,6 +1967,7 @@ def build_rl_sampler(
         engine_args=sampler_engine_args,
         device_mesh=DeviceMesh.from_sizes(dp_size=replicas),
         template=template,
+        adapters=adapters or None,
         remote_group=SAMPLER_GROUP,
     )
 
@@ -1981,59 +1987,75 @@ def resolve_reward_scorers(
 ) -> Tuple[List[Any], List[str]]:
     """One reward channel -> ``(scorer workers, metric names)``, one worker per ``--<channel>`` entry.
 
-    Rules become ``FunctionWorker``s; reward MODELs go through ``build_reward_model`` onto their
-    own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated). A PRM model
-    must resolve SCALAR.
+    Rules become ``FunctionWorker``s; a GPU-resident reward MODEL goes through ``build_reward_group``
+    onto its own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated), while a
+    sampler-reusing judge or an api endpoint is built per spec over what it rides. A PRM model must
+    resolve SCALAR.
     """
     from twinkle.reward import FunctionWorker
 
-    from swift.dev.builder import build_reward_model
+    from swift.dev.builder.reward import build_reward_group, build_reward_model
     from swift.dev.reward.reward import get_reward_funcs
-    from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
+    from swift.dev.reward.scorer import RESIDENT_KINDS, RewardSpec, judge_parse_fn, merge_groups, resolve_reward_channel
 
-    plan = resolve_channel(
-        list(getattr(reward_config, channel)),
-        ChannelCompanions(
-            adapters=getattr(reward_config, f'{channel}_adapters'),
-            model_types=getattr(reward_config, f'{channel}_model_type'),
-            task_types=getattr(reward_config, f'{channel}_task_type', None),
-            model_revisions=getattr(reward_config, f'{channel}_model_revision'),
-            template_names=getattr(reward_config, f'{channel}_template'),
-            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec'),
-        ),
-        channel=channel,
-        sampler_model=model_config.model,
-        backend=backend,
-    )
-    funcs, names = get_reward_funcs(plan.rules, reward_config)
-    # instance_id per entry: ray names a worker after its call site, so one comprehension would
-    # give every handle the same actor name (ActorAlreadyExistsError).
-    scorers = [
-        FunctionWorker(func, remote_group=worker_group, instance_id=f'{channel}{index}')
-        for index, func in enumerate(funcs)
-    ]
-    names = list(names)
+    plan = resolve_reward_channel(reward_config, channel, model_config.portable_model_id, backend)
     prefix = 'reward' if channel == 'orm' else channel
-    for index, spec in enumerate(plan.specs):
+    for spec in plan.specs:
         if channel == 'prm' and spec.kind != 'scalar':
             raise ValueError(f'--prm model {spec.model_id!r} resolves to a {spec.kind!r} reward, but online RL '
                              'places only a SCALAR (seq_cls/reranker) frozen PRM today.')
-        scorers.append(
-            build_reward_model(
+    build_kwargs = dict(
+        model_config=model_config,
+        template_config=template_config,
+        distributed_config=distributed_config,
+        rollout_config=rollout_config,
+        backend=backend,
+        sampler=sampler,
+        judge_template=reward_config.judge_template,
+        judge_model=reward_config.judge_model,
+        quantize_config=quantize_config,
+        parse_fn=judge_parse_fn(reward_config, channel),
+    )
+    # One merge group per base id (resolve_channel guards a base carries one kind/layout): the group
+    # shares ONE engine, its slots register as tenants. Group order matches the resource plan's
+    # reward_group_requests, so reward_<i> names the same engine here and in policy_group_requests.
+    scorer_by_spec = {}
+    for group_index, group_specs in enumerate(merge_groups(plan.specs)):
+        group_scorers = build_reward_group(
+            group_specs,
+            remote_group=f'{prefix}_{group_index}',
+            worker_group=worker_group,
+            instance_prefix=f'{prefix}{group_index}_',
+            **build_kwargs)
+        # The positional assembly below trusts a 1:1 spec->scorer correspondence; a short return
+        # would silently misalign the channel weights, so refuse it instead of zipping.
+        if len(group_scorers) != len(group_specs):
+            raise ValueError(f'reward group {prefix}_{group_index} built {len(group_scorers)} scorers for '
+                             f'{len(group_specs)} specs; the channel weights would misalign.')
+        for spec, scorer in zip(group_specs, group_scorers):
+            scorer_by_spec[id(spec)] = scorer
+    # A reuse judge rides the policy sampler (its LoRA was loaded with the engine) and an api judge
+    # rides an external endpoint: neither keeps weights resident, so neither has a device group of
+    # its own. N reuse adapters are N workers over the ONE sampler, each routing by its adapter.
+    for spec in plan.specs:
+        if spec.kind not in RESIDENT_KINDS:
+            scorer_by_spec[id(spec)] = build_reward_model(
                 spec,
-                model_config=model_config,
-                template_config=template_config,
-                distributed_config=distributed_config,
-                rollout_config=rollout_config,
-                backend=backend,
-                sampler=sampler,
-                remote_group=f'{prefix}_{index}',
+                remote_group=None,
                 worker_group=worker_group,
-                judge_template=reward_config.judge_template,
-                quantize_config=quantize_config,
-                instance_id=f'{prefix}{index}',
-            ))
-        names.append(spec.display_name)
+                instance_id=f'{prefix}{len(scorer_by_spec)}',
+                **build_kwargs)
+    # Assemble in the typed entries order (rules and expanded model slots interleaved as typed) so the
+    # channel weights align positionally with the scorers; instance_id stays unique per ray call site.
+    scorers, names = [], []
+    for entry in plan.entries:
+        if isinstance(entry, RewardSpec):
+            scorers.append(scorer_by_spec[id(entry)])
+            names.append(entry.display_name)
+        else:
+            funcs, rule_names = get_reward_funcs([entry], reward_config)
+            scorers.append(FunctionWorker(funcs[0], remote_group=worker_group, instance_id=f'{channel}{len(names)}'))
+            names.append(rule_names[0])
     return scorers, names
 
 
@@ -2585,36 +2607,6 @@ def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int
     """
     ga = max(1, gradient_accumulation_steps)
     return num_micro_batches // ga
-
-
-def backend_owns_gradient_accumulation(model) -> bool:
-    """True when ``forward_backward`` slices the update batch into micro-batches itself.
-
-    The recipes hand the whole batch to ``forward_backward`` with ``gradient_accumulation_steps=1``
-    on every backend and never ask. The WebUI training node slices the batch itself for the other
-    backends and submits one micro-batch per call; a Megatron model (local or remote) takes the whole
-    batch, with ``micro_batch_size`` naming the slice width.
-    """
-    from swift.dev.builder.remote import RemoteModel
-
-    if isinstance(model, RemoteModel):
-        config = model.distributed_config
-        return config is not None and config.is_megatron
-    try:
-        from twinkle.model.megatron import MegatronModel
-    except Exception:
-        return False
-    return isinstance(model, MegatronModel)
-
-
-def is_grad_sync_boundary(micro_step: int, gradient_accumulation_steps: int) -> bool:
-    """Whether ``micro_step`` is an optimizer-update boundary, computed driver-side.
-
-    Replicates twinkle's ``OptimizerGroup.do_grad_sync`` (boundary when ga==1, else every complete
-    window); module-level because under Ray the driver-side model is a proxy with no optimizer.
-    """
-    ga = gradient_accumulation_steps
-    return ga == 1 or (micro_step > 0 and micro_step % ga == 0)
 
 
 def start_manual_gc(enabled: bool) -> Optional[bool]:

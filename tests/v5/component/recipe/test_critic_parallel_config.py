@@ -23,12 +23,24 @@ def _configs(policy_dist, critic_spec):
 
 def _capture_critic_dist(configs, device_mesh):
     """Run build_critic's local branch and return (value_dist, processor_kwargs) it produced."""
+    from transformers import Qwen2Config
     from unittest.mock import MagicMock, patch
 
     from swift.dev.recipe.policy.assembly import build_critic
 
     value = MagicMock()
-    with patch('swift.dev.builder.build_model', return_value=value) as build:
+    # The critic is a seq_cls head task: apply_tuner resolves the family's native head name from
+    # the ModelConfig through the builder's standard config path. Isolate that resolution (the
+    # fixture model id is 'unused'); this test is about the parallel axes, not the head name.
+    tiny_config = Qwen2Config(
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        intermediate_size=16,
+        vocab_size=32)
+    with patch('swift.dev.builder.build_model', return_value=value) as build, \
+            patch('swift.dev.builder.model._build_hf_config', return_value=tiny_config):
         build_critic(configs, None, 4, device_mesh=device_mesh)
     assert build.call_args is not None, 'build_model was never called for the critic'
     value_dist = build.call_args.args[1]
@@ -69,10 +81,14 @@ def test_critic_axes_follow_the_critic_spec_not_the_policy():
             pipeline_model_parallel_size=1), 'tp2')
     value_dist, _ = _capture_critic_dist(configs, DeviceMesh.from_spec('tp2'))
     assert value_dist.parallel_spec == 'tp2'
-    assert value_dist.tensor_model_parallel_size == 2
-    assert value_dist.context_parallel_size == 1
-    assert value_dist.pipeline_model_parallel_size == 1
-    assert value_dist.sequence_parallel is False
+    # The effective layout is parallel_axes (parallel_spec is the single declaration since the
+    # unified layout resolution); the raw per-axis fields still carry the policy's copy and are
+    # no reader's source of truth.
+    axes = value_dist.parallel_axes
+    assert axes.get('tp_size', 1) == 2
+    assert axes.get('cp_size', 1) == 1
+    assert axes.get('pp_size', 1) == 1
+    assert not axes.get('sequence_parallel')
 
 
 def test_spec_less_critic_is_single_rank_even_under_a_wide_policy():

@@ -111,6 +111,24 @@ def _patch_full_weight_reload_loader(model) -> None:
     patch_vllm_moe_model_weight_loader(model, load_preprocessed_weight=is_vllm_ascend_available())
 
 
+def _format_lora_dtype(dtype: Any) -> Optional[str]:
+    if isinstance(dtype, torch.dtype):
+        return str(dtype).removeprefix('torch.') if dtype.is_floating_point else None
+    if isinstance(dtype, str):
+        name = dtype.removeprefix('torch.')
+        parsed = getattr(torch, name, None)
+        if isinstance(parsed, torch.dtype) and parsed.is_floating_point:
+            return name
+    return None
+
+
+def _get_engine_lora_dtype(engine: Any) -> Optional[str]:
+    inner_engine = getattr(engine, 'engine', None)
+    lora_config = getattr(inner_engine, 'lora_config', None) or getattr(
+        getattr(inner_engine, 'vllm_config', None), 'lora_config', None)
+    return _format_lora_dtype(getattr(lora_config, 'lora_dtype', None))
+
+
 class WeightSyncWorkerExtension:
 
     # The following attributes are initialized when `init_communicator` method is called.
@@ -667,7 +685,7 @@ def llm_worker(args: RolloutArguments, data_parallel_rank: int, master_port: int
     except Exception:
         connection.send({'status': 'error', 'error': traceback.format_exc()})
         return
-    connection.send({'status': 'ready'})
+    connection.send({'status': 'ready', 'lora_dtype': _get_engine_lora_dtype(engine)})
 
     while True:
         # Wait for commands from the parent process
@@ -705,7 +723,7 @@ async def async_llm_worker(args: RolloutArguments, data_parallel_rank: int, mast
     except Exception:
         connection.send({'status': 'error', 'error': traceback.format_exc()})
         return
-    connection.send({'status': 'ready'})
+    connection.send({'status': 'ready', 'lora_dtype': _get_engine_lora_dtype(engine)})
 
     loop = asyncio.get_running_loop()
     while True:
@@ -795,6 +813,7 @@ class SwiftRolloutDeploy(SwiftPipeline):
         self.master_port = get_open_port()
         self.connections = []
         self.processes = []
+        self.lora_dtype: Optional[str] = None
         self._start_data_parallel_workers()
 
     def _start_data_parallel_workers(self):
@@ -823,6 +842,8 @@ class SwiftRolloutDeploy(SwiftPipeline):
                     error_msg = msg.get('error', 'Unknown error')
                     raise RuntimeError(f'Worker process {idx} failed during initialization:\n{error_msg}')
                 if isinstance(msg, dict) and msg.get('status') == 'ready':
+                    if msg.get('lora_dtype') is not None:
+                        self.lora_dtype = msg['lora_dtype']
                     pending_connections.discard(idx)
 
         yield
@@ -1069,6 +1090,13 @@ class SwiftRolloutDeploy(SwiftPipeline):
             use_gym_env = True
         engine_type = 'AsyncLLMEngine' if self.use_async_engine else 'LLMEngine'
         enable_lora = self.args.vllm_enable_lora
+        lora_dtype = None
+        if enable_lora:
+            lora_dtype = getattr(self, 'lora_dtype', None)
+            if lora_dtype is None:
+                vllm_engine_kwargs = getattr(self.args, 'vllm_engine_kwargs', None) or {}
+                lora_dtype = _format_lora_dtype(vllm_engine_kwargs.get('lora_dtype')) or _format_lora_dtype(
+                    getattr(self.args, 'torch_dtype', None))
         # The engine template lives in the worker process; the main process only has self.args.
         # args.get_template() builds the worker template from these same values, with delete
         # normalized to raise (mirroring get_template_kwargs).
@@ -1080,6 +1108,7 @@ class SwiftRolloutDeploy(SwiftPipeline):
             'enable_multi_turn': enable_multi_turn,
             'use_gym_env': use_gym_env,
             'enable_lora': enable_lora,
+            'lora_dtype': lora_dtype,
             'max_length': self.args.max_length,
             'truncation_strategy': truncation_strategy,
         }

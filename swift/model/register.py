@@ -95,29 +95,15 @@ def load_by_unsloth(args):
     return model, processor
 
 
-def _patch_awq_compat(model_info):
-    if version.parse(transformers.__version__) < version.parse('4.50') or model_info.quant_method != 'awq':
-        return
+def _quant_compat(model_info) -> None:
+    """transformers quantization-loading compat (awq / fp8), owned by twinkle; the loader knows the
+    method from ``model_info`` before any config exists, so it is handed over as the config-like carrier."""
+    from twinkle.patch.quantization import apply_awq_compat, apply_fp8_compat
+    from types import SimpleNamespace
 
-    try:
-        # compat transformers>=4.50 (autoawq); get_keys_to_not_convert moved to quantizers.base in transformers>=5.23
-        try:
-            from transformers.quantizers.base import get_keys_to_not_convert
-        except ImportError:
-            from transformers.integrations import get_keys_to_not_convert
-        from transformers.quantizers.quantizer_awq import AwqQuantizer
-        _process_model_before_weight_loading = AwqQuantizer._process_model_before_weight_loading
-
-        def _new_process_model_before_weight_loading(self, model, *args, **kwargs):
-            modules_to_not_convert = self.quantization_config.modules_to_not_convert
-            if modules_to_not_convert is not None:
-                self.quantization_config.modules_to_not_convert = list(
-                    modules_to_not_convert) + get_keys_to_not_convert(model)
-            return _process_model_before_weight_loading(self, model, *args, **kwargs)
-
-        AwqQuantizer._process_model_before_weight_loading = _new_process_model_before_weight_loading
-    except Exception:
-        pass
+    carrier = SimpleNamespace(quantization_config={'quant_method': model_info.quant_method})
+    apply_awq_compat(carrier)
+    apply_fp8_compat(carrier)
 
 
 def _set_property(model, key):
@@ -223,7 +209,7 @@ class ModelLoader(BaseModelLoader):
                     model_kwargs['use_kernels'] = False
             except (ImportError, AttributeError):
                 model_kwargs['use_kernels'] = False
-        _patch_awq_compat(model_info)
+        _quant_compat(model_info)
 
     def _postprocess_config(self, config):
         # fix prediction_step (internvl2, ovis, ...)

@@ -69,8 +69,9 @@ def synchronize(device: Union[torch.device, str, int, None] = None):
         torch.musa.synchronize(device)
     elif is_torch_cuda_available():
         torch.cuda.synchronize(device)
-    else:
-        torch.cuda.synchronize(device)
+    elif is_torch_mps_available():
+        torch.mps.synchronize()
+    # On CPU (or any other backend) there is no asynchronous device queue to wait for.
 
 
 def time_synchronize() -> float:

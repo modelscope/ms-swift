@@ -136,6 +136,17 @@ jobs:
       # ci_pytest.sh applies the legacy-GPU exclusions (.github/ci_legacy_ignore.txt) when the
       # box has no bf16 matmul (V100); on a modern box it is a plain pytest passthrough. The
       # exclusions are --ignore, so nothing is collected and STRICT_SKIP sees no new skips.
+      - name: Select the test files this pull request touches
+        # checkout is depth 1 (the PR merge commit); the base sha is fetched the same way so
+        # ci_select.py can diff the PR's net change. Push and schedule tiers keep the full suite.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # the container is root while the checkout belongs to the runner user
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --depth=1 origin "$BASE_SHA"
+          echo "CI_SELECT_BASE=$BASE_SHA" >> "$GITHUB_ENV"
       - run: .github/ci_pytest.sh ${{ github.event_name == 'schedule' && '--ignore=tests/v5/webui/test_presets.py' || 'tests/v5 -m "not slow" --ignore=tests/v5/webui/test_presets.py' }}
         env:
           SWIFT_UT_STRICT_SKIP: ${{ github.event_name == 'schedule' && '' || '1' }}

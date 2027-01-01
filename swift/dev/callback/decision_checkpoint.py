@@ -12,18 +12,6 @@ logger = get_logger()
 __all__ = ['DecisionCheckpointCallback']
 
 
-def _is_adapter_model(model) -> bool:
-    """Whether the bound model's live module is a PEFT adapter wrap (LoRA training)."""
-    try:
-        from peft import PeftModel
-    except ImportError:
-        return False
-    inner = getattr(model, 'model', None)
-    if isinstance(inner, PeftModel):
-        return True
-    return isinstance(getattr(inner, 'peft_model', None), PeftModel)
-
-
 @PluginRegistry.register(CALLBACK, 'decision_checkpoint')
 class DecisionCheckpointCallback(TrainCallback):
     """Write the attached ``scoring_head`` into every checkpoint dir (weights iff adapter run)."""
@@ -34,12 +22,17 @@ class DecisionCheckpointCallback(TrainCallback):
         self._save_weights: Optional[bool] = None
 
     def bind(self, model, save_weights: Optional[bool] = None) -> None:
-        """Attach the model (head discovery); ``save_weights`` forces the adapter/full choice.
+        """Attach the model; ``save_weights`` fixes the adapter/full choice and is REQUIRED.
 
-        ``None`` (the default) auto-detects from the live module (PEFT wrap -> weights, else
-        meta-only); the recipe passes ``save_weights=has_adapter(tuner_config)`` so the choice
-        follows the run's own configuration.
+        The caller derives it from the run's own configuration (the recipe passes
+        ``has_adapter(tuner_config)``). The callback never inspects the model's module graph:
+        that graph only exists in-process, so probing it would behave differently under
+        local/ray/remote. One config-driven code path for all three forms.
         """
+        if save_weights is None:
+            raise ValueError('decision_checkpoint: save_weights is required (derive it from the run '
+                             'configuration, e.g. has_adapter(tuner_config)); the callback does not inspect '
+                             'the model module graph.')
         self._model = model
         self._save_weights = save_weights
 
@@ -51,8 +44,6 @@ class DecisionCheckpointCallback(TrainCallback):
         if getattr(self._model, 'save_scoring_head_sidecar', None) is None:
             return
         save_weights = self._save_weights
-        if save_weights is None:
-            save_weights = _is_adapter_model(self._model)
         # The write lease is taken where the head lives: the worker stages/uploads checkpoint_dir
         # itself; a driver-side staging dir would be unwritable from a worker on another node.
         try:

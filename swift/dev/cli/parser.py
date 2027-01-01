@@ -89,6 +89,11 @@ def _patch_type_hints():
                 # HfArgumentParser rejects Union[scalar, List[scalar]]. Parse the CLI as a list so
                 # repeated values remain expressible; an untouched scalar dataclass default is kept.
                 hints[k] = list_args[0]
+            elif str in scalar_args and len(scalar_args) > 1:
+                # HfArgumentParser picks one Union member by position, and get_type_hints may return
+                # the members in either order, so an int|str option would sometimes reach argparse as
+                # int and reject its own string default. Collect strings; the config boundary coerces.
+                hints[k] = Optional[str] if type(None) in union_args else str
         return hints
 
     hf_argparser.get_type_hints = get_type_hints

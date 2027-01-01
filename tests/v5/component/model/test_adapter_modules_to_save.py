@@ -90,19 +90,84 @@ class _RecordingModel:
         self.kwargs = kwargs
 
 
+@pytest.fixture
+def tiny_qwen2_config(monkeypatch):
+    """The family lookup builds a weightless model from the HF config; a tiny Qwen2 config keeps the
+    test off any model download. Qwen2's seq_cls class names its head ``score`` without a bias."""
+    from transformers import Qwen2Config
+
+    import swift.dev.builder.model as builder_model
+
+    config = Qwen2Config(
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        intermediate_size=16,
+        vocab_size=32)
+    monkeypatch.setattr(builder_model, '_build_hf_config', lambda model_config: config)
+    return config
+
+
 @pytest.mark.parametrize('task_type', ['seq_cls', 'reranker'])
-def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type):
+def test_apply_tuner_binds_the_head_and_lists_it_for_saving(task_type, tiny_qwen2_config):
     """The model layer decides whether the head is the model's own or an attached one; swift only
-    passes the task and keeps the head names in modules_to_save for the native case."""
+    passes the task and lists the family's native head name in modules_to_save for the native case.
+    Exactly that name: vLLM refuses a modules_to_save list naming a module the model lacks."""
     model = _RecordingModel()
     apply_tuner(
         model,
         TunerConfig(),
         task_type=task_type,
         model_config=ModelConfig(model='unused', task_type=task_type, num_labels=3))
-    assert set(NATIVE_HEAD_MODULE_NAMES).issubset(set(model.config.modules_to_save))
+    assert model.config.modules_to_save == ['score']
     assert model.kwargs['task'] == task_type
     assert model.kwargs['num_labels'] == 3
+
+
+def test_apply_tuner_resolves_head_from_model_config_not_model_attributes(monkeypatch, tiny_qwen2_config):
+    """Under ray the driver-side remote_class handle never runs the component __init__: it may carry
+    no hf_config but a foreign family's head attribute (megatron ``output_layer``), or a foreign
+    hf_config. The head name must ride the ModelConfig standard path ('score') in both cases; the
+    reverse control reverts apply_tuner to the pre-fix attribute-preferring resolution and the
+    foreign BertConfig then wins with 'classifier'."""
+    import inspect
+    import textwrap
+    import torch
+    from transformers import BertConfig
+
+    import swift.dev.builder.adapter as adapter_mod
+
+    def apply(model):
+        adapter_mod.apply_tuner(
+            model,
+            TunerConfig(),
+            task_type='seq_cls',
+            model_config=ModelConfig(model='unused', task_type='seq_cls', num_labels=3))
+        return model.config.modules_to_save
+
+    foreign_hf_config = _RecordingModel()
+    foreign_hf_config.hf_config = BertConfig(
+        hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
+    assert apply(foreign_hf_config) == ['score'], 'a foreign hf_config must not win over the ModelConfig'
+
+    ray_handle = _RecordingModel()
+    ray_handle.hf_config = None  # the ray handle never ran __init__
+    ray_handle.output_layer = torch.nn.Linear(8, 3)  # a foreign family's head name on the instance
+    assert apply(ray_handle) == ['score'], 'must resolve from ModelConfig, not the output_layer attribute'
+
+    # Reverse control (test-local source revert, product untouched).
+    src = inspect.getsource(adapter_mod.apply_tuner)
+    marker = ('    hf_config = None\n'
+              '    if task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:')
+    assert marker in src, 'fix absent from product source; the reverse control cannot be installed'
+    old = ('    hf_config = getattr(model, \'hf_config\', None)\n'
+           '    if hf_config is None and task_type in _HEAD_SAVING_TASK_TYPES and model_config is not None:')
+    namespace = dict(vars(adapter_mod))
+    reverted_src = 'from __future__ import annotations\n' + textwrap.dedent(src.replace(marker, old))
+    exec(compile(reverted_src, '<reverted apply_tuner>', 'exec'), namespace)
+    monkeypatch.setattr(adapter_mod, 'apply_tuner', namespace['apply_tuner'])
+    assert apply(foreign_hf_config) == ['classifier'], 'attribute probe must pick the wrong family head'
 
 
 def test_apply_tuner_seq_cls_requires_num_labels():

@@ -246,3 +246,45 @@ def test_payload_is_everything_unregistered():
         'lengths': [2],
     }
     assert model_payload_keys(feature) == {'pixel_values', 'image_grid_thw'}
+
+
+# --- fix2: harness row-level keys are declared on Trajectory, so they are metadata, not media ---
+
+_ROW_LEVEL_KEYS = {
+    'sample_index': 0,
+    'group_attempt': 1,
+    'agent_exit_code': 0,
+    'segments': 2,
+    'episode_end': {
+        'status': 'ok'
+    },
+}
+
+
+def test_payload_excludes_harness_row_level_keys(monkeypatch):
+    """fix2: sample_index/group_attempt/agent_exit_code/segments/episode_end are row-level facts
+    declared on Trajectory; model_payload_keys must exclude them (metadata) and keep only real media."""
+    feature = {
+        'input_ids': [1, 2],
+        'labels': [IGNORE, 2],
+        'pixel_values': [[0.1]],
+        'image_grid_thw': [[1, 2, 2]],
+        **_ROW_LEVEL_KEYS,
+    }
+    payload = model_payload_keys(feature)
+    assert payload == {'pixel_values', 'image_grid_thw'}
+    assert not (set(_ROW_LEVEL_KEYS) & payload), 'row-level harness facts must not be read as media'
+
+    # Reverse control: drop the five Trajectory annotations (test-local, product untouched) and
+    # the same keys fall out of the metadata exclusion and are misclassified as model media.
+    from twinkle.data_format import InputFeature, Trajectory
+
+    for key in _ROW_LEVEL_KEYS:
+        assert key in Trajectory.__annotations__, f'fix2 declaration {key!r} absent; control cannot be installed'
+        monkeypatch.delitem(Trajectory.__annotations__, key)
+    metadata = set(Trajectory.__annotations__) - set(InputFeature.__annotations__)
+    assert not (set(_ROW_LEVEL_KEYS) & metadata), 'reverse control not installed'
+
+    feature = {'input_ids': [1, 2], 'pixel_values': [[0.1]], **_ROW_LEVEL_KEYS}
+    payload = model_payload_keys(feature)
+    assert set(_ROW_LEVEL_KEYS) <= payload, 'without the declarations the row-level keys leak as media'

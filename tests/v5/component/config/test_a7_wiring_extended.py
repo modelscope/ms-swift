@@ -81,12 +81,18 @@ def test_generation_top_k_zero_maps_to_minus_one():
 
 
 @pytest.mark.parametrize('channel', ['orm', 'prm'])
-def test_reward_companion_dispatch(channel):
+def test_reward_companion_dispatch(channel, monkeypatch):
     """The recipe/utils.py f-string getattr companions must reach the resolved RewardSpec."""
+    from types import SimpleNamespace
+
     from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
 
+    # A local model slot carries the adapter (the api-judge branch refuses a local LoRA by design).
+    # Stub family resolution so the test isolates companion forwarding without reading a checkpoint.
+    monkeypatch.setattr('swift.dev.model.loader.resolve_model_info',
+                        lambda *a, **k: SimpleNamespace(task_type='seq_cls', num_labels=1))
     rc = RewardConfig()
-    setattr(rc, channel, ['http://127.0.0.1:9/v1'])  # API-judge branch: no hub access
+    setattr(rc, channel, ['a7-model'])  # local model slot: a local LoRA mounts on it
     setattr(rc, f'{channel}_adapters', ['a7ad'])
     setattr(rc, f'{channel}_model_type', ['a7mt'])
     setattr(rc, f'{channel}_task_type', ['seq_cls'])

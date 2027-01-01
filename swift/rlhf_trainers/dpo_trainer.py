@@ -486,7 +486,9 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
             pair_loss_scale = accumulation_steps / num_items_in_batch
         compute_loss_context_manager = (
             torch.autocast(self.accelerator.device.type) if self._peft_has_been_casted_to_bf16 else nullcontext())
-        with compute_loss_context_manager:
+        # This override does not call super().compute_loss, so the mixin's fp32 preference upcast has
+        # to be entered here as well; KTO/CPO/ORPO reach it through the mixin.
+        with self._fp32_preference_logits(model), compute_loss_context_manager:
             loss, metrics = self.get_batch_loss_metrics(
                 model, inputs, train_eval='train', pair_loss_scale=pair_loss_scale)
 
@@ -505,7 +507,9 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
             return super().training_step(model, inputs, *args, **kwargs)
 
     def prediction_step(self, model, inputs, prediction_loss_only=False, *args, **kwargs):
-        with self.template.forward_context(self.model, inputs):
+        # Scores eval batches directly (not through compute_loss), so the fp32 preference upcast is
+        # entered here too, as in compute_loss.
+        with self.template.forward_context(self.model, inputs), self._fp32_preference_logits(model):
             inputs = self._prepare_inputs(inputs)
 
             with torch.no_grad():

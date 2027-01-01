@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 import torch
 from transformers import PreTrainedTokenizerBase, StoppingCriteria
@@ -360,6 +361,48 @@ def _call_payload(tool_call: Dict[str, Any]) -> Dict[str, Any]:
     """
     function = tool_call.get('function', tool_call)
     return {'name': function['name'], 'arguments': function.get('arguments', {})}
+
+
+def denormalize_messages(messages: 'Messages') -> 'Messages':
+    """Inverse of :func:`normalize_messages` for the OpenAI wire contract.
+
+    Encoded features retain swift's internal messages (``role='tool_call'`` with a
+    ``{'name', 'arguments'}`` content, ``role='tool_response'``), but twinkle's endpoints and the
+    HTTP ``WireMessage`` schema speak the OpenAI role set. Fold each ``tool_call`` back into the
+    preceding assistant's ``tool_calls`` and rename ``tool_response`` to ``tool``. Idempotent on
+    messages already in OpenAI form, so it is safe to apply at the remote boundary unconditionally.
+    """
+    result: Messages = []
+    for message in messages:
+        role = message.get('role')
+        if role == 'tool_call':
+            content = message.get('content')
+            if isinstance(content, str):
+                content = json.loads(content)
+            content = content or {}
+            call: Dict[str, Any] = {
+                'type': 'function',
+                'function': {
+                    'name': content.get('name'),
+                    'arguments': content.get('arguments', {})
+                },
+            }
+            if content.get('id'):
+                call['id'] = content['id']
+            if not result or result[-1].get('role') != 'assistant':
+                result.append({'role': 'assistant', 'content': None})
+            assistant = result[-1]
+            assistant.setdefault('tool_calls', []).append(call)
+            for key in _TURN_FIELDS:
+                if key in message:
+                    assistant[key] = message[key]
+        elif role == 'tool_response':
+            result.append({**message, 'role': 'tool'})
+        else:
+            # An assistant dict is copied: a following tool_call message is folded into it, and the
+            # caller's messages (the encoded features) must not be rewritten in place.
+            result.append(dict(message) if role == 'assistant' else message)
+    return result
 
 
 def update_generation_config_eos_token(generation_config, template):

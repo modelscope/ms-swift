@@ -579,3 +579,34 @@ def test_zigzag_ring_dropout_not_implemented(monkeypatch):
     with pytest.raises(NotImplementedError, match='dropout_p > 0'):
         zra.ZigZagRingFlashAttnVarlenFunc.apply(q, k, v, cu_seqlens, 8, 0.1, None, True, (-1, -1), None, False, False,
                                                 None)
+
+
+@pytest.mark.parametrize(
+    'lengths', ([3, 5, 2, 4, 6, 8, 2], [3, 5, 2, 4, 6, 8, 2, 4]), ids=['scalar_branch', 'vector_branch'])
+@pytest.mark.parametrize('front', (True, False))
+def test_get_half_lse_odd_lengths_raise(lengths, front):
+    # zigzag requires even segment lengths (split asserts cu_seqlens % 2 == 0 upstream). An odd
+    # packed segment makes the half-length bookkeeping inconsistent, so get_half_lse fails loudly
+    # rather than silently writing overlapping/garbage slices -- on both the scalar (numel <= 8)
+    # and the vectorized (numel >= 9) branch. Even-length parity across the 8/9 boundary,
+    # zero-length segments included, is test_get_half_lse_matches_reference.
+    cu_seqlens = _make_cu_seqlens(lengths, dtype=torch.int32)
+    lse = torch.randn((2, sum(lengths)), dtype=torch.float32)
+    with pytest.raises(RuntimeError):
+        get_half_lse(lse, cu_seqlens, front=front)
+
+
+@pytest.mark.parametrize('front', (True, False))
+def test_padding_packed_odd_large_numel(front):
+    # At numel >= 9 with odd standalone segments the acc*2 != total_len guard keeps the per-segment
+    # baseline instead of the vectorized index path. The invariant is exact parity with the
+    # independent per-segment reference (odd segments index by start//2 and may clip at the tail).
+    lengths = [3, 5, 2, 4, 6, 8, 2, 4]
+    cu_seqlens = _make_cu_seqlens(lengths, dtype=torch.int32)
+    assert cu_seqlens.numel() == 9
+    half_rows = sum(length // 2 for length in lengths)
+    t = torch.randn((half_rows, 2, 4), dtype=torch.float32)
+    actual = padding(t, cu_seqlens, 0, front=front)
+    expected = _reference_padding(t, cu_seqlens, 0, front=front)
+    assert actual.shape == expected.shape
+    assert torch.equal(actual, expected)

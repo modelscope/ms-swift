@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Optional, get_args
 
 from swift.dev.utils.logger import get_logger
 from .adapter_config import has_adapter
+from .distributed_config import _AXIS_SIZE_FIELDS
 from .rl_config import (DISTILL_RL_TYPES, F_DIVERGENCE_TYPE, ONLINE_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES,
                         RL_TYPES_DROPPING_REF_AT_BETA_ZERO, RL_TYPES_USING_REF_MODEL, STREAMING_RL_TYPES)
 
@@ -53,6 +54,7 @@ def validate_configs(
         rollout_config=rollout_config,
         reward_config=reward_config,
         checkpoint_config=checkpoint_config,
+        model_config=model_config,
     )
     _check_group_by_length(dataset_config, template_config)
     _check_sandbox_rewards(reward_config, rollout_config, rl_config)
@@ -92,12 +94,11 @@ def validate_configs(
     _check_megatron_fsdp(distributed_config, is_megatron)
     _check_fsdp_config(distributed_config)
     _check_enable_kernel(model_config, distributed_config, is_megatron)
-    _check_cp_partition_mode(distributed_config, is_megatron)
     _check_selective_recompute(distributed_config, is_megatron)
     _check_pipeline_decoder_layers(distributed_config, is_megatron)
     _check_freeze_ratio_pp(train_config, distributed_config, is_megatron, tuner_config)
     _check_tp_comm_overlap(distributed_config, is_megatron)
-    _check_sequence_parallel_tp(distributed_config, is_megatron)
+    _check_parallel_axes(distributed_config, is_megatron)
     _check_checkpoint_runtime(
         train_config,
         checkpoint_config,
@@ -205,6 +206,7 @@ def _check_remote_mode(
     rollout_config: Optional['RolloutConfig'] = None,
     reward_config: Optional['RewardConfig'] = None,
     checkpoint_config: Optional['CheckpointConfig'] = None,
+    model_config: Optional['ModelConfig'] = None,
 ) -> None:
     """mode='remote' preconditions: a server to talk to, and a path the client port covers.
 
@@ -257,9 +259,31 @@ def _check_remote_mode(
         raise ValueError(f'--mode remote does not support {spelled}: a served auxiliary (reference / teacher / '
                          'reward) is another handle on the server, which owns its parallel layout. Remove them '
                          'under --mode remote, or run mode=ray.')
+    # The training strategy is server-owned too: build_remote_model returns before
+    # _build_transformers_model, the only reader of these knobs, and the server's TrainingArguments
+    # accepts strategy 'accelerate' / 'native_fsdp' only -- DeepSpeed has no remote path at all.
+    local_strategy = [
+        f'--{name}' for name in ('deepspeed', 'zero_hpz_partition_size', 'deepspeed_autotp_size', 'fsdp', 'fsdp_config',
+                                 'ddp_timeout', 'ddp_find_unused_parameters', 'ddp_broadcast_buffers',
+                                 'ddp_bucket_cap_mb', 'ddp_static_graph')
+        if getattr(distributed_config, name) is not None
+    ]
+    if local_strategy:
+        raise ValueError(f'--mode remote does not support {sorted(local_strategy)}: the served model is wrapped by '
+                         "the server deployment's own strategy (accelerate / native_fsdp), so these client-side "
+                         'DeepSpeed / FSDP / DDP knobs would be silently ignored. Configure the strategy on the '
+                         'server, or run mode=local/ray.')
+    # --seed does reach the client RNG and the rollout request seeds, so it stays effective here;
+    # only the served adapter / task-head init is server-owned, which a warning must state.
+    if train_config is not None and 'seed' in _changed_fields(train_config):
+        logger.warning(
+            '--mode remote: --seed=%s seeds the client RNG and the rollout request seeds, but the '
+            'served LoRA / task-head initialization runs on the server and is not pinned by it, so two '
+            'runs can start from different adapter weights.', train_config.seed)
     # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
-    # the client's forward_only needs a training handle the frozen build never creates.
-    _check_remote_frozen_reward(reward_config)
+    # the client's forward_only needs a training handle the frozen build never creates. A judge on
+    # its OWN base cannot be placed at all: the client owns no devices.
+    _check_remote_reward(reward_config, model_config, rollout_config)
     # backend under remote names the SERVER-side model app's engine (hf or megatron): both legal,
     # configure_optimizer's branches are descriptions that cross HTTP.
     if has_adapter(tuner_config) and tuner_config.tuner != 'lora':
@@ -311,19 +335,30 @@ def _check_remote_mode(
                          'model. Use --tuner lora, or run mode=local/ray.')
 
 
-def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None:
-    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote.
+def _check_remote_reward(reward_config: Optional['RewardConfig'],
+                         model_config: Optional['ModelConfig'] = None,
+                         rollout_config: Optional['RolloutConfig'] = None) -> None:
+    """Refuse the reward shapes a remote client cannot place or score.
 
-    An adapter-less frozen RM is a remote handle with NO training, and ``RewardModel.score`` ->
-    ``forward_only`` requires a training handle, so it dies in the client. Scalar-ness is read
-    through the slot's explicit ``{channel}_task_type`` or the registry family chain (no checkpoint
-    IO); rule-only channels, sampler-reuse/API/generative judges never reach forward_only, and an
-    id whose head only the checkpoint config knows stays accepted.
+    Two shapes, both read through the slot's explicit ``{channel}_task_type`` or the registry family
+    chain (no checkpoint IO):
+
+    - A judge on its OWN base (``generative_independent``) needs an engine of its own, and the client
+      owns no devices: ``initialize_rl_devices`` returns before any DeviceGroup exists under remote.
+      The served form of that judge is an http(s) endpoint (the ``api`` kind).
+    - An adapter-less frozen SCALAR RM is a remote handle with NO training, and ``RewardModel.score``
+      -> ``forward_only`` requires a training handle, so it dies in the client.
+
+    Rule-only channels, sampler-reuse judges and API endpoints are accepted; an id whose head only
+    the checkpoint config knows stays accepted (the family chain cannot decide it).
     """
     if reward_config is None:
         return
-    from swift.dev.reward.scorer import SCALAR_TASK_TYPES, split_channel
+    from swift.dev.reward.scorer import (GENERATIVE_TASK_TYPES, SCALAR_TASK_TYPES, is_api_endpoint, reuses_sampler,
+                                         split_channel)
 
+    sampler_model = getattr(model_config, 'portable_model_id', None)
+    backend = getattr(rollout_config, 'rollout_sampler', 'vllm')
     for channel in ('orm', 'prm'):
         _, model_ids = split_channel(list(getattr(reward_config, channel) or []))
         if not model_ids:
@@ -332,11 +367,9 @@ def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None
         task_types = getattr(reward_config, f'{channel}_task_type') or []
         model_types = getattr(reward_config, f'{channel}_model_type') or []
         for index, model_id in enumerate(model_ids):
-            if not isinstance(model_id, str) or model_id.startswith(('http://', 'https://')):
+            if not isinstance(model_id, str) or is_api_endpoint(model_id):
                 continue  # an API judge scores over HTTP, never through a served forward
             adapter = adapters[index] if index < len(adapters) else None
-            if adapter:
-                continue  # the working path: the frozen LoRA creates the training handle
             task_type = task_types[index] if index < len(task_types) else None
             if task_type is None:
                 from swift.dev.model.loader import family_task_type, resolve_loader_cls
@@ -347,6 +380,17 @@ def _check_remote_frozen_reward(reward_config: Optional['RewardConfig']) -> None
                 except Exception:  # noqa: BLE001 -- an unresolvable family leaves the head undecidable
                     loader_cls = None
                 task_type = family_task_type(loader_cls)
+            # Checked before the adapter escape below: a judge LoRA on ANOTHER base still needs its
+            # own engine, which no remote client can place.
+            if task_type in GENERATIVE_TASK_TYPES and not reuses_sampler(model_id, sampler_model, backend):
+                raise ValueError(f'--mode remote does not support the generative judge {model_id!r} on --{channel}: '
+                                 'a judge on its own base needs an engine of its own, and the remote client owns no '
+                                 'devices (the server owns the trainer and the policy sampler). Serve that judge '
+                                 f'and point --{channel} at its http(s) endpoint with --judge_model <served name>, '
+                                 f'or reuse the policy model as the judge (--{channel} {sampler_model!r} with '
+                                 f'--{channel}_adapters), or run mode=ray.')
+            if adapter:
+                continue  # the working path: the frozen LoRA creates the training handle
             if task_type in SCALAR_TASK_TYPES:
                 raise ValueError(f'--mode remote does not support the frozen adapter-less reward model {model_id!r} '
                                  f'on --{channel} (task_type={task_type!r}): the served scalar scorer runs '
@@ -469,16 +513,16 @@ def _check_rl_advanced(
     _check_policy_only_knobs(cfg)
     _check_distill_only_knobs(cfg)
     if reward_config is not None and reward_config.env_reward_weight < 0:
-        raise ValueError(f'env_reward_weight must be non-negative (1.0 folds the env-family rewards -- the env '
-                         'session reward plus the terminal checks column -- into the reward fold; 0.0 keeps them '
+        raise ValueError(f'env_reward_weight must be non-negative (1.0 folds the env reward -- the env session '
+                         'reward plus what the episode_end plugin returns -- into the reward fold; 0.0 keeps it '
                          f'recorded but out of training), got {reward_config.env_reward_weight}.')
-    # The env-family rewards exist only with the sandbox env (session reward + terminal checks run
+    # The env reward exists only with the sandbox env (the session and the episode_end plugin run
     # inside it); refused here rather than mid-training.
     if reward_config is not None and reward_config.env_reward_weight != 1.0 and not _env_channel(rollout_config):
         raise ValueError(f'env_reward_weight={reward_config.env_reward_weight} is read only with the sandbox env '
-                         '(--tools sandbox: the env session reward and the terminal checks column are what it '
-                         'weights); this run wires none, so nothing would read it. Wire the sandbox env or drop '
-                         'the knob.')
+                         '(--tools sandbox: the env session reward, which the episode_end plugin\'s scores fold '
+                         'into, is what it weights); this run wires none, so nothing would read it. Wire the '
+                         'sandbox env or drop the knob.')
     if cfg.rl_type in POLICY_RL_TYPES:
         _check_policy_recipe(cfg, train_config, reward_config, rollout_config, distributed_config)
     elif cfg.rl_type in DISTILL_RL_TYPES:
@@ -582,7 +626,7 @@ def _check_policy_recipe(
 
 
 def _env_channel(rollout_config: Optional['RolloutConfig']) -> bool:
-    """Whether the sandbox env is wired; its session reward and the terminal checks column are a channel."""
+    """Whether the sandbox env is wired; its session reward (with the episode_end plugin's scores) is a channel."""
     return bool(rollout_config is not None and 'sandbox' in (getattr(rollout_config, 'tools', None) or []))
 
 
@@ -595,10 +639,9 @@ def _check_reward_channel(cfg: 'RLConfig', reward_config: Optional['RewardConfig
         return
     consequence = ('the GAE anchors would all be zero'
                    if cfg.advantage_estimator == 'gae' else 'every group folds NaN into its advantage')
-    raise ValueError(
-        f'rl_type={cfg.rl_type} needs at least one reward channel or teacher: pass --orm (models or '
-        'rule plugins) or --prm, wire the sandbox env (--tools sandbox: the env session '
-        f"rewards plus the dataset's terminal checks column), or set --teacher_model. Without one {consequence}.")
+    raise ValueError(f'rl_type={cfg.rl_type} needs at least one reward channel or teacher: pass --orm (models or '
+                     'rule plugins) or --prm, wire the sandbox env (--tools sandbox: the env session '
+                     f"reward and the episode_end plugin), or set --teacher_model. Without one {consequence}.")
 
 
 # The f-divergences DPO can stand in for the KL; derived from F_DIVERGENCE_TYPE so the runtime check and
@@ -630,8 +673,14 @@ def _check_preference_reference(cfg: 'RLConfig') -> None:
 
 def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_config: Optional['RolloutConfig'],
                            rl_config: Optional['RLConfig']) -> None:
-    """Gate ``sandbox_rewards``, then narrow ``orm_weights`` to the entries the driver still scores."""
-    if rollout_config is None or not rollout_config.sandbox_rewards:
+    """Gate ``sandbox_rewards`` (a subset of the --orm slot service names), then narrow ``orm_weights`` past them."""
+    if rollout_config is None:
+        return
+    if rollout_config.sandbox_reward_weights is not None and not rollout_config.episode_end:
+        raise ValueError(
+            'sandbox_reward_weights weighs the score vector the episode_end plugin returns; this run sets no '
+            '--episode_end, so nothing would read the weights. Pass --episode_end or drop the knob.')
+    if not rollout_config.sandbox_rewards:
         return
     if rl_config is None or rl_config.rl_type not in POLICY_RL_TYPES:
         raise ValueError(
@@ -642,25 +691,37 @@ def _check_sandbox_rewards(reward_config: Optional['RewardConfig'], rollout_conf
         raise ValueError(
             'sandbox_rewards serves the reward models of --orm to scripts running in the sandbox, so it needs '
             'the sandbox env: pass --tools sandbox, or leave sandbox_rewards off.')
-    from swift.dev.reward.scorer import split_channel
+    from swift.dev.reward.scorer import channel_entry_names, channel_service_names
 
-    rules, model_ids = split_channel(list(reward_config.orm if reward_config is not None else []))
-    if not model_ids:
-        raise ValueError('sandbox_rewards serves the reward models of --orm to the sandbox, but --orm names none: '
-                         'add a reward model id (with --orm_adapters for its adapter), or leave sandbox_rewards off.')
+    orm = list(reward_config.orm) if reward_config is not None else []
+    adapters = reward_config.orm_adapters if reward_config is not None else None
+    service_names = channel_service_names(orm, adapters, channel='orm')
+    unknown = [name for name in rollout_config.sandbox_rewards if name not in service_names]
+    if unknown:
+        raise ValueError(
+            f'sandbox_rewards names {unknown}, which --orm does not carry as reward slot service names (its '
+            f'slots: {service_names}). sandbox_rewards serves a subset of the --orm model slots to the sandbox '
+            '(an adapter slot by its directory basename, a bare RM by its model id); rule plugins always stay '
+            'on the driver.')
     weights = reward_config.orm_weights
-    if weights is None or len(weights) != len(reward_config.orm):
+    entry_names = channel_entry_names(orm, adapters, channel='orm')
+    if weights is None or len(weights) != len(entry_names):
         # None weighs nothing; a wrong length is the driver's channel's error to raise when it folds.
         return
-    # A served model's score is an env reward, which --env_reward_weight weights: its own entry
-    # leaves the channel with it, and may not have asked for another weight on the way out.
-    served = [(item, weight) for item, weight in zip(reward_config.orm, weights) if item not in rules]
-    if any(weight != 1.0 for _, weight in served):
-        raise ValueError(
-            f'--orm_weights gives a weight other than 1.0 to {[item for item, _ in served]}, which sandbox_rewards '
-            'serves to the sandbox: its scores are env rewards, weighted by --env_reward_weight. Give the '
-            'served model 1.0 in --orm_weights.')
-    reward_config.orm_weights = [weight for item, weight in zip(reward_config.orm, weights) if item in rules] or None
+    # A served slot's score comes back through the episode_end plugin as an env reward, which
+    # --env_reward_weight weights: its driver-side entry leaves the channel with it.
+    served = set(rollout_config.sandbox_rewards)
+    dropped = [name for name, weight in zip(entry_names, weights) if name in served and weight != 1.0]
+    if dropped:
+        # Documented behaviour (the entry is narrowed away), but a weight the user set must not go silently.
+        logger.warning(
+            '--orm_weights drops the weights of the served slots %s: their scores reach the advantage as env '
+            'rewards (through episode_end), which --orm_weights does not weight. Weigh them with '
+            '--sandbox_reward_weights instead.', {
+                name: weight
+                for name, weight in zip(entry_names, weights) if name in dropped
+            })
+    reward_config.orm_weights = [weight for name, weight in zip(entry_names, weights) if name not in served] or None
 
 
 def validate_multi_turn_config(rollout_config: Optional['RolloutConfig']) -> None:
@@ -1025,8 +1086,10 @@ def _check_rollout_tools(rollout_config: Optional['RolloutConfig'], rl_config: O
     if not rollout_config.tools:
         return
     # Tools are injected per-turn by the multi-turn engine, so a single-turn rollout has no turn to
-    # call them in -- requiring max_turns turns a silent no-op into a clear error.
-    if rollout_config.max_turns is None:
+    # call them in -- requiring max_turns turns a silent no-op into a clear error. Under a harness the
+    # only allowed tool is 'sandbox', which builds the episode env (the agent runs its own loop, no
+    # per-turn tool injection), so max_turns is not required there.
+    if rollout_config.max_turns is None and rollout_config.harness is None:
         raise ValueError('RolloutConfig.tools requires a multi-turn rollout: set max_turns (>= 1) so the engine has '
                          'turns in which to call the tools. A single-turn rollout cannot invoke them.')
     kind = rollout_config.sandbox_kind
@@ -1339,7 +1402,7 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
         if any(
                 int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
-                for key in ref_axes.keys() | policy_axes.keys()):
+                for key in ref_axes.keys() | policy_axes.keys() if key != 'dp_size'):
             raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
                              f'({distributed_config.layout_spec}), got {ref_spec!r}. Leave '
                              f'ref_parallel_spec unset to inherit it, or describe the same layout.')
@@ -1683,17 +1746,20 @@ def _check_auxiliary_adapters(cfg: 'RLConfig', reward_config: Optional['RewardCo
 
 
 def _check_channel_companions(reward_config: 'RewardConfig', channel: str) -> None:
-    """Each channel's companion family aligns positionally with its MODEL subsequence.
+    """Each channel's companion family aligns positionally with its resolved model SLOTS.
 
-    One entry per model id (rule items hold no model); the synthesis path's lone-adapter sampler-reuse
-    spelling is resolved there (resolve_reward_channel), which validate never sees.
+    The adapter list defines the slots (scorer._channel_slots): a single base id broadcasts across N
+    adapters, N base ids align 1:1, no base id reuses the policy sampler. The other companions align to
+    those slots, a single entry broadcasting. Validate mirrors that resolution via channel_slot_count
+    (which raises on an invalid adapter spelling) rather than counting raw model ids, so the documented
+    broadcast/reuse spellings reach resolve_reward_channel instead of being rejected here.
     """
-    from swift.dev.reward.reward import is_registered_reward
+    from swift.dev.reward.scorer import channel_slot_count
 
     items = getattr(reward_config, channel) or []
-    model_count = sum(1 for item in items if not is_registered_reward(item))
+    adapters = getattr(reward_config, f'{channel}_adapters')
+    slot_count = channel_slot_count(items, adapters)
     companions = {
-        f'{channel}_adapters': getattr(reward_config, f'{channel}_adapters'),
         f'{channel}_model_type': getattr(reward_config, f'{channel}_model_type'),
         f'{channel}_model_revision': getattr(reward_config, f'{channel}_model_revision'),
         f'{channel}_template': getattr(reward_config, f'{channel}_template'),
@@ -1701,11 +1767,11 @@ def _check_channel_companions(reward_config: 'RewardConfig', channel: str) -> No
     for field, values in companions.items():
         if not values:
             continue
-        if model_count == 0:
-            raise ValueError(f'{field} requires a model id in the {channel} channel.')
-        if len(values) != model_count:
-            raise ValueError(f'{field} must contain exactly one entry per model id in the {channel} channel '
-                             f'({model_count} model id(s)), got {len(values)}.')
+        if slot_count == 0:
+            raise ValueError(f'{field} requires a model id or adapter in the {channel} channel.')
+        if len(values) != slot_count and len(values) != 1:
+            raise ValueError(f'{field} must contain one entry per model slot in the {channel} channel '
+                             f'({slot_count} slot(s)) or a single broadcast entry, got {len(values)}.')
 
 
 def _check_logging(logging_config: Optional['LoggingConfig']) -> None:
@@ -2013,7 +2079,8 @@ def _check_megatron_fsdp(distributed_config: 'DistributedConfig', is_megatron: b
     # Megatron-FSDP with context parallelism is NOT refused here: megatron asserts that pairing only
     # for hybrid CP, so an ordinary CP run stays legal; a failure under cp > 1 is a bug to fix.
 
-    model_parallel = max(distributed_config.tensor_model_parallel_size, distributed_config.pipeline_model_parallel_size)
+    model_parallel = max(
+        distributed_config.parallel_axes.get('tp_size', 1), distributed_config.parallel_axes.get('pp_size', 1))
     if model_parallel > 1:
         raise ValueError('DistributedConfig.use_megatron_fsdp requires tensor_model_parallel_size=1 and '
                          'pipeline_model_parallel_size=1: mcore 0.20 FSDP supports neither (its distributed '
@@ -2055,16 +2122,6 @@ def _check_enable_kernel(model_config: 'ModelConfig', distributed_config: 'Distr
         raise ValueError('--enable_kernel is not supported on this build branch (unsloth backend or '
                          'an embedding/sentence-transformer model): the kernelize call is never '
                          'reached there. Use --use_liger_kernel, or drop --enable_kernel.')
-
-
-def _check_cp_partition_mode(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
-    """Reject a CP layout only the checkpoint-repartition path honours (training always splits zigzag)."""
-    if not is_megatron or _context_parallel_size(distributed_config) <= 1:
-        return
-    if distributed_config.cp_partition_mode != 'zigzag':
-        raise NotImplementedError('DistributedConfig.cp_partition_mode="contiguous" is only honoured by the checkpoint '
-                                  'repartition path (recipe/export); the training CP split and router replay are '
-                                  'load-balanced (zigzag) only. Keep the default zigzag for a CP training run.')
 
 
 # (format field, param-gather field) per low-precision format. The amax knobs are absent on purpose:
@@ -2202,10 +2259,15 @@ def _check_mtp(model_config: 'ModelConfig', is_megatron: bool, tuner_config: Opt
         return
 
     if not is_megatron:
+        if model_config.mtp_num_layers == 'auto':
+            # The sentinel defers to a checkpoint read that only the megatron backend performs; an HF
+            # model never builds the block, so there is nothing for the depth to resolve to.
+            return
         raise ValueError('ModelConfig.mtp_num_layers is only implemented by the megatron backend, but the active '
                          'backend is transformers. MTP lives in mcore-bridge; the HF path has no equivalent.')
 
-    if model_config.mtp_num_layers < 1:
+    # 'auto' is the deferred sentinel: its depth is read from the checkpoint at build time.
+    if model_config.mtp_num_layers != 'auto' and model_config.mtp_num_layers < 1:
         raise ValueError(
             f'ModelConfig.mtp_num_layers={model_config.mtp_num_layers} must be >= 1, or None to disable MTP entirely.')
 
@@ -2291,11 +2353,12 @@ def _check_mtp_rollout(
     # EAGLE / ngram / suffix drafters bring their own checkpoint instead.
     if method != 'mtp' and not method.endswith('_mtp'):
         return
-    if model_config.mtp_num_layers is None:
+    if model_config.mtp_num_layers in (None, 'auto'):
         raise ValueError(f"vllm_speculative_config.method={method!r} drafts from the model's own MTP head, but "
-                         'ModelConfig.mtp_num_layers is unset: no head is built, so the weight sync carries no '
-                         'MTP tensors and the draft keeps the checkpoint it was launched with. Set '
-                         '--mtp_num_layers to the depth the checkpoint ships (0 heads means MTP spec cannot run).')
+                         f'ModelConfig.mtp_num_layers={model_config.mtp_num_layers!r}: no head of a known depth is '
+                         'built, so the weight sync carries no MTP tensors and the draft keeps the checkpoint it '
+                         'was launched with. Set --mtp_num_layers to the depth the checkpoint ships (0 heads means '
+                         'MTP spec cannot run).')
     if model_config.mtp_freeze and not has_adapter(tuner_config):
         # A LoRA run never moves the base weights, so its frozen head stays valid there; a full
         # fine-tune does move them, and the draft falls behind one step at a time.
@@ -2303,7 +2366,7 @@ def _check_mtp_rollout(
                        "model updates: the draft keeps the checkpoint's weights, so the acceptance rate decays "
                        'over the run.')
     depths = spec.get('num_speculative_tokens')
-    if isinstance(depths, int) and depths > model_config.mtp_num_layers:
+    if (isinstance(depths, int) and model_config.mtp_num_layers != 'auto' and depths > model_config.mtp_num_layers):
         logger.warning(
             'vllm_speculative_config.num_speculative_tokens=%d exceeds mtp_num_layers=%d: the engine '
             'can only draft as deep as the heads exist, and rejects deeper configs at startup.',
@@ -2860,13 +2923,12 @@ _MEGATRON_PARALLEL_SIZES = (
 
 
 def _context_parallel_size(distributed_config: 'DistributedConfig') -> int:
-    """The context-parallel width the run will actually have.
+    """The context-parallel width the run will actually have, read from the one resolved layout.
 
-    Two knobs spell it: ``context_parallel_size`` and the ``cp`` axis of ``parallel_spec`` (never
-    written back to the size fields). Every CP gate reads this one, so ``--parallel_spec dp1cp2``
-    cannot walk past a gate.
+    ``parallel_axes`` is the layout after ``parallel_spec`` and the ``context_parallel_size`` field have
+    been reconciled, so every CP gate reads this one.
     """
-    return max(distributed_config.context_parallel_size or 1, int(distributed_config.parallel_axes.get('cp_size', 1)))
+    return int(distributed_config.parallel_axes.get('cp_size', 1))
 
 
 def _check_backend_specific(
@@ -2934,7 +2996,7 @@ def _check_pipeline_decoder_layers(distributed_config: 'DistributedConfig', is_m
 
     With pipeline_model_parallel_size == 1 both stages are the whole model, so there is nothing to move.
     """
-    if not is_megatron or distributed_config.pipeline_model_parallel_size > 1:
+    if not is_megatron or int(distributed_config.parallel_axes.get('pp_size', 1)) > 1:
         return
     for attr in ('decoder_first_pipeline_num_layers', 'decoder_last_pipeline_num_layers'):
         if getattr(distributed_config, attr) is not None:
@@ -2955,10 +3017,11 @@ def _check_freeze_ratio_pp(
     """
     if not is_megatron or has_adapter(tuner_config):
         return
-    if train_config.freeze_parameters_ratio and distributed_config.pipeline_model_parallel_size > 1:
+    pp_size = int(distributed_config.parallel_axes.get('pp_size', 1))
+    if train_config.freeze_parameters_ratio and pp_size > 1:
         raise ValueError(
             'TrainConfig.freeze_parameters_ratio cannot be combined with Megatron '
-            f'pipeline_model_parallel_size={distributed_config.pipeline_model_parallel_size} > 1: each pipeline '
+            f'pipeline_model_parallel_size={pp_size} > 1: each pipeline '
             'rank holds different layers, so freezing a fraction by element count selects a different slice per '
             'stage. Use freeze_parameters / freeze_parameters_regex (name-based, consistent across stages), or '
             'drop pipeline parallelism.')
@@ -2977,16 +3040,31 @@ def _check_tp_comm_overlap(distributed_config: 'DistributedConfig', is_megatron:
                          'off there is nothing to overlap.')
 
 
-def _check_sequence_parallel_tp(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
-    """Sequence parallelism splits activations across the TP ranks, so it needs TP > 1.
+def _check_parallel_axes(distributed_config: 'DistributedConfig', is_megatron: bool) -> None:
+    """The layout is declared once, and sequence parallelism (which needs TP > 1) is not dropped silently.
 
-    Raises rather than silently turning it off -- the memory profile must not be a surprise.
+    A per-axis size field set beside ``parallel_spec`` is a second spelling of the same axis. The spec
+    wins when the two agree; a different value means the user believes in a layout that will not run,
+    so it is refused rather than ignored. Raises rather than silently turning sequence_parallel off --
+    the memory profile must not be a surprise.
     """
+    if distributed_config.parallel_spec:
+        axes = distributed_config.parallel_axes
+        for field_name, axis in _AXIS_SIZE_FIELDS:
+            if (field_name == 'virtual_pipeline_model_parallel_size'
+                    and distributed_config.pipeline_model_parallel_layout):
+                # A layout declaration carries the virtual pipeline count itself; process derives the
+                # size field from it, so the user never stated the field.
+                continue
+            size = getattr(distributed_config, field_name) or 1
+            if size > 1 and int(axes.get(axis, 1)) != size:
+                raise ValueError(
+                    f'DistributedConfig.{field_name}={size} disagrees with parallel_spec='
+                    f'{distributed_config.parallel_spec!r} ({axis}={axes.get(axis, 1)} there). Declare the '
+                    'layout in parallel_spec alone.')
     if not is_megatron:
         return
-    # parallel_spec is the single declaration of the layout; the per-axis size fields stay at their
-    # defaults when it is used, so read TP from the effective axes rather than the raw field.
-    tp_size = int(distributed_config.parallel_axes.get('tp_size', distributed_config.tensor_model_parallel_size))
+    tp_size = int(distributed_config.parallel_axes.get('tp_size', 1))
     if distributed_config.sequence_parallel and tp_size <= 1:
         raise ValueError('DistributedConfig.sequence_parallel requires tensor_model_parallel_size > 1: it shards '
                          'activations along the sequence across the tensor-parallel ranks, and with TP=1 there are '
