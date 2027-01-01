@@ -1,14 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from swift.template import split_str_parts_by
 
 
-def calculate_loss_scale(query: Optional[str],
-                         response: str,
-                         response_loss_scale_map: Dict[str, list],
-                         query_loss_scale_map: Optional[Dict[str, list]] = None,
-                         is_start: bool = True) -> Tuple[List[str], List[float]]:
+def calculate_loss_scale(
+    query: Optional[str],
+    response: str,
+    response_loss_scale_map: Dict[str, list],
+    query_loss_scale_map: Optional[Mapping[str, Union[Sequence[Union[float, int]], float, int]]] = None,
+    is_start: bool = True,
+) -> Tuple[List[str], List[float]]:
     """Calculate the loss scale by splitting the agent response.
 
     This algorithm comes from paper: https://arxiv.org/pdf/2309.00986.pdf
@@ -30,11 +32,9 @@ def calculate_loss_scale(query: Optional[str],
     """
     # query loss scale map
     if query_loss_scale_map is not None and query is not None:
-        for key in query_loss_scale_map.keys():
+        for key, value in query_loss_scale_map.items():
             if key in query:
-                if isinstance(query_loss_scale_map[key], (float, int)):
-                    query_loss_scale_map[key] = [query_loss_scale_map[key]]
-                loss_scale_value = query_loss_scale_map[key][0]
+                loss_scale_value = value if isinstance(value, (float, int)) else value[0]
                 return [response], [float(loss_scale_value)]
     delimiters = [k for k, v in response_loss_scale_map.items() if len(v) == 2]
     if delimiters:
