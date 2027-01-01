@@ -285,7 +285,9 @@ def subprocess_run(command: List[str], env: Optional[Dict[str, str]] = None, std
 def get_env_args(args_name: str, type_func: Callable[[str], _T], default_value: Optional[_T]) -> Optional[_T]:
     args_name_upper = args_name.upper()
     value = os.getenv(args_name_upper)
-    if value is None:
+    # An empty env var (e.g. `SWIFT_FOO=` left by a launcher or Dockerfile) is treated as unset,
+    # otherwise `int('')` / `strtobool('')` would crash instead of using the default.
+    if value is None or not value.strip():
         value = default_value
         log_info = (f'Setting {args_name}: {default_value}. '
                     f'You can adjust this hyperparameter through the environment variable: `{args_name_upper}`.')
