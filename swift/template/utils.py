@@ -273,6 +273,10 @@ def update_generation_config_eos_token(generation_config, template):
         eos_token_id = []
     elif isinstance(eos_token_id, int):
         eos_token_id = [eos_token_id]
+    else:
+        # Copy sequence-valued eos_token_id so a tuple does not crash on append and
+        # an existing list on generation_config is not mutated in place.
+        eos_token_id = list(eos_token_id)
     modified = False
     for stop_word in stop_words:
         if stop_word is None:
