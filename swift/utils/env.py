@@ -24,19 +24,32 @@ def is_deepspeed_enabled():
     return deepspeed_config() is not None
 
 
+def _int_env(name: str, default: int) -> int:
+    # Launcher scripts / Dockerfiles can leave variables blank (e.g. `RANK=`), which must fall back
+    # to the default instead of raising ValueError at import time.
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        logger.warning(f'Invalid integer environment variable `{name}={value!r}`, using default {default}.')
+        return default
+
+
 def get_dist_setting() -> Tuple[int, int, int, int]:
     """return rank, local_rank, world_size, local_world_size"""
-    rank = int(os.getenv('RANK', -1))
-    local_rank = int(os.getenv('LOCAL_RANK', -1))
-    world_size = int(os.getenv('WORLD_SIZE') or os.getenv('_PATCH_WORLD_SIZE') or 1)
+    rank = _int_env('RANK', -1)
+    local_rank = _int_env('LOCAL_RANK', -1)
+    world_size = _int_env('WORLD_SIZE', _int_env('_PATCH_WORLD_SIZE', 1))
     # compat deepspeed launch
-    local_world_size = int(os.getenv('LOCAL_WORLD_SIZE', None) or os.getenv('LOCAL_SIZE', 1))
+    local_world_size = _int_env('LOCAL_WORLD_SIZE', _int_env('LOCAL_SIZE', 1))
     return rank, local_rank, world_size, local_world_size
 
 
 def get_node_setting():
-    node_rank = int(os.getenv('NODE_RANK', 0))
-    nnodes = int(os.getenv('NNODES', 1))
+    node_rank = _int_env('NODE_RANK', 0)
+    nnodes = _int_env('NNODES', 1)
     return node_rank, nnodes
 
 
