@@ -88,7 +88,7 @@ class MeanMetric(Metric):
                 count = 1
                 state = state.item()
             else:
-                count = state.shape[0]
+                count = state.numel() if isinstance(state, torch.Tensor) else state.size
                 state = state.sum().item()
         elif isinstance(state, (list, tuple)):
             count = len(state)
