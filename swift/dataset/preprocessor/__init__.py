@@ -3,5 +3,6 @@ from .core import (DATASET_TYPE, AlpacaPreprocessor, AnthropicMessagesPreprocess
                    MessagesPreprocessor, OpenAIMessagesPreprocessor, ResponsePreprocessor, RowPreprocessor)
 from .decision import (ClefPreprocessor, D3Preprocessor, DecisionAugmentConfig, GenericDecisionPreprocessor,
                        H2OPreprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor, OmniJevPreprocessor,
-                       ScoringPreprocessor, StartLuxPreprocessor, Thx02Preprocessor, augment_decision_row)
+                       ScoringPreprocessor, StartLuxPreprocessor, Thx02Preprocessor, Thx03Preprocessor,
+                       augment_decision_row)
 from .extra import ClsGenerationPreprocessor, GroundingMixin, TextGenerationPreprocessor

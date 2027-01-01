@@ -527,6 +527,21 @@ class Thx02Template(Qwen3_5Template):
     """
     support_padding_free = False
 
+    def _get_model(self):
+        if self.model is not None:
+            return self.model
+        # The Qwen3.5-VL collator rebuilds a dummy model to read `get_rope_index`. Without an explicit model_type
+        # that rebuild resolves from the directory name and then from config.architectures, which several model
+        # types share, so a renamed/copied checkpoint raises "Multiple possible types found".
+        if self.dummy_model is None:
+            import torch
+
+            from swift.model import get_model_processor
+            with torch.device('meta'):
+                self.dummy_model = get_model_processor(
+                    self.model_info.model_dir, model_type=self.model_info.model_type, return_dummy_model=True)[0]
+        return self.dummy_model
+
     def _thx02_text(self, value: Any) -> str:
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         escapes = getattr(self, '_thx02_escapes', None)
@@ -642,6 +657,156 @@ class Thx02Template(Qwen3_5Template):
 
 register_template(QwenTemplateMeta(MLLMTemplateType.thx02, template_cls=Thx02Template, default_system=None))
 
+_THX03_NOUL_OPTIONS = (('true', 'True / 是：满足问题中的条件。'), ('false', 'False / 否：不满足问题中的条件。'))
+
+
+class Thx03Template(Thx02Template):
+    """THX-03 joint template: one sequence holds the state, then every question with its options, then one
+    `Question i Decision:` readout per question.
+
+    The head pools token spans, so the text after the state is tokenized piece by piece, exactly as the
+    reference compiler does. `segment_lens` are the lengths of (state, user header, questions, assistant header,
+    readouts), from which the loader builds the block attention mask.
+    """
+
+    @staticmethod
+    def _thx03_text(value: Any) -> str:
+        """Text as it is, other JSON values as JSON; control tokens inside user content are neutralized."""
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        text = text.replace('<|', '\uff1c|')
+        for tag in ('think>', '/think>', 'tool_call>', '/tool_call>'):
+            text = text.replace(f'<{tag}', f'\uff1c{tag}')
+        return text
+
+    def _thx03_options(self, kind: str, criteria: Any) -> List[Tuple[str, str]]:
+        """(prefix, description) per option; only the description is pooled by the head."""
+        if kind == 'noul':
+            return [(f'{key}: ', text) for key, text in _THX03_NOUL_OPTIONS]
+        if kind == 'score':
+            return [('', self._thx03_text(level)) for level in criteria or []]
+        if any('<|' in key for key in criteria or {}):
+            raise ValueError("THX-03 option names must not contain '<|'.")
+        return [(f'{key}: ', self._thx03_text(key if text in (None, '') else text))
+                for key, text in (criteria or {}).items()]
+
+    def _thx03_instructions(self, kind: str, instructions: Any, criteria: Any) -> str:
+        text = self._thx03_text(instructions or '')
+        if not text.strip():
+            text = _THX02_DEFAULT_INSTRUCTIONS
+        if kind == 'noul' and criteria:  # the option texts are fixed, so a rubric belongs to the question
+            if not isinstance(criteria, dict) or not set(criteria) <= {'true', 'false'}:
+                raise ValueError(f"THX-03 `noul` criteria may only describe 'true' and 'false', got {criteria!r}.")
+            text += (f'\nTrue criterion: {self._thx03_text(criteria.get("true") or "Yes")}'
+                     f'\nFalse criterion: {self._thx03_text(criteria.get("false") or "No")}')
+        return text
+
+    def _thx03_message(self, message: Dict[str, Any]) -> Dict[str, Any]:
+        content = message.get('content')
+        parts = [{'type': 'text', 'text': content}] if isinstance(content, str) else content
+        if message.get('role') not in ('user', 'assistant', 'system') or not isinstance(parts, list) or any(
+                part.get('type') != 'text' for part in parts):
+            raise ValueError('THX-03 state messages need a role (user, assistant or system) and text content; '
+                             "pass images through the record's `images` field.")
+        return {
+            'role': message['role'],
+            'content': [{
+                'type': 'text',
+                'text': self._thx03_text(part['text'])
+            } for part in parts]
+        }
+
+    def _thx03_state(self, state: Any, images: List[Any]) -> Dict[str, Any]:
+        """Tokenize the state: images first, then the text, or the turns of a `{"messages": [...]}` state."""
+        content = [{'type': 'image'} for _ in images]
+        messages = []
+        if isinstance(state, dict) and isinstance(state.get('messages'), list):
+            messages = [self._thx03_message(message) for message in state['messages']]
+        else:
+            text = self._thx03_text(state).strip()
+            content += [{'type': 'text', 'text': text}] if text else []
+        if content:
+            messages.insert(0, {'role': 'user', 'content': content})
+        if not messages:
+            raise ValueError('THX-03 needs a non-empty state or an image.')
+        prompt = self.processor.apply_chat_template(messages, tokenize=False)
+        return self.processor(text=[prompt], images=images or None, return_tensors='pt')
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        from swift.model.decision_head import QUESTION_TYPES
+        from ..vision_utils import load_image
+        state, questions = self._thx02_fields(inputs)
+        processed = self._thx03_state(state, [load_image(image) for image in (inputs.images or [])])
+        input_ids = processed['input_ids'][0].tolist()
+
+        def append(text: str, start: int = 0, end: Optional[int] = None) -> Tuple[int, int]:
+            """Append the tokens of `text`; return the token span that covers `text[start:end]`."""
+            encoded = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+            end = len(text) if end is None else end
+            covered = [i for i, (a, b) in enumerate(encoded['offset_mapping']) if a < end and b > start]
+            if not covered:
+                raise ValueError('THX-03 instructions and option descriptions must not be empty.')
+            offset = len(input_ids)
+            input_ids.extend(encoded['input_ids'])
+            return offset + covered[0], offset + covered[-1] + 1
+
+        borders = [0, len(input_ids)]
+        append('<|im_start|>user\n')
+        borders.append(len(input_ids))
+        question_spans, option_spans, readouts = [], [], []
+        for index, (_, kind, instructions, criteria) in enumerate(questions, start=1):
+            options = self._thx03_options(kind, criteria)
+            if not (2 if kind == 'score' else 1) <= len(options) <= 255:
+                raise ValueError(f'THX-03 supports up to 255 options per question (`score`: at least 2), '
+                                 f'got {len(options)}.')
+            prefix = f'Question {index}\nTask: {kind}\nQuestion: '
+            instructions = self._thx03_instructions(kind, instructions, criteria)
+            question_spans.append(
+                append(f'{prefix}{instructions}\nCandidates:\n', len(prefix),
+                       len(prefix) + len(instructions)))
+            spans = []
+            for prefix, description in options:
+                spans.append(append(prefix + description, len(prefix)))
+                append('\n')
+            option_spans.append(spans)
+        borders.append(len(input_ids))
+        append('<|im_end|>\n<|im_start|>assistant\n')
+        borders.append(len(input_ids))
+        for index in range(1, len(questions) + 1):
+            readouts.append(append(f'Question {index} Decision:')[1] - 1)
+            append('\n')
+        borders.append(len(input_ids))
+        if self.max_length is not None and len(input_ids) > self.max_length:
+            # As for THX-02: cutting tokens would drop questions and shift every span.
+            raise MaxLengthError(f'THX-03 record has {len(input_ids)} tokens, more than max_length={self.max_length}; '
+                                 'THX-03 records cannot be truncated. Raise --max_length or shorten the state.')
+        encoded = {
+            'input_ids': input_ids,
+            'decision_meta': {
+                'n_options': [len(spans) for spans in option_spans],
+                'kinds': [QUESTION_TYPES[kind] for _, kind, _, _ in questions],
+                'question_spans': question_spans,
+                'option_spans': option_spans,
+                'readout_positions': readouts,
+                'segment_lens': [end - start for start, end in zip(borders, borders[1:])],
+            },
+        }
+        if inputs.images:
+            encoded['pixel_values'] = processed['pixel_values']
+            encoded['image_grid_thw'] = processed['image_grid_thw']
+        if processed.get('mm_token_type_ids') is not None:
+            token_types = processed['mm_token_type_ids'][0].tolist()
+            token_types += [0] * (len(input_ids) - len(token_types))
+            encoded['mm_token_type_ids'] = processed['mm_token_type_ids'].new_tensor(token_types)
+        return encoded
+
+    def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int, flat: Dict[str, Any]) -> None:
+        super()._extract_extra_decision_meta(meta, rec_i, flat)
+        if meta is not None:
+            flat.setdefault('segment_lens', []).append(meta['segment_lens'])
+
+
+register_template(QwenTemplateMeta(MLLMTemplateType.thx03, template_cls=Thx03Template, default_system=None))
+
 _H2O_SYSTEM = ('You are a decision engine. You read a record and answer one question about it by '
                'choosing exactly one option. Reply with a single letter.')
 _H2O_PREFILL = 'Answer:'
@@ -670,22 +835,6 @@ class H2OTemplate(Thx02Template):
     The head reads the last hidden state of the final prompt token (the `Answer:` prefill), so records
     are never truncated and packing is not supported.
     """
-
-    def _get_model(self):
-        if self.model is not None:
-            return self.model
-        # The Qwen3.5-VL collator rebuilds a dummy model to read `get_rope_index`. Without an explicit
-        # model_type that rebuild resolves from the directory name and then from config.architectures;
-        # the released config carries Qwen3_5ForConditionalGeneration, which `qwen3_5` AND `ovis_ocr2`
-        # both register, so a renamed/copied checkpoint raises "Multiple possible types found".
-        if self.dummy_model is None:
-            import torch
-
-            from swift.model import get_model_processor
-            with torch.device('meta'):
-                self.dummy_model = get_model_processor(
-                    self.model_info.model_dir, model_type='h2o', return_dummy_model=True)[0]
-        return self.dummy_model
 
     @staticmethod
     def _h2o_instructions(value: Any) -> str:

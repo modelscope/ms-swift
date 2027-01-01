@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
+import re
 import torch
 from contextlib import contextmanager
 from functools import wraps
@@ -12,8 +13,8 @@ from swift.model.decision_branch import (OPT_CLOSE, OPT_OPEN, add_option_tokens,
                                          rope_positions, rows_from_ids)
 from swift.model.decision_head import (ClefJointSchemaHead, D3ReadoutHead, H2OReadoutHead, JevVerbalizerHead,
                                        KevPointerHead, LayaHead, OmniJevHead, ScoringHead, StartLuxLetterHead,
-                                       Thx02ReadoutHead, load_d3_config, load_h2o_labels, load_thx02_decision_config,
-                                       resolve_h2o_two_way, validate_d3_weights)
+                                       Thx02ReadoutHead, Thx03MixerHead, load_d3_config, load_h2o_labels,
+                                       load_thx02_decision_config, resolve_h2o_two_way, validate_d3_weights)
 from swift.model.patcher import get_original_forward, patch_module_forward
 from swift.template import TemplateType
 from swift.utils import Processor, get_logger
@@ -440,6 +441,7 @@ def enable_noncausal_full_attention(language_model) -> None:
         if any(kwargs.get(key) is not None for key in ('past_key_values', 'cache')) or kwargs.get('use_cache'):
             raise ValueError('Noncausal decision forward does not support a KV cache.')
         attention_mask = kwargs.get('attention_mask')
+        attention_levels = kwargs.pop('attention_levels', None)
         if isinstance(attention_mask, dict):
             return args, kwargs
         embeddings = kwargs.get('inputs_embeds')
@@ -448,9 +450,13 @@ def enable_noncausal_full_attention(language_model) -> None:
         seq_len = embeddings.shape[1]
         if attention_mask is None:
             attention_mask = torch.ones(embeddings.shape[:2], device=embeddings.device, dtype=torch.bool)
+        full_mask = noncausal_full_attention_mask(attention_mask, seq_len, embeddings.device.type)
+        if attention_levels is not None:
+            # block attention: a token sees its own level and the levels below it
+            full_mask = full_mask & (attention_levels[:, None, None, :] <= attention_levels[:, None, :, None])
         kwargs['attention_mask'] = {
             'full_attention':
-            noncausal_full_attention_mask(attention_mask, seq_len, embeddings.device.type),
+            full_mask,
             'linear_attention':
             create_recurrent_attention_mask(
                 config=module.config, inputs_embeds=embeddings, attention_mask=attention_mask),
@@ -497,6 +503,8 @@ class Thx02ModelLoader(ScoringModelLoader, Qwen3_5Loader):
     def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
                   model_kwargs) -> PreTrainedModel:
         model = Qwen3_5Loader.get_model(self, model_dir, config, processor, model_kwargs)
+        if self.return_dummy_model:
+            return model
         enable_noncausal_full_attention(model.model.language_model)
         # The forward never applies lm_head. THX-02 ties it to embed_tokens (no extra memory, gets gradients
         # through the embeddings); should a config ever untie it, freeze the copy so full fine-tuning under DDP
@@ -536,6 +544,123 @@ register_model(
             Model('HAL-X/THX-02', 'HAL-X-AI/THX-02'),
         ], TemplateType.thx02)],
         Thx02ModelLoader,
+        model_arch=ModelArch.qwen2_vl,
+        task_type='decision',
+        architectures=['THXDecisionModel'],
+        requires=['transformers>=5.13.0', 'qwen_vl_utils>=0.0.14'],
+        tags=['vision', 'decision']))
+
+
+def _register_thx03_autoconfig() -> Optional[type]:
+    """Teach `AutoConfig` the `thx03` model_type. The release nests the Qwen3.5 settings under `backbone_config`;
+    checkpoints saved by swift are flat, and the thx03 library reads both."""
+    try:
+        from transformers import Qwen3_5Config
+    except ImportError:
+        return None
+    from transformers import AutoConfig
+
+    class Thx03Config(Qwen3_5Config):
+        model_type = 'thx03'
+
+        def __init__(self, backbone_config=None, **kwargs):
+            backbone = {k: v for k, v in (backbone_config or {}).items() if k not in ('architectures', 'model_type')}
+            # Not loaded, so a saved config must not announce them. `max_length` is a generation parameter to
+            # transformers, which refuses to save it in a model config.
+            for key in ('engram', 'box_head', 'heads', 'max_length'):
+                kwargs.pop(key, None)
+            super().__init__(**{**backbone, **kwargs})
+
+    AutoConfig.register('thx03', Thx03Config, exist_ok=True)
+    return Thx03Config
+
+
+_THX03_CONFIG_CLS = _register_thx03_autoconfig()
+
+
+class Thx03ModelLoader(Thx02ModelLoader):
+    """THX-03: a Qwen3.5 hybrid backbone with block attention and a mixer head, both in `model.safetensors`
+    (`backbone.*` / `head.*`). The Engram table, the box head, Proof and value search are not loaded."""
+    head_cls = Thx03MixerHead
+    # transformers applies the mapping in reverse when it saves, so checkpoints keep the released names
+    key_mapping = {r'^backbone\.': 'model.', r'^head\.': 'scoring_head.'}
+    ignored_keys = [r'^scoring_head\.', r'^grounding\.', r'\.layers\.\d+\.memory\.']
+
+    def get_config(self, model_dir: str) -> PretrainedConfig:
+        if self.attn_impl not in (None, 'sdpa'):
+            raise ValueError(f'THX-03 block attention requires attn_impl=sdpa, got {self.attn_impl!r}.')
+        self.attn_impl = 'sdpa'
+        self.auto_config_cls = _THX03_CONFIG_CLS  # the thx03 library registers its own class for the same model_type
+        config = ModelLoader.get_config(self, model_dir)
+        expected = {'model_type': 'thx03', 'attention_mask': 'bbox_blocks', 'execution': 'shared_state'}
+        found = {key: getattr(config, key, None) for key in expected}
+        if found != expected or config.decision_head.get('head_type') != 'mixer':
+            raise ValueError(f'{model_dir!r} is not a THX-03 checkpoint with a mixer head: expected {expected}, '
+                             f'got {found}.')
+        return config
+
+    def get_processor(self, model_dir: str, config: PretrainedConfig) -> Processor:
+        processor = Qwen3_5Loader.get_processor(self, model_dir, config)
+        # The pixel bounds THX-03 was trained with; `--max_pixels` can lower the resolution, not raise it.
+        processor.image_processor.size = dict(config.media['images_kwargs']['size'])
+        return processor
+
+    def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
+                  model_kwargs) -> PreTrainedModel:
+        with self._ignore_unexpected_keys():
+            model = super().get_model(model_dir, config, processor, {**model_kwargs, 'key_mapping': self.key_mapping})
+        # Only for loading: otherwise an export would copy the skipped base weights over.
+        model._keys_to_ignore_on_load_unexpected -= set(self.ignored_keys)
+        model.register_load_state_dict_pre_hook(self._rename_released_keys)
+        return model
+
+    @classmethod
+    @contextmanager
+    def _ignore_unexpected_keys(cls):
+        from transformers import Qwen3_5ForConditionalGeneration as model_cls
+        original = model_cls._keys_to_ignore_on_load_unexpected
+        model_cls._keys_to_ignore_on_load_unexpected = [*original, *cls.ignored_keys]
+        try:
+            yield
+        finally:
+            model_cls._keys_to_ignore_on_load_unexpected = original
+
+    @classmethod
+    def _rename_released_keys(cls, module, state_dict, prefix, *args) -> None:
+        """`Trainer` resumes a full checkpoint with a plain `load_state_dict`, which skips `key_mapping`."""
+        for key in list(state_dict):
+            for pattern, target in cls.key_mapping.items():
+                renamed = re.sub(pattern, target, key)
+                if renamed != key:
+                    state_dict[renamed] = state_dict.pop(key)
+
+    @staticmethod
+    def _thx03_forward(self, *args, head: ScoringHead, **kwargs):
+        meta = kwargs.get('decision_meta')
+        if meta is None:
+            raise ValueError('THX-03 forward requires decision_meta from Thx03Template._encode.')
+        inputs = kwargs.get('input_ids')
+        if inputs is None:
+            inputs = kwargs['inputs_embeds']
+        # Levels of the segments (state, glue, questions, glue, readouts): the state sees only itself, the
+        # questions see everything. Padding gets the top level, so no row of the mask is empty.
+        levels = torch.full(inputs.shape[:2], 2, device=inputs.device)
+        for row, lengths in zip(levels, meta['segment_lens']):
+            values = torch.tensor([0, 1, 2, 1, 2],
+                                  device=inputs.device).repeat_interleave(torch.tensor(lengths, device=inputs.device))
+            start = len(row) - len(values) if meta.get('left_padding', False) else 0
+            row[start:start + len(values)] = values
+        return Thx02ModelLoader._thx02_forward(self, *args, head=head, attention_levels=levels, **kwargs)
+
+    _scoring_dispatcher = staticmethod(_thx03_forward)
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.thx03, [ModelGroup([
+            Model('HAL-X/THX-03-Lite', 'HAL-X-AI/THX-03-Lite'),
+        ], TemplateType.thx03)],
+        Thx03ModelLoader,
         model_arch=ModelArch.qwen2_vl,
         task_type='decision',
         architectures=['THXDecisionModel'],

@@ -179,6 +179,7 @@ class MLLMTemplateType:
     omnijev = 'omnijev'
     kev = 'kev'
     thx02 = 'thx02'
+    thx03 = 'thx03'
     startlux = 'startlux'
     h2o = 'h2o'
 

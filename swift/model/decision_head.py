@@ -167,6 +167,8 @@ class ScoringHead(nn.Module):
     # (filename, environment override, optional subdirectory). Any factory artifact takes
     # precedence over saved metadata, including incomplete factories, which must still fail.
     factory_artifacts: Tuple[Tuple[str, str, Optional[str]], ...] = ()
+    # Set by subclasses whose release keeps the head inside the model file: merged exports leave it there too.
+    native_checkpoint: bool = False
 
     def set_output_embeddings(self, output_embeddings: nn.Module) -> None:
         # Bypass ``nn.Module.__setattr__``: a plain assignment registers the backbone lm_head as a
@@ -1407,6 +1409,137 @@ class Thx02ReadoutHead(ScoringHead):
         missing, unexpected = head.readout.load_state_dict(state, strict=False)
         if missing or unexpected:
             raise RuntimeError(f'THX-02 readout strict load failed: missing={missing}, unexpected={unexpected}')
+        return head
+
+
+class Thx03MixerBlock(nn.Module):
+    """Mixes the four roles of one option, then the channels; options never see each other."""
+
+    def __init__(self, width: int, token_hidden: int, channel_hidden: int) -> None:
+        super().__init__()
+        self.token_norm = nn.LayerNorm(width)
+        self.token_mlp = nn.Sequential(nn.Linear(4, token_hidden), nn.GELU(), nn.Linear(token_hidden, 4))
+        self.channel_norm = nn.LayerNorm(width)
+        self.channel_mlp = nn.Sequential(nn.Linear(width, channel_hidden), nn.GELU(), nn.Linear(channel_hidden, width))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.token_mlp(self.token_norm(x).transpose(1, 2)).transpose(1, 2)
+        return x + self.channel_mlp(self.channel_norm(x))
+
+
+class Thx03MixerHead(ScoringHead):
+    """THX-03 mixer head: one logit per option from four mean-pooled roles.
+
+    The roles are the state, the question's instructions, the option's description and the question's
+    `Decision:` token. The release stores the head as FP32 `head.*` tensors inside `model.safetensors`; full
+    and merged checkpoints keep that layout, LoRA checkpoints use the shared `scoring_head.safetensors`.
+    `head_temperature` x `temperatures[kind]` is the post-training calibration (1.0 in the release).
+    """
+    keep_fp32 = True
+    head_type = 'thx03'
+    native_checkpoint = True
+    NATIVE_PREFIX = 'head.'
+
+    def __init__(self,
+                 hidden_size: int,
+                 head_width: int = 256,
+                 head_layers: int = 2,
+                 head_token_hidden_dim: int = 16,
+                 head_channel_hidden_dim: int = 1024,
+                 head_temperature: float = 1.0,
+                 temperatures: Optional[Dict[str, float]] = None) -> None:
+        super().__init__()
+        self._head_config = dict(
+            hidden_size=hidden_size,
+            head_width=head_width,
+            head_layers=head_layers,
+            head_token_hidden_dim=head_token_hidden_dim,
+            head_channel_hidden_dim=head_channel_hidden_dim)
+        self.input_norm = nn.LayerNorm(hidden_size)
+        self.projection = nn.Linear(hidden_size, head_width)
+        self.roles = nn.Parameter(torch.zeros(1, 4, head_width))
+        self.blocks = nn.Sequential(
+            *[Thx03MixerBlock(head_width, head_token_hidden_dim, head_channel_hidden_dim) for _ in range(head_layers)])
+        self.output = nn.Sequential(nn.LayerNorm(head_width), nn.Linear(head_width, 1))
+        self.register_buffer('head_temperature', torch.tensor(1., dtype=torch.float32), persistent=False)
+        self.register_buffer('temperatures', torch.ones(len(KIND_NAMES), dtype=torch.float32), persistent=False)
+        self._apply_calibration_meta({'head_temperature': head_temperature, 'temperatures': temperatures or {}})
+
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
+        device = hidden_states.device
+        n_options = [int(n) for n in meta['n_options']]
+        padded_len = int(hidden_states.shape[1])
+        seq_lens = meta.get('seq_lens') or [padded_len] * int(hidden_states.shape[0])
+        # keep_fp32 only protects storage; autocast must be off for the pooled means and the projections too.
+        with torch.autocast(device_type=device.type, enabled=False):
+            features, states = [], {}
+            for record, question, options, position in zip(meta['record_index'], meta['question_spans'],
+                                                           meta['option_spans'], meta['readout_positions']):
+                hidden = hidden_states[record]
+                if meta.get('left_padding', False):
+                    hidden = hidden[padded_len - int(seq_lens[record]):]
+                if record not in states:
+                    states[record] = hidden[:meta['segment_lens'][record][0]].float().mean(0)
+                instructions = hidden[slice(*question)].float().mean(0)
+                decision = hidden[position].float()
+                features += [
+                    torch.stack([states[record], instructions, hidden[slice(*span)].float().mean(0), decision])
+                    for span in options
+                ]
+            x = self.projection(self.input_norm(torch.stack(features))) + self.roles
+            # role 2 is the option itself
+            option_logits = self.output(self.blocks(x)[:, 2]).squeeze(-1)
+            kinds = torch.as_tensor(meta['kinds'], dtype=torch.long, device=device)
+            calibration = self.head_temperature.to(device) * self.temperatures.to(device)[kinds]
+            per_question = [z / t for z, t in zip(option_logits.split(n_options), calibration)]
+        logits, option_mask = pad_option_logits(per_question, width=meta.get('max_opt'))
+        return ScoringOutput(
+            logits=logits,
+            option_mask=option_mask,
+            kinds=kinds,
+            counts=torch.as_tensor(meta['counts'], dtype=torch.long, device=device))
+
+    def extra_state_for_save(self) -> Dict[str, Any]:
+        return {
+            **self._head_config,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                name: float(t)
+                for name, t in zip(KIND_NAMES, self.temperatures)
+            },
+        }
+
+    def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
+        self.head_temperature.fill_(float(meta.get('head_temperature', 1.0)))
+        for k, name in enumerate(KIND_NAMES):
+            self.temperatures[k] = float(meta.get('temperatures', {}).get(name, 1.0))
+
+    def _extract_head_state_from_model_dir(self, model_dir: str) -> Optional[Dict[str, torch.Tensor]]:
+        """Read `head.*` from the model file(s) without loading the backbone."""
+        from safetensors import safe_open
+        files = ['model.safetensors']
+        index_path = os.path.join(model_dir, 'model.safetensors.index.json')
+        if not os.path.exists(os.path.join(model_dir, files[0])) and os.path.exists(index_path):
+            with open(index_path, 'r') as f:
+                weight_map = json.load(f)['weight_map']
+            files = sorted({file for key, file in weight_map.items() if key.startswith(self.NATIVE_PREFIX)})
+        state = {}
+        for file in files:
+            with safe_open(os.path.join(model_dir, file), framework='pt') as f:
+                for key in f.keys():
+                    if key.startswith(self.NATIVE_PREFIX):
+                        state[key[len(self.NATIVE_PREFIX):]] = f.get_tensor(key)
+        return state or None
+
+    @classmethod
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'Thx03MixerHead':
+        head_config = {k: v for k, v in config.decision_head.items() if k != 'head_type'}
+        head = cls(config.text_config.hidden_size, **head_config)
+        state = head._extract_head_state_from_model_dir(model_dir)
+        if state is None:
+            raise FileNotFoundError(f'THX-03 decision head (`head.*`) not found in the model weights of {model_dir!r}.')
+        head.load_state_dict(state)
         return head
 
 
