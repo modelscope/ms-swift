@@ -239,6 +239,15 @@ def history_to_messages(history: History,
 
 def messages_to_history(messages: 'Messages') -> Dict[str, Any]:
     system = None
+    if not messages:
+        return {
+            'history': [],
+            'history_roles': [],
+            'query': None,
+            'query_role': None,
+            'response': None,
+            'system': None,
+        }
     messages = messages.copy()
     if messages[0]['role'] == 'system':
         system = messages[0]['content']
