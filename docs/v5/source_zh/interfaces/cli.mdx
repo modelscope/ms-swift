@@ -151,8 +151,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - vision_process_kwargs: [v5] 多模态视觉预处理参数（min_pixels，max_pixels，fps 等），key 为模型 vision_process 模块中的常量名（小写），优先级高于同名环境变量。默认为 None。
 - language_model_only: 只构建多模态 checkpoint 的语言塔，用于纯文本训练。默认为 False。
 - init_strategy: 加载模型时初始化所有未初始化的参数（自定义模型架构时）的方法，可选为 `zero`，`uniform`，`normal`，`xavier_uniform`，`xavier_normal`，`kaiming_uniform`，`kaiming_normal`，`orthogonal`。默认为 None。
-- mtp_num_layers: Megatron 的 MTP（多 token 预测）层数，从 checkpoint 读取；不设置则加载时丢弃 MTP 权重。默认为 None。
-- mtp_loss_scaling_factor: MTP 损失权重（mcore 0.1，RL 常用 0.2），仅 `enable_mtp_training` 时读取。默认为 None。
+- mtp_num_layers: Megatron 的 MTP（多 token 预测）层数。默认为 'auto'：从 checkpoint 检测深度；设为 0 或 None 则禁用 MTP，加载时丢弃 MTP 权重。
+- mtp_loss_scaling_factor: MTP 损失相对主损失的权重，仅 `enable_mtp_training` 时读取。默认为 0.1（RL 常用 0.2）。
 - enable_mtp_training: [v5] 是否与主模型一起训练 MTP 头；每个深度额外增加一层 transformer 与全词表投影。默认为 False。
 - mtp_freeze: [v5] 将 MTP 头排除出优化器（随导出保留，不产生 Adam 状态，不受 weight decay 影响）。默认为 False。
 - mtp_decoder_input_detach: 在主 hidden states 处截断 MTP 梯度，只训练 MTP 头，策略模型不受影响，RL 更安全。默认为 False。
@@ -360,6 +360,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - optimizer_cpu_offload: 将优化器状态放在主机内存，按步搬运。默认为 False。
 - optimizer_offload_fraction: 卸载到主机的比例。默认为 1.0。
 - optimizer_cuda_graph: 用 CUDA graph 捕获优化器 step，要求形状不变。默认为 False。
+- memory_efficient_init: [v5] Native-FSDP 的 meta 初始化：rank0 加载 checkpoint 并广播分片，其余 rank 在 meta 上构建，主机内存从 world_size 份全量副本降到一份（大型 MoE colocate 否则主机会 OOM）。默认为 False。
 - global_batch_size: Megatron 每步的样本数，由此推导梯度累加步数；需要能被 `per_device_train_batch_size × DP` 整除。默认为 None。
 - eval_iters: 每次评估的迭代数。默认为-1，即整个验证集。
 - microbatch_group_size_per_vp_stage: 虚拟流水线阶段内分组的 micro-batch 数。默认为 None，由 Megatron 选择。
@@ -476,12 +477,12 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 仅 `--backend megatron` 生效。
 
 - apply_rope_fusion: 融合 RoPE 算子。默认为 False。
-- bias_activation_fusion: 融合 bias 与激活。默认为 True。
-- bias_dropout_fusion: 融合 bias 与 dropout。默认为 True。
+- bias_activation_fusion: 融合 bias 与激活。默认为 None：由 bridge 决定（后端默认 True，但 gemma4 等模型特定约束不能被通用 True 覆盖）；显式设 true/false 可覆盖。
+- bias_dropout_fusion: 融合 bias 与 dropout。默认为 None：由 bridge 决定（后端默认 True，但 gpt_oss 等模型特定约束不能被通用 True 覆盖）；显式设 true/false 可覆盖。
 - cross_entropy_loss_fusion: 融合交叉熵。默认为 True。
 - cross_entropy_fusion_impl: 交叉熵融合的实现，`native` 或 `te`（需要 Transformer Engine，更快）。默认为 `native`。
 - gradient_accumulation_fusion: 把梯度累加折叠进权重梯度 GEMM。默认为 True。
-- masked_softmax_fusion: 融合 masked softmax。默认为 True。
+- masked_softmax_fusion: 融合 masked softmax。默认为 None：由 bridge 决定；显式设 true/false 可覆盖。
 - apply_dsa_kernel_fusion: 融合 DeepSeek 稀疏注意力的 indexer kernel，仅含该 indexer 的模型。默认为 False。
 - attention_softmax_in_fp32: softmax 使用 fp32，长序列 logits 不易溢出。默认为 True。
 - apply_query_key_layer_scaling: 是否按层数额外缩放 q·k（Megatron fp16 稳定性）。默认为 None，由 Megatron 决定。
@@ -722,6 +723,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - prm_orm_mix: [v5] 过程奖励与结果奖励的混合比例，最终奖励为 `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`。默认为 0.5。
 - env_reward_weight: [v5] 环境奖励（env 自身 step/close 返回的分数与 episode_end 插件返回的分数向量之和，写入 rewards.env）的权重。默认为 1.0。
 - judge_template: [v5] 生成式/api 裁判（LLM-as-a-judge）的提问模板，`str.format` 格式，占位符 `{prompt}`（候选前的对话）与 `{completion}`（候选最后一轮 assistant）。默认为 None，用内置 `Reward: <score>` 约定。
+- judge_model: [v5] http(s) 裁判端点所服务的模型名（其 `/chat/completions` 的 'model' 字段）。仅当 `--orm`/`--prm` 条目本身是一个 URL 端点（api 裁判）时必填：权重与其名字由端点而非 swift 拥有。一个端点一个名字，全局单值；这与「一个 base + 多个 adapter」的多槽位奖励无关（后者按 adapter 服务名区分槽位，不经此参数）。默认为 None。
 - orm_parser: [v5] 生成式裁判 verdict 的读取方式：'reward_parser' 插件名、类或 callable(text)->float|None，经 `--external_plugins` 注册。默认为 None，读内置 `Reward: <score>` 约定；适用于全部生成式 kind（复用采样器、独立引擎、http 端点）。
 - prm_parser: [v5] 同 orm_parser，作用于 prm 通道。默认为 None。
 
@@ -837,6 +839,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - sandbox_memory_limit_gb: [v5] LocalEnv 单次调用的地址空间上限（GB）。默认为 2.0。
 - segment_policy: [v5] 上下文压缩边界的处理方式：'drop'只保留最后一段可训练，每个 episode 一行；'collect'把每一段都作为独立的训练行，同一 episode 的多行共享同一结果，优势按 episode 计算一次后广播。默认为'drop'。
 - harness: [v5] 运行外部 agent 程序的'harness'插件名（codex，ms_agent，或通过 `--external_plugins` 注册的自定义插件）。默认为 None，使用内置的工具调用循环。
+- harness_timeout: [v5] harness agent 程序被杀前的墙钟秒数（harness episode 的唯一时限）。默认为 None，取 CliAgent 默认 1800；长轨迹（如 128K）可调大。
 - episode_end: [v5] episode 结束、沙箱 session 关闭之前运行的'episode_end'插件名（通过 `--external_plugins` 注册）。插件返回 `{'scores': [...], 'evidence': {...}}`，scores 按 sandbox_reward_weights 加权折进 rewards.env，evidence 落盘为轨迹的 episode_end 列；插件失败时该轨迹的 env 奖励置 None 并告警。默认为 None，不运行。
 - sandbox_rewards: [v5] orm 槽位服务名的子集列表（adapter 槽用目录 basename 或全路径，裸 RM 用模型 id），决定哪些奖励槽位经 rollout 的 HTTP 端点（`/rewards/<name>`）服务进沙箱；端点只回分不记账，分数由 episode_end 插件返回，被服务槽位自身的 orm_weights 槽位会被收窄丢弃。需要 tools 包含 sandbox。默认为 None，不服务。
 - sandbox_reward_weights: [v5] episode_end 插件返回的分数向量各槽位的权重，长度需与返回向量一致。默认为 None，等权。

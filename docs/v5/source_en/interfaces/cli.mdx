@@ -151,8 +151,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - vision_process_kwargs: [v5] multimodal vision preprocessing arguments (min_pixels, max_pixels, fps, etc.). Keys are the constant names (lowercase) in the model's vision_process module. Takes precedence over the environment variables of the same name. Default: None.
 - language_model_only: build only the language tower of a multimodal checkpoint, for text-only training. Default: False.
 - init_strategy: how to initialize all uninitialized parameters when loading a model (for custom model architectures). Options are `zero`, `uniform`, `normal`, `xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `orthogonal`. Default: None.
-- mtp_num_layers: number of MTP (multi-token prediction) layers of Megatron, read from the checkpoint. If not set, MTP weights are dropped at load time. Default: None.
-- mtp_loss_scaling_factor: MTP loss weight (mcore 0.1, RL commonly 0.2). Read only with `enable_mtp_training`. Default: None.
+- mtp_num_layers: number of MTP (multi-token prediction) layers of Megatron. Default: 'auto', detecting the depth from the checkpoint; set 0 or None to disable MTP, dropping MTP weights at load time.
+- mtp_loss_scaling_factor: MTP loss weight against the main loss. Read only with `enable_mtp_training`. Default: 0.1 (RL commonly 0.2).
 - enable_mtp_training: [v5] whether to train the MTP head together with the main model. One extra transformer layer and a full-vocabulary projection are added at each depth. Default: False.
 - mtp_freeze: [v5] exclude the MTP head from the optimizer (it is kept at export, produces no Adam state, and is not affected by weight decay). Default: False.
 - mtp_decoder_input_detach: cut off the MTP gradient at the main hidden states, so that only the MTP head is trained and the policy model is not affected. Safer for RL. Default: False.
@@ -360,6 +360,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - optimizer_cpu_offload: put optimizer state in host memory and move it per step. Default: False.
 - optimizer_offload_fraction: fraction offloaded to the host. Default: 1.0.
 - optimizer_cuda_graph: capture the optimizer step with a CUDA graph. Requires fixed shapes. Default: False.
+- memory_efficient_init: [v5] Native-FSDP meta init: rank0 loads the checkpoint and broadcasts shards while the other ranks build on meta, cutting host RAM from world_size full copies to one (large MoE colocate otherwise OOMs the host). Default: False.
 - global_batch_size: number of samples per Megatron step, from which the gradient accumulation steps are derived. Must be divisible by `per_device_train_batch_size × DP`. Default: None.
 - eval_iters: number of iterations per evaluation. Default: -1, that is, the whole validation set.
 - microbatch_group_size_per_vp_stage: number of micro-batches grouped within a virtual pipeline stage. Default: None, chosen by Megatron.
@@ -476,12 +477,12 @@ Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` s
 Effective only with `--backend megatron`.
 
 - apply_rope_fusion: fuse the RoPE operator. Default: False.
-- bias_activation_fusion: fuse bias and activation. Default: True.
-- bias_dropout_fusion: fuse bias and dropout. Default: True.
+- bias_activation_fusion: fuse bias and activation. Default: None, letting the bridge choose (the backend defaults to True, but a model-specific constraint such as gemma4 must not be overridden by a generic True); an explicit true/false overrides.
+- bias_dropout_fusion: fuse bias and dropout. Default: None, letting the bridge choose (the backend defaults to True, but a model-specific constraint such as gpt_oss must not be overridden by a generic True); an explicit true/false overrides.
 - cross_entropy_loss_fusion: fuse the cross entropy. Default: True.
 - cross_entropy_fusion_impl: implementation of the cross-entropy fusion, `native` or `te` (requires Transformer Engine, faster). Default: `native`.
 - gradient_accumulation_fusion: fold gradient accumulation into the weight-gradient GEMM. Default: True.
-- masked_softmax_fusion: fuse masked softmax. Default: True.
+- masked_softmax_fusion: fuse masked softmax. Default: None, letting the bridge choose; an explicit true/false overrides.
 - apply_dsa_kernel_fusion: fuse the indexer kernel of DeepSeek sparse attention, only for models that have this indexer. Default: False.
 - attention_softmax_in_fp32: softmax in fp32, so that long-sequence logits do not easily overflow. Default: True.
 - apply_query_key_layer_scaling: whether to scale q·k additionally by the number of layers (Megatron fp16 stability). Default: None, decided by Megatron.
@@ -722,6 +723,7 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 - prm_orm_mix: [v5] mixing ratio of the process reward and the outcome reward. The final reward is `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`. Default: 0.5.
 - env_reward_weight: [v5] weight of the environment reward (the env's own step/close score plus the score vector returned by the episode_end plugin, written into rewards.env). Default: 1.0.
 - judge_template: [v5] prompt template for a generative/api judge (LLM-as-a-judge), in `str.format` form with placeholders `{prompt}` (the conversation before the candidate) and `{completion}` (the candidate's last assistant turn). Default: None, using the built-in `Reward: <score>` convention.
+- judge_model: [v5] the model name an http(s) judge endpoint serves (the 'model' field of its `/chat/completions`). Required only when an `--orm`/`--prm` entry is itself a URL endpoint (an api judge): the endpoint, not swift, owns the weights and their name. One endpoint, one name; a single global value. This is unrelated to the multi-slot reward of "one base + several adapters" (those slots are distinguished by adapter service name and do not use this argument). Default: None.
 - orm_parser: [v5] how a generative judge's verdict is read into a score: a 'reward_parser' plugin name, class, or callable(text)->float|None, registered via `--external_plugins`. Default: None, reading the built-in `Reward: <score>` convention; applies to every generative kind (sampler-reuse, own engine, http endpoint).
 - prm_parser: [v5] same as orm_parser, for the prm channel. Default: None.
 
@@ -837,6 +839,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - sandbox_memory_limit_gb: [v5] address space limit (GB) of a single LocalEnv call. Default: 2.0.
 - segment_policy: [v5] how context compression boundaries are handled. 'drop' keeps only the last segment trainable, one row per episode. 'collect' makes every segment an independent training row. Multiple rows of the same episode share the same outcome, and the advantage is computed once per episode and broadcast. Default: 'drop'.
 - harness: [v5] name of the 'harness' plugin that runs an external agent program (codex, ms_agent, or a custom plugin registered through `--external_plugins`). Default: None, which uses the built-in tool-call loop.
+- harness_timeout: [v5] wall-clock seconds before the harness agent program is killed (the only bound on a harness episode). Default: None, taking the CliAgent default of 1800; raise it for long trajectories (e.g. 128K).
 - episode_end: [v5] name of the 'episode_end' plugin that runs when an episode ends, before its sandbox session closes (registered through `--external_plugins`). The plugin returns `{'scores': [...], 'evidence': {...}}`; the scores are weighted by sandbox_reward_weights and folded into rewards.env, and the evidence is persisted as the trajectory's episode_end column. If the plugin fails, the trajectory's env reward becomes None with a warning. Default: None, which runs nothing.
 - sandbox_rewards: [v5] subset list of the orm slot service names (an adapter slot by its directory basename or full path, a bare RM by its model id) deciding which reward slots are served into the sandbox over the rollout's HTTP endpoint (`/rewards/<name>`). The endpoint answers with the score and tallies nothing; the score is returned by the episode_end plugin, and the served slot's own orm_weights slot is narrowed away. Requires sandbox in tools. Default: None, which serves nothing.
 - sandbox_reward_weights: [v5] per-slot weights of the score vector returned by the episode_end plugin; the length must match the returned vector. Default: None, which weighs equally.
