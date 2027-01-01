@@ -932,6 +932,19 @@ class DeepseekV41Template(DeepseekV3_1Template):
     # V4.1 keeps every turn when tools are defined, same as V4.
     _remove_history_thinking = DeepseekV4Template._remove_history_thinking
 
+    def _preprocess_tool_call(self, inputs: StdTemplateInputs) -> None:
+        if self.template_backend == 'swift' and not self._get_enable_thinking(inputs):
+            # Keep the EOS inside the preceding assistant's content so that coalescing
+            # adjacent turns preserves its supervision weight. Do this before the
+            # tool-call conversion: assistant text and its tool call share one turn.
+            eos = self.template_meta.chat_sep[0]
+            for previous, following in zip(inputs.messages, inputs.messages[1:]):
+                content = previous['content']
+                if (previous['role'] == following['role'] == 'assistant' and isinstance(content, str)
+                        and not content.endswith(eos)):
+                    previous['content'] += eos
+        super()._preprocess_tool_call(inputs)
+
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
         super()._swift_prepare_inputs(inputs)
         if self.template_backend != 'swift':
