@@ -542,7 +542,7 @@ def retry_decorator(retry=3):
                 try:
                     return func(*args, **kwargs)
                 except Exception:
-                    if i == retry:
+                    if i >= retry:
                         raise
                     i += 1
 
