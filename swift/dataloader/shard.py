@@ -70,8 +70,10 @@ class BatchSamplerShard:
                 total_idx = get_length_grouped_indices(
                     self.lengths, self.batch_size * self.world_size, generator=generator)
             else:
-                total_idx = torch.randperm(self.total_samples * self.world_size, generator=generator).tolist()
+                total_idx = torch.randperm(self.total_samples * self.world_size, generator=generator)
             total_idx = total_idx[self.rank::self.world_size]
+            if isinstance(total_idx, torch.Tensor):
+                total_idx = total_idx.tolist()
         else:
             total_idx = range(self.rank, self.total_samples * self.world_size, self.world_size)
 
