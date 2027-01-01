@@ -3,10 +3,32 @@
 # GRPO training is not currently supported.
 
 import json
+import math
 import os
+import re
 from typing import Any, Dict, List, Union
 
 from swift.infer_engine import InferClient, InferRequest
+
+_REWARD_RE = re.compile(r'Reward:\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(?![0-9A-Za-z_]|\.\d)')
+
+
+def _extract_reward(content: Any) -> float:
+    """Parse the final ``Reward: <float>`` from a PRM judge response.
+
+    The system prompt asks the judge to reason step by step and place ``**Reward: value**`` at
+    the end, so earlier mentions of ``Reward:`` and trailing text must not break parsing.
+    """
+    if not isinstance(content, str):
+        return 0.
+    matches = _REWARD_RE.findall(content)
+    if not matches:
+        return 0.
+    try:
+        reward = float(matches[-1])
+    except ValueError:
+        return 0.
+    return reward if math.isfinite(reward) else 0.
 
 
 class PRM:
@@ -81,14 +103,7 @@ class QwenMaxPRM(PRM):
             )
 
             content = completion.choices[0].message.content
-            if 'Reward:' not in content:
-                rewards.append(0.)
-            else:
-                try:
-                    reward = float(content.split('Reward:')[1].strip().replace('*', ''))
-                    rewards.append(reward)
-                except Exception:
-                    rewards.append(0.)
+            rewards.append(_extract_reward(content))
 
         return rewards
 
@@ -139,14 +154,7 @@ class ClientPRM(PRM):
         rewards = []
         for response in responses:
             content = response.choices[0].message.content
-            if 'Reward:' not in content:
-                rewards.append(0.)
-            else:
-                try:
-                    reward = float(content.split('Reward:')[1].strip().replace('*', ''))
-                    rewards.append(reward)
-                except Exception:
-                    rewards.append(0.)
+            rewards.append(_extract_reward(content))
         return rewards
 
 
