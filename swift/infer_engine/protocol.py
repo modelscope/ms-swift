@@ -291,9 +291,8 @@ class MultiModalRequestMixin:
             values = getattr(self, key)
             if isinstance(values, str):
                 values = [values]
-                setattr(self, key, values)
-            for i, val in enumerate(values):
-                values[i] = self.to_base64(val)
+            # Build a new list instead of mutating a caller-owned list in place.
+            setattr(self, key, [self.to_base64(val) for val in values])
 
 
 @dataclass
