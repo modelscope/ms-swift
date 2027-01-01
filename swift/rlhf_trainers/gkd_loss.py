@@ -87,7 +87,7 @@ def default_gather(logits: torch.Tensor, indices: torch.Tensor) -> torch.Tensor:
 
 
 # ---------------------------------------------------------------------------
-# jsd_loss — the single place to modify KL/JSD computation logic
+# jsd_loss — default chunked KL/JSD computation
 # ---------------------------------------------------------------------------
 
 
@@ -101,8 +101,7 @@ def jsd_loss(
 ) -> torch.Tensor:
     """Chunked JSD between student and teacher.
 
-    This is THE function for JSD math. To customize KL computation,
-    modify the loop body below or inject custom log_softmax_fn / kl_div_fn.
+    To customize KL computation, inject custom log_softmax_fn / kl_div_fn.
 
     Args:
         s_logits: [N, D] student logits (temperature-scaled)
@@ -243,6 +242,7 @@ def gkd_loss(
     log_softmax_fn: Callable = default_log_softmax,
     kl_div_fn: Callable = default_kl_div,
     chunk_size: int = 512,
+    full_vocab_loss_fn: Optional[Callable] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Full GKD loss pipeline. Returns (total_loss, num_valid).
 
@@ -259,6 +259,7 @@ def gkd_loss(
         log_softmax_fn: logits -> log_probs (may be TP-aware for full-vocab)
         kl_div_fn: (input_log, target_log) -> per_position KL (may be TP-aware)
         chunk_size: chunk size for memory efficiency
+        full_vocab_loss_fn: compute the loss sum on aligned logits before temperature scaling.
 
     Returns:
         (total_loss, num_valid) — unnormalized total and count of valid positions.
@@ -287,6 +288,8 @@ def gkd_loss(
     else:
         t_logits = t_active.full_logits
         s_logits, t_logits = _align_vocab(s_logits, t_logits)
+        if full_vocab_loss_fn is not None:
+            return full_vocab_loss_fn(s_logits, t_logits, beta, temperature, chunk_size), num_valid
         lsf, kdf = log_softmax_fn, kl_div_fn
 
     s_logits = s_logits / temperature

@@ -20,6 +20,8 @@ import torch
 from megatron.core import mpu, tensor_parallel
 from typing import Optional, Tuple
 
+from swift.rlhf_trainers.gkd_loss import jsd_loss
+
 
 class _AllReduceAcrossVocabShards(torch.autograd.Function):
     """All-reduce a value that every vocab shard both contributes to and depends on.
@@ -178,24 +180,28 @@ def vocab_parallel_kl_div(input_log_probs: torch.Tensor, target_log_probs: torch
 
 
 def _jsd_log_probs(x, peak, log_z, temperature):
-    return (x - peak[:, None]) / temperature - log_z[:, None]
+    return (x - peak[:, None]).div_(temperature).sub_(log_z[:, None])
 
 
 class _BatchedTPJSD(torch.autograd.Function):
     """Reduce both distributions across all active rows and recompute local log probabilities in backward."""
 
     @staticmethod
-    def forward(ctx, student, teacher, beta, temperature, group, chunk_size):
+    def forward(ctx, student, teacher, beta, temperature, chunk_size):
+        group = mpu.get_tensor_model_parallel_group()
         n = student.shape[0]
         maximum = torch.stack((student.amax(-1), teacher.amax(-1)))
         torch.distributed.all_reduce(maximum, op=torch.distributed.ReduceOp.MAX, group=group)
+        # FP32 row statistics promote low-precision logits one chunk at a time.
+        output_dtype = maximum.dtype
+        maximum = maximum.to(torch.promote_types(output_dtype, torch.float32))
         denom = torch.empty_like(maximum)
         for start in range(0, n, chunk_size):
             sl = slice(start, start + chunk_size)
             for i, x in enumerate((student, teacher)):
-                denom[i, sl] = torch.exp((x[sl] - maximum[i, sl, None]) / temperature).sum(-1)
+                denom[i, sl] = (x[sl] - maximum[i, sl, None]).div_(temperature).exp_().sum(-1)
         torch.distributed.all_reduce(denom, op=torch.distributed.ReduceOp.SUM, group=group)
-        log_z = denom.log()
+        log_z = denom.log_()
 
         log_s = math.log1p(-beta)
         log_t = math.log(beta)
@@ -206,12 +212,12 @@ class _BatchedTPJSD(torch.autograd.Function):
             a = _jsd_log_probs(student[sl], maximum[0, sl], log_z[0, sl], temperature)
             b = _jsd_log_probs(teacher[sl], maximum[1, sl], log_z[1, sl], temperature)
             mix = torch.logaddexp(a + log_s, b + log_t)
-            div[0, sl] = (a.exp() * (a - mix)).sum(-1)
-            div[1, sl] = (b.exp() * (b - mix)).sum(-1)
+            div[0, sl] = (a - mix).mul_(a.exp_()).sum(-1)
+            div[1, sl] = (b - mix).mul_(b.exp_()).sum(-1)
         torch.distributed.all_reduce(div, op=torch.distributed.ReduceOp.SUM, group=group)
         ctx.save_for_backward(student, teacher, maximum, log_z, div[0].clone())
         ctx.params = beta, temperature, chunk_size, log_s, log_t
-        return ((1 - beta) * div[0] + beta * div[1]).sum()
+        return ((1 - beta) * div[0] + beta * div[1]).sum().to(output_dtype)
 
     @staticmethod
     @torch.autograd.function.once_differentiable
@@ -219,21 +225,26 @@ class _BatchedTPJSD(torch.autograd.Function):
         student, teacher, maximum, log_z, center = ctx.saved_tensors
         beta, temperature, chunk_size, log_s, log_t = ctx.params
         grad = torch.empty_like(student)
-        scale = grad_loss * ((1 - beta) / temperature)
+        scale = grad_loss.to(center.dtype) * ((1 - beta) / temperature)
         for start in range(0, student.shape[0], chunk_size):
             sl = slice(start, start + chunk_size)
             a = _jsd_log_probs(student[sl], maximum[0, sl], log_z[0, sl], temperature)
             b = _jsd_log_probs(teacher[sl], maximum[1, sl], log_z[1, sl], temperature)
             mix = torch.logaddexp(a + log_s, b + log_t)
-            grad[sl] = scale * a.exp() * (a - mix - center[sl, None])
-        return grad, None, None, None, None, None
+            grad[sl] = (a - mix).sub_(center[sl, None]).mul_(a.exp_()).mul_(scale)
+        return grad, None, None, None, None
 
 
-def batched_tp_jsd(student, teacher, beta, temperature, group, chunk_size=512):
-    """Sum JSD over aligned FP32 vocab shards with a frozen teacher and 0 < beta < 1."""
+def vocab_parallel_jsd_loss(student, teacher, beta, temperature, chunk_size=512):
+    """Sum GKD losses over active rows, batching the full-vocabulary JSD reductions across TP."""
     if not student.shape[0]:
         return student.sum()
-    return _BatchedTPJSD.apply(student, teacher, beta, temperature, group, chunk_size)
+    # Vocabulary alignment can copy student logits into the teacher, creating a second gradient path.
+    if (mpu.get_tensor_model_parallel_world_size() == 1 or teacher.requires_grad or not 0 < beta < 1
+            or temperature <= 0):
+        return jsd_loss(student / temperature, teacher / temperature, beta, vocab_parallel_log_softmax,
+                        vocab_parallel_kl_div, chunk_size)
+    return _BatchedTPJSD.apply(student, teacher, beta, temperature, chunk_size)
 
 
 def vocab_parallel_gather_logps(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
