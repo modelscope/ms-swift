@@ -1041,15 +1041,10 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
 
         raw_state_dict = {}
         if self._is_fsdp2:
-            # FSDP2: must use state_dict() (named_parameters returns sharded values)
-            # Keep LoRA weights for tensor-level merge later
+            # Keep DTensors sharded until _process_state_dict_for_vllm filters unused weights.
             for name, param in self.model.state_dict().items():
                 if parameter_group and name not in parameter_group:
                     continue
-                if hasattr(param, 'full_tensor'):
-                    if param.is_cpu:
-                        param = param.to(get_current_device())
-                    param = param.full_tensor()
                 raw_state_dict[name] = param
         else:
             # DeepSpeed: use named_parameters + param.data
