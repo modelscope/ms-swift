@@ -38,8 +38,8 @@ from swift.rollout import MultiTurnScheduler, invoke_async_hook, multi_turns, ru
 from swift.sequence_parallel import sequence_parallel
 from swift.template import Template
 from swift.tuners import Swift
-from swift.utils import (get_current_device, get_logger, is_deepspeed_enabled, is_vllm_available, remove_response,
-                         to_device, unwrap_model_for_generation)
+from swift.utils import (empty_cache, get_current_device, get_logger, is_deepspeed_enabled, is_vllm_available,
+                         remove_response, to_device, unwrap_model_for_generation)
 from .arguments import GKDConfig, GRPOConfig, RolloutTrainerArgumentsMixin
 from .base_rollout_mixin import BaseRolloutTrainerMixin
 from .gkd_helpers import TeacherServerConfig, parse_teacher_model_server, resolve_dynamic_opd_self_distillation
@@ -1155,6 +1155,11 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             try:
                 for state_dict in state_dicts:
                     self._load_state_dict_to_vllm(state_dict)
+                    # The state dict holds the gathered tensors, so drop them before the next group is
+                    # gathered, and return the blocks: a colocated vLLM engine maps fresh device memory
+                    # on wake_up and cannot reuse the blocks PyTorch keeps in its cache.
+                    del state_dict
+                    empty_cache()
             finally:
                 state_dicts.close()
 
