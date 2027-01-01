@@ -56,8 +56,15 @@ def plot_images(images_dir: str,
                 matches.append(os.path.join(root, f))
     if not matches:
         return
-    tb_path = matches[0]
-    data = read_tensorboard_file(tb_path)
+    # Merge all event files found under tb_dir (e.g. multiple runs or resumed training).
+    matches.sort()
+    merged: Dict[str, Dict[int, Item]] = {}
+    for tb_path in matches:
+        for tag, items in read_tensorboard_file(tb_path).items():
+            by_step = merged.setdefault(tag, {})
+            for item in items:
+                by_step[item['step']] = item
+    data = {tag: [step_map[step] for step in sorted(step_map)] for tag, step_map in merged.items()}
 
     for k in data.keys():
         _data = data[k]
