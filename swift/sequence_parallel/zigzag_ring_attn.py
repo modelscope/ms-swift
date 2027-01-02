@@ -272,10 +272,6 @@ def forward(q, k, v, causal, cu_seqlens, max_seqlen, block_seq_len, dropout_p, s
             'window_size_left': window_size[0],
             'window_size_right': window_size[1],
         })
-    assert k.shape[-0] == cu_seqlens_kv[-1]
-    assert q.shape[-0] == cu_seqlens_q[-1]
-    assert max_seqlen_q == (cu_seqlens_q[1:] - cu_seqlens_q[:-1]).max().item()
-    assert max_seqlen_kv == (cu_seqlens_kv[1:] - cu_seqlens_kv[:-1]).max().item()
     outputs = _flash_attn_varlen_forward(**params)
     if len(outputs) == 8:
         block_out, _, _, _, _, block_lse, _, _ = outputs
@@ -322,10 +318,6 @@ def backward(dout, q, k, v, out, softmax_lse, causal, cu_seqlens, max_seqlen, bl
     assert dout.shape[0] == q.shape[0]
     assert dout.shape[0] == out.shape[0]
     assert softmax_lse.shape[1] == q.shape[0]
-    assert k.shape[0] == cu_seqlens_kv[-1]
-    assert q.shape[0] == cu_seqlens_q[-1]
-    assert max_seqlen_q == (cu_seqlens_q[1:] - cu_seqlens_q[:-1]).max().item()
-    assert max_seqlen_kv == (cu_seqlens_kv[1:] - cu_seqlens_kv[:-1]).max().item()
     if 'window_size' in params:
         params.update({'window_size': window_size})
     else:
@@ -334,33 +326,6 @@ def backward(dout, q, k, v, out, softmax_lse, causal, cu_seqlens, max_seqlen, bl
             'window_size_right': window_size[1],
         })
     _flash_attn_varlen_backward(**params)
-
-
-def lse_grad(out, lse, block_out, block_lse, sig, grad_out, grad_lse):
-    """Calculate the grad of each block.
-
-    Args:
-        out: The accumulated output of shape [seqlen, num_heads, hidden_size]
-        lse: The accumulated lse of shape [num_heads, seqlen, 1]
-        block_out: The current block output of shape [seqlen, num_heads, hidden_size]
-        block_lse: The current block lse of shape [num_heads, seqlen, 1]
-        grad_out: The input grad of output of the current block shape [seqlen, num_heads, hidden_size]
-        grad_lse: The input grad of lse of the current block shape [num_heads, seqlen, 1]
-
-    Returns:
-        The accumulated grad of out and lse, and the grad of out and lse of the current block
-    """
-    grad_out_input = grad_out * (1 - sig)
-
-    grad_block_out = grad_out * sig
-
-    d_new_out_d_lse = (out - block_out) * (sig * (1 - sig))
-    grad_lse_input = (grad_out * d_new_out_d_lse).sum(dim=-1, keepdim=True)
-    grad_lse_input_final = grad_lse_input + grad_lse * torch.sigmoid(lse - block_lse)
-
-    grad_block_lse = -grad_lse_input_final + grad_lse
-
-    return grad_out_input, grad_lse_input_final, grad_block_out, grad_block_lse
 
 
 def zigzag_ring_flash_attn_varlen_forward(
@@ -380,6 +345,8 @@ def zigzag_ring_flash_attn_varlen_forward(
         deterministic=False,
 ):
     assert causal, 'zigzag ring is meaningless for causal=False'
+    if dropout_p > 0:
+        raise NotImplementedError('dropout_p > 0 is not supported in zigzag ring attention.')
     comm = RingComm(process_group)
     q, k, v = squeeze_batch(q, k, v)
     q1 = q[half_index1]
@@ -466,6 +433,8 @@ def zigzag_ring_flash_attn_varlen_backward(
         deterministic=False,
 ):
     assert causal, 'zigzag ring is meaningless for causal=False'
+    if dropout_p > 0:
+        raise NotImplementedError('dropout_p > 0 is not supported in zigzag ring attention.')
     if is_npu_tensor(q):
         # NPU backward uses native flash-attn grad with the final ring out/lse
         # patched into each block ctx. Missing kernel support should fail loudly.
@@ -495,7 +464,13 @@ def zigzag_ring_flash_attn_varlen_backward(
 
     # squeeze the axis of batch
     dout, q, k, v, out, softmax_lse = squeeze_batch(dout, q, k, v, out, softmax_lse)
+    dout = dout.contiguous()
+    out = out.contiguous()
+    softmax_lse = softmax_lse.contiguous()
     q1 = q[half_index1]
+    dout1 = dout[half_index1]
+    out1 = out[half_index1]
+    softmax_lse1 = softmax_lse[:, half_index1].contiguous()
     # Input cu_seqlens is the total length, divided by world_size to fit the split ones
     cu_seqlens = cu_seqlens // kv_comm.world_size
     # Same as above
@@ -507,117 +482,32 @@ def zigzag_ring_flash_attn_varlen_backward(
     dq_buffer = torch.empty(q.shape, dtype=q.dtype, device=q.device)
     dk_buffer = torch.empty(k.shape, dtype=k.dtype, device=k.device)
     dv_buffer = torch.empty(v.shape, dtype=v.dtype, device=v.device)
-    origin_q, origin_k, origin_v = q, k, v
 
-    out_lse = []
-    fout = None
-    flse = None
-    # Recalculate forward with the same qkv to generate out_lse, used to calculate the grad
     for step in range(kv_comm.world_size):
         if step + 1 != kv_comm.world_size:
             next_k, next_v = kv_comm.send_recv_kv(k, v)
 
         if step == 0:
-            block_out, block_lse = forward(q, k, v, True, cu_seqlens, max_seqlen, block_seq_len, dropout_p,
-                                           softmax_scale, alibi_slopes, window_size)
-            fout, flse, sig_diff = update_out_and_lse(fout, flse, block_out, block_lse)
-        elif step <= kv_comm.rank:
-            k0 = k[half_index0]
-            v0 = v[half_index0]
-            block_out, block_lse = forward(q, k0, v0, False, cu_seqlens, max_seqlen, block_seq_len, dropout_p,
-                                           softmax_scale, alibi_slopes, window_size)
-            fout, flse, sig_diff = update_out_and_lse(fout, flse, block_out, block_lse)
-        else:
-            block_out, block_lse = forward(q1, k, v, False, cu_seqlens, max_seqlen, block_seq_len, dropout_p,
-                                           softmax_scale, alibi_slopes, window_size)
-            fout[half_index1], flse[half_index1], sig_diff = update_out_and_lse(fout[half_index1], flse[half_index1],
-                                                                                block_out, block_lse)
-
-        block_lse = block_lse.transpose(0, 1).unsqueeze(-1)
-        if step > kv_comm.rank:
-            # cat zeros because there are may be a half of the out/lse
-            block_out = padding(block_out, cu_seqlens, 0, front=False, half_index=half_index1)
-            block_lse = padding(block_lse, cu_seqlens, -1e5, front=False, half_index=half_index1)
-            sig_diff = padding(sig_diff, cu_seqlens, 0, front=False, half_index=half_index1)
-
-        # save to out_lse
-        out_lse.append((fout, flse, block_out, block_lse, sig_diff))
-
-        if step + 1 != kv_comm.world_size:
-            kv_comm.wait()
-            k, v = next_k, next_v
-
-    current_dout = dout
-    current_dlse = torch.zeros_like(softmax_lse.transpose(0, 1).unsqueeze(-1))
-    block_gradients = {}
-
-    for i in reversed(range(len(out_lse))):
-        if i == 0:
-            # the first step does not need
-            continue
-        stored_out, stored_lse, stored_block_out, stored_block_lse, stored_sig = out_lse[i]
-        grad_out_input, grad_lse_input, grad_block_out, grad_block_lse = lse_grad(stored_out, stored_lse,
-                                                                                  stored_block_out, stored_block_lse,
-                                                                                  stored_sig, current_dout,
-                                                                                  current_dlse)
-        current_dout = grad_out_input
-        current_dlse = grad_lse_input
-        block_gradients[i] = {'grad_block_out': grad_block_out, 'grad_block_lse': grad_block_lse}
-
-    q, k, v = origin_q, origin_k, origin_v
-
-    for step in range(kv_comm.world_size):
-        _, _, block_out, block_lse, _ = out_lse[step]
-        if block_out.isnan().any() or block_lse.isnan().any():
-            raise RuntimeError(f'NaN detected in block_out/block_lse at step {step}.')
-        block_lse = block_lse.transpose(0, 1).squeeze(2)
-
-        if step + 1 != kv_comm.world_size:
-            next_k, next_v = kv_comm.send_recv_kv(k, v)
-
-        if step == 0:
-            # if step == 0, use the final current_dout
-            block_dout = current_dout
-        else:
-            # else use the grad in the block_gradients
-            block_dout = block_gradients[step]['grad_block_out']
-
-        if block_dout.isnan().any():
-            raise RuntimeError(f'NaN detected in block_dout at step {step}.')
-
-        if step == 0:
-            backward(
-                block_dout.to(dout.dtype), q, k, v, block_out, block_lse, True, cu_seqlens, max_seqlen, block_seq_len,
-                dq_buffer, dk_buffer, dv_buffer, dropout_p, softmax_scale, alibi_slopes, deterministic, window_size)
-            dq = dq_buffer.to(torch.float32)
-            dk = dk_buffer.to(torch.float32)
-            dv = dv_buffer.to(torch.float32)
-            if dq.isnan().any() or dk.isnan().any() or dv.isnan().any():
-                raise RuntimeError(f'NaN detected in dq/dk/dv at step {step}.')
+            backward(dout, q, k, v, out, softmax_lse, True, cu_seqlens, max_seqlen, block_seq_len, dq_buffer, dk_buffer,
+                     dv_buffer, dropout_p, softmax_scale, alibi_slopes, deterministic, window_size)
+            dq = dq_buffer.to(torch.float32, copy=True)
+            dk = dk_buffer.to(torch.float32, copy=True)
+            dv = dv_buffer.to(torch.float32, copy=True)
         else:
             if step <= kv_comm.rank:
                 k0 = k[half_index0]
                 v0 = v[half_index0]
-                backward(
-                    block_dout.to(dout.dtype), q, k0, v0, block_out, block_lse, False, cu_seqlens, max_seqlen,
-                    block_seq_len, dq_buffer, dk_buffer, dv_buffer, dropout_p, softmax_scale, alibi_slopes,
-                    deterministic, window_size)
+                backward(dout, q, k0, v0, out, softmax_lse, False, cu_seqlens, max_seqlen, block_seq_len, dq_buffer,
+                         dk_buffer, dv_buffer, dropout_p, softmax_scale, alibi_slopes, deterministic, window_size)
                 dq += dq_buffer
             else:
-                backward(block_dout[half_index1].to(dout.dtype), q1, k, v, block_out[half_index1],
-                         get_half_lse(block_lse, cu_seqlens,
-                                      front=False), False, cu_seqlens, max_seqlen, block_seq_len, dq_buffer, dk_buffer,
-                         dv_buffer, dropout_p, softmax_scale, alibi_slopes, deterministic, window_size)
+                backward(dout1, q1, k, v, out1, softmax_lse1, False, cu_seqlens, max_seqlen, block_seq_len, dq_buffer,
+                         dk_buffer, dv_buffer, dropout_p, softmax_scale, alibi_slopes, deterministic, window_size)
                 # only need to add to the tail half, because the head half does not match the causal condition
                 dq[half_index1] += dq_buffer[:block_seq_len]
 
             d_kv_comm.wait()
-            # dk_comm_buffer, dv_comm_buffer = dk, dv
-            # avoid d_kv_comm.send_recv_kv causing dk_comm_buffer reuse the same memory with next_dk and dk
-            dk_comm_buffer = torch.empty_like(dk)
-            dv_comm_buffer = torch.empty_like(dv)
-            dk_comm_buffer.copy_(dk)
-            dv_comm_buffer.copy_(dv)
+            dk_comm_buffer, dv_comm_buffer = dk, dv
             # next_dk, next_dv comes from a previous gpu, add kv grad to them, and pass them to the next gpu
             dk, dv = next_dk, next_dv
 
@@ -628,8 +518,6 @@ def zigzag_ring_flash_attn_varlen_backward(
             else:
                 dk += dk_buffer
                 dv += dv_buffer
-            if dq.isnan().any() or dk.isnan().any() or dv.isnan().any():
-                raise RuntimeError(f'NaN detected in dq/dk/dv at step {step}.')
         if step + 1 != kv_comm.world_size:
             kv_comm.wait()
             k, v = next_k, next_v
