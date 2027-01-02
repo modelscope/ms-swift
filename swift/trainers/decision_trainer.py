@@ -2,6 +2,7 @@
 import torch
 from peft import PeftModel
 
+from swift.metrics import MeanMetric
 from swift.model.decision_head import get_scoring_head
 from swift.utils import get_logger
 from .trainer import Trainer
@@ -10,12 +11,28 @@ from .utils import is_instance_of_ms_model
 logger = get_logger()
 
 
+class _DecisionAccuracy(MeanMetric):
+    """Accumulate masked totals on device until the trainer logs metrics."""
+
+    def update(self, correct, valid):
+        self.state += (correct & valid).sum()
+        self.count += valid.sum()
+
+    def compute(self):
+        self.state = float(self.state)
+        self.count = int(self.count)
+        return super().compute()
+
+
 class ScoringTrainer(Trainer):
     """Trainer for the `decision` task_type (typed-decision System-1 scoring models)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._activate_scoring_head()
+        for metrics in self.custom_metrics.values():
+            for name in ('acc', 'record_acc'):
+                metrics[name] = _DecisionAccuracy(nan_value=None, device=self.args.device)
 
     def _activate_scoring_head(self) -> None:
         """Re-activate the attached `scoring_head` under adapter training"""
@@ -82,19 +99,19 @@ class ScoringTrainer(Trainer):
             option_mask = torch.ones_like(logits, dtype=torch.bool)
         preds = masked_argmax(logits, option_mask)  # [total_q]
         target = labels.argmax(dim=-1) if labels.dim() > 1 else labels
-        correct = (preds == target).float()
-        mode = 'train' if self.model.training else 'eval'
-        self.custom_metrics[mode]['acc'].update(correct)
+        valid = option_mask.any(dim=-1)
+        if labels.dim() > 1:
+            valid &= labels.sum(dim=-1) > 0
+        correct = preds == target
+        metrics = self.custom_metrics['train' if self.model.training else 'eval']
+        metrics['acc'].update(correct, valid)
 
         counts = getattr(outputs, 'counts', None)
         if counts is not None:
-            counts_list = counts.tolist() if isinstance(counts, torch.Tensor) else [int(c) for c in counts]
-            num_records = len(counts_list)
-            if num_records > 0:
-                record_acc = torch.zeros(num_records, device=correct.device, dtype=correct.dtype)
-                offset = 0
-                for i, n in enumerate(counts_list):
-                    if n > 0:
-                        record_acc[i] = correct[offset:offset + n].min()
-                    offset += n
-                self.custom_metrics[mode]['record_acc'].update(record_acc)
+            counts = torch.as_tensor(counts, device=correct.device, dtype=torch.long)
+            records = torch.arange(
+                counts.numel(), device=correct.device).repeat_interleave(
+                    counts, output_size=correct.numel())
+            answered = torch.zeros_like(counts).scatter_add_(0, records, valid.long())
+            errors = torch.zeros_like(counts).scatter_add_(0, records, (valid & ~correct).long())
+            metrics['record_acc'].update(errors == 0, answered > 0)

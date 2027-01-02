@@ -11,6 +11,9 @@ import json
 import math
 import re
 import string
+from copy import copy
+from dataclasses import replace
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..base import MaxLengthError, Template
@@ -133,6 +136,121 @@ class JevTemplate(DecisionTemplate, Qwen3_5Template):
 
 
 register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplate, default_system=None))
+
+
+class GS1Template(DecisionTemplate, Qwen3_5Template):
+    """Compile a native GS1 request into one isolated decision branch."""
+
+    use_model = True
+    support_padding_free = False
+    _error_prefix = 'GS1'
+
+    def __getstate__(self):
+        # Workers need the tokenizer-backed compiler, but never the model weights.
+        state = super().__getstate__()
+        state['_gs1_model'] = None
+        return state
+
+    @property
+    def model(self):
+        return self._gs1_model
+
+    @model.setter
+    def model(self, value):
+        self._gs1_model = value
+        if value is not None and not hasattr(self, '_gs1_compiler'):
+            model = self.get_base_model(value)
+            self._gs1_compiler = model.decision_compiler(copy(self.tokenizer), max_context=self.max_length or 65536)
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        if inputs.images or inputs.videos or inputs.audios:
+            raise NotImplementedError('GS1 training currently supports text-only states.')
+        fields = self._decision_fields(inputs)
+        criteria = inputs.extra_kwargs.get('criteria')
+        state = inputs.extra_kwargs.get('state')
+        if isinstance(criteria, (list, tuple)):
+            criteria = criteria[0] if criteria else None
+        if isinstance(state, (list, tuple)):
+            state = state[0] if state else None
+        if state is not None:
+            fields['state'] = json.loads(state)
+        if criteria is not None:
+            fields['criteria'] = json.loads(criteria)
+        compiler = self._gs1_compiler
+        question = {
+            'type': fields['kind'],
+            'instructions': fields['question'],
+        }
+        if fields['kind'] == 'choice':
+            question['criteria'] = fields.get('criteria') or {option: None for option in fields['options']}
+        elif fields['kind'] == 'noul':
+            question['criteria'] = fields.get('criteria') or {}
+        else:
+            question['criteria'] = fields.get('criteria') or list(fields['options'])
+        request_module = import_module(f'{type(compiler).__module__.rsplit(".", 1)[0]}.schema')
+        request_type = request_module.DecisionRequest
+        request = request_type.model_validate({
+            'model': getattr(self.config, '_name_or_path', 'GS1'),
+            'state': fields['state'],
+            'questions': {
+                'q0': question
+            },
+        })
+        compiled = compiler.compile(request)
+        branch = compiled.branches[0]
+        length = len(compiled.state) + len(branch.suffix)
+        if self.max_length is not None and length > self.max_length:
+            raise MaxLengthError(f'Cannot truncate a compiled GS1 branch of length {length} to {self.max_length}.')
+        if fields['kind'] == 'choice':
+            candidates = tuple(question['criteria'])
+        elif fields['kind'] == 'noul':
+            candidates = ('false', 'true')
+        else:
+            candidates = tuple(str(i) for i in range(len(question['criteria'])))
+        if tuple(branch.candidates) != candidates or len(candidates) != len(fields['options']):
+            raise ValueError('GS1 compiled candidates must match the ordered question options.')
+        targets = inputs.extra_kwargs.get('target_probs')
+        if self.is_training and targets is None:
+            raise ValueError('GS1 training requires target probabilities for every question.')
+        if targets is not None and (len(targets) != 1 or len(targets[0]) != len(candidates)):
+            raise ValueError('GS1 target width must match the compiled candidates.')
+        from swift.model.decision_head import QUESTION_TYPES
+        meta = {
+            'n_options': [len(fields['options'])],
+            'kinds': [QUESTION_TYPES[fields['kind']]],
+            'gs1_branches': [{
+                'branch': branch,
+                'state_length': len(compiled.state)
+            }],
+        }
+        return {
+            'input_ids': list(compiled.state + branch.suffix),
+            'decision_meta': meta,
+        }
+
+    def _extract_extra_decision_meta(self, meta, rec_i, flat):
+        if meta is not None:
+            flat.setdefault('gs1_branches', []).extend(meta.get('gs1_branches') or [])
+
+    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        return inputs
+
+    def _decode_decision(self, output, top_logprobs: int):
+        # Apply the checkpoint's temperature only when decoding, leaving training logits untouched.
+        temperature = self.get_base_model(self.model).calibrator()
+        calibrated = replace(output, logits=output.logits.float() / temperature)
+        return super()._decode_decision(calibrated, top_logprobs)
+
+    def _data_collator(self, batch, *, padding_to=None):
+        if self.is_training and self.padding_side != 'left':
+            raise ValueError('GS1 requires padding_side=left to align compiled decision branches.')
+        result = Template._data_collator(self, batch, padding_to=padding_to)
+        if 'position_ids' not in result:
+            result['position_ids'] = (result['attention_mask'].long().cumsum(-1) - 1).clamp_min(0)
+        return result
+
+
+register_template(QwenTemplateMeta(MLLMTemplateType.gs1, template_cls=GS1Template, default_system=None))
 
 
 class GenericDecisionTemplate(DecisionTemplate, Template):

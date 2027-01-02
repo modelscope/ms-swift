@@ -4,6 +4,7 @@ import os
 import torch
 from contextlib import contextmanager
 from functools import wraps
+from importlib import import_module
 from transformers import PretrainedConfig, PreTrainedModel
 from typing import Any, Dict, Optional
 
@@ -784,6 +785,64 @@ class GenericDecisionLoader(ScoringModelLoader):
         maybe_load_trained_scoring_head(model, model_dir)
         return model
 
+
+class GS1ModelLoader(ModelLoader):
+    """Load the checkpoint's native GS1 model and adapt outputs to the decision trainer."""
+
+    def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor, model_kwargs):
+        from transformers import AutoModel
+
+        self.auto_model_cls = AutoModel
+        model = super().get_model(model_dir, config, processor, model_kwargs)
+        # Transformers executes remote code without binding the submodule on its parent package.
+        # dill needs this binding to pickle GS1 config classes by reference in dataset workers.
+        module = type(config).__module__
+        if module.startswith('transformers_modules.'):
+            package, name = module.rsplit('.', 1)
+            setattr(import_module(package), name, import_module(module))
+        origin_forward = get_original_forward(model)
+
+        @wraps(origin_forward.__func__ if hasattr(origin_forward, '__func__') else origin_forward)
+        def forward(self, input_ids, decision_meta=None, labels=None, **kwargs):
+            if decision_meta is None:
+                return origin_forward(input_ids=input_ids, labels=labels, **kwargs)
+            if not decision_meta.get('gs1_branches'):
+                raise ValueError('GS1 forward requires native compiled branch metadata.')
+            branches = decision_meta['gs1_branches']
+            output = origin_forward(
+                input_ids=input_ids,
+                branches=[item['branch'] for item in branches],
+                state_lengths=[item['state_length'] for item in branches],
+                **kwargs,
+            )
+            if output.logits is None:
+                raise ValueError('GS1 native forward returned no decision logits.')
+            from swift.model.decision_head import ScoringOutput
+            expected = (len(branches), decision_meta['max_opt'])
+            if output.logits.shape != expected:
+                raise ValueError(f'GS1 expected logits of shape {expected}, got {tuple(output.logits.shape)}.')
+            n_options = torch.as_tensor(decision_meta['n_options'], device=output.logits.device)
+            option_mask = torch.arange(output.logits.shape[-1], device=output.logits.device)[None] < n_options[:, None]
+            kinds = torch.as_tensor(decision_meta['kinds'], dtype=torch.long, device=output.logits.device)
+            counts = torch.as_tensor(decision_meta.get('counts') or [1] * len(branches), device=output.logits.device)
+            return ScoringOutput(logits=output.logits, option_mask=option_mask, kinds=kinds, counts=counts)
+
+        patch_module_forward(model, forward)
+        return model
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.gs1, [
+            ModelGroup([Model(f'bigai/GS1-{size}', f'bigai/GS1-{size}')
+                        for size in ('0.8B', '2B', '4B', '9B')], TemplateType.gs1)
+        ],
+        GS1ModelLoader,
+        model_arch=ModelArch.gs1,
+        task_type='decision',
+        architectures=['GS1Model'],
+        requires=['transformers>=5.3.0', 'typesafe-sdk==0.7.0'],
+        tags=['vision', 'decision']))
 
 register_model(
     ModelMeta(

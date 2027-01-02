@@ -47,6 +47,7 @@ pip install "ms-swift>=4.6.0"
 | StartLux   | `startlux`     | 已合并的 Qwen3.5 hybrid（视觉塔，因果） | `decision_config.json`（26 个字母 token id + per-kind read-out 温度）                 | `distill_rps`  |
 | H2O-4B     | `h2o`          | 已合并 LoRA 的 Qwen3.5-4B hybrid | `label_rows.safetensors`（255×hidden 固定 readout）+ `serve_config.json`（255 个标签 + per-kind 温度） | `scoring`      |
 | D3-Flash | `d3` | Qwen3.5 hybrid | `readout.safetensors`（可训练的 255 行 FP32 读出头）+ `decision_config.json` | `scoring` |
+| GS1        | `gs1` | GS1 原生 Qwen3.5 hybrid checkpoint | 原生 GS1 决策头（与骨干一起保存） | `gs1` |
 
 
 开发者可以将任意 CausalLM 转为决策模型，只需指定：
@@ -56,6 +57,23 @@ USE_SWIFT_V5=0 swift sft --task_type decision
 ```
 
 
+
+10. GS1：原生 Qwen3.5 hybrid 决策模型，当前训练接入支持文本 state
+  - [0.8B](https://huggingface.co/bigai/GS1-0.8B) / [2B](https://huggingface.co/bigai/GS1-2B) / [4B](https://huggingface.co/bigai/GS1-4B) / [9B](https://huggingface.co/bigai/GS1-9B)
+
+GS1 使用原生 checkpoint 的 prompt compiler、hybrid backbone 和 cross-attention 决策头，按问题选项计算 `distribution_NLL + GS1_BRIER_WEIGHT * expected_Brier`。默认系数为 1.0，可通过环境变量调节。当前接入只支持文本 state。
+
+请按模型仓库的 `requirements.txt` 安装依赖。训练时需设置 `--padding_side left`，推理时会自动左填充。编译器将状态和问题作为完整分支处理，即使设置左截断或右截断，也会拒绝超过 `--max_length` 的分支。设置 `--strict true` 可在遇到无效样本时停止运行。score 问题需提供 2 至 10 个有序等级，候选 ID 为从零开始的数字字符串。
+
+推理时可以省略整个 `targets` 字段，Swift 在解码概率时应用 checkpoint 的温度参数。训练使用原始 logits，每道题都需要目标标签。采样选项前，软标签的各项必须是有限非负数，且总和为 1。结构化 JSON 描述用 `criteria`，统一的 `key` 和 `text` 格式用 `options`。如果不同记录的键不一致，构建 Arrow 数据集时请将 `request` 和 `targets` 保留为 JSON（例如在 Datasets 4.8.4 中使用 `Features({"request": Json(), "targets": Json()})`）。固定的结构体字段可能引入空值或改变候选项顺序。
+
+```shell
+GS1_BRIER_WEIGHT=1.0 swift sft \
+  --model bigai/GS1-0.8B --model_type gs1 --task_type decision \
+  --external_plugins examples/v4/train/decision/dataset.py \
+  --dataset gs1_demo --loss_type gs1 \
+  --tuner_type full --freeze_vit true --padding_side left
+```
 
 ## 损失函数
 
@@ -85,6 +103,16 @@ $$
 公共交叉熵项使用 FP32 masked `log_softmax` 计算，不对概率做截断，因此即使预测非常自信但错误（包括 BF16 logits），仍保留纠正梯度。Padding 和没有有效选项的行不贡献 loss 或梯度。
 
 ### 各损失详解
+
+**gs1**：
+
+$$
+\mathcal{L}_{\mathrm{GS1}} = \frac{1}{|Q|} \sum_{q \in Q} \left[-\sum_k t_q^{(k)} \log p_q^{(k)} + w_b \left(\sum_k (p_q^{(k)} - t_q^{(k)})^2 + 1 - \sum_k (t_q^{(k)})^2\right)\right]
+$$
+
+- NLL 在每个问题的有效选项上按目标分布计算。
+- 期望多分类 Brier 项的权重由 `GS1_BRIER_WEIGHT` 控制，默认值为 `1.0`，可通过环境变量设置。
+- GS1 训练使用文本 state 和左侧 padding。`--freeze_vit true` 会冻结未参与文本前向的视觉塔，GS1 训练 hook 会在 tuner 初始化后继续冻结仅供推理使用的 calibrator。
 
 **distill_rps**：
 
