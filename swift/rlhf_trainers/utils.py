@@ -950,6 +950,18 @@ def parse_prompt_logprobs(response, topk: int) -> Tuple[List[List[float]], List[
     return lps, ixs
 
 
+def validate_teacher_topk(lps: List[List[float]], ixs: List[List[int]], topk: int, length: int,
+                          sample_idx: int) -> None:
+    """Check the positions used after sequence alignment, before tensor assignment can broadcast a column."""
+    for pos in range(length):
+        num_ids = len(ixs[pos]) if pos < len(ixs) else 0
+        if len(lps[pos]) < topk or num_ids < topk:
+            # Prompt position zero has no preceding token and is skipped by parse_prompt_logprobs.
+            raise ValueError(f'Invalid teacher top-k for sample {sample_idx}, prompt position {pos + 1}: '
+                             f'expected {topk} candidates, got {len(lps[pos])} logprobs and {num_ids} token IDs. '
+                             'Check gkd_logits_topk and the teacher server configuration.')
+
+
 def assemble_teacher_topk_logprobs(
     parsed: List[Tuple[List[List[float]], List[List[int]]]],
     batch_size: int,
@@ -971,6 +983,7 @@ def assemble_teacher_topk_logprobs(
             start, end = cu_seqlens[i], cu_seqlens[i + 1]
             lps, ixs = parsed[i]
             length = min(len(lps), end - start)
+            validate_teacher_topk(lps, ixs, topk, length, i)
             if length <= 0:
                 continue
             out_lp[start:start + length] = torch.tensor(lps[:length], dtype=torch.float32)
@@ -985,6 +998,7 @@ def assemble_teacher_topk_logprobs(
         P = len(lps)
         start = offsets[idx] if offsets is not None else 0
         length = min(P, seq_len - start)
+        validate_teacher_topk(lps, ixs, topk, length, idx)
         if length <= 0:
             continue
         out_lp[idx, start:start + length] = torch.tensor(lps[:length], dtype=torch.float32)
