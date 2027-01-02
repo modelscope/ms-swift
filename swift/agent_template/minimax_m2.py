@@ -67,8 +67,7 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
         Tool responses are wrapped in <response></response> tags.
         """
         # Check if using react format
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
-        if with_action:
+        if self._has_react_action(assistant_content):
             return super()._format_tool_responses(assistant_content, tool_messages)
 
         # Use template meta if available

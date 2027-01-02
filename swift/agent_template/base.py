@@ -73,6 +73,16 @@ class ReactCompatMixin:
             functions = self._split_action_action_input(response, ReactCompatMixin.keyword)
         return functions
 
+    def _has_react_action(self, assistant_content: Union[str, List[str]]) -> bool:
+        """Return True when ``assistant_content`` contains ReAct action/action-input markers."""
+        if isinstance(assistant_content, list):
+            text = ''.join(part for part in assistant_content if isinstance(part, str))
+        elif isinstance(assistant_content, str):
+            text = assistant_content
+        else:
+            return False
+        return self.keyword.action in text and self.keyword.action_input in text
+
     def _format_tool_responses(
         self,
         assistant_content: Union[str, List[str]],
@@ -90,16 +100,14 @@ class ReactCompatMixin:
             Tuple of (formatted assistant content, formatted tool responses).
         """
         assert len(tool_messages) > 0
-        if isinstance(assistant_content, list):
-            # Keep merged assistant segments aligned with their loss/loss_scale entries.
-            last_content, res = self._format_tool_responses(assistant_content[-1], tool_messages)
-            return assistant_content[:-1] + [last_content], res
-        with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
+        with_action = self._has_react_action(assistant_content)
+        is_list = isinstance(assistant_content, list)
+        last_content = assistant_content[-1] if is_list and assistant_content else assistant_content
         if with_action:
-            if not assistant_content.endswith(self.keyword.observation):
-                if not assistant_content.endswith('\n'):
-                    assistant_content += '\n'
-                assistant_content += self.keyword.observation
+            if isinstance(last_content, str) and not last_content.endswith(self.keyword.observation):
+                if not last_content.endswith('\n'):
+                    last_content += '\n'
+                last_content += self.keyword.observation
             res = []
             for i, tool_message in enumerate(tool_messages):
                 if i > 0:
@@ -112,7 +120,10 @@ class ReactCompatMixin:
             res = []
             for tool_message in tool_messages:
                 res.append(tool_message['content'])
-        return assistant_content, res
+        if is_list and assistant_content:
+            # Keep merged assistant segments aligned with their loss/loss_scale entries.
+            return assistant_content[:-1] + [last_content], res
+        return last_content, res
 
     def _format_react_standalone_tool_responses(self, tool_messages) -> 'Prompt':
         assert len(tool_messages) > 0

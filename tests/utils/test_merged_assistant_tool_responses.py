@@ -89,6 +89,75 @@ class TestMergedAssistantToolResponses(unittest.TestCase):
         self.assertTrue(merged[0].startswith('<seed:think>'))
         self.assertEqual(''.join(merged), rendered[''].replace('</seed:think>', '</seed:think>Let me check.\n', 1))
 
+    def test_non_react_templates_react_fallback_on_merged_assistant(self):
+        react_fallback_templates = (
+            'hermes',
+            'hunyuan_hermes',
+            'qwen3_coder',
+            'qwen3_5',
+            'deepseek_v3_1',
+            'deepseek_v4',
+            'deepseek_v41',
+            'flint',
+            'gemma4',
+            'chatglm4',
+            'glm4',
+            'glm4_5',
+            'glm4_7',
+            'glm5_1',
+            'hy_v3',
+            'hy_v3_preview',
+            'kimi_k25',
+            'kimi_k3',
+            'ling3',
+            'llama3',
+            'llama4',
+            'minicpm5',
+            'minimax_m2',
+            'minimax_m3',
+            'seed_oss',
+            'spark2_5',
+            'xing4_0',
+            'youtu',
+        )
+        action = 'Action: realtime_aqi\nAction Input: {"city": "Beijing"}'
+        tool_messages = [{'role': 'tool', 'content': result} for result in RESULTS]
+        for name in react_fallback_templates:
+            agent = agent_template_map[name]()
+            expected_assistant, expected_responses = agent._format_tool_responses(action, tool_messages)
+            self.assertEqual(expected_responses, [RESULTS[0], '\n', 'Observation:', RESULTS[1], '\n'])
+            for segments in (['Let me check.\n',
+                              action], ['Action: realtime_aqi\n', 'Action Input: {"city": "Beijing"}']):
+                with self.subTest(agent_template=name, segments=segments):
+                    source = copy.deepcopy(segments)
+                    assistant, responses = agent._format_tool_responses(source, tool_messages)
+                    self.assertEqual(responses, expected_responses)
+                    self.assertEqual(len(assistant), len(segments))
+                    self.assertTrue(assistant[-1].endswith('\nObservation:'))
+                    if segments[0] == 'Let me check.\n':
+                        self.assertEqual(assistant, ['Let me check.\n', expected_assistant])
+
+    def test_react_prepare_inputs_with_narration_and_user_followup(self):
+        template = _make_template('qwen2_5', 'react_en')
+        rendered = {}
+        flags = {}
+        last_user = {}
+        for narration in ('', 'Let me check.\n'):
+            messages = _messages(narration)
+            messages.insert(-1, {'role': 'user', 'content': 'Please summarize {{QUERY}} briefly.'})
+            inputs = StdTemplateInputs.from_dict({'messages': messages, 'tools': TOOLS})
+            template._swift_prepare_inputs(inputs)
+            self.assertEqual([m['role'] for m in inputs.messages], ['user', 'assistant', 'tool', 'assistant'])
+            rendered[narration] = ''.join(inputs.messages[2]['content'])
+            flags[narration] = inputs.messages[2].get('_tool_user_followup')
+            last_user[narration] = template._get_last_user_index(inputs.messages)
+        self.assertEqual(rendered['Let me check.\n'], rendered[''])
+        self.assertTrue(flags['Let me check.\n'])
+        self.assertEqual(flags['Let me check.\n'], flags[''])
+        self.assertEqual(last_user['Let me check.\n'], 2)
+        self.assertIn(f'\nObservation:{RESULTS[1]}\n', rendered['Let me check.\n'])
+        self.assertIn('Please summarize {{QUERY}} briefly.', rendered['Let me check.\n'])
+
 
 if __name__ == '__main__':
     unittest.main()
