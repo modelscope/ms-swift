@@ -33,6 +33,8 @@ pip install "ms-swift>=4.6.0"
   - [ModelScope](https://modelscope.cn/models/h2oai/h2o-lightning-4b) / [HuggingFace](https://huggingface.co/h2oai/h2o-lightning-4b)
 9. D3-Flash 使用 Qwen3.5 混合注意力骨干。全注意力层采用双向注意力，Gated DeltaNet 层保持因果扫描。模型从最后一个提示词 token 的隐藏状态为各选项打分。
   - [ModelScope](https://www.modelscope.cn/models/vllm-sr/d3-flash) / [HuggingFace](https://huggingface.co/vllm-sr/d3-flash)
+10. THX-03 Lite：Qwen3.5-2B 底座（hybrid，含视觉塔；full attention 层使用分块注意力）+ mixer 决策头
+  - [ModelScope](https://modelscope.ai/models/HAL-X/THX-03-Lite) / [HuggingFace](https://huggingface.co/HAL-X-AI/THX-03-Lite)
 
 
 | 模型         | `--model_type` | 底座                               | 头制品                                                                            | `--loss_type`  |
@@ -47,6 +49,7 @@ pip install "ms-swift>=4.6.0"
 | StartLux   | `startlux`     | 已合并的 Qwen3.5 hybrid（视觉塔，因果） | `decision_config.json`（26 个字母 token id + per-kind read-out 温度）                 | `distill_rps`  |
 | H2O-4B     | `h2o`          | 已合并 LoRA 的 Qwen3.5-4B hybrid | `label_rows.safetensors`（255×hidden 固定 readout）+ `serve_config.json`（255 个标签 + per-kind 温度） | `scoring`      |
 | D3-Flash | `d3` | Qwen3.5 hybrid | `readout.safetensors`（可训练的 255 行 FP32 读出头）+ `decision_config.json` | `scoring` |
+| THX-03 Lite | `thx03` | Qwen3.5-2B hybrid，含视觉塔（分块注意力） | `model.safetensors` 内的 `head.*`（FP32 mixer 头） | `distill_rps` |
 
 
 开发者可以将任意 CausalLM 转为决策模型，只需指定：
@@ -371,6 +374,19 @@ THX-02 在**单次非因果前向中联合读取一条记录的全部问题**，
 - `answers`：每个问题 ID 的 gold：选项 key、选项下标、`noul` 的 bool，或按选项顺序给出的完整分布。也可用 `targets` 给出软分布（例如蒸馏时教师模型的概率）。
 - `images`：可选，图像路径、URL 或 data URI 列表。
 
+### THX-03
+
+THX-03 使用与 [THX-02](#thx-02) 相同的数据格式：每条记录一个问题字典，全部问题在单次前向中读取：
+
+```json lines
+{"state": "I was charged twice, please refund the extra payment!", "questions": {"team": {"type": "choice", "instructions": "Which team should handle this?", "criteria": {"support": "Technical problems", "billing": "Charges and refunds"}}, "refund": {"type": "noul", "instructions": "Does the customer ask for a refund?"}, "anger": {"type": "score", "instructions": "How frustrated is the customer?", "criteria": ["calm", "annoyed", "angry"]}}, "answers": {"team": "billing", "refund": true, "anger": 1}}
+{"state": "Look at the image.", "images": ["http://modelscope-open.oss-cn-hangzhou.aliyuncs.com/images/animal.png"], "questions": {"animal": {"type": "noul", "instructions": "Is there an animal in the image?"}}, "targets": {"animal": [0.95, 0.05]}}
+```
+
+- `noul` 的选项顺序为 `[true, false]`，因此软目标写作 `[P(true), P(false)]`（与 THX-02 的顺序相反）。以 bool 给出的 gold 不受顺序影响。
+- 形如 `{"messages": [{"role": ..., "content": ...}]}` 的 `state` 按对话读取，图像通过 `images` 字段传入。
+- 每个问题最多 255 个选项；选项名不能包含 `<|`。
+
 ### H2O
 
 H2O 使用自己的请求格式：`questions` 是**列表**，一次前向只读一个问题，readout 取 `Answer:` 预填前缀最后一个 token（即下一个待生成位置）的隐状态，与固定的 255 行 label 矩阵做点积。
@@ -482,6 +498,32 @@ USE_SWIFT_V5=0 swift sft \
 - 不支持 packing / `--padding_free`：非因果注意力会让打包在一起的记录互相可见。二者在解析参数阶段（加载模型之前）即被拒绝
 - 记录永不截断：超过 `--max_length` 的记录会抛出 `MaxLengthError`（与默认 `--truncation_strategy raise` 下其他超长样本一样被跳过），无论 `--truncation_strategy` 设为何值，因为截断会丢失问题或图像 patch 并使所有 readout 位置错位
 - 图像分辨率：图像上限为 `decision_config.json` 中的 `max_pixels`（THX-02 训练时的上限），下限为 65536 像素。`--max_pixels` 先生效，因此可以把分辨率降低到该下限，但不能超过上限
+
+### THX-03
+
+```bash
+# LoRA
+sh examples/v4/train/decision/thx03.sh
+# 用训练后的 checkpoint 推理
+USE_SWIFT_V5=0 swift infer --adapters output/vx-xxx/checkpoint-xxx \
+    --external_plugins examples/v4/train/decision/dataset.py --val_dataset thx03_decision
+# 合并 adapter，得到可独立使用的 checkpoint
+USE_SWIFT_V5=0 swift export --adapters output/vx-xxx/checkpoint-xxx --merge_lora true --output_dir thx03-merged
+```
+
+- `--model_type thx03` — 从同一个 `model.safetensors` 加载底座与打分头。state 只能看到自身；问题可以看到 state 以及彼此。该 mask 需要 `--attn_impl sdpa`
+- `--tuner_type lora` 训练 LoRA 与打分头，`--tuner_type full` 训练语言模型与打分头（加 `--freeze_vit false` 可同时训练视觉塔）
+- 与 THX-02 相同：拒绝 `--packing` / `--padding_free`，超长记录抛出 `MaxLengthError`
+- 图像分辨率以 `config.json` 中的 `media.images_kwargs.size` 为界。`--max_pixels` 可以降低分辨率，但不能提高
+
+**不参与训练的部分。** Engram 表、Proof 头、取值搜索头和 box 头在加载时跳过，也不会写入 checkpoint。它们针对发布版的底座权重拟合，与微调后的底座不匹配，请勿复制过去。全量 checkpoint 与合并后的 checkpoint 保持发布版的张量命名，可在关闭这些部分后用 `thx03` 库加载：
+
+```python
+from thx03 import THX
+thx = THX.load("thx03-merged", proof=False, extract=False, engram=False)
+```
+
+该库只读取训练后的权重。swift 拟合的温度保存在 `scoring_head.json` 中，swift 加载时会应用，该库不会应用。
 
 ### H2O
 
@@ -895,10 +937,11 @@ Decision 模型携带**可插拔打分头**，与 backbone（或 LoRA adapter）
   在 Swift 中以 `--model <合并目录>` 和对应的 `--model_type` 加载，无需再传 adapter。
   头权重放在子目录中，避免被扫描顶层权重文件的推理引擎误加载。
   仅加载骨干模型的推理引擎不会自动执行这些打分头；原生决策服务仍需要各自的头格式和推理支持。
+  THX-03 例外：其打分头以 `head.*` 保留在模型文件中，与发布版布局一致。
   StartLux 还会将训练后的字母偏置及有效温度导出到 `decision_config.json`，其推理版本要求见上文。
 
 加载全量微调 checkpoint 时，将 checkpoint 目录传给 `--model`，并指定对应的 `--model_type`
-（`jev`、`startlux`、`clef`、`omnijev`、`kev`、`thx02` 或 `laya`）。当目录中缺少原始头制品时，
+（`jev`、`startlux`、`clef`、`omnijev`、`kev`、`thx02`、`thx03` 或 `laya`）。当目录中缺少原始头制品时，
 共享 loader 从 `scoring_head.json` 重建头，再恢复训练后的权重与校准状态。元数据包含
 `head_type` 类型标识和构造参数，包括非默认的头维度；类型不匹配时会报错。原始头制品和环境变量
 覆盖路径仍优先，原始制品不完整或格式错误时仍报错。
@@ -975,6 +1018,7 @@ OmniJev adapter 还需通过环境变量指向四个头制品（位于 adapter �
 - **`omnijev` 音频频谱图**：不在推理路径内，需用户自备转换器。
 - **`thx02` packing**：会拒绝 `--packing` / `--padding_free`，因为非因果注意力会让打包的记录互相可见。
 - **`thx02` 截断**：超长记录抛出 `MaxLengthError` 而不是被截断；`--max_pixels` 只能在 [65536 像素, `decision_config.json` 的 `max_pixels`] 范围内降低图像分辨率。
+- **`thx03` 仅支持决策头**：Engram 表、Proof、取值搜索和 box 头既不加载也不训练；packing 与截断的限制同 `thx02`。
 - **`laya` 须用 `--tuner_type full`**：双向编码器无生成头，默认 LoRA/PeftModel 因果封装不适用。
 - **`startlux` 仅单遍 read-out**：AutoThink 门控/思考循环不在范围内（需要时请用官方 `startlux-decide` 包）；choice 单次至多 26 个选项（官方服务器的淘汰赛轮次未实现）；Instant（prompt 双向）目录会被拒绝；记录永不截断（超长记录抛 `MaxLengthError`）。
 - **`h2o` 单题单序列**：每次前向只读一个问题，`--packing` / `--padding_free` 会被拒绝；记录永不截断（超长记录抛 `MaxLengthError`）。

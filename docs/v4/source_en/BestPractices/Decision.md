@@ -33,6 +33,8 @@ For video support (multimodal decision models), `ffmpeg` and `ffprobe` must also
    - [ModelScope](https://modelscope.cn/models/h2oai/h2o-lightning-4b) / [HuggingFace](https://huggingface.co/h2oai/h2o-lightning-4b)
 9. D3-Flash uses a Qwen3.5 hybrid backbone. Its full-attention layers use bidirectional attention, and its Gated DeltaNet layers use a causal scan. The model scores each option from the hidden state of the final prompt token.
    - [ModelScope](https://www.modelscope.cn/models/vllm-sr/d3-flash) / [HuggingFace](https://huggingface.co/vllm-sr/d3-flash)
+10. THX-03 Lite: Qwen3.5-2B backbone (hybrid, with vision; block attention in the full-attention layers) + mixer decision head
+    - [ModelScope](https://modelscope.ai/models/HAL-X/THX-03-Lite) / [HuggingFace](https://huggingface.co/HAL-X-AI/THX-03-Lite)
 
 | Model | `--model_type` | Base | Head Artifacts | `--loss_type` |
 |-------|----------------|------|----------------|----------------|
@@ -46,6 +48,7 @@ For video support (multimodal decision models), `ffmpeg` and `ffprobe` must also
 | StartLux | `startlux` | Merged Qwen3.5 hybrid (vision tower, causal) | `decision_config.json` (26 letter token ids + per-kind read-out temperatures) | `distill_rps` |
 | H2O-4B | `h2o` | Qwen3.5-4B hybrid with the released LoRA already merged | `label_rows.safetensors` (fixed 255×hidden readout) + `serve_config.json` (255 labels + per-kind temperatures) | `scoring` |
 | D3-Flash | `d3` | Qwen3.5 hybrid | `readout.safetensors` (trainable 255-row FP32 readout) + `decision_config.json` | `scoring` |
+| THX-03 Lite | `thx03` | Qwen3.5-2B hybrid with vision (block attention) | `head.*` inside `model.safetensors` (FP32 mixer head) | `distill_rps` |
 
 Developers can convert any CausalLM into a decision model by specifying:
 
@@ -348,6 +351,21 @@ schema as a Decisions API request. Images are optional and can be combined with 
   probabilities for distillation).
 - `images`: optional list of image paths, URLs or data URIs.
 
+### THX-03
+
+THX-03 accepts the [THX-02](#thx-02) schema, one dict of questions per record, all read in a single forward:
+
+```json lines
+{"state": "I was charged twice, please refund the extra payment!", "questions": {"team": {"type": "choice", "instructions": "Which team should handle this?", "criteria": {"support": "Technical problems", "billing": "Charges and refunds"}}, "refund": {"type": "noul", "instructions": "Does the customer ask for a refund?"}, "anger": {"type": "score", "instructions": "How frustrated is the customer?", "criteria": ["calm", "annoyed", "angry"]}}, "answers": {"team": "billing", "refund": true, "anger": 1}}
+{"state": "Look at the image.", "images": ["http://modelscope-open.oss-cn-hangzhou.aliyuncs.com/images/animal.png"], "questions": {"animal": {"type": "noul", "instructions": "Is there an animal in the image?"}}, "targets": {"animal": [0.95, 0.05]}}
+```
+
+- `noul` options are ordered `[true, false]`, so a soft target is `[P(true), P(false)]` (THX-02 uses the opposite
+  order). Gold answers given as a bool do not depend on the order.
+- A `state` of the form `{"messages": [{"role": ..., "content": ...}]}` is read as a conversation. Images go into
+  the `images` field.
+- Up to 255 options per question; option names must not contain `<|`.
+
 ### H2O
 
 H2O uses its own request format: `questions` is a **list**, one question is read per forward, and the
@@ -476,6 +494,39 @@ Key parameters:
 - Image resolution: images are bounded by `max_pixels` from `decision_config.json` (the bound THX-02 was
   trained with) and at least 65536 px. `--max_pixels` is applied first, so it can lower the resolution down to
   that minimum but not raise it above the bound
+
+### THX-03
+
+```bash
+# LoRA
+sh examples/v4/train/decision/thx03.sh
+# Predictions of the trained checkpoint
+USE_SWIFT_V5=0 swift infer --adapters output/vx-xxx/checkpoint-xxx \
+    --external_plugins examples/v4/train/decision/dataset.py --val_dataset thx03_decision
+# Merge the adapter; the result is a standalone checkpoint
+USE_SWIFT_V5=0 swift export --adapters output/vx-xxx/checkpoint-xxx --merge_lora true --output_dir thx03-merged
+```
+
+- `--model_type thx03`: loads the backbone and the head from the one `model.safetensors`. The state sees only
+  itself; the questions see the state and each other. This mask needs `--attn_impl sdpa`
+- `--tuner_type lora` trains the LoRA and the head, `--tuner_type full` the language model and the head (add
+  `--freeze_vit false` for the vision tower)
+- `--packing` / `--padding_free` are rejected and over-long records raise `MaxLengthError`, as for THX-02
+- Images are bounded by `media.images_kwargs.size` in `config.json`. `--max_pixels` can lower the resolution, not
+  raise it
+
+**What is not trained.** The Engram table, the Proof and value-search heads and the box head are skipped on load and
+are not written to a checkpoint. They were fitted to the released backbone weights and do not fit a fine-tuned
+backbone; do not copy them over. Full and merged checkpoints keep the released tensor names and load in the `thx03`
+library with these parts off:
+
+```python
+from thx03 import THX
+thx = THX.load("thx03-merged", proof=False, extract=False, engram=False)
+```
+
+The library reads the trained weights only. Temperatures fitted by swift stay in `scoring_head.json`, which swift
+applies on load and the library does not.
 
 ### H2O
 
@@ -890,11 +941,12 @@ Decision models carry a **pluggable scoring head** (`ScoringHead`) that is train
   no adapter is needed. A backbone-only inference engine does not execute these heads automatically.
   The head weights live in a subdirectory so engines that scan top-level weight files do not load them.
   Native decision servers still need their model-specific head format and inference support.
+  THX-03 is the exception: its head stays in the model files as `head.*`, the released layout.
   StartLux additionally exports its trained letter biases and effective temperatures to
   `decision_config.json`; see the StartLux inference-version requirement above.
 
 For full-finetuned checkpoints, pass the checkpoint directory as `--model` with the corresponding
-`--model_type` (`jev`, `startlux`, `clef`, `omnijev`, `kev`, `thx02`, or `laya`). When factory head
+`--model_type` (`jev`, `startlux`, `clef`, `omnijev`, `kev`, `thx02`, `thx03`, or `laya`). When factory head
 artifacts are absent, the shared loader rebuilds the head from `scoring_head.json`, then restores
 its trained weights and calibration. The metadata includes a `head_type` tag and constructor
 arguments, including non-default head dimensions. A mismatched type is rejected. Factory artifacts
@@ -972,6 +1024,8 @@ When unset, the loader searches `model_dir` (and the `adapter_vllm/` subdirector
   packed records attend to each other.
 - **`thx02` truncation**: over-long records raise `MaxLengthError` instead of being truncated; `--max_pixels`
   only lowers image resolution within [65536 px, `max_pixels` in `decision_config.json`].
+- **`thx03` decision head only**: the Engram table, Proof, value search and box head are neither loaded nor trained;
+  packing and truncation are rejected as for `thx02`.
 - **`laya` requires `--tuner_type full`**: the bidirectional encoder has no generation head, so the default LoRA/PeftModel causal-LM wrap does not apply.
 - **`startlux` one-pass read-out only**: the AutoThink gate/thought loop is out of scope (use the official `startlux-decide` package for it); choice lists are capped at 26 options in one pass (the official server's knockout rounds are not implemented); Instant (prompt-bidirectional) folders are rejected; records are never truncated (over-long records raise `MaxLengthError`).
 - **`h2o` one question per sequence**: each forward reads a single question, so `--packing` / `--padding_free` are rejected; records are never truncated (over-long records raise `MaxLengthError`).

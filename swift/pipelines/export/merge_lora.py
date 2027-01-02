@@ -49,7 +49,7 @@ def merge_lora(args: ExportArguments, device_map=None, replace_if_exists=False) 
             logger.info('Saving merged weights...')
             head = get_scoring_head(model) if getattr(args, 'task_type', None) == 'decision' else None
             state_dict = None
-            if head is not None:
+            if head is not None and not head.native_checkpoint:
                 # Backbone loaders do not know scoring_head. Save its trained weights separately,
                 # using the shared head checkpoint format for all decision model families.
                 state_dict = {k: v for k, v in model.state_dict().items() if not k.startswith('scoring_head.')}
@@ -64,12 +64,14 @@ def merge_lora(args: ExportArguments, device_map=None, replace_if_exists=False) 
                 additional_saved_files=model.model_meta.additional_saved_files,
                 state_dict=state_dict)
             if head is not None:
-                head.save_pretrained(output_dir)
-                # vLLM scans all top-level *.safetensors, including non-backbone files.
-                head_dir = os.path.join(output_dir, head.HEAD_EXPORT_SUBDIR)
-                os.makedirs(head_dir, exist_ok=True)
-                os.replace(
-                    os.path.join(output_dir, head.HEAD_WEIGHTS_NAME), os.path.join(head_dir, head.HEAD_WEIGHTS_NAME))
+                head.save_pretrained(output_dir, save_weights=not head.native_checkpoint)
+                if not head.native_checkpoint:
+                    # vLLM scans all top-level *.safetensors, including non-backbone files.
+                    head_dir = os.path.join(output_dir, head.HEAD_EXPORT_SUBDIR)
+                    os.makedirs(head_dir, exist_ok=True)
+                    os.replace(
+                        os.path.join(output_dir, head.HEAD_WEIGHTS_NAME),
+                        os.path.join(head_dir, head.HEAD_WEIGHTS_NAME))
                 head.save_native_config(model.model_dir, output_dir)
                 logger.info(f'decision: saved scoring_head weights and meta to {output_dir}.')
             logger.info(f'Successfully merged LoRA and saved in `{output_dir}`.')

@@ -673,17 +673,22 @@ class Thx02Preprocessor(ClefPreprocessor):
     ANSWERS_KEYS = ('answers', 'labels', 'golds', 'targets')
     MODEL_NAME = 'THX-02'
 
-    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+    @staticmethod
+    def _option_ids(kind: str, criteria: Any) -> List[str]:
         from swift.model.decision_head import thx02_option_ids
+        return thx02_option_ids(kind, criteria)
+
+    def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
         state = self._first(row, self.STATE_KEYS, default='')
         answers = self._first(row, self.ANSWERS_KEYS, default=None)
         questions: List[Dict[str, Any]] = []
         for qid, q in self._question_items(self._first(row, self.QUESTIONS_KEYS, default=None)):
             if not isinstance(q, dict):
-                raise ValueError(f'THX-02 question {qid!r} must be a dict of type/instructions/criteria; got {q!r}')
+                raise ValueError(f'{self.MODEL_NAME} question {qid!r} must be a dict of type/instructions/criteria; '
+                                 f'got {q!r}')
             kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default=None))
             criteria = self._normalize_criteria(kind, self._first(q, self.CRITERIA_KEYS, default=None))
-            option_ids = thx02_option_ids(kind, criteria)
+            option_ids = self._option_ids(kind, criteria)
             question = {
                 'kind': kind,
                 'question': self._first(q, self.INSTRUCTION_KEYS, default=None),
@@ -708,6 +713,16 @@ class Thx02Preprocessor(ClefPreprocessor):
             for c in [q.get('criteria') for q in questions]
         ]
         return out
+
+
+class Thx03Preprocessor(Thx02Preprocessor):
+    """THX-03 preprocessor: the THX-02 record schema; `noul` options are ordered true, false."""
+
+    MODEL_NAME = 'THX-03'
+
+    @staticmethod
+    def _option_ids(kind: str, criteria: Any) -> List[str]:
+        return ['true', 'false'] if kind == 'noul' else Thx02Preprocessor._option_ids(kind, criteria)
 
 
 def _h2o_desc_text(value: Any) -> str:
