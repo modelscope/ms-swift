@@ -224,7 +224,7 @@ GKD reuses the same shared teacher components. `teacher_backend` defaults to `sa
     rl_type='gkd',
     teacher_model=['Qwen/Qwen3.5-9B'],
     teacher_backend='model',  # Required for full-vocab; omit for default sampler top-k
-    gkd_logits_topk=None,     # None means full-vocab; a positive integer selects teacher top-K support
+    gkd_logits_topk=None,     # None uses the full vocabulary. Top-K requires K >= 2.
     lmbda=0.5,                # Each turn uses the student's own samples with this probability
     beta=0.5,                 # 0 is forward KL, 1 is reverse KL, 0.5 is symmetric JSD
     num_generations=1, max_completion_length=2048),
@@ -232,12 +232,12 @@ GKD reuses the same shared teacher components. `teacher_backend` defaults to `sa
 'reward_config': RewardConfig(),  # Distillation does not use the reward channel
 ```
 
-The backend choice determines which teacher distribution is available:
+Top-K distillation requires at least two candidates. With only one candidate, both distributions normalize to 1 and the distillation gradient is always zero.
 
 | Parameter | Contract |
 |---|---|
-| `teacher_backend='sampler'` | Default. Uses `prompt_logprobs`; set a positive `gkd_logits_topk`. The engine `max_logprobs` must be at least this value. |
-| `teacher_backend='model'` | Runs a frozen teacher forward. Leave `gkd_logits_topk=None` for full-vocabulary logits, or set a positive integer to truncate the teacher support. |
+| `teacher_backend='sampler'` | Default. Uses `prompt_logprobs` and requires `2 <= gkd_logits_topk <= max_logprobs`. |
+| `teacher_backend='model'` | Runs a frozen teacher forward. Leave `gkd_logits_topk=None` for full-vocabulary logits, or set `gkd_logits_topk >= 2` to truncate the teacher distribution. |
 | `teacher_model_parallel_spec` | Model-teacher training mesh. In P0 it must match the effective policy layout; unset inherits it. |
 | `teacher_sampler_parallel_spec` | Sampler-teacher inference mesh. Only TP/DP are accepted; PP is fixed to 1. Unset inherits the student sampler TP/DP. |
 | `teacher_tags` + `teacher_tag_key` | Required for multiple teachers. Each sample routes to exactly one teacher; unknown or missing tags fail fast. |

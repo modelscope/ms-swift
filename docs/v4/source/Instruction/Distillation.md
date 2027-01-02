@@ -246,7 +246,7 @@ loss = D(P_teacher(·|x, y), P_student(·|x, y))
 
 **Top-K 蒸馏（省显存）**
 
-默认用完整词表计算 KL，词表很大时容易 OOM，可使用`--gkd_logits_topk`参数。
+默认使用完整词表。可设置 `--gkd_logits_topk` 降低显存占用，K 至少为 2。K 为 1 时，学生和教师在唯一候选词元上归一化后的概率均为 1，蒸馏梯度恒为零。
 
 **外部教师 API**
 

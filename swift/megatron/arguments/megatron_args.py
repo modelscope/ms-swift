@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from swift.arguments import ModelArguments
 from swift.megatron.utils import initialize_megatron
 from swift.model import get_model_info_meta
+from swift.rlhf_trainers.gkd_loss import validate_gkd_logits_topk
 from swift.utils import get_dist_setting, get_logger, json_parse_to_dict
 
 logger = get_logger()
@@ -234,13 +235,7 @@ class RLHFMegatronArgumentsMixin:
             if self.rlhf_type == 'grpo':
                 self._check_opd_rl()
         if self.rlhf_type == 'gkd':
-            # GKD-specific: the API path only returns top-k logprobs, so gkd_logits_topk is required.
-            if self.teacher_model_server is not None and self.gkd_logits_topk is None:
-                raise ValueError('gkd_logits_topk is required when using teacher_model_server')
-
-            # Validate gkd_logits_topk
-            if self.gkd_logits_topk is not None and self.gkd_logits_topk <= 0:
-                raise ValueError(f'gkd_logits_topk must be a positive integer, got {self.gkd_logits_topk}')
+            validate_gkd_logits_topk(self.gkd_logits_topk, use_teacher_api=self.teacher_model_server is not None)
 
             # seq_kd (teacher-generated responses) is not implemented; raise early.
             if self.seq_kd:
