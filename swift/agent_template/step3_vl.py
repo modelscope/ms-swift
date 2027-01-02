@@ -1,6 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
+import re
+from typing import List
 
+from swift.infer_engine import Function
 from .base import BaseAgentTemplate
 
 
@@ -11,6 +14,17 @@ class Step3VLAgentTemplate(BaseAgentTemplate):
     Arguments are rendered as JSON, so their types survive the round trip and no schema-aware
     decoding is needed (`supports_tool_schema` stays off).
     """
+
+    def get_toolcall(self, response: str) -> List[Function]:
+        functions = []
+        for body in re.findall(r'<tool_call>(.*?)</tool_call>', response, re.DOTALL):
+            call = self._parse_json(body)
+            if isinstance(call, dict) and 'name' in call and 'arguments' in call:
+                functions.append(Function(name=call['name'], arguments=call['arguments']))
+        if not functions:
+            # compat react_en
+            return super().get_toolcall(response)
+        return functions
 
     _TOOLS_HEADER = ('# Tools\n\nYou may call one or more functions to assist with the user query.\n\n'
                      'You are provided with function signatures within <tools></tools> XML tags:\n<tools>')
