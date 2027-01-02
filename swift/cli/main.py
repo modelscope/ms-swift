@@ -26,6 +26,7 @@ ROUTE_MAPPING: Dict[str, str] = {
     'export': 'swift.cli.export',
     'eval': 'swift.cli.eval',
     'app': 'swift.cli.app',
+    'fsdpturbo': 'swift.cli.fsdpturbo',
 }
 
 DEV_ROUTE_MAPPING: Dict[str, str] = {
@@ -170,7 +171,9 @@ def _requests_remote_mode(argv: List[str]) -> bool:
     return False
 
 
-def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool = False) -> None:
+def cli_main(route_mapping: Optional[Dict[str, str]] = None,
+             is_megatron: bool = False,
+             torchrun_all_methods: bool = False) -> None:
     route_mapping = dict(route_mapping or ROUTE_MAPPING)
     argv = sys.argv[1:]
     method_name = argv[0].replace('_', '-')
@@ -187,7 +190,7 @@ def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool =
         # entry also relaunches under torchrun when NPROC_PER_NODE/NNODES is set.
         distributed_methods = distributed_methods | {'export'}
     if (torchrun_args is None or _requests_remote_mode(argv)
-            or (not is_megatron and method_name not in distributed_methods)
+            or (not (is_megatron or torchrun_all_methods) and method_name not in distributed_methods)
             or (is_dev_route and not is_megatron and method_name in {'pt', 'sft', 'rl', 'rlhf', 'infer'}
                 and _training_defaults_to_ray(argv))):
         args = [python_cmd, '-m', route, *argv] if is_dev_route else [python_cmd, file_path, *argv]
