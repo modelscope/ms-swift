@@ -116,6 +116,8 @@ swift sft \
     --output_dir output/sft
 ```
 
+[Deletion Tuning](docs/v4/source/Instruction/Use-tuners.md#deletion-tuning) 演示如何在 v4 中通过外部插件进行 SFT 和 GRPO 训练。
+
 </details>
 
 按任务选择入口：

@@ -18,6 +18,43 @@ Tuners refer to additional structural components attached to a model, aimed at r
 - Res-Tuning: [Res-Tuning: A Flexible and Efficient Tuning Paradigm via Unbinding Tuner from Backbone](https://arxiv.org/abs/2310.19859)  < [arXiv](https://arxiv.org/abs/2310.19859)  |  [Project Page](https://res-tuning.github.io/) >
 - Tuners provided by [PEFT](https://github.com/huggingface/peft), such as AdaLoRA, DoRA, Fourierft, etc.
 
+## Deletion Tuning
+
+This [external tuner example](https://github.com/modelscope/ms-swift/tree/main/examples/v4/train/tuners/deletion) adapts the method in [The Surprising Effectiveness of Deleting Weights in LLM Post-Training](https://github.com/agentic-learning-ai-lab/deleting-weights) to v4 SFT and GRPO. It freezes the base model and learns one FP32 logit per weight in each `.mlp.gate_proj` linear layer. Training uses a soft mask. Evaluation, rollout and old-policy scoring use the binary decision `logit > 0`. The optimizer still needs memory for dense logits and their moments.
+
+Run the following from the repository root on a single device. Each script runs four steps on a small local dataset. Set `MODEL` and `OUTPUT_DIR` to change the defaults.
+
+```bash
+example=examples/v4/train/tuners/deletion
+bash "$example/sft.sh" --add_version false
+bash "$example/grpo.sh" --add_version false
+```
+
+The scripts use up to 32 training records for Wanda initialization. The lowest-ranked weights in each layer (one in 2,048, with a minimum of one) start masked. Set `DELETION_CALIBRATION` to a JSONL file with `messages` or `text`, or set it to an empty string for magnitude initialization.
+
+The GRPO example uses Transformers, `--beta 0` and a separate direction reward. If all advantages in an accumulation window are zero, the optimizer leaves the gates unchanged. `deletion/update_rate` reports the fraction of steps with an effective gate update. On a short run all answers can receive the same reward. Check this metric before interpreting the results.
+
+To resume, pass the full checkpoint directory and keep the original training schedule. The plugin saves the effective update count in `gates.safetensors` on every save, independent of the logging interval. The count controls mask sharpness (1,000 to 10,000) and the coefficient of the negative squared weight norm (1e-5 to zero).
+
+```bash
+OUTPUT_DIR=output/deletion-resumed bash "$example/sft.sh" --add_version false \
+    --resume_from_checkpoint output/deletion-sft/checkpoint-2
+```
+
+For inference, use the original model and dtype. The plugin checks a fingerprint of the target weights and applies the packed mask once. A directory containing only `hard-mask.zip` also works for inference.
+
+```bash
+USE_SWIFT_V5=0 swift infer \
+    --model Qwen/Qwen2.5-0.5B-Instruct \
+    --external_plugins "$example/deletion_plugin.py" \
+    --tuner_type deletion \
+    --adapters output/deletion-sft/checkpoint-4 \
+    --val_dataset "$example/grpo.jsonl" \
+    --max_new_tokens 16
+```
+
+This example targets unquantized causal language models with standard PyTorch linear layers. Use a single process without DeepSpeed, FSDP, vLLM or Gym. For gradient checkpointing use non-reentrant mode.
+
 ## Interface List
 
 ### Swift Class Static Interfaces
