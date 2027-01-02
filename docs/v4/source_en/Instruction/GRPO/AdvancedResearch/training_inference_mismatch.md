@@ -228,6 +228,14 @@ Where:
 - $\pi_{\text{old}}$ preferentially uses `rollout_per_token_logps` (logprobs from rollout/behavior policy); if unavailable, falls back to `old_per_token_logps`
 - $\tau$ is the user-set threshold (`--off_policy_sequence_mask_delta`, default None = disabled)
 
+## Sampling Parameters
+
+With vLLM rollout, GRPO collects `processed_logprobs`, which are normalized **after** sampling transforms (`top_p < 1.0`, `top_k > 0`, `min_p > 0.0`, `repetition_penalty != 1.0`, and `structured_outputs_regex`), while the trainer recomputes log-probs over the full vocabulary with only temperature scaling. As a result, enabling those sampling transforms introduces a systematic gap between rollout and trainer log-probs that is misread as training-inference mismatch.
+
+- Combining any of these sampling transforms with `--rollout_importance_sampling_mode` or `--off_policy_sequence_mask_delta` is rejected with a `ValueError` during argument validation.
+- Enabling only `--log_rollout_offpolicy_metrics true` alongside these sampling transforms logs a warning because the reported diagnostic metrics will reflect the sampling transform in addition to true backend mismatch.
+- Use neutral sampling parameters (`--top_p 1.0`, `--top_k -1`, `--min_p 0.0`, `--repetition_penalty 1.0`, and no `--structured_outputs_regex`) when using train-inference alignment features.
+
 ## References
 
 1. https://yingru.notion.site/When-Speed-Kills-Stability-Demystifying-RL-Collapse-from-the-Training-Inference-Mismatch-271211a558b7808d8b12d403fd15edda
