@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
+import re
 import torch
 import transformers
 from packaging import version
@@ -10,7 +11,7 @@ from typing import List, Union
 
 from swift.arguments import SftArguments
 from swift.trainers import calculate_max_steps
-from swift.tuner_plugin import Tuner, tuners_map
+from swift.tuner_plugin import Tuner, apply_model_prepare_hooks, tuners_map
 from swift.tuners import Swift
 from swift.utils import (activate_parameters, find_all_linears, find_embedding, find_norm, freeze_parameters,
                          get_logger, get_multimodal_target_regex)
@@ -95,18 +96,55 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
     target_modules = args.target_modules.copy()
     if 'all-linear' in target_modules:
         if model.model_meta.is_multimodal:
-            return get_multimodal_target_regex(
+            target_regex = get_multimodal_target_regex(
                 model,
                 freeze_llm=args.freeze_llm,
                 freeze_vit=args.freeze_vit,
                 freeze_aligner=args.freeze_aligner,
                 include_embedding='all-embedding' in target_modules)
+            if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
+                target_regex = r'^(?!.*\bindexer\.)' + target_regex
+            return target_regex
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            excludes = getattr(getattr(model, 'model_meta', None), 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
+    target_modules = _drop_mamba_incompatible_targets(target_modules, model)
+    if args.model_type in {'qwen4_exp', 'qwen4_moe'} and 'all-linear' in args.target_modules:
+        targets = '|'.join(re.escape(name) for name in target_modules)
+        return rf'^(?!.*\bindexer\.)(?:.*\.)?(?:{targets})$'
+    return target_modules
+
+
+# PEFT >= 0.20 hard-rejects LoRA on these Mamba modules
+# (peft/tuners/tuners_utils.py::_check_lora_target_modules_mamba, set: {out_proj, conv1d}).
+# `nemotron_h_omni` is not in PEFT's model-type set yet, so it is stripped here proactively.
+_MAMBA_MODEL_TYPES = {'falcon_h1', 'mamba', 'mamba2', 'falcon_mamba', 'nemotron_h', 'nemotron_h_omni', 'nemo_speechlm'}
+_MAMBA_INCOMPATIBLE_MODULES = {'out_proj', 'conv1d'}
+
+
+def _drop_mamba_incompatible_targets(target_modules, model):
+    """Strip Mamba-incompatible module names from a resolved target_modules list.
+
+    `all-linear` expands to include the Mamba mixer's `out_proj` (an nn.Linear), which PEFT
+    then refuses to wrap, aborting the run. Only touches list targets on Mamba model types;
+    a str/regex target is returned unchanged.
+    """
+    if not isinstance(target_modules, list):
+        return target_modules
+    model_type = getattr(getattr(model, 'config', None), 'model_type', None)
+    if model_type not in _MAMBA_MODEL_TYPES:
+        return target_modules
+    dropped = [m for m in target_modules if m in _MAMBA_INCOMPATIBLE_MODULES]
+    if dropped:
+        target_modules = [m for m in target_modules if m not in _MAMBA_INCOMPATIBLE_MODULES]
+        logger.info(f'Dropped Mamba-incompatible LoRA target modules {sorted(set(dropped))} for '
+                    f"model_type='{model_type}' (PEFT rejects LoRA on these).")
     return target_modules
 
 
@@ -172,6 +210,8 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
             elif task_type == 'RERANKER':
                 task_type = 'SEQ_CLS'
             elif task_type == 'GENERATIVE_RERANKER':
+                task_type = 'CAUSAL_LM'
+            elif task_type == 'DECISION':
                 task_type = 'CAUSAL_LM'
             if args.target_parameters is not None:
                 lora_kwargs['target_parameters'] = args.target_parameters
@@ -250,10 +290,13 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
     elif args.tuner_type == 'adapter':
         model_arch = model.model_meta.model_arch
         mlp_key = model_arch.mlp
-        mlp_key = mlp_key.split('.{}.')[1]
+        # Match the full module path (scoped to the language model) rather than the bare
+        # `mlp` suffix. Otherwise vision-tower MLPs (e.g. `visual.blocks.*.mlp`) would also
+        # be matched, causing a hidden_size mismatch on multimodal models.
+        target_modules = re.escape(mlp_key).replace(re.escape('{}'), r'\d+')
         adapter_config = AdapterConfig(
-            dim=model.config.hidden_size,
-            target_modules=[mlp_key],
+            dim=model.config.get_text_config().hidden_size,
+            target_modules=target_modules,
             hidden_pos=0,
             adapter_length=args.adapter_length,
             act_layer=args.adapter_act)
@@ -293,8 +336,9 @@ def prepare_adapter(args: SftArguments, model, *, template=None, train_dataset=N
         model = Swift.prepare_model(model, fourier_config)
         logger.info(f'fourier_config: {fourier_config}')
     elif args.tuner_type == 'reft':
+        model_arch = model.model_meta.model_arch
         reft_config = ReftConfig(
-            model_type=model.model_meta.model_arch,
+            model_type=getattr(model_arch, 'arch_name', model_arch),
             layer_key=args.reft_layer_key,
             r=args.reft_rank,
             layers=args.reft_layers,
@@ -356,6 +400,9 @@ class TunerMixin:
                     tuner = Swift
                 assert not args.adapters or len(args.adapters) == 1, f'args.adapters: {args.adapters}'
                 model = tuner.from_pretrained(model, args.resume_from_checkpoint or args.adapters[0], is_trainable=True)
+
+                from swift.model.decision_head import maybe_load_trained_scoring_head
+                maybe_load_trained_scoring_head(model, args.resume_from_checkpoint or args.adapters[0])
             else:
                 if args.tuner_type in tuners_map:
                     tuner: Tuner = tuners_map[args.tuner_type]
@@ -386,4 +433,15 @@ class TunerMixin:
                 args.galore_target_modules += find_embedding(model)
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
+        model = apply_model_prepare_hooks(args, model)
+        # B-001: partition a model whose zero.Init was deferred during load so the PLE host table could be
+        # placed first (prepare_qwen4_ple_model). Partitioning here gives the parameters a DeepSpeed id so
+        # deepspeed.initialize skips its full module.to(device), avoiding the full-model materialization OOM.
+        # Mirrors the v5/twinkle wrap_model partition step; the host table is invisible to the partitioner.
+        from peft import PeftModel
+
+        from swift.model.utils import partition_deferred_zero3_model
+        base_model = model.get_base_model() if isinstance(model, PeftModel) else model
+        if getattr(base_model, '_swift_deferred_zero3_load', False) and is_deepspeed_zero3_enabled():
+            partition_deferred_zero3_model(model, device=args.device)
         return model

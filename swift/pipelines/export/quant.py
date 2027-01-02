@@ -35,7 +35,7 @@ class QuantEngine(ProcessorMixin):
 
     def quantize(self):
         args = self.args
-        if args.quant_bits is None and args.quant_method != 'fp8':
+        if args.quant_bits is None and args.quant_method not in {'fp8', 'entropack'}:
             raise ValueError(f'Please set the quant_bits. args.quant_bits: {args.quant_bits}')
         if args.quant_method == 'awq':
             self.template.model = self.model.model
@@ -54,7 +54,12 @@ class QuantEngine(ProcessorMixin):
                 args.output_dir,
                 safe_serialization=args.safe_serialization,
                 max_shard_size=args.max_shard_size)
-        elif args.quant_method in {'bnb', 'fp8'}:
+            # Optimum may convert the checkpoint format while saving the weights.
+            # Persist its final configuration so reloading uses the same format.
+            self.model.config.quantization_config = gptq_quantizer.to_dict()
+            self.model.config.quantization_config.pop('dataset', None)
+            self.model.config.save_pretrained(args.output_dir)
+        elif args.quant_method in {'bnb', 'fp8', 'entropack'}:
             self.model.save_pretrained(
                 args.output_dir, safe_serialization=args.safe_serialization, max_shard_size=args.max_shard_size)
         else:
@@ -83,15 +88,19 @@ class QuantEngine(ProcessorMixin):
 
     @torch.inference_mode()
     def _get_quant_dataset(self, *args, **kwargs):
-        args = self.args
-        assert args.quant_method in {'awq', 'gptq', 'gptq_v2'}
+        export_args = self.args
+        assert export_args.quant_method in {'awq', 'gptq', 'gptq_v2'}
         template = self.template
-        n_samples = args.quant_n_samples
-        block_size = args.max_length
+        n_samples = export_args.quant_n_samples
+        # AutoAWQ passes max_seq_len and Optimum GPTQ passes seqlen, both as keywords.
+        block_size = kwargs.get('max_seq_len') or kwargs.get('seqlen') or export_args.max_length
 
         # only use train_dataset
         dataset = load_dataset(
-            args.dataset, split_dataset_ratio=0, shuffle=args.dataset_shuffle, **args.get_dataset_kwargs())[0]
+            export_args.dataset,
+            split_dataset_ratio=0,
+            shuffle=export_args.dataset_shuffle,
+            **export_args.get_dataset_kwargs())[0]
         logger.info(f'quant_dataset: {dataset}')
         dataset = dataset.shuffle()
 
@@ -104,7 +113,7 @@ class QuantEngine(ProcessorMixin):
                 inputs = template.encode(data)
             except MaxLengthError:
                 continue
-            if is_multimodal and args.quant_method in {'gptq', 'gptq_v2'}:
+            if is_multimodal and export_args.quant_method in {'gptq', 'gptq_v2'}:
                 inputs.pop('labels', None)
                 samples.append(inputs)
             else:
@@ -115,7 +124,10 @@ class QuantEngine(ProcessorMixin):
             if i == n_samples:
                 break
         prog_bar.close()
-        if is_multimodal and args.quant_method in {'gptq', 'gptq_v2'}:
+        if not samples:
+            raise ValueError('Calibration dataset is empty after encoding. '
+                             'Please check args.dataset and max_length.')
+        if is_multimodal and export_args.quant_method in {'gptq', 'gptq_v2'}:
             return samples
         # now concatenate all samples and split according to block size
         n_split = max(len(samples) // block_size, 1)
@@ -123,7 +135,7 @@ class QuantEngine(ProcessorMixin):
         res = []
         for i in range(n_split):
             input_ids = samples[i * block_size:(i + 1) * block_size]
-            if args.quant_method in {'gptq', 'gptq_v2'}:
+            if export_args.quant_method in {'gptq', 'gptq_v2'}:
                 res.append({'input_ids': input_ids})
             else:
                 res.append(torch.tensor(input_ids)[None])

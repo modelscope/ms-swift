@@ -18,11 +18,13 @@ from copy import copy, deepcopy
 from dacite import from_dict
 from dataclasses import asdict, dataclass
 from math import ceil
+from peft.tuners.tuners_utils import BaseTunerLayer
 from peft.utils.save_and_load import get_peft_model_state_dict
 from queue import Queue
 from torch.nn import ModuleList
 from torch.utils.data import DataLoader
 from transformers import PreTrainedModel, TrainerCallback
+from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import is_torch_npu_available
 from types import MethodType
 from typing import Any, Dict, List, Optional, Union
@@ -49,7 +51,7 @@ from .utils import (VLLM_LORA_INT_ID, VLLM_LORA_NAME, VLLM_LORA_PATH, FlattenedT
                     get_gather_if_zero3_context, parse_prompt_logprobs, patch_lora_merge, patch_lora_unmerge,
                     patch_vllm_load_adapter, patch_vllm_moe_model_weight_loader, prepare_deepspeed, prepare_fsdp,
                     profiling_context, profiling_decorator, revert_runtime_names_to_checkpoint, set_expandable_segments,
-                    vllm_supports_lora_load_inplace)
+                    sleep_vllm_engine, vllm_sleep, vllm_supports_lora_load_inplace)
 from .vllm_client import VLLMInferClient
 
 DataType = List[Dict[str, Union[torch.Tensor, Any]]]
@@ -58,8 +60,9 @@ logger = get_logger()
 
 @dataclass
 class DataCache:
-    """Cache container for rollout results"""
-    results: List['OnPolicySample']
+    """A terminal rollout result, including failures raised by the worker."""
+    results: Optional[List['OnPolicySample']] = None
+    error: Optional[BaseException] = None
 
 
 class AsyncGenerateCallback(TrainerCallback):
@@ -359,6 +362,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             temperature=args.temperature,
             top_p=args.top_p,
             top_k=args.top_k,
+            min_p=args.min_p,
             repetition_penalty=args.repetition_penalty,
             stop=args.stop_words,
             return_details=True,
@@ -373,12 +377,18 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         self.use_fast_infer = args.use_vllm
         # Initialize default values
         self.enable_offload = False
-        self.use_gym_env = False
+        explicit_use_gym_env = getattr(args, 'use_gym_env', None)
+        self.use_gym_env = bool(explicit_use_gym_env)
         self.enable_server_multi_turn = False
         self.rollout_enable_lora = False
         self.vllm_use_async_engine = False
         self.vllm_version_ge_0_10_2 = check_vllm_version_ge('0.10.2')
         self.disable_rollout_importance_sampling = not self.vllm_version_ge_0_10_2
+        # for multi-turn server, maybe the num of rollout outputs is not equal to the num of rollout inputs
+        self.dynamic_num_samples = False
+        self.base_sync_done = False
+        self._last_loaded_step = -1  # tag to avoid useless loading during grad accumulation
+        self._cached_vllm_param_names = None
         # split model parameters into batches for synchronized weight transfer / ref sync
         if not args.use_vllm:
             infer_template = copy(self.template)
@@ -392,17 +402,18 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             raise ImportError('vLLM is not available and `use_vllm` is set to True. '
                               'Please install vLLM with `pip install vllm -U` to use it.')
 
+        if is_torch_npu_available():
+            from swift.model.npu_patch.vllm_ascend import validate_vllm_ascend_lora_training
+            validate_vllm_ascend_lora_training(self.model, args)
+
         if not self.vllm_version_ge_0_10_2 and getattr(self.args, 'rollout_importance_sampling_mode', None) is not None:
             raise ValueError('rollout_importance_sampling_mode is not supported in vLLM version < 0.10.2, '
                              'please update vLLM to 0.10.2 or later.')
 
-        explicit_use_gym_env = getattr(args, 'use_gym_env', None)
-        if explicit_use_gym_env is not None:
-            self.use_gym_env = bool(explicit_use_gym_env)
-
         if self.vllm_mode == 'server':
             if self.accelerator.is_main_process:
-                self.vllm_client.get_engine_type()
+                from swift.rlhf_trainers.utils import check_rollout_truncation_config
+                check_rollout_truncation_config(self.template, self.vllm_client.get_engine_type())
                 self.vllm_client.reset_mm_cache()
                 vllm_use_async_engine = [self.vllm_client.use_async_engine]
                 enable_multi_turn = [self.vllm_client.enable_multi_turn]
@@ -430,18 +441,21 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     for i in range(self.accelerator.num_processes // self.vllm_tensor_parallel_size)
                 ])
             self.enable_offload = args.offload_model or args.offload_optimizer
-            context = self.offload_context if self.enable_offload else nullcontext
+            # At init (prepare_rollout, before accelerator.prepare()) an FSDP2
+            # model is still full-sized on CPU — sharding hasn't happened yet.
+            # Skip the offload context entirely: both the offload and the reload
+            # are pointless here, and reloading the full model onto a single card
+            # would OOM. train()'s accelerator.prepare() will shard and load it.
+            if self.enable_offload and not self._is_fsdp2:
+                rollout_cm = self.offload_context()
+            else:
+                rollout_cm = nullcontext()
 
-            with context(), self._disable_sp_context():
+            with rollout_cm, self._disable_sp_context():
                 self.engine = self._prepare_vllm_engine()
                 self.engine.engine.reset_mm_cache()
                 if args.sleep_level > 0:
-                    self.engine.engine.sleep(args.sleep_level)
-
-        self.dynamic_num_samples = False  # grpo multi-turn
-        self.base_sync_done = False
-        self._last_loaded_step = -1  # tag to avoid useless loading during grad accumulation
-        self._cached_vllm_param_names = None
+                    vllm_sleep(self.engine.engine, args.sleep_level)
 
     def _prepare_vllm_engine(self):
         """Create and configure vLLM engine for colocate mode"""
@@ -472,7 +486,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     'as vLLM currently does not support LoRA in MoE configurations. If you encounter errors, '
                     'please set vllm_enable_lora to False.')
 
-            if self.is_multimodal:
+            if model.model_meta.is_multimodal:
                 logger.warning('vLLM LoRA is enabled for a multimodal model. This may lead to unexpected issues '
                                'when applying LoRA to the ViT component, as vLLM does not yet support this setup. '
                                'If errors occur, please disable LoRA by setting vllm_enable_lora to False.')
@@ -537,7 +551,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                   (for vLLM compatibility). Contains None if no batching is configured.
 
         Notes:
-            - If args.move_model_batches is None, all parameters are returned in a single batch
+            - If args.move_model_batches is None, all parameters are returned in a single batch,
+              except under ZeRO-3 where per-layer batches are used to bound the all_gather peak
             - Reference model parameters (containing 'ref_model') are excluded from batching
             - For multi-modal models, components are identified using model_arch metadata
             - LoRA layers are filtered based on the rollout_enable_lora flag
@@ -547,8 +562,9 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         """
         model = self.accelerator.unwrap_model(self.model)
         args = self.args
+        move_model_batches = args.move_model_batches
 
-        if args.move_model_batches is None:
+        if move_model_batches is None and not is_deepspeed_zero3_enabled():
             return [[n for n, p in model.named_parameters() if 'ref_model' not in n]], [None]
 
         model_arch = model.model_meta.model_arch
@@ -575,8 +591,13 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     layer_count = len(module)
         assert layer_count is not None, 'Cannot find ModuleList to split modules.'
 
-        n_layers = ceil(layer_count / args.move_model_batches)
-        for _ in range(args.move_model_batches):
+        # ZeRO-3 gathers each batch with a coalesced all_gather that materializes the whole batch on
+        # every rank; a single full-model batch overlaps the vLLM weights and KV-cache wake and OOMs.
+        # Default to one batch per layer so the gather peak stays at a single layer regardless of size.
+        if move_model_batches is None:
+            move_model_batches = layer_count
+        n_layers = ceil(layer_count / move_model_batches)
+        for _ in range(move_model_batches):
             parameters.append([])
 
         def replace_lora(name):
@@ -655,44 +676,157 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             if vllm_ge_16:
                 self.engine.engine.reset_encoder_cache()
 
+    def _resolve_adapter_name(self, model: nn.Module) -> str:
+        adapter_name = getattr(self, 'model_adapter_name', None)
+        if not adapter_name:
+            adapter_name = getattr(model, 'active_adapter', None)
+            if isinstance(adapter_name, (list, tuple)):
+                adapter_name = adapter_name[0] if adapter_name else None
+        return adapter_name or 'default'
+
+    @staticmethod
+    def _parse_torch_dtype(dtype: Any) -> Optional[torch.dtype]:
+        if isinstance(dtype, torch.dtype):
+            return dtype if dtype.is_floating_point else None
+        if isinstance(dtype, str):
+            parsed = getattr(torch, dtype.removeprefix('torch.'), None)
+            if isinstance(parsed, torch.dtype) and parsed.is_floating_point:
+                return parsed
+        return None
+
+    def _get_vllm_lora_dtype(self) -> Optional[torch.dtype]:
+        if self.vllm_mode == 'colocate':
+            engine = getattr(getattr(self, 'engine', None), 'engine', None)
+            lora_config = getattr(engine, 'lora_config', None) or getattr(
+                getattr(engine, 'vllm_config', None), 'lora_config', None)
+            return self._parse_torch_dtype(getattr(lora_config, 'lora_dtype', None))
+        if self.vllm_mode == 'server':
+            return self._parse_torch_dtype(getattr(getattr(self, 'vllm_client', None), 'lora_dtype', None))
+        return None
+
+    @staticmethod
+    def _snapshot_adapter_tensor(tensor: torch.Tensor, target_dtype: Optional[torch.dtype],
+                                 to_cpu: bool) -> torch.Tensor:
+        tensor = tensor.detach()
+        copied = False
+        if target_dtype is not None and tensor.is_floating_point() and tensor.dtype != target_dtype:
+            tensor = tensor.to(dtype=target_dtype)
+            copied = True
+        if to_cpu and not tensor.is_cpu:
+            tensor = tensor.cpu()
+            copied = True
+        if not copied:
+            tensor = tensor.clone()
+        return tensor.contiguous()
+
+    def _resolve_adapter_entries(self, model: nn.Module, adapter_name: str):
+        adapter_param_ids = set()
+        for module in model.modules():
+            if isinstance(module, BaseTunerLayer):
+                for attr_name in getattr(module, 'adapter_layer_names', ()):
+                    container = getattr(module, attr_name, None)
+                    if isinstance(container, nn.ModuleDict) and adapter_name in container:
+                        adapter_param_ids.update(id(p) for p in container[adapter_name].parameters())
+                    elif isinstance(container, nn.ParameterDict) and adapter_name in container:
+                        adapter_param_ids.add(id(container[adapter_name]))
+
+        raw_params = {}
+        orig_key_map = {}
+        for orig_k, param in model.named_parameters(remove_duplicate=False):
+            if id(param) not in adapter_param_ids:
+                continue
+            clean_k = self._fix_param_name_to_vllm(orig_k)
+            raw_params[clean_k] = param
+            orig_key_map[orig_k] = clean_k
+
+        if self._is_fsdp2:
+            raw_tensors = {}
+            for orig_k, tensor in model.state_dict().items():
+                clean_k = self._fix_param_name_to_vllm(orig_k)
+                if clean_k in raw_params:
+                    raw_tensors[clean_k] = tensor
+                    orig_key_map[orig_k] = clean_k
+        else:
+            raw_tensors = raw_params
+
+        clean_key_map = {clean_k: clean_k for clean_k in raw_params}
+        exported_map = get_peft_model_state_dict(
+            model,
+            state_dict=clean_key_map,
+            adapter_name=adapter_name,
+            save_embedding_layers=False,
+        )
+        if len(exported_map) < len(raw_params) and orig_key_map != clean_key_map:
+            exported_map = get_peft_model_state_dict(
+                model,
+                state_dict=orig_key_map,
+                adapter_name=adapter_name,
+                save_embedding_layers=False,
+            )
+        if not exported_map:
+            raise ValueError(f'No adapter tensors found for adapter {adapter_name!r}.')
+
+        entries = OrderedDict()
+        for exp_k, clean_k in exported_map.items():
+            exp_k = self._fix_param_name_to_vllm(exp_k)
+            entries[exp_k] = (exp_k, clean_k, raw_params[clean_k], raw_tensors[clean_k])
+        return list(entries.values())
+
     def _move_adapter_to_vllm(self):
         """Transfer LoRA adapter weights to vLLM engine"""
         lora_params = OrderedDict()
         gather_if_zero3 = get_gather_if_zero3_context(self)
-        peft_config = self.model.peft_config.get('default', None)
+        model = self.accelerator.unwrap_model(self.model)
+        adapter_name = self._resolve_adapter_name(model)
+        peft_config = model.peft_config.get(adapter_name)
+        if peft_config is None:
+            raise ValueError(f'Adapter {adapter_name!r} not found in model.peft_config.')
 
-        for i, parameter_group in enumerate(self.parameter_groups):
-            if not self._is_fsdp2:
-                parameters = [
-                    parameter for name, parameter in self.model.named_parameters()
-                    if not parameter_group or name in parameter_group
-                ]
+        adapter_entries = self._resolve_adapter_entries(model, adapter_name)
+        vllm_lora_dtype = self._get_vllm_lora_dtype()
+        to_cpu = self.vllm_mode == 'colocate'
+        is_server_worker = self.vllm_mode == 'server' and not self.accelerator.is_main_process
+
+        grouped_entries = []
+        matched_exp_keys = set()
+        for parameter_group in self.parameter_groups:
+            if not parameter_group:
+                group_entries = [entry for entry in adapter_entries if entry[0] not in matched_exp_keys]
             else:
-                parameters = []
-
-            with gather_if_zero3(parameters), patch_lora_merge(self.model, parameter_group):
-                if not self._is_fsdp2:
-                    assert len(parameters) == len(parameter_group)
-                    state_dict = {name: p for p, name in zip(parameters, parameter_group)}
-                else:
-                    state_dict = {
-                        k: v
-                        for k, v in self.model.state_dict().items()
-                        if k in parameter_group or k.removeprefix('base_model.model.') in parameter_group
-                    }
-
-                if not self._is_fsdp2:
-                    self.model.merge_adapter()
-                cur_lora_params = get_peft_model_state_dict(self.model, state_dict)
-                cur_lora_params = {
-                    name: param.full_tensor().detach() if hasattr(param, 'full_tensor') else param.detach()
-                    for name, param in cur_lora_params.items()
+                group_names = {self._fix_param_name_to_vllm(n) for n in parameter_group}
+                group_param_ids = {
+                    id(entry[2])
+                    for entry in adapter_entries if entry[1] in group_names or (
+                        self._is_fsdp2 and entry[1].removeprefix('base_model.model.') in group_names)
                 }
-                lora_params.update(cur_lora_params)
-                if not self._is_fsdp2:
-                    with patch_lora_unmerge(self.model):
-                        self.model.unmerge_adapter()
-                del cur_lora_params
+                group_entries = [
+                    entry for entry in adapter_entries
+                    if entry[0] not in matched_exp_keys and id(entry[2]) in group_param_ids
+                ]
+            if group_entries:
+                matched_exp_keys.update(entry[0] for entry in group_entries)
+                grouped_entries.append(group_entries)
+
+        remaining_entries = [entry for entry in adapter_entries if entry[0] not in matched_exp_keys]
+        if remaining_entries:
+            grouped_entries.append(remaining_entries)
+
+        for group_entries in grouped_entries:
+            parameters = [] if self._is_fsdp2 else list(dict.fromkeys(p for _, _, p, _ in group_entries))
+            with gather_if_zero3(parameters):
+                if not self._is_fsdp2 and is_server_worker:
+                    continue
+                for exp_k, _, _, tensor in group_entries:
+                    if self._is_fsdp2 and hasattr(tensor, 'full_tensor'):
+                        if tensor.is_cpu:
+                            tensor = tensor.to(get_current_device())
+                        tensor = tensor.full_tensor()
+                    if not is_server_worker:
+                        lora_params[exp_k] = self._snapshot_adapter_tensor(tensor, vllm_lora_dtype, to_cpu)
+
+        del adapter_entries, grouped_entries
+        if is_server_worker:
+            return
 
         if self.vllm_mode == 'server' and self.accelerator.is_main_process:
             use_flatten = getattr(self.args, 'enable_flattened_weight_sync', True)
@@ -969,38 +1103,63 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
 
         gather_if_zero3 = get_gather_if_zero3_context(self)
 
-        # Colocate: patch MoE weight_loader once before loading all groups
+        ascend_reload_runner = None
+        if self.vllm_mode == 'colocate' and is_torch_npu_available():
+            from swift.model.npu_patch.vllm_ascend import get_vllm_ascend_reload_runner
+            ascend_reload_runner = get_vllm_ascend_reload_runner(self.engine)
         if self.vllm_mode == 'colocate':
-            from swift.model.npu_patch.vllm_ascend_moe import configure_vllm_ascend_moe_weight_sync
-            configure_vllm_ascend_moe_weight_sync(self.engine.inner_model, self.model, is_fsdp2=self._is_fsdp2)
-            patch_vllm_moe_model_weight_loader(self.engine.inner_model)
+            if ascend_reload_runner is None:
+                # Legacy vLLM-Ascend and GPU keep the existing in-place reload
+                # path. The Ascend fallback loader writes directly into the
+                # processed MoE layout and guards its redundant post-load.
+                patch_vllm_moe_model_weight_loader(self.engine.inner_model)
 
-        for i, parameter_group in enumerate(self.parameter_groups):
-            parameter_group_no_lora = self.parameter_groups_no_lora[i]
+        def iter_state_dicts():
+            for i, parameter_group in enumerate(self.parameter_groups):
+                parameter_group_no_lora = self.parameter_groups_no_lora[i]
 
-            if not self._is_fsdp2:
-                parameters = [
-                    parameter for name, parameter in self.model.named_parameters()
-                    if not parameter_group or name in parameter_group
-                ]
-            else:
-                parameters = []
+                if not self._is_fsdp2:
+                    parameters = [
+                        parameter for name, parameter in self.model.named_parameters()
+                        if not parameter_group or name in parameter_group
+                    ]
+                else:
+                    parameters = []
 
-            with gather_if_zero3(parameters):
-                if should_merge:
-                    with patch_lora_merge(self.model, parameter_group):
-                        self.model.merge_adapter()
-
-                try:
-                    state_dict = self._collect_state_dict_for_vllm(parameter_group, parameter_group_no_lora)
-                    self._load_state_dict_to_vllm(state_dict)
-                finally:
+                with gather_if_zero3(parameters):
                     if should_merge:
-                        with patch_lora_unmerge(self.model):
-                            self.model.unmerge_adapter()
+                        with patch_lora_merge(self.model, parameter_group):
+                            self.model.merge_adapter()
+
+                    try:
+                        yield self._collect_state_dict_for_vllm(parameter_group, parameter_group_no_lora)
+                    finally:
+                        if should_merge:
+                            with patch_lora_unmerge(self.model):
+                                self.model.unmerge_adapter()
+
+        state_dicts = iter_state_dicts()
+        if ascend_reload_runner is not None:
+
+            def iter_weights():
+                for state_dict in state_dicts:
+                    yield from state_dict.items()
+
+            weights = iter_weights()
+            try:
+                ascend_reload_runner.reload_weights(weights_iterator=weights, is_checkpoint_format=True)
+            finally:
+                weights.close()
+                state_dicts.close()
+        else:
+            try:
+                for state_dict in state_dicts:
+                    self._load_state_dict_to_vllm(state_dict)
+            finally:
+                state_dicts.close()
 
         # Re-run process_weights_after_loading once after ALL groups loaded
-        if self.vllm_mode == 'colocate':
+        if self.vllm_mode == 'colocate' and ascend_reload_runner is None:
             _model_config = self.engine.engine.model_config
             llm_model = self.engine.inner_model
             finish_vllm_weight_reload(llm_model, model_config=_model_config, target_device=self.accelerator.device)
@@ -1143,49 +1302,66 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         args = self.args
         assert isinstance(args, RolloutTrainerArgumentsMixin)
 
-        if self.vllm_mode == 'colocate' and args.sleep_level > 0:
-            if self.engine.inner_model_executor.is_sleeping:
-                wake_up_params = inspect.signature(self.engine.engine.wake_up).parameters
-                kwargs = {'tags': ['weights']} if 'tags' in wake_up_params else {}
+        if args.async_generate:
+            # Check every rank before updating weights or starting another rollout.
+            self._wait_queue()
+
+        needs_weight_sync = self.state.global_step != self._last_loaded_step or args.sleep_level == 2
+        colocate_sleeping = (
+            self.vllm_mode == 'colocate' and args.sleep_level > 0 and self.engine.inner_model_executor.is_sleeping)
+        wake_up_supports_tags = (
+            colocate_sleeping and 'tags' in inspect.signature(self.engine.engine.wake_up).parameters)
+
+        context = self.offload_context if self.enable_offload else nullcontext
+        # The sampler's weights wake must not share the card with a resident trainer: offload first,
+        # wake second, and bring the model back only for the export that reads its parameter views.
+        with context():
+            if colocate_sleeping and needs_weight_sync:
+                kwargs = {'tags': ['weights']} if wake_up_supports_tags else {}
                 aggressive_empty_cache()
                 self.engine.engine.wake_up(**kwargs)
 
-        if self.state.global_step != self._last_loaded_step or args.sleep_level == 2:
-            self._move_model_to_vllm()
-            self._last_loaded_step = self.state.global_step
+            if needs_weight_sync:
+                with self._export_device_context():
+                    self._move_model_to_vllm(skip_async_check=True)
+                self._last_loaded_step = self.state.global_step
 
-        context = self.offload_context if self.enable_offload else nullcontext
-        with context():
+            rollout_failed = False
+            try:
+                if colocate_sleeping and self.engine.inner_model_executor.is_sleeping:
+                    aggressive_empty_cache()
+                    set_expandable_segments(False)
+                    tags = ['kv_cache']
+                    if wake_up_supports_tags and not needs_weight_sync:
+                        tags.insert(0, 'weights')
+                    kwargs = {'tags': tags} if wake_up_supports_tags else {}
+                    self.engine.engine.wake_up(**kwargs)
 
-            if (self.vllm_mode == 'colocate' and self.engine.inner_model_executor.is_sleeping
-                    and 'tags' in inspect.signature(self.engine.engine.wake_up).parameters):
-                aggressive_empty_cache()
-                set_expandable_segments(False)
-                self.engine.engine.wake_up(tags=['kv_cache'])
+                if args.async_generate:
+                    data_cache = self._queue.get_nowait()
+                    all_inputs = gather_object(samples)
+                    self.async_generate_rollout(all_inputs)
 
-            if hasattr(self, 'async_generate') and self.async_generate:
-                all_inputs = gather_object(samples)
-                self.async_generate_rollout(all_inputs)
+                    all_outputs = gather_object(data_cache.results)
 
-                data_cache = self._queue.get()
-                all_outputs = gather_object(data_cache.results)
+                    per_device_datasize = len(all_outputs) // self.accelerator.num_processes
+                    process_slice = slice(
+                        self.accelerator.process_index * per_device_datasize,
+                        (self.accelerator.process_index + 1) * per_device_datasize,
+                    )
+                    outputs = all_outputs[process_slice]
 
-                per_device_datasize = len(all_outputs) // self.accelerator.num_processes
-                process_slice = slice(
-                    self.accelerator.process_index * per_device_datasize,
-                    (self.accelerator.process_index + 1) * per_device_datasize,
-                )
-                outputs = all_outputs[process_slice]
-
-            else:
-                with self.multi_turn_completion_length_context():
-                    outputs = self._infer_single_or_multi_turn(samples, self.request_config)
-
-            if self.vllm_mode == 'colocate' and args.sleep_level > 0:
-                self.engine.engine.reset_prefix_cache()
-                self.engine.engine.sleep(level=args.sleep_level)
-                aggressive_empty_cache()
-                set_expandable_segments(True)
+                else:
+                    with self.multi_turn_completion_length_context():
+                        outputs = self._infer_single_or_multi_turn(samples, self.request_config)
+            except BaseException:
+                rollout_failed = True
+                raise
+            finally:
+                # vLLM must release its memory before offload_context reloads the trainer model.
+                # Keep this cleanup on the exception path as well to avoid masking rollout failures with an OOM.
+                if self.vllm_mode == 'colocate' and args.sleep_level > 0:
+                    sleep_vllm_engine(self.engine.engine, args.sleep_level, suppress_errors=rollout_failed)
         return outputs
 
     def _preprocess_inputs(self, samples: List[OnPolicySample]) -> List[OnPolicySample]:
@@ -1249,7 +1425,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 self.dynamic_num_samples = True
                 logger.warning(
                     'Detected a multi-turn scheduler that splits one trajectory into multiple training samples '
-                    'This code path is scheduled for removal in swift 4.4 — please migrate '
+                    'This code path is scheduled for removal in future swift — please migrate '
                     'to a single-trajectory scheduler (e.g. return one sample per request from `run`).')
                 if self.dynamic_sample:
                     logger.warning('Mismatch between returned samples and requests detected.')
@@ -1307,13 +1483,14 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         use_tqdm: Optional[bool] = False,
     ) -> List[RolloutOutput]:
         """Perform inference using configured engine"""
-        with profiling_context(self, 'generate'), self._disable_sp_context():
+        with profiling_context(self, 'generate'):
             if self.vllm_mode == 'server':
                 res = self.vllm_client.infer([asdict(req) for req in infer_requests],
                                              asdict(request_config),
                                              use_tqdm=use_tqdm)
             else:
-                res = self.engine.infer(infer_requests, request_config, use_tqdm=use_tqdm)
+                with self._disable_sp_context():
+                    res = self.engine.infer(infer_requests, request_config, use_tqdm=use_tqdm)
             if all(isinstance(r, RolloutOutput) for r in res):
                 return res
             else:
@@ -1372,22 +1549,37 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         return results
 
     @torch.no_grad()
-    def offload_model(self, model):
+    def offload_model(self, model) -> bool:
+        """Offload model tensors to CPU and report whether anything moved."""
         # FSDP2: simple .cpu() is sufficient
         if self._is_fsdp2:
-            model.cpu()
-            torch.cuda.empty_cache()
-            return
+            moved = any(param.device.type != 'cpu' for param in model.parameters())
+            if not moved:
+                moved = any(buf is not None and buf.device.type != 'cpu' for buf in model.buffers())
+            if moved:
+                model.cpu()
+                torch.cuda.empty_cache()
+            return moved
 
-        # Default: iterate over parameters
+        # Default: iterate over parameters AND buffers.
+        moved = False
         for param in model.parameters():
             # After DeepSpeed distributed loading: param.data is empty and weights cannot be off-loaded.
             # The real weights are stored in ds_tensor.
             if is_deepspeed_enabled() and hasattr(param, 'ds_tensor'):
-                param.ds_tensor.data = param.ds_tensor.data.to('cpu', non_blocking=True)
+                tensor = param.ds_tensor
             else:
-                param.data = param.data.to(torch.device('cpu'), non_blocking=True)
-        torch.cuda.empty_cache()
+                tensor = param
+            if tensor.device.type != 'cpu':
+                tensor.data = tensor.data.to(torch.device('cpu'), non_blocking=True)
+                moved = True
+        for buf in model.buffers():
+            if buf is not None and buf.device.type != 'cpu':
+                buf.data = buf.data.to(torch.device('cpu'), non_blocking=True)
+                moved = True
+        if moved:
+            torch.cuda.empty_cache()
+        return moved
 
     @torch.no_grad()
     def load_model(self, model):
@@ -1398,13 +1590,36 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             model.to(device)
             return
 
-        # Default: iterate over parameters
+        # Default: iterate over parameters AND buffers
         for param in model.parameters():
             # Reverse logic of off-loading: move weights back to target device
             if is_deepspeed_enabled() and hasattr(param, 'ds_tensor'):
                 param.ds_tensor.data = param.ds_tensor.data.to(device, non_blocking=True)
             else:
                 param.data = param.data.to(device, non_blocking=True)
+        for buf in model.buffers():
+            if buf is not None and buf.device.type == 'cpu':
+                buf.data = buf.data.to(device, non_blocking=True)
+
+    @contextmanager
+    def _export_device_context(self):
+        # The export reads live parameter views and merges LoRA on the base layer's own device, so it
+        # needs the model on the card; hand it back to CPU before the sampler's KV cache wakes.
+        model = self.accelerator.unwrap_model(self.model)
+        offloaded = False
+        if self.enable_offload and self.args.offload_model:
+            for param in model.parameters():
+                tensor = param.ds_tensor if is_deepspeed_enabled() and hasattr(param, 'ds_tensor') else param
+                if tensor.device.type == 'cpu':
+                    offloaded = True
+                    break
+        if offloaded:
+            self.load_model(model)
+        try:
+            yield
+        finally:
+            if offloaded:
+                self.offload_model(model)
 
     @torch.no_grad()
     def offload_optimizer(self):
@@ -1499,7 +1714,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             tokenizer = getattr(self, 'processing_class', None)
             if isinstance(args.multi_turn_scheduler, str):
                 assert args.multi_turn_scheduler in multi_turns
-                scheduler_kwargs = {'max_turns': args.max_turns, 'tokenizer': tokenizer}
+                scheduler_kwargs = {'max_turns': args.max_turns, 'tokenizer': tokenizer, 'template': self.template}
                 gym_env = getattr(args, 'gym_env', None)
                 if gym_env is not None:
                     scheduler_kwargs['gym_env'] = gym_env
@@ -1578,21 +1793,29 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 logger.error('Inference task failed: %s', str(e))
                 raise
 
-        future: Future = self.executor.submit(infer_task)
-
         def done(future):
             try:
-                result = future.result()
-                current_queue.put(DataCache(result))
-            except Exception as e:
-                logger.error('Error in async_generate_rollout callback: %s', str(e))
+                data_cache = DataCache(results=future.result())
+            except BaseException as e:
+                data_cache = DataCache(error=e)
+            current_queue.put(data_cache)
 
+        try:
+            future: Future = self.executor.submit(infer_task)
+        except BaseException as e:
+            # Submission failures must obey the same protocol on every rank.
+            future = Future()
+            future.set_exception(e)
+        # Keep the latest Future for each mode, including its exception, until replaced.
+        self._async_futures[current_queue] = future
         future.add_done_callback(done)
+        return future
 
     def _prepare_async_generate(self):
         """Initialize async generation queues and callback"""
         self.train_queue = Queue()
         self.eval_queue = Queue()
+        self._async_futures = {}
         args = self.args
 
         if args.async_generate:
@@ -1606,9 +1829,25 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         else:
             return self.train_queue
 
-    def _wait_queue(self):
-        """Wait for queue to have items"""
-        while self._queue.empty():
+    def _wait_queue(self, current_queue=None):
+        """Wait for results on every rank, propagating failures before further collectives."""
+        if current_queue is None:
+            current_queue = self._queue
+        while True:
+            # Peek without consuming: weight updates and train/eval transitions also wait here.
+            with current_queue.mutex:
+                data_cache = current_queue.queue[0] if current_queue.queue else None
+            error = data_cache.error if data_cache is not None else None
+            error_message = f'{type(error).__name__}: {error}' if error is not None else None
+            # Exchange only serializable status; the original exception stays on its owning rank.
+            statuses = gather_object([(data_cache is not None, error_message)])
+            for rank, (_, message) in enumerate(statuses):
+                if message is not None:
+                    if error is not None:
+                        raise error
+                    raise RuntimeError(f'Async rollout failed on rank {rank}: {message}')
+            if all(ready for ready, _ in statuses):
+                return
             time.sleep(0.01)
 
     def _sort_by_request_id(self, all_outputs: List[RolloutOutput]) -> List[RolloutOutput]:
@@ -1623,6 +1862,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         inputs = next(iter(dataloader))
         if self.template.truncation_strategy == 'raise':
             inputs = self.resample_encode_failed_inputs(inputs)
+        inputs = self.to_samples(inputs)
         inputs = self._preprocess_inputs(inputs)
         all_inputs = gather_object(inputs)
         if self.state.global_step != self._last_loaded_step:

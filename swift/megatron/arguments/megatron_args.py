@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, fields
 from mcore_bridge.model import get_mcore_model_type, get_model_meta
 from megatron.core import mpu
 from megatron.core.transformer.enums import AttnBackend
-from packaging import version
 from transformers.utils import is_torch_npu_available
 from transformers.utils.versions import require_version
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
@@ -17,7 +16,6 @@ from swift.megatron.utils import initialize_megatron
 from swift.model import get_model_info_meta
 from swift.utils import get_dist_setting, get_logger, json_parse_to_dict
 
-mcore_016 = version.parse(megatron.core.__version__) >= version.parse('0.16.0rc0')
 logger = get_logger()
 
 
@@ -149,11 +147,11 @@ class RLHFMegatronArgumentsMixin:
 
     # Dr. GRPO, https://arxiv.org/abs/2503.20783
     # GDPO: normalize each reward function separately
-    scale_rewards: Literal['none', 'group', 'batch', 'gdpo'] = 'group'
+    scale_rewards: Optional[Literal['none', 'group', 'batch', 'gdpo']] = None
 
     # RLOO / REINFORCE++
     advantage_estimator: Literal['grpo', 'rloo', 'reinforce_plus_plus'] = 'grpo'
-    kl_in_reward: bool = False
+    kl_in_reward: Optional[bool] = None
 
     wandb_log_unique_prompts: Optional[bool] = None
     log_completions: bool = False
@@ -423,6 +421,26 @@ class RLHFMegatronArgumentsMixin:
                 f"[REAL] scale_rewards='{self.scale_rewards}' is ignored. "
                 "It will be forced to 'none' because 'loss_type = real' does not support reward normalization.")
 
+        # `kl_in_reward` / `scale_rewards` default to the value tied to `advantage_estimator`.
+        # Mirrors `RLHFArguments._init_grpo` and the Megatron command-line documentation.
+        if self.kl_in_reward is None:
+            if self.advantage_estimator == 'grpo':
+                self.kl_in_reward = False
+            elif self.advantage_estimator in ['rloo', 'reinforce_plus_plus']:
+                self.kl_in_reward = True
+            else:
+                raise ValueError(f'Invalid advantage_estimator: {self.advantage_estimator}')
+
+        if self.scale_rewards is None:
+            if self.advantage_estimator == 'grpo':
+                self.scale_rewards = 'group'
+            elif self.advantage_estimator == 'rloo':
+                self.scale_rewards = 'none'
+            elif self.advantage_estimator == 'reinforce_plus_plus':
+                self.scale_rewards = 'batch'
+            else:
+                raise ValueError(f'Invalid advantage_estimator: {self.advantage_estimator}')
+
         if self.beta is None:
             self.beta = 0.04  # https://arxiv.org/abs/2402.03300
         if self.async_generate:
@@ -463,7 +481,7 @@ class MegatronTunerMixin:
 
     # lora
     lora_rank: int = 8
-    lora_alpha: int = 32
+    lora_alpha: float = 32.0
     lora_dropout: float = 0.05
     lora_bias: Literal['none', 'all'] = 'none'
     lora_dtype: Literal['float16', 'bfloat16', 'float32', None] = None
@@ -474,6 +492,21 @@ class MegatronTunerMixin:
             raise ValueError('`freeze_parameters_ratio` is not supported when `pipeline_model_parallel_size` > 1')
         if self.target_regex:
             self.target_modules = self.target_regex
+
+
+def _normalize_mtp_num_layers(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value == 'auto':
+            return 'auto'
+        try:
+            value = int(value)
+        except ValueError:
+            raise ValueError("`mtp_num_layers` must be an integer or 'auto'.")
+    else:
+        value = int(value)
+    return value
 
 
 @dataclass
@@ -515,8 +548,9 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
     train_dataloader_shuffle: bool = True
     dataloader_num_workers: int = 4
     dataloader_pin_memory: bool = True
-    dataloader_persistent_workers: bool = False
+    dataloader_persistent_workers: bool = True
     dataloader_prefetch_factor: int = 2
+    dataloader_multiprocessing_context: Optional[Literal['fork', 'spawn', 'forkserver']] = None
     data_sharding: bool = False
     group_by_length: bool = False
     te_rng_tracker: bool = False
@@ -557,6 +591,10 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
     muon_tp_mode: Literal['blockwise', 'duplicated', 'distributed'] = 'blockwise'
     muon_extra_scale_factor: float = 1.
     muon_scalar_optimizer: str = 'adam'
+    # Muon orthogonalizes its updates, so the matrices it manages usually want a larger learning rate than
+    # the scalar optimizer handling the remaining parameters. Both default to `lr`/`min_lr`.
+    muon_lr: Optional[float] = None
+    muon_min_lr: Optional[float] = None
 
     # checkpoint
     output_dir: Optional[str] = None
@@ -585,6 +623,11 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
     ddp_timeout: int = 18000000
     ddp_backend: Literal['nccl', 'gloo'] = 'nccl'
     use_distributed_optimizer: bool = True
+    # megatron-fsdp
+    use_megatron_fsdp: bool = False
+    strict_fsdp_dtensor_load: bool = True
+    data_parallel_sharding_strategy: Literal['no_shard', 'optim', 'optim_grads',
+                                             'optim_grads_params'] = 'optim_grads_params'
     tensor_model_parallel_size: int = 1
     pipeline_model_parallel_size: int = 1
     decoder_first_pipeline_num_layers: Optional[int] = None
@@ -597,6 +640,12 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
 
     sequence_parallel: bool = False
     context_parallel_size: int = 1
+    # List[str] first: transformers' HfArgumentParser probes isinstance(None, __args__[1]) on a
+    # 3-way Union and dies on a subscripted generic there; with str second the field parses as
+    # a single str (the broadcast form mcore accepts), same as legacy's Union[str, dict, None] fix.
+    cp_comm_type: Optional[Union[List[str], str]] = None
+    cp_partition_mode: Literal['zigzag', 'contiguous'] = 'zigzag'
+    sequence_packing_scheduler: Optional[Literal['dp_balanced', 'default_dynamic_cp']] = None
     tp_comm_overlap: bool = False
     overlap_grad_reduce: bool = False
     overlap_param_gather: bool = False
@@ -654,21 +703,30 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
     moe_aux_loss_coeff: List[float] = 0.
     moe_z_loss_coeff: Optional[float] = None
     moe_shared_expert_overlap: bool = False
-    moe_layer_recompute: bool = False  # compat mcore 0.12
     moe_expert_capacity_factor: Optional[float] = None
     moe_pad_expert_input_to_capacity: bool = False
     moe_token_drop_policy: Literal['probs', 'position'] = 'probs'
 
+    # engram
+    engram_tokenizer_map: Optional[str] = None
+
     # mtp
-    mtp_num_layers: Optional[int] = None
+    # int, 'auto' (default), or None (disabled).
+    mtp_num_layers: Optional[Union[int, str]] = 'auto'
     mtp_loss_scaling_factor: float = 0.1
     mtp_decoder_input_detach: bool = False
-    mtp_shared_weights: bool = False
+    # None = auto: reuse one physical set when the requested depth exceeds the checkpoint's sets.
+    mtp_shared_weights: Optional[bool] = None
 
-    # mcore-bridge
+    # Full-finetune checkpoints without MTP keys fail loud unless this is set.
+    mtp_allow_random_init: bool = False
+
+    # mcore-bridge / megatron-bridge
+    bridge_backend: Literal['mcore-bridge', 'megatron-bridge'] = 'mcore-bridge'
     model: Optional[str] = None
     model_type: Optional[str] = None
     save_safetensors: bool = True
+    save_missing_weights: bool = False
     adapters: List[str] = field(default_factory=list)
     ref_model: Optional[str] = None
     ref_adapters: List[str] = field(default_factory=list)
@@ -726,7 +784,10 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
             with open(args_path, 'r', encoding='utf-8') as f:
                 old_args = json.load(f)
             keys = list(f.name for f in fields(MegatronTunerMixin))
-            keys += ['mcore_model', 'task_type', 'num_labels']
+            keys += ['mcore_model', 'task_type', 'num_labels', 'bridge_backend']
+            # MTP shape is part of the checkpoint's structure: a run with mtp_num_layers=0 saves no MTP
+            # weights, so re-deriving 'auto' from the HF config makes conversion demand missing keys.
+            keys += ['mtp_num_layers', 'mtp_shared_weights']
             for key in keys:
                 old_value = old_args.get(key)
                 if old_value is not None:
@@ -746,7 +807,11 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 self.lr = 1e-4
         if self.task_type is None:
             self.task_type = 'causal_lm'
-        if self.calculate_per_token_loss is None:
+        if self.rlhf_type == 'gkd':
+            if self.calculate_per_token_loss is False:
+                logger.warning("calculate_per_token_loss=False is incompatible with rlhf_type='gkd'; forcing True.")
+            self.calculate_per_token_loss = True
+        elif self.calculate_per_token_loss is None:
             self.calculate_per_token_loss = (self.task_type == 'causal_lm' and self.rlhf_type is None)
 
     def _init_mixed_precision(self):
@@ -758,18 +823,55 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
 
     def _check_mcore_bridge(self):
         if self.language_model_only:
-            require_version('mcore-bridge>=1.4.3', 'Please install "mcore-bridge>=1.4.3" to use language_model_only.')
             if self.tuner_type == 'lora_llm':
                 raise ValueError('`tuner_type="lora_llm"` is not supported when `language_model_only=True`. '
                                  'Please use `tuner_type="lora"` instead.')
 
+    def _check_bridge_backend(self):
+        """Validate bridge_backend and associated constraints."""
+        if self.bridge_backend == 'megatron-bridge':
+            try:
+                import megatron.bridge
+            except ImportError:
+                raise ImportError('bridge_backend="megatron-bridge" requires the `megatron-bridge` package. '
+                                  'Install it via `pip install megatron-bridge` or use bridge_backend="mcore-bridge".')
+            if self.tuner_type != 'full':
+                raise ValueError('LoRA training is not yet supported with bridge_backend="megatron-bridge". '
+                                 'Please use bridge_backend="mcore-bridge" for LoRA, or set tuner_type="full".')
+        else:
+            require_version('mcore-bridge>=1.5.0', 'Please install mcore-bridge via `pip install mcore-bridge -U`')
+            from swift.megatron.init import _patch_mcore_bridge
+            _patch_mcore_bridge()
+            self._check_mcore_bridge()
+
+    def _check_recompute(self):
+        """Reject the LoRA + selective-recomputation combination for deepseek_v41."""
+        # For deepseek_v41 selective recomputation drives the per-module
+        # CheckpointWithoutOutput path, which discards a submodule output and registers a
+        # recompute backward hook on a downstream tensor (e.g. the attention output). LoRA
+        # inserts adapter autograd nodes that reorder the backward pass so the checkpoint's
+        # own backward frees its saved inputs before that hook fires; recomputation then
+        # crashes reading the freed ctx.saved_tensors. Full-parameter tuning keeps the
+        # expected ordering, so selective is only safe there.
+        if (self.model_type == 'deepseek_v41' and self.tuner_type in ('lora', 'lora_llm')
+                and self.recompute_granularity == 'selective'):
+            raise ValueError('recompute_granularity="selective" is not supported with LoRA for deepseek_v41: '
+                             'the recompute backward hook crashes on the freed activation graph. Use '
+                             '--recompute_granularity full (recommended, largest memory saving) or none, or '
+                             'switch to tuner_type="full" to keep selective recomputation.')
+
     def __post_init__(self):
+        self.mtp_num_layers = _normalize_mtp_num_layers(self.mtp_num_layers)
         if self.tuner_type != 'full':
             require_version('peft>=0.15', 'Please install peft>=0.15 to use LoRA in Megatron-SWIFT.')
         RLHFMegatronArgumentsMixin.__post_init__(self)
         MegatronTunerMixin.__post_init__(self)
         os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')
-        self._check_mcore_bridge()
+        self._check_bridge_backend()
+        if self.bridge_backend == 'megatron-bridge' and self.mtp_num_layers == 'auto':
+            logger.warning("`mtp_num_layers='auto'` is not supported with bridge_backend='megatron-bridge'; "
+                           'MTP is disabled.')
+            self.mtp_num_layers = None
         if self.recompute_granularity == 'none':
             self.recompute_granularity = None
         if self.recompute_granularity == 'selective' and self.recompute_method is not None:
@@ -790,12 +892,24 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
         self.model_type = self.model_info.model_type
         self.model_dir = self.model_info.model_dir
         self.is_multimodal = self.model_meta.is_multimodal
-        self.megatron_model_meta = get_model_meta(self._get_mcore_model_type(self.model_meta))
-        if self.megatron_model_meta is None:
-            raise ValueError(f'Model: {self.model} is not supported.')
+        self._check_recompute()
+        if self.bridge_backend == 'megatron-bridge':
+            self.megatron_model_meta = None
+            if self.is_multimodal:
+                raise ValueError('Multimodal training is not yet supported with bridge_backend="megatron-bridge". '
+                                 'Please use bridge_backend="mcore-bridge" for multimodal models.')
+            if self.task_type not in (None, 'causal_lm'):
+                raise ValueError(f'task_type={self.task_type!r} is not yet supported with '
+                                 f'bridge_backend="megatron-bridge".')
+        else:
+            self.megatron_model_meta = get_model_meta(self._get_mcore_model_type(self.model_meta))
+            if self.megatron_model_meta is None:
+                raise ValueError(f'Model: {self.model} is not supported.')
         self._init_teacher_model()
-        if self.apply_wd_to_qk_layernorm and self.model_type not in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe'}:
-            raise ValueError('apply_wd_to_qk_layernorm is only supported for qwen3_next, qwen3_5 and qwen3_5_moe')
+        if self.apply_wd_to_qk_layernorm and self.model_type not in {
+                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'
+        }:
+            raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {self.model_type} ')
         if self.pipeline_model_parallel_size == 1 and (self.decoder_first_pipeline_num_layers is not None
                                                        or self.decoder_last_pipeline_num_layers is not None):
             raise ValueError('pipeline_model_parallel_size must be greater than 1 if you want to set '
@@ -820,7 +934,8 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 logger.warning('apex is not installed, so gradient accumulation fusion is disabled.')
                 self.gradient_accumulation_fusion = False
         self.callbacks += ['print', 'default_flow']
-        self.callbacks += self.report_to
+        # `report_to none` disables reporters (as in the HF trainer); it is not a callback name.
+        self.callbacks += [r for r in self.report_to if r and r != 'none']
         if self.save_total_limit is not None:
             if self.async_save:
                 raise ValueError('async_save is not supported with save_total_limit.')
@@ -864,8 +979,29 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
             raise ValueError('Tensor parallel communication/GEMM overlap can happen only when '
                              'sequence parallelism is enabled')
 
+        self._check_megatron_fsdp()
         self._init_distributed()
         self._check_muon()
+
+    def _check_megatron_fsdp(self):
+        if not self.use_megatron_fsdp:
+            return
+        if is_torch_npu_available() and self.virtual_pipeline_model_parallel_size is not None:
+            raise ValueError('NPU Megatron-FSDP does not support virtual pipeline parallelism yet. '
+                             'Its DCP preprocessing currently handles one model chunk per pipeline rank; '
+                             'set virtual_pipeline_model_parallel_size=None and use ordinary PP instead.')
+        # Megatron-FSDP is only compatible with the distributed optimizer.
+        if not self.use_distributed_optimizer:
+            logger.info('Megatron-FSDP is only compatible with use_distributed_optimizer=True; setting it to True.')
+            self.use_distributed_optimizer = True
+        # Only sgd/adam are supported by Megatron-FSDP.
+        if self.optimizer not in ('sgd', 'adam'):
+            raise ValueError(f'Megatron-FSDP does not support the "{self.optimizer}" optimizer yet.')
+        # FSDP requires CUDA_DEVICE_MAX_CONNECTIONS > 1 (or unset). SWIFT sets it to '1' by default,
+        # so override it here before distributed initialization.
+        if os.environ.get('CUDA_DEVICE_MAX_CONNECTIONS') == '1':
+            raise ValueError('Megatron-FSDP requires `CUDA_DEVICE_MAX_CONNECTIONS > 1`, '
+                             'for example you can set `CUDA_DEVICE_MAX_CONNECTIONS=32`')
 
     def _init_attention_backend(self):
         if self.attention_backend.startswith('flash_'):
@@ -917,9 +1053,6 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
     def _check_muon(self):
         # Code borrowed from NVIDIA/Megatron-LM
         if 'muon' in self.optimizer:
-            if not mcore_016:
-                raise ValueError('Muon optimizer requires "megatron-core>=0.16".')
-
             if self.optimizer == 'muon':
                 assert not self.overlap_grad_reduce, (
                     'Muon optimizer does not support overlap grad reduce. Use dist_muon instead.')
@@ -927,8 +1060,20 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                     'Muon optimizer does not support overlap param gather. Use dist_muon instead.')
             # Muon optimizer does not support distributed optimizer for now.
             self.use_distributed_optimizer = False
-            # compat mcore 0.17
+            # mcore 0.18 renamed the field to `muon_nesterov`; swift keeps the
+            # historical `--muon_use_nesterov` CLI name and forwards it here.
             self.muon_nesterov = self.muon_use_nesterov
+
+            # `vit_lr`/`aligner_lr` replace mcore's `_get_param_groups`. Where Muon splits the parameters
+            # through `config_overrides`, that replacement drops the split and every parameter, biases
+            # included, ends up in Muon; failing here beats training that silently.
+            incompatible_args = [name for name in ['vit_lr', 'aligner_lr'] if getattr(self, name) is not None]
+            if incompatible_args:
+                raise ValueError(f'Muon optimizer does not support: {", ".join(incompatible_args)} with '
+                                 f'megatron-core {megatron.core.__version__}. '
+                                 'Use `--muon_lr` to give the Muon-managed matrices their own learning rate.')
+        elif self.muon_lr is not None or self.muon_min_lr is not None:
+            raise ValueError('`muon_lr`/`muon_min_lr` require `--optimizer muon` or `--optimizer dist_muon`.')
 
     def _init_teacher_model(self):
         if self.teacher_model is None:
@@ -937,9 +1082,12 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
             self.teacher_model, model_type=self.teacher_model_type, use_hf=self.use_hf, hub_token=self.hub_token)
         self.teacher_model_type = self.teacher_model_info.model_type
         self.teacher_model_dir = self.teacher_model_info.model_dir
-        self.teacher_megatron_model_meta = get_model_meta(self._get_mcore_model_type(self.teacher_model_meta))
-        if self.teacher_megatron_model_meta is None:
-            raise ValueError(f'Model: {self.teacher_model} is not supported.')
+        if self.bridge_backend == 'megatron-bridge':
+            self.teacher_megatron_model_meta = None
+        else:
+            self.teacher_megatron_model_meta = get_model_meta(self._get_mcore_model_type(self.teacher_model_meta))
+            if self.teacher_megatron_model_meta is None:
+                raise ValueError(f'Model: {self.teacher_model} is not supported.')
 
     def _init_vpp_size(self):
         if self.pipeline_model_parallel_layout is not None:
@@ -1022,6 +1170,8 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
             self.eval_iters = 0
 
     def _init_multimodal_full(self):
+        if not self.is_multimodal:
+            return
         visual_cls = self.megatron_model_meta.visual_cls
         if self.tuner_type == 'full' and self.is_multimodal and visual_cls is not None and not self.language_model_only:
             vision_tower = [f'visual.{vit}' for vit in getattr(visual_cls, '_vision_tower', [])]

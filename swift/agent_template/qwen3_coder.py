@@ -31,6 +31,8 @@ TOOL_DESC_SUFFIX = (
 
 
 class Qwen3CoderAgentTemplate(HermesAgentTemplate):
+    # Separator inserted between consecutive <tool_call> blocks.
+    tool_call_separator = '\n'
 
     @staticmethod
     def _find_function_call(single_content: str) -> Optional[Function]:
@@ -47,15 +49,16 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
         func_name = func_name_match.group(1).strip()
         parameters = {}
 
-        # Use regular expressions to match parameters
-        # Match any content of <parameter=name>content</parameter>
-        param_pattern = r'<parameter=([^>]+)>\s*(.*?)\s*</parameter>'
-        param_matches = re.findall(param_pattern, single_content, re.DOTALL)
-
-        for param_name, param_value in param_matches:
-            # Clear the parameter values and remove any possible additional whitespace
-            clean_value = param_value.strip()
-            parameters[param_name.strip()] = clean_value
+        param_pattern = r'<parameter=([^>]+)>(.*?)</parameter>'
+        for param_name, value in re.findall(param_pattern, single_content, re.DOTALL):
+            # Remove only the two newlines added by _format_tool_calls, preserving code indentation.
+            if len(value) >= 2 and value.startswith('\n') and value.endswith('\n'):
+                value = value[1:-1]
+            elif len(value) >= 4 and value.startswith('\r\n') and value.endswith('\r\n'):
+                value = value[2:-2]
+            else:
+                value = value.strip()
+            parameters[param_name.strip()] = value
 
         return Function(name=func_name, arguments=json.dumps(parameters, ensure_ascii=False))
 
@@ -141,8 +144,8 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
                 for args_name, args_value in tool_call['arguments'].items():
                     result_parts.append(f'<parameter={args_name}>\n')
                     # Handle different types of parameter values
-                    if isinstance(args_value, (dict, list)):
-                        # For dictionaries or lists, use json formatting
+                    if isinstance(args_value, (dict, list, bool)) or args_value is None:
+                        # JSON containers and literals must preserve JSON spelling.
                         args_value = json.dumps(args_value, ensure_ascii=False)
                     else:
                         # For other types, convert to strings
@@ -152,7 +155,7 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
             result_parts.append('</function>\n</tool_call>')
             # ref: https://github.com/QwenLM/Qwen3-Coder/blob/0ae30f55e9d6c47ff763c334f99c135ad68915dd/qwencoder-eval/tool_calling_eval/berkeley-function-call-leaderboard/bfcl_eval/model_handler/local_inference/qwen_fc.py#L21  # noqa
             if idx != len(tool_call_messages) - 1:
-                result_parts.append('\n')
+                result_parts.append(self.tool_call_separator)
         return ''.join(result_parts)
 
     def _get_tool_responses(self, tool_messages):
@@ -161,6 +164,18 @@ class Qwen3CoderAgentTemplate(HermesAgentTemplate):
             tool_content = tool_message['content']
             res_tool.append(f'<tool_response>\n{tool_content}\n</tool_response>\n')
         return ''.join(res_tool)
+
+    def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
+        """Trim preceding assistant content and separate it from the first tool call."""
+        if not pre_message or pre_message.get('role') != 'assistant':
+            return tool_content
+        content = pre_message.get('content', '')
+        if not isinstance(content, str):
+            return tool_content
+        # Qwen3-Coder's jinja uses content|trim before '\n\n<tool_call>'. Normalize
+        # the message before Template merges it with the formatted tool calls.
+        pre_message['content'] = content.strip()
+        return ('\n\n' if pre_message['content'] else '') + tool_content
 
 
 class Qwen3_5AgentTemplate(Qwen3CoderAgentTemplate):

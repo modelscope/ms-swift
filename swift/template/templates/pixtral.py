@@ -13,6 +13,23 @@ class PixtralTemplate(Template):
     image_placeholder = ['[IMG]']
     placeholder_tokens = ['[IMG]']
 
+    def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
+        # rendered inside the last `[INST]` turn by `_preprocess_inputs`
+        return None
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if not self.use_chat_template or self.template_backend != 'swift':
+            return  # raw text and the official renderer keep `inputs.system` untouched
+        # the jinja puts the system prompt in the last `[INST]`, only when the last turn is user
+        system = inputs.system if inputs.system is not None else self.template_meta.default_system
+        if not system:
+            return
+        inputs.system = None
+        last = next((m for m in reversed(inputs.messages) if m.get('content') is not None), None)
+        if last is not None and last['role'] == 'user' and isinstance(last['content'], str):
+            last['content'] = f'{system}\n\n{last["content"]}'
+
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
         processor = self.processor
@@ -59,7 +76,9 @@ class PixtralTemplate(Template):
 register_template(
     TemplateMeta(
         MLLMTemplateType.pixtral,
-        prefix=['<s>{{SYSTEM}}'],
+        prefix=['<s>'],
+        # empty: the system prompt is rendered inside the last `[INST]` turn
+        system_prefix=[],
         prompt=['[INST]{{QUERY}}[/INST]'],
         chat_sep=['</s>'],
         suffix=['</s>'],

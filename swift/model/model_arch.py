@@ -5,6 +5,7 @@ from packaging import version
 from typing import List, Optional, Union
 
 transformers_ge_4_52 = version.parse(transformers.__version__) >= version.parse('4.52')
+transformers_ge_5_23 = version.parse(transformers.__version__) >= version.parse('5.23')
 
 
 class LLMModelArch:
@@ -25,6 +26,9 @@ class LLMModelArch:
 
 
 class MLLMModelArch:
+    lfm3_vl = 'lfm3_vl'
+    inkling2_loop = 'inkling2_loop'
+    moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
     qwen2_vl = 'qwen2_vl'
@@ -34,6 +38,9 @@ class MLLMModelArch:
     qwen3_omni = 'qwen3_omni'
     qwen3_asr = 'qwen3_asr'
     qwen3_tts = 'qwen3_tts'
+    qwen3_5 = 'qwen3_5'
+    wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
 
     cogvlm = 'cogvlm'
     chatglm4v = 'chatglm4v'
@@ -63,7 +70,8 @@ class MLLMModelArch:
     deepseek_janus = 'deepseek_janus'
     deepseek_ocr = 'deepseek_ocr'
     deepseek_ocr2 = 'deepseek_ocr2'
-    unlimited_ocr = 'unlimited-ocr'
+    deepseek_v41 = 'deepseek_v41'
+    unlimited_ocr = 'unlimited_ocr'
     kimi_k25 = 'kimi_k25'
 
     mplug_owl2 = 'mplug_owl2'
@@ -95,8 +103,14 @@ class MLLMModelArch:
     step_audio2_mini = 'step_audio2_mini'
     hunyuan_vl = 'hunyuan_vl'
     step3_vl = 'step3_vl'
+    mimo_v2 = 'mimo_v2'
     paddleocr_vl = 'paddleocr_vl'
     minimax_m3_vl = 'minimax_m3_vl'
+    muse_glimmer = 'muse_glimmer'
+    monkeyocrv2 = 'monkeyocrv2'
+
+    nemotron_h_omni = 'nemotron_h_omni'
+    nemo_speechlm = 'nemo_speechlm'
 
 
 class ModelArch(LLMModelArch, MLLMModelArch):
@@ -163,6 +177,15 @@ def register_model_arch(model_arch: ModelKeys, *, exist_ok: bool = False) -> Non
 
     MODEL_ARCH_MAPPING[arch_name] = model_arch
 
+
+register_model_arch(
+    MultiModelKeys(
+        ModelArch.inkling2_loop,
+        language_model=['model.language_model', 'lm_head'],
+        vision_tower='model.vision_tower',
+        aligner='model.vision_tower.merger',
+        lm_head='lm_head',
+    ))
 
 register_model_arch(
     ModelKeys(
@@ -479,9 +502,9 @@ register_model_arch(
 register_model_arch(
     MultiModelKeys(
         MLLMModelArch.unlimited_ocr,
-        language_model=['model.model.embed_tokens', 'model.model.layers', 'model.model.norm', 'model.lm_head'],
-        vision_tower=['model.model.vision_model', 'model.model.sam_model'],
-        aligner=['model.model.projector'],
+        language_model=['model.embed_tokens', 'model.layers', 'model.norm', 'lm_head'],
+        vision_tower=['model.vision_model', 'model.sam_model'],
+        aligner=['model.projector'],
     ))
 
 register_model_arch(
@@ -490,6 +513,14 @@ register_model_arch(
         language_model='language',
         vision_tower='vision',
         aligner='projector',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.deepseek_v41,
+        language_model='model',
+        vision_tower='vision',
+        aligner='aligner',
     ))
 
 register_model_arch(
@@ -579,6 +610,7 @@ if transformers_ge_4_52:
             language_model=['model.language_model', 'lm_head'],
             aligner='model.visual.merger',
             vision_tower='model.visual',
+            mlp='model.language_model.layers.{}.mlp',
         ))
 else:
     register_model_arch(
@@ -587,7 +619,42 @@ else:
             language_model=['model', 'lm_head'],
             aligner='visual.merger',
             vision_tower='visual',
+            mlp='model.layers.{}.mlp',
         ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.nemotron_h_omni,
+        language_model='language_model',
+        aligner='vision_projector',
+        vision_tower='vision_model',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.nemo_speechlm,
+        language_model=['model.language_model', 'lm_head'],
+        vision_tower='model.audio_tower',
+        aligner='model.multi_modal_projector',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.moss_vl,
+        language_model=['model.language_model', 'lm_head'],
+        aligner=['model.visual.merger', 'model.separator_token'],
+        vision_tower='model.visual',
+        mlp='model.language_model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.lfm3_vl,
+        language_model=['model.language_model', 'lm_head'],
+        aligner='model.multi_modal_projector',
+        vision_tower='model.vision_tower',
+        mlp='model.language_model.layers.{}.mlp',
+    ))
 
 register_model_arch(
     MultiModelKeys(
@@ -595,28 +662,39 @@ register_model_arch(
         language_model=['model.language_model', 'lm_head'],
         aligner=['model.visual.merger', 'model.visual.deepstack_merger_list'],
         vision_tower='model.visual',
+        mlp='model.language_model.layers.{}.mlp',
     ))
 
 register_model_arch(
     MultiModelKeys(
-        MLLMModelArch.qwen2_5_omni,
-        language_model=['thinker.model', 'thinker.lm_head'],
-        vision_tower=['thinker.audio_tower', 'thinker.visual'],
-        aligner=['thinker.audio_tower.proj', 'thinker.visual.merger'],
-        generator=['talker', 'token2wav'],
+        MLLMModelArch.muse_glimmer,
+        language_model=['model.language_model', 'lm_head'],
+        # Two-stage aligner: vision_adapter (fc1/fc2) then vision_projection to the text hidden size.
+        aligner=['model.vision_adapter', 'model.vision_projection'],
+        vision_tower='model.vision_tower',
+        mlp='model.language_model.layers.{}.mlp',
     ))
 
-register_model_arch(
-    MultiModelKeys(
-        MLLMModelArch.qwen3_omni,
-        language_model=['thinker.model', 'thinker.lm_head'],
-        vision_tower=['thinker.audio_tower', 'thinker.visual'],
-        aligner=[
-            'thinker.audio_tower.proj1', 'thinker.audio_tower.proj2', 'thinker.visual.merger',
-            'thinker.visual.merger_list'
-        ],
-        generator=['talker', 'code2wav'],
-    ))
+# transformers>=5.23 nests Omni towers under the thinker model; keep the version difference in one place.
+_omni_prefix = 'thinker.model' if transformers_ge_5_23 else 'thinker'
+_omni_language_model = f'{_omni_prefix}.language_model' if transformers_ge_5_23 else 'thinker.model'
+
+
+def _register_omni_arch(arch, aligner, generator):
+    register_model_arch(
+        MultiModelKeys(
+            arch,
+            language_model=[_omni_language_model, 'thinker.lm_head'],
+            vision_tower=[f'{_omni_prefix}.audio_tower', f'{_omni_prefix}.visual'],
+            aligner=[f'{_omni_prefix}.{name}' for name in aligner],
+            generator=generator,
+        ))
+
+
+_register_omni_arch(MLLMModelArch.qwen2_5_omni, ['audio_tower.proj', 'visual.merger'], ['talker', 'token2wav'])
+_register_omni_arch(MLLMModelArch.qwen3_omni,
+                    ['audio_tower.proj1', 'audio_tower.proj2', 'visual.merger', 'visual.merger_list'],
+                    ['talker', 'code2wav'])
 
 register_model_arch(
     MultiModelKeys(
@@ -810,9 +888,10 @@ register_model_arch(
 register_model_arch(
     MultiModelKeys(
         MLLMModelArch.hunyuan_vl,
-        language_model='model',
-        aligner='vit.perceive',
-        vision_tower='vit',
+        # The native HunYuanVL arch nests both towers under ``model``; the vision tower's pooled
+        # output is scattered into the embeddings, so there is no separate aligner module.
+        language_model='model.language_model',
+        vision_tower='model.vision_tower',
     ))
 
 register_model_arch(
@@ -837,6 +916,52 @@ register_model_arch(
         language_model=['model.language_model', 'lm_head'],
         aligner='model.multi_modal_projector',
         vision_tower='model.vision_tower',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.mimo_v2,
+        language_model=['model', 'lm_head'],
+        aligner='visual.merger',
+        vision_tower=['visual', 'audio_encoder'],
+        mlp='model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.qwen3_5,
+        language_model=['model.language_model', 'lm_head'],
+        aligner='model.visual.merger',
+        vision_tower='model.visual',
+        mlp='model.language_model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.wemm_embedding,
+        language_model=['model.language_model', 'lm_head'],
+        aligner='model.visual.merger',
+        vision_tower='model.visual',
+        mlp='model.language_model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.wemm_video,
+        language_model=['model.language_model', 'lm_head'],
+        # The Q-Former/projection are the audio aligner; the Whisper encoder rides in the tower
+        # so `freeze_vit` / `vit_lr` cover both media encoders.
+        aligner=['model.visual.merger', 'model.audio.audio_proj'],
+        vision_tower=['model.visual', 'model.audio'],
+        mlp='model.language_model.layers.{}.mlp',
+    ))
+
+register_model_arch(
+    MultiModelKeys(
+        MLLMModelArch.monkeyocrv2,
+        language_model=[],
+        aligner=[],
+        vision_tower=['', 'head'],
     ))
 
 

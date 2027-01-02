@@ -7,6 +7,7 @@ import shutil
 import torch
 import torch.nn.functional as F
 import transformers
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from packaging import version
@@ -15,16 +16,19 @@ from torch import nn
 from transformers.integrations import is_deepspeed_zero3_enabled
 from typing import Any, Dict, List, Literal, Optional
 
-from swift.utils import get_env_args, get_packed_seq_params, is_deepspeed_enabled, to_float_dtype
+from swift.utils import (get_env_args, get_logger, get_nested_submodule, get_packed_seq_params, is_deepspeed_enabled,
+                         to_float_dtype)
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..register import register_template
 from ..template_inputs import StdTemplateInputs
 from ..template_meta import TemplateMeta
-from ..utils import Context, Word, findall
+from ..utils import Context, Word, findall, get_last_user_round
 from ..vision_utils import load_audio, load_batch, load_video_ovis2, load_video_ovis2_5
 from .llama import Llama3TemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
+
+logger = get_logger()
 
 
 @dataclass
@@ -53,7 +57,8 @@ register_template(Qwen2_5TemplateMeta(LLMTemplateType.qwen2_5))
 register_template(QwenTemplateMeta(LLMTemplateType.qwq_preview, default_system=qwq_preview_system))
 
 register_template(
-    QwenTemplateMeta(LLMTemplateType.qwq, default_system=None, is_thinking=True, thinking_prefix='<think>\n'))
+    QwenTemplateMeta(
+        LLMTemplateType.qwq, default_system=None, is_thinking=True, force_thinking=True, thinking_prefix='<think>\n'))
 
 
 @dataclass
@@ -62,7 +67,17 @@ class Qwen3MixedTemplateMeta(QwenTemplateMeta):
     non_thinking_prefix: str = '<think>\n\n</think>\n\n'
 
 
-register_template(Qwen3MixedTemplateMeta(LLMTemplateType.qwen3, is_thinking=True))
+class Qwen3Template(Template):
+
+    def _non_thinking_prefix_start(self, messages):
+        # Only the final assistant gets the empty block; a trailing user disables it.
+        last_assistant = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]['role'] == 'assistant'), -1)
+        return max(get_last_user_round(messages), last_assistant)
+
+
+register_template(
+    Qwen3MixedTemplateMeta(
+        LLMTemplateType.qwen3, template_cls=Qwen3Template, is_thinking=True, default_enable_thinking=True))
 
 QWEN3_GUARD_TEMPLATE = (
     '<|im_start|>user\n'
@@ -89,7 +104,11 @@ register_template(Qwen3MixedTemplateMeta(
 
 register_template(
     QwenTemplateMeta(
-        LLMTemplateType.qwen3_thinking, default_system=None, is_thinking=True, thinking_prefix='<think>\n'))
+        LLMTemplateType.qwen3_thinking,
+        default_system=None,
+        is_thinking=True,
+        force_thinking=True,
+        thinking_prefix='<think>\n'))
 
 register_template(QwenTemplateMeta(LLMTemplateType.qwen3_nothinking, default_system=None))
 
@@ -321,6 +340,12 @@ class Qwen2VLTemplate(Template):
 
     @property
     def requires_mm_token_type_ids(self):
+        if getattr(self.config, 'vision_config', None) is None:
+            # Text-only backbones of a VL model family (e.g. `Qwen3_5TextConfig` /
+            # `Qwen3_5ForCausalLM`, used by `autotrust/JEV-9B`) have no vision tower, no
+            # `get_rope_index` and no `mm_token_type_ids` argument: their `forward` is the plain
+            # text one, so injecting zeros would make the call fail with an unexpected kwarg.
+            return False
         return self.transformers_5_3 and self._requires_mm_token_type_ids
 
     def _get_max_pixels(self, inputs=None):
@@ -358,6 +383,22 @@ class Qwen2VLTemplate(Template):
                     video, video_metadata = video
                     inputs.mm_processor_kwargs.setdefault('video_metadata', []).append(video_metadata)
                     tokens = ['<|video_pad|>']
+                elif isinstance(video, tuple):
+                    # When video_start/video_end clip a window from the source video, the
+                    # frames_indices returned by qwen_vl_utils are absolute indices of the
+                    # source video. vLLM computes per-frame timestamps as frames_indices / fps
+                    # and injects them into the prompt, which would produce absolute timestamps
+                    # (e.g. <161.4 seconds>) instead of window-relative ones. Rebase the
+                    # indices so the injected timestamps start from the clipped window.
+                    video_tensor, video_metadata = video
+                    frames_indices = video_metadata.get('frames_indices') if isinstance(video_metadata,
+                                                                                        Mapping) else None
+                    if frames_indices is not None and len(frames_indices) > 0:
+                        frames_indices = [int(i) for i in frames_indices]
+                        base = frames_indices[0]
+                        if base > 0:
+                            video_metadata = {**video_metadata, 'frames_indices': [i - base for i in frames_indices]}
+                            video = (video_tensor, video_metadata)
                 inputs.mm_processor_kwargs['do_sample_frames'] = False
             if isinstance(video, torch.Tensor):
                 video = video.to(torch.uint8)
@@ -438,13 +479,25 @@ class Qwen2VLTemplate(Template):
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         if not self.is_training:
             return inputs
+        if getattr(model, 'visual', None) is None:
+            # Text-only backbone (see `requires_mm_token_type_ids` above): without a vision tower
+            # there are no visual tokens to splice into the embeddings, so `input_ids` is already
+            # the final model input. Touching `model.visual` here would raise AttributeError.
+            return inputs
         input_ids = inputs['input_ids']
         base_model = self.get_base_model(model)
+        # transformers restructured the VL classes: pre-5.x keeps the text model (carrying embed_tokens)
+        # and the vision tower as sibling top-level attributes (base_model.model / base_model.visual);
+        # 5.x nests both under base_model.model -- a Qwen2_5_VLModel holding .language_model and .visual.
+        # Resolve the text embedding and the vision tower off the SAME branch so the layout difference is
+        # decided once; reading `model.visual` unconditionally (the pre-5.x spelling) AttributeErrors on 5.x.
         if hasattr(base_model.model, 'embed_tokens'):
             inputs_embeds = base_model.model.embed_tokens(input_ids)
+            visual = base_model.visual
         else:
             inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
-        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, model.visual, self.processor, model.config)
+            visual = base_model.model.visual
+        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, visual, self.processor, model.config)
         return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -468,11 +521,18 @@ class Qwen2VLTemplate(Template):
         base_model = self.get_base_model(self._get_model())
         if hasattr(base_model, 'get_rope_index'):
             get_rope_index = base_model.get_rope_index
-        else:
+        elif hasattr(base_model, 'model') and hasattr(base_model.model, 'get_rope_index'):
             get_rope_index = base_model.model.get_rope_index
+        else:
+            # Text-only backbone of the family (e.g. a bare `Qwen3_5TextConfig` / `Qwen3_5ForCausalLM`
+            # checkpoint) has no mrope machinery at all -> fall back to the standard text behavior.
+            return None
         return get_rope_index
 
     def _get_position_ids(self, inputs: Dict[str, Any]):
+        get_rope_index = self._get_get_rope_index()
+        if get_rope_index is None:
+            return {}
         # fix https://github.com/huggingface/transformers/pull/33487
         kwargs = {}
         if self.version == 'v2_5':
@@ -484,7 +544,7 @@ class Qwen2VLTemplate(Template):
         mm_token_type_ids = inputs.get('mm_token_type_ids')
         if mm_token_type_ids is not None:
             kwargs['mm_token_type_ids'] = mm_token_type_ids
-        position_ids, _ = self._get_get_rope_index()(
+        position_ids, _ = get_rope_index(
             input_ids,
             image_grid_thw=inputs.get('image_grid_thw'),
             video_grid_thw=inputs.get('video_grid_thw'),
@@ -634,6 +694,76 @@ class Qwen3_5Template(Qwen3VLTemplate):
         super()._swift_prepare_inputs(inputs)
 
 
+class Qwen3_8Template(Qwen3_5Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn, history and tool-call turns included
+        return -1
+
+    reasoning_effort_instructions = {
+        'xhigh': ('Reasoning effort is set to xhigh. Please think carefully through the task, validate key '
+                  'assumptions, consider plausible alternatives, and prioritize correctness, consistency, '
+                  'and clarity in the final answer.'),
+        'medium':
+        '',
+        'low': ('Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the '
+                'conclusion without unnecessary elaboration.'),
+    }
+    default_reasoning_effort = 'xhigh'
+
+    def _get_reasoning_instructions(self, inputs: Optional[StdTemplateInputs] = None) -> str:
+        # HF injects the instruction whenever thinking is on (its jinja default). Follow swift's
+        # resolved `enable_thinking` so that `--enable_thinking false` (which also emits the
+        # `<think>\n\n</think>` non-thinking prefix) consistently drops the instruction too.
+        if not self._get_enable_thinking(inputs):
+            return ''
+        reasoning_effort = None
+        if inputs is not None:
+            reasoning_effort = inputs.chat_template_kwargs.get('reasoning_effort')
+        if reasoning_effort is None:
+            reasoning_effort = self.chat_template_kwargs.get('reasoning_effort')
+        if reasoning_effort is None:
+            reasoning_effort = self.default_reasoning_effort
+        if reasoning_effort not in self.reasoning_effort_instructions:
+            raise ValueError(f'Unexpected reasoning effort {reasoning_effort}. Supported types are '
+                             f'{list(self.reasoning_effort_instructions.keys())}.')
+        return self.reasoning_effort_instructions[reasoning_effort]
+
+    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        encoded = super()._post_encode(model, inputs)
+        if self.is_training:
+            base_model = self.get_base_model(model)
+            config = getattr(base_model, 'config', None)
+            text_config = getattr(config, 'text_config', config)
+            if getattr(text_config, 'ple_layer_ids', None):
+                # Keep the existing shared vision call (including dummy text images),
+                # but never reverse-lookup ids from embeddings containing visual features.
+                encoded['ple_input_ids'] = inputs['input_ids']
+        return encoded
+
+    def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
+        system = super()._get_system(inputs)
+        reasoning_instructions = self._get_reasoning_instructions(inputs)
+        if not reasoning_instructions:
+            return system
+        if system:
+            return f'{reasoning_instructions}\n\n{system}'
+        return reasoning_instructions
+
+    def _jinja_encode(self, inputs: StdTemplateInputs):
+        for message in inputs.messages:
+            content = message.get('content')
+            if (message.get('role') != 'assistant' or not isinstance(content, str)
+                    or message.get('reasoning_content') is not None):
+                continue
+            if not content.startswith('<think>') or '</think>' not in content:
+                continue
+            reasoning_content, _, rest = content.partition('</think>')
+            message['reasoning_content'] = reasoning_content[len('<think>'):].strip()
+            message['content'] = rest.lstrip('\n')
+        return super()._jinja_encode(inputs)
+
+
 register_template(
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_5,
@@ -641,7 +771,118 @@ register_template(
         default_system=None,
         thinking_prefix='<think>\n',
         non_thinking_prefix='<think>\n\n</think>\n\n',
+        default_enable_thinking=True,
         agent_template='qwen3_5',
+        is_thinking=True))
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_nothinking,
+        template_cls=Qwen3_5Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        # Qwen3.5-0.8B/2B (and their Base models) ship a chat template that defaults
+        # to non-thinking; the larger Qwen3.5 models default to thinking.
+        default_enable_thinking=False,
+        agent_template='qwen3_5',
+        is_thinking=True))
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_8,
+        template_cls=Qwen3_8Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        agent_template='qwen3_5',
+        preserve_thinking=True,
+        default_enable_thinking=True,
+        is_thinking=True))
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.ovis_ocr2,
+        template_cls=Qwen3_5Template,
+        default_system=None,
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        agent_template='qwen3_5',
+        is_thinking=False))
+
+
+class Qwen3_5EmbTemplate(Qwen3_5Template):
+
+    def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.is_training:
+            return inputs
+        input_ids = inputs['input_ids']
+        base_model = self.get_base_model(model)
+        inputs_embeds = base_model.language_model.embed_tokens(input_ids)
+        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, model.visual, self.processor, model.config)
+        return {'inputs_embeds': inputs_embeds}
+
+    def init_processor(self, processor) -> None:
+        super().init_processor(processor)
+
+        base_eos_token = '<|endoftext|>'
+        sparse_info_path = os.path.join(self.model_info.model_dir, 'sparse_info.json')
+        num_eos_tokens = 0
+        if os.path.exists(sparse_info_path):
+            try:
+                with open(sparse_info_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    raw_num = data.get('num_eos_tokens', 0)
+                    if raw_num is not None:
+                        num_eos_tokens = int(raw_num)
+            except (json.JSONDecodeError, ValueError, TypeError) as e:
+                logger.warning(f'Failed to parse sparse_info.json: {e}')
+        self.num_eos_tokens = num_eos_tokens
+
+        if num_eos_tokens > 0:
+            self.template_meta.suffix = [base_eos_token] * num_eos_tokens
+            logger.info(f"Set suffix to {num_eos_tokens} tokens of '{base_eos_token}' based on sparse_info.json")
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if inputs.messages:
+            last_msg = inputs.messages[-1]
+            if last_msg['role'] != 'assistant':
+                inputs.messages.append({'role': 'assistant', 'content': ''})
+
+    def prepare_engine_kwargs(self) -> Dict[str, Any]:
+        if self.mode == 'vllm' and self.template_meta.template_type == MLLMTemplateType.qwen3_5_emb:
+            from vllm.config import PoolerConfig
+            return {
+                'hf_overrides': {
+                    'architectures': ['UEmbedForConditionalGeneration'],
+                },
+                'pooler_config': PoolerConfig(task='token_embed', pooling_type='ALL'),
+            }
+        return {}
+
+    def prepare_pooling_params(self, pooling_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        if self.mode == 'vllm' and self.template_meta.template_type == MLLMTemplateType.qwen3_5_emb:
+            pooling_kwargs.update(task='token_embed', use_activation=False)
+        return pooling_kwargs
+
+    def extract_embedding(self, result) -> Any:
+        if self.template_meta.template_type == MLLMTemplateType.qwen3_5_emb:
+            data = result.outputs.data
+            num_eos = self.num_eos_tokens
+            embedding = torch.nn.functional.normalize(data[-(num_eos + 1)].float(), p=2, dim=-1)
+            return embedding.cpu().tolist()
+        return super().extract_embedding(result)
+
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_emb,
+        template_cls=Qwen3_5EmbTemplate,
+        default_system="Represent the user's input.",
+        suffix=['<|endoftext|>'],
+        thinking_prefix='<think>\n',
+        non_thinking_prefix='<think>\n\n</think>\n\n',
         is_thinking=True))
 
 
@@ -659,6 +900,16 @@ register_template(
         default_system="Represent the user's input.",
         suffix=['<|endoftext|>'],
         template_cls=Qwen3VLEmbTemplate,
+    ))
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.wemm_embedding,
+        template_cls=Qwen3_5EmbTemplate,
+        default_system=None,
+        prompt=['<|im_start|>user\n{{QUERY}}<|im_end|>\n'],
+        suffix=['<embedding>'],
+        stop_words=['<embedding>'],
     ))
 
 
@@ -694,6 +945,68 @@ def trim_audio_to_hop_length(x: np.ndarray, hop_length: int) -> np.ndarray:
     return x
 
 
+def _get_omni_video_defaults(processor, version):
+    # transformers>=5.23 moves the processing defaults from ProcessorKwargs._defaults onto the processor class.
+    seconds_per_chunk = getattr(processor, 'seconds_per_chunk', None)
+    position_id_per_seconds = getattr(processor, 'position_id_per_seconds', None)
+    if seconds_per_chunk is not None and position_id_per_seconds is not None:
+        return seconds_per_chunk, position_id_per_seconds
+    videos_kwargs = getattr(processor, 'videos_kwargs', None) or {}
+    if 'seconds_per_chunk' in videos_kwargs and 'position_id_per_seconds' in videos_kwargs:
+        return videos_kwargs['seconds_per_chunk'], videos_kwargs['position_id_per_seconds']
+    try:
+        if version == 'omni_v2_5':
+            from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
+            default = Qwen2_5OmniProcessorKwargs._defaults
+        elif version == 'omni_v3':
+            from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import Qwen3OmniMoeProcessorKwargs
+            default = Qwen3OmniMoeProcessorKwargs._defaults
+            # Fix: WhisperFeatureExtractor defaults to truncation=True, which silently
+            # truncates audio longer than 30s. Qwen3 Omni supports variable-length audio,
+            # so we must disable truncation. See: huggingface/transformers#41473
+            default.setdefault('audio_kwargs', {})
+            default['audio_kwargs']['truncation'] = False
+        else:
+            raise ValueError(f'Unsupported omni version: {version!r}')
+        videos_kwargs = default['videos_kwargs']
+        return videos_kwargs['seconds_per_chunk'], videos_kwargs['position_id_per_seconds']
+    except (AttributeError, KeyError) as e:
+        # transformers>=5.25 drops Qwen*ProcessorKwargs._defaults; the processor
+        # class attributes above are the supported source, so this path only
+        # triggers for remote processors that expose neither.
+        raise ValueError(f'Cannot resolve omni video defaults for {version!r} from {type(processor).__name__}') from e
+
+
+def _build_media_placeholder_text(processor, audios, images, videos) -> str:
+    """Prompt containing exactly one placeholder per media input.
+
+    transformers>=5.23 validates that the number of multimodal placeholders in `text` matches the number of media
+    inputs. The Omni templates only keep the processed media features (the tokenized text is dropped), so a
+    placeholder-only prompt is enough to satisfy the validator.
+    """
+
+    def _repeat(name, count):
+        if count == 0:
+            return ''
+        token = getattr(processor, name, None)
+        if token is None:
+            raise AttributeError(f'{type(processor).__name__} has no `{name}`; cannot build media placeholders')
+        return token * count
+
+    return (_repeat('audio_token', len(audios)) + _repeat('image_token', len(images))
+            + _repeat('video_token', len(videos)))
+
+
+def _get_thinker_embed_tokens(thinker):
+    # transformers>=5.23 nests the text model under `thinker.model.language_model`.
+    text_model = getattr(thinker, 'model', None)
+    if text_model is not None and hasattr(text_model, 'language_model'):
+        text_model = text_model.language_model
+    if text_model is None or not hasattr(text_model, 'embed_tokens'):
+        raise AttributeError(f'{type(thinker).__name__} has no `embed_tokens` submodule')
+    return text_model.embed_tokens
+
+
 class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
     version = 'omni_v2_5'
     placeholder_tokens = ['<|IMAGE|>', '<|AUDIO|>', '<|VIDEO|>']
@@ -703,19 +1016,7 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         if processor is None:
             return
         super().init_processor(processor)
-        if self.version == 'omni_v2_5':
-            from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
-            default = Qwen2_5OmniProcessorKwargs._defaults
-        elif self.version == 'omni_v3':
-            from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import Qwen3OmniMoeProcessorKwargs
-            default = Qwen3OmniMoeProcessorKwargs._defaults
-            # Fix: WhisperFeatureExtractor defaults to truncation=True, which silently
-            # truncates audio longer than 30s. Qwen3 Omni supports variable-length audio,
-            # so we must disable truncation. See: huggingface/transformers#41473
-            default.setdefault('audio_kwargs', {})
-            default['audio_kwargs']['truncation'] = False
-        self.seconds_per_chunk = default['videos_kwargs']['seconds_per_chunk']
-        self.position_id_per_seconds = default['videos_kwargs']['position_id_per_seconds']
+        self.seconds_per_chunk, self.position_id_per_seconds = _get_omni_video_defaults(processor, self.version)
         self.use_audio_in_video = get_env_args('use_audio_in_video', bool, False)
         self.sampling_rate = get_env_args('sampling_rate', int, self.processor.feature_extractor.sampling_rate)
 
@@ -772,7 +1073,23 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
             if isinstance(video, list):  # image list
                 from qwen_omni_utils import vision_process
                 video_inputs['sample_fps'] = vision_process.FPS
-            _video = fetch_video(video_inputs, **kwargs)
+            _video, sample_fps = fetch_video(video_inputs, return_video_sample_fps=True, **kwargs)
+            # Record the fps actually used when sampling frames (mirrors the VL v2_5 path). Without
+            # it the HF processor falls back to fps=1.0, so `video_second_per_grid` (temporal spacing
+            # driving TMRoPE + the audio/video token interleaving under `use_audio_in_video`) ignores
+            # the real fps: `_encode` recomputes `video_second_per_grid` from it in the
+            # transformers/train path, and vllm re-runs the HF processor on the forwarded
+            # mm_processor_kwargs.
+            if self.mode == 'vllm':
+                fps = inputs.mm_processor_kwargs.get('fps')
+                if fps is None:
+                    inputs.mm_processor_kwargs['fps'] = sample_fps
+                elif fps != sample_fps:
+                    logger.warning_once(f'The HF processor shares a single `fps` for all videos, but '
+                                        f'videos were sampled with different fps ({fps} vs {sample_fps}); '
+                                        f'keeping fps={fps}.')
+            else:
+                inputs.mm_processor_kwargs.setdefault('fps', []).append(sample_fps)
             if isinstance(_video, torch.Tensor):
                 _video = _video.to(torch.uint8)
             inputs.videos[index] = _video
@@ -860,17 +1177,25 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
             else:
                 video_audios_mask.append(False)
         video_audios_mask = torch.tensor(video_audios_mask)
-        do_resize = self.version == 'omni_v3'
+        media_text = _build_media_placeholder_text(processor, inputs.audios, inputs.images, inputs.videos)
         media_inputs = processor(
-            text='',
+            text=media_text,
             audio=inputs.audios or None,
             images=inputs.images or None,
             videos=inputs.videos or None,
-            do_resize=do_resize,
+            do_resize=False,
             return_tensors='pt')
         media_inputs.pop('input_ids')
         media_inputs.pop('attention_mask')
         media_inputs = to_float_dtype(media_inputs, self.model_info.torch_dtype)
+        # The processor receives pre-sampled frames (no fps) and computes `video_second_per_grid`
+        # from the default fps=1.0. Override it with the fps actually used during sampling so the
+        # temporal position ids / audio-video token interleaving honor the user-configured fps.
+        fps = inputs.mm_processor_kwargs.get('fps')
+        if inputs.videos and fps and 'video_second_per_grid' in media_inputs:
+            video_processor = getattr(processor, 'video_processor', None) or processor.image_processor
+            media_inputs['video_second_per_grid'] = torch.tensor(
+                [video_processor.temporal_patch_size / tmp for tmp in fps], dtype=torch.float32)
         input_ids = encoded['input_ids']
         labels = encoded['labels']
         loss_scale = encoded.get('loss_scale', None)
@@ -945,23 +1270,25 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         feature_attention_mask = inputs.get('feature_attention_mask')
 
         base_model = self.get_base_model(model)
-        inputs_embeds = base_model.thinker.model.embed_tokens(input_ids)
-        thinker_config = model.config.thinker_config
-        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, model.thinker.visual, self.processor,
-                                                   thinker_config)
+        thinker = base_model.thinker
+        inputs_embeds = _get_thinker_embed_tokens(thinker)(input_ids)
+        visual = get_nested_submodule(thinker, 'visual')
+        audio_tower = get_nested_submodule(thinker, 'audio_tower')
+        thinker_config = base_model.config.thinker_config
+        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, visual, self.processor, thinker_config)
         if input_features is None:
             if is_deepspeed_enabled() and not is_deepspeed_zero3_enabled():
                 # Note: ZeRO-3 still results in hangs; for audio training, please use ZeRO-2.
-                input_features = input_ids.new_zeros([1, 128, 128], dtype=model.thinker.audio_tower.dtype)
+                input_features = input_ids.new_zeros([1, 128, 128], dtype=audio_tower.dtype)
                 feature_attention_mask = input_ids.new_ones([1, 128], dtype=torch.bool)
-                audio_res = model.thinker.get_audio_features(input_features, feature_attention_mask)
+                audio_res = thinker.get_audio_features(input_features, feature_attention_mask)
                 if hasattr(audio_res, 'last_hidden_state'):
                     audio_embeds = audio_res.last_hidden_state
                 else:
                     audio_embeds = audio_res
                 inputs_embeds = inputs_embeds + audio_embeds.mean() * 0.
         else:
-            audio_res = model.thinker.get_audio_features(input_features, feature_attention_mask)
+            audio_res = thinker.get_audio_features(input_features, feature_attention_mask)
             if hasattr(audio_res, 'last_hidden_state'):
                 audio_embeds = audio_res.last_hidden_state
             else:
@@ -984,6 +1311,10 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         else:
             audio_feature_lengths = None
         video_second_per_grid = inputs.pop('video_second_per_grid', None)
+        if video_second_per_grid is not None and not isinstance(video_second_per_grid, torch.Tensor):
+            # `get_rope_index` indexes `second_per_grids` per video and calls `.cpu()` on each item,
+            # so the fps override in `_encode` (a python list) must be converted back to a tensor.
+            video_second_per_grid = torch.tensor(video_second_per_grid, dtype=torch.float32)
         input_ids = inputs['input_ids']
         attention_mask = inputs.get('attention_mask_2d')
         if attention_mask is None:
@@ -1066,6 +1397,19 @@ class Qwen3ASRTemplate(Template):
                     inputs: StdTemplateInputs) -> List[Context]:
         assert media_type == 'audio'
         return ['<|audio_start|><|audio_pad|><|audio_end|>']
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # Qwen3-ASR generates "language {Language}<asr_text>{transcript}"; prepend that envelope
+        # to training responses lacking it (a bare transcript fights the pretrained prior).
+        if not self.is_training:
+            return
+        language = inputs.chat_template_kwargs.get('language', 'Chinese')
+        envelope = f'language {language}<asr_text>'
+        for message in inputs.messages:
+            content = message.get('content')
+            if message.get('role') == 'assistant' and isinstance(content, str) and '<asr_text>' not in content:
+                message['content'] = envelope + content
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -1234,10 +1578,6 @@ class Qwen3TTSTemplate(Template):
             inputs.pop('ref_mels')
             inputs['speaker_embedding'] = speaker_embedding
         outputs = model(**inputs)
-        talker_loss = outputs.loss
-        sub_talker_loss = getattr(outputs, 'sub_talker_loss', None)
-        if sub_talker_loss is not None:
-            outputs.loss = talker_loss + 0.3 * sub_talker_loss
         return outputs
 
     def save_callback(self, model, output_dir):
@@ -1465,6 +1805,9 @@ class Ovis2_5Template(Template):
     skip_prompt = False
     support_padding_free = True
 
+    def _add_non_thinking_prefix(self, inputs) -> None:
+        pass
+
     def init_env_args(self) -> None:
         super().init_env_args()
         self.min_pixels = get_env_args('min_pixels', int, 448 * 448)
@@ -1570,7 +1913,9 @@ register_template(
         template_cls=Ovis2_5Template,
         default_system=None,
         is_thinking=True,
-    ))
+        # The official jinja only emits the empty think block at the generation prompt.
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        default_enable_thinking=True))
 
 
 @dataclass
@@ -1579,7 +1924,7 @@ class MarcoO1TemplateMeta(QwenTemplateMeta):
 你是一个经过良好训练的AI助手，你的名字是Marco-o1.由阿里国际数字商业集团的AI Business创造.
         \n## 重要！！！！！
 当你回答问题时，你的思考应该在<Thought>内完成，<Output>内输出你的结果。
-<Thought>应该尽可能是英文，但是有2个特例，一个是对原文中的引用，另一个是是数学应该使用markdown格式，<Output>内的输出需要遵循用户输入的语言。
+<Thought>应该尽可能是英文，但是有2个特例，一个是对原文中的引用，另一个是数学应该使用markdown格式，<Output>内的输出需要遵循用户输入的语言。
         """
 
 

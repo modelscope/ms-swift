@@ -2,7 +2,8 @@
 # Parts of the functions in this file are code borrowed from NVIDIA/Megatron-LM
 import copy
 import dataclasses
-import megatron.core
+import importlib
+import inspect
 import numpy as np
 import os
 import random
@@ -10,33 +11,40 @@ import torch
 from argparse import Namespace
 from contextlib import contextmanager
 from datetime import timedelta
-from mcore_bridge import set_random_seed, split_cp_inputs, unwrap_model
+from mcore_bridge import set_random_seed, split_cp_inputs
 from megatron.core import dist_checkpointing, mpu, parallel_state, tensor_parallel
 from megatron.core.dist_checkpointing.mapping import ShardedObject
-from megatron.core.dist_checkpointing.serialization import (get_default_load_sharded_strategy,
-                                                            get_default_save_sharded_strategy)
-from megatron.core.dist_checkpointing.strategies.async_utils import AsyncCallsQueue, AsyncRequest
 from megatron.core.dist_checkpointing.strategies.fully_parallel import (FullyParallelLoadStrategyWrapper,
                                                                         FullyParallelSaveStrategyWrapper)
 from megatron.core.dist_checkpointing.strategies.torch import TorchDistLoadShardedStrategy, TorchDistSaveShardedStrategy
 from megatron.core.distributed import DistributedDataParallel as DDP
 from megatron.core.distributed import DistributedDataParallelConfig
+from megatron.core.distributed import FullyShardedDataParallel as megatron_FSDP
 from megatron.core.fusions.fused_bias_dropout import bias_dropout_add_fused_train
 from megatron.core.fusions.fused_bias_gelu import bias_gelu
 from megatron.core.fusions.fused_bias_swiglu import bias_swiglu
 from megatron.core.optimizer_param_scheduler import OptimizerParamScheduler
 from megatron.core.transformer.module import Float16Module
-from megatron.core.utils import get_torch_version, is_te_min_version, is_torch_min_version
-from packaging import version
+from megatron.core.utils import get_torch_version, is_te_min_version, is_torch_min_version, unwrap_model
 from transformers.utils import is_torch_npu_available
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
-from swift.utils import check_json_format, get_logger, init_process_group, is_master, set_device
+from swift.utils import check_json_format, get_logger, init_process_group, is_master, safe_snapshot_download, set_device
+from . import megatron_fsdp_checkpoint as fsdp_checkpoint
 from .patcher import patch_merge_fn
 
-logger = get_logger()
+# async checkpoint is removed in https://github.com/NVIDIA/Megatron-LM/pull/7052
 
-mcore_017 = version.parse(megatron.core.__version__) >= version.parse('0.17.0rc0')
+try:
+    _async_utils = importlib.import_module('megatron.core.dist_checkpointing.strategies.async_utils')
+    AsyncCallsQueue, AsyncRequest = _async_utils.AsyncCallsQueue, _async_utils.AsyncRequest
+    HAVE_ASYNC_UTILS = True
+except ImportError:
+    AsyncCallsQueue = None
+    AsyncRequest = None
+    HAVE_ASYNC_UTILS = False
+
+logger = get_logger()
 
 
 @contextmanager
@@ -97,7 +105,7 @@ def initialize_megatron(args):
         MoEAuxLossAutoScaler.set_loss_scale(torch.ones(1, device=torch.cuda.current_device()))
 
 
-def _get_rng_state():
+def _get_rng_state(fsdp_dtensor: bool = False, data_parallel_random_init: bool = False):
     """Collect rng state across data parallel ranks."""
     rng_state = {
         'random_rng_state': random.getstate(),
@@ -107,12 +115,25 @@ def _get_rng_state():
         'rng_tracker_states': tensor_parallel.get_cuda_rng_tracker().get_states()
     }
 
-    # data_parallel_random_init False
-    rng_state_list = [rng_state]
+    if fsdp_dtensor:
+        return fsdp_checkpoint.build_rng_state(
+            rng_state,
+            data_parallel_random_init=data_parallel_random_init,
+        )
+
+    if (data_parallel_random_init and torch.distributed.is_initialized() and mpu.get_data_parallel_world_size() > 1):
+        rng_state_list = [None for _ in range(mpu.get_data_parallel_world_size())]
+        torch.distributed.all_gather_object(
+            rng_state_list,
+            rng_state,
+            group=mpu.get_data_parallel_group(),
+        )
+    else:
+        rng_state_list = [rng_state]
 
     pp_rank = mpu.get_pipeline_model_parallel_rank()
-    pp_size = mpu.get_pipeline_model_parallel_world_size()
     tp_rank = mpu.get_tensor_model_parallel_rank()
+    pp_size = mpu.get_pipeline_model_parallel_world_size()
     tp_size = mpu.get_tensor_model_parallel_world_size()
     rng_state_list = ShardedObject(
         'rng_state',
@@ -128,7 +149,12 @@ def _generate_state_dict(args,
                          rng_state=None,
                          iteration=None,
                          model_sd_kwargs=None,
-                         optim_sd_kwargs=None):
+                         optim_sd_kwargs=None,
+                         fsdp_dtensor: bool = False):
+    if fsdp_dtensor and len(models) != 1:
+        raise NotImplementedError(
+            f'Megatron-FSDP fsdp_dtensor checkpointing supports exactly one model chunk, got {len(models)}. '
+            'Virtual pipeline parallel checkpointing is not supported yet.')
     model_sd_kwargs = model_sd_kwargs or {}
     state_dict = {
         'args': Namespace(**check_json_format(vars(args))),
@@ -140,11 +166,14 @@ def _generate_state_dict(args,
         key = 'model'
         if len(models) > 1:
             key = f'model{i}'
-        model_sd = models[i].sharded_state_dict(**model_sd_kwargs)
+        if fsdp_dtensor:
+            model_sd = models[i].state_dict_for_save_checkpoint()
+        else:
+            model_sd = models[i].sharded_state_dict(**model_sd_kwargs)
         state_dict[key] = model_sd
 
     if not args.no_save_optim:
-        if optimizer is not None:
+        if optimizer is not None and not getattr(optimizer, 'is_stub_optimizer', False):
             state_dict['optimizer'] = _optimizer_sharded_state_dict(optimizer, state_dict, optim_sd_kwargs or {})
         if opt_param_scheduler is not None:
             state_dict['opt_param_scheduler'] = opt_param_scheduler.state_dict()
@@ -162,16 +191,36 @@ def _optimizer_sharded_state_dict(optimizer, state_dict, optim_sd_kwargs):
 
 
 def _load_optimizer_state_dict(optimizer, state_dict):
-    if is_torch_npu_available():
-        from swift.model.npu_patch.megatron_checkpoint import load_optimizer_state_dict
-        load_optimizer_state_dict(optimizer, state_dict)
-        return
     optimizer.load_state_dict(state_dict)
+
+
+def _load_opt_param_scheduler_state_dict(scheduler, state_dict):
+    """Resume under the current schedule horizon instead of the checkpoint's."""
+    # Megatron defaults to use_checkpoint_opt_param_scheduler=True, so a finished cosine restores its
+    # old decay horizon and pins every resumed step to min_lr. Rewrite the shape entries (not drop:
+    # load_state_dict reads these keys unconditionally) so its closing step() re-applies the live plan.
+    shape_aliases = {
+        'lr_decay_steps': ('end_iter', 'decay_steps', 'lr_decay_steps'),
+        'lr_warmup_steps': ('warmup_iter', 'warmup_steps', 'lr_warmup_steps'),
+        'wd_incr_steps': ('wd_incr_steps', ),
+    }
+    sd = dict(state_dict)
+    for attr, aliases in shape_aliases.items():
+        live = getattr(scheduler, attr)
+        for key in aliases:
+            if key not in sd:
+                continue
+            if sd[key] != live:
+                logger.warning(f'Resume: checkpoint {key}={sd[key]} is discarded in favour of the new plan '
+                               f'{attr}={live}; the schedule horizon follows the current train_iters.')
+            sd[key] = live
+    scheduler.load_state_dict(sd)
 
 
 def _filter_adapter_state_dict(state_dict, peft_format: bool, adapter_name: str = 'default'):
     """
-    When peft_format is True, keep only the PEFT format state_dict;
+    When peft_format is True, keep only the requested PEFT adapter and map its
+    checkpoint lookup keys from the default adapter slot;
     when False, remove the PEFT format state_dict.
 
     This function ensures it is called when tuner_type != 'full'.
@@ -192,15 +241,22 @@ def _filter_adapter_state_dict(state_dict, peft_format: bool, adapter_name: str 
         state_dict_model = state_dict[model_key]
         for k, v in state_dict_model.items():
             if peft_format:
-                if '.lora_A.' in k or '.lora_B.' in k or '.modules_to_save.' in k:
+                adapter_modules = ('lora_A', 'lora_B', 'modules_to_save')
+                if any(f'.{module}.{adapter_name}.' in k for module in adapter_modules):
+                    if adapter_name != 'default':
+                        # Keep the state-dict key for the target adapter, but read the tensor from the
+                        # default adapter slot used by the source checkpoint.
+                        for module in adapter_modules:
+                            v.key = v.key.replace(f'.{module}.{adapter_name}.', f'.{module}.default.')
                     new_state_dict[k] = v
             else:
                 if '.lora_A.' in k or '.lora_B.' in k or 'original_module.' in k:
                     continue
                 k = k.replace('base_layer.', '')
                 k = k.replace(f'modules_to_save.{adapter_name}.', '')
-                v.key = v.key.replace('base_layer.', '')
-                v.key = v.key.replace(f'modules_to_save.{adapter_name}.', '')
+                if hasattr(v, 'key'):
+                    v.key = v.key.replace('base_layer.', '')
+                    v.key = v.key.replace(f'modules_to_save.{adapter_name}.', '')
                 new_state_dict[k] = v
         state_dict[model_key] = new_state_dict
 
@@ -217,6 +273,10 @@ def _preprocess_common_before_consistancy_check(common_state_dict):
 
 def get_sharded_sd_metadata(args):
     sharded_sd_metadata = {'singleton_local_shards': False, 'chained_optim_avoid_prefix': True}
+    if getattr(args, 'use_megatron_fsdp', False):
+        # Megatron-FSDP shards the distributed optimizer state as DTensors.
+        sharded_sd_metadata['distrib_optim_sharding_type'] = 'fsdp_dtensor'
+        return sharded_sd_metadata
     force_pre_mcore_014 = not is_torch_min_version('2.6a0')
     if force_pre_mcore_014 and not args.dist_ckpt_save_pre_mcore_014:
         args.dist_ckpt_save_pre_mcore_014 = True
@@ -235,6 +295,37 @@ def get_sharded_sd_metadata(args):
     return sharded_sd_metadata
 
 
+def _get_async_strategy_kwargs(async_save: bool) -> Dict[str, Any]:
+    """Pick an async save strategy the installed environment can actually run.
+
+    mcore defaults to the `nvrx` strategy, which needs a recent `nvidia-resiliency-ext`; without it the save
+    raises, so fall back to mcore's own (deprecated but self-contained) async implementation. mcore versions
+    that have no `async_strategy` argument are left alone.
+    """
+    if not async_save or 'async_strategy' not in inspect.signature(dist_checkpointing.save).parameters:
+        return {}
+    try:
+        from megatron.core.dist_checkpointing.strategies.torch import HAVE_NVRX
+    except ImportError:
+        HAVE_NVRX = False
+    if HAVE_NVRX:
+        return {}
+    logger.info_once('A compatible `nvidia-resiliency-ext` is unavailable, '
+                     'falling back to `async_strategy="mcore"` for `--async_save`.')
+    return {'async_strategy': 'mcore'}
+
+
+def _resolve_async_save(async_save: bool) -> bool:
+    """Disable async save when the installed mcore has no async checkpointing subsystem."""
+    if async_save and not HAVE_ASYNC_UTILS:
+        logger.warning_once('async checkpointing is unavailable in this megatron-core build '
+                            '(`dist_checkpointing.strategies.async_utils` is gone in 0.20+, where it '
+                            'moved to the nvrx-backed `megatron.training.async_utils`); ignoring '
+                            '`--async_save` and saving synchronously.')
+        return False
+    return async_save
+
+
 def save_mcore_checkpoint(
     args,
     models,
@@ -243,11 +334,24 @@ def save_mcore_checkpoint(
     iteration=1,
     output_dir: Optional[str] = None,
     peft_format: bool = False,
-):
+    async_finalize_fn: Optional[Callable] = None,
+) -> bool:
+    """Save a mcore checkpoint and return whether the weights are still being written asynchronously.
+
+    `async_finalize_fn` runs once an asynchronous save has actually landed on disk; it is ignored for
+    synchronous saves, where the caller can simply act after this function returns (see the return value).
+    """
     if output_dir is None:
         output_dir = args.output_dir
     models = unwrap_model(models)
-    rng_state = _get_rng_state() if models else None
+    fsdp_dtensor = bool(models) and getattr(args, 'use_megatron_fsdp', False)
+    if fsdp_dtensor and args.async_save:
+        raise ValueError('Megatron-FSDP fsdp_dtensor checkpoint does not support async_save.')
+    rng_state = (
+        _get_rng_state(
+            fsdp_dtensor=fsdp_dtensor,
+            data_parallel_random_init=args.data_parallel_random_init,
+        ) if models else None)
     checkpoint_dir = os.path.join(output_dir, f'iter_{iteration:07d}')
     sharded_sd_metadata = get_sharded_sd_metadata(args)
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -261,18 +365,14 @@ def save_mcore_checkpoint(
         iteration=iteration,
         model_sd_kwargs={'metadata': sharded_sd_metadata},
         optim_sd_kwargs={'metadata': sharded_sd_metadata},
+        fsdp_dtensor=fsdp_dtensor,
     )
     _filter_adapter_state_dict(state_dict, peft_format)
-    if mcore_017:
-        save_strategy = TorchDistSaveShardedStrategy()
-    else:
-        save_strategy = get_default_save_sharded_strategy()
-    save_strategy = FullyParallelSaveStrategyWrapper(
-        save_strategy,
-        mpu.get_data_parallel_group(with_context_parallel=True),
-    )
-    kwargs = {'content_metadata': sharded_sd_metadata}
-    async_save = args.async_save
+    # sharded_state_dict() adds dp_cp_group (a ProcessGroup) to the metadata in-place, and it can't be pickled.
+    # Megatron-LM drops it the same way (_clean_metadata_for_serialization) before saving.
+    content_metadata = {k: v for k, v in sharded_sd_metadata.items() if k != 'dp_cp_group'}
+    kwargs = {'content_metadata': content_metadata}
+    async_save = _resolve_async_save(args.async_save)
     if not models:  # save GPU memory
         assert 'optimizer' not in state_dict
         async_save = False
@@ -281,7 +381,15 @@ def save_mcore_checkpoint(
             state_dict.update(kwargs)
             torch.save(state_dict, common_path)
         async_save_request = None
+    elif fsdp_dtensor:
+        fsdp_checkpoint.save_checkpoint(args, state_dict, models[0], checkpoint_dir)
+        async_save_request = None
     else:
+        save_strategy = TorchDistSaveShardedStrategy()
+        save_strategy = FullyParallelSaveStrategyWrapper(
+            save_strategy,
+            mpu.get_data_parallel_group(with_context_parallel=True),
+        )
         async_save_request = dist_checkpointing.save(
             state_dict,
             checkpoint_dir,
@@ -289,6 +397,7 @@ def save_mcore_checkpoint(
             async_sharded_save=async_save,
             validate_access_integrity=True,
             preprocess_common_before_consistancy_check=_preprocess_common_before_consistancy_check,
+            **_get_async_strategy_kwargs(async_save),
             **kwargs)
 
     if not async_save:
@@ -301,6 +410,7 @@ def save_mcore_checkpoint(
 
         tracker_path = os.path.join(output_dir, 'latest_checkpointed_iteration.txt')
         try:
+            # `open_file` was dropped in 0.19; later releases only ship the MultiStorageClient helpers.
             from megatron.core.msc_utils import open_file
         except ImportError:
             open_file = open
@@ -313,31 +423,37 @@ def save_mcore_checkpoint(
         if async_save:
             assert async_save_request is not None
             async_save_request.add_finalize_fn(iter_finalize_fn)
+            if async_finalize_fn is not None:
+                async_save_request.add_finalize_fn(async_finalize_fn)
         else:
             iter_finalize_fn()
 
     if async_save:
         schedule_async_save(async_save_request)
+    return async_save
 
 
 # Singleton manager of async calls
 # The default is `TemporalAsyncCaller`
-_async_calls_queue = AsyncCallsQueue()
+_async_calls_queue = AsyncCallsQueue() if HAVE_ASYNC_UTILS else None
 
 
 def init_persistent_async_worker():
     global _async_calls_queue
+    if not HAVE_ASYNC_UTILS:
+        return
     # Recreate the async_calls_queue for persistent worker
     # This duplicate step is for backward compatiblity
     _async_calls_queue = AsyncCallsQueue(persistent=True)
 
 
-def schedule_async_save(async_request: AsyncRequest):
+def schedule_async_save(async_request: 'AsyncRequest'):
     """Schedule the async save request.
 
     Args:
         async_request (AsyncRequest): the async save request.
     """
+    assert _async_calls_queue is not None, 'async save is disabled without async_utils'
     _async_calls_queue.schedule_async_request(async_request)
 
 
@@ -351,7 +467,7 @@ def maybe_finalize_async_save(args, blocking: bool = False, terminate=False):
         terminate (bool, optional): if True, the asynchronous queue will
                 be closed as the last action of this function.
     """
-    if not args.async_save:
+    if not args.async_save or not HAVE_ASYNC_UTILS:
         return
 
     _async_calls_queue.maybe_finalize_async_calls(blocking, no_dist=False)
@@ -362,6 +478,8 @@ def maybe_finalize_async_save(args, blocking: bool = False, terminate=False):
 
 def is_empty_async_queue() -> bool:
     """Check if async calls queue is empty. This result is consistent across ranks."""
+    if not HAVE_ASYNC_UTILS:
+        return True
     return _async_calls_queue.get_num_unfinalized_calls() == 0
 
 
@@ -376,6 +494,49 @@ def _load_iteration(tracker_path: str):
         torch.distributed.all_reduce(iters_cuda, op=torch.distributed.ReduceOp.MAX)
         iteration = iters_cuda[0].item()
     return iteration
+
+
+def _reload_offloaded_ple_tables(args, models, load_arg: str = 'mcore_model') -> int:
+    """Reload frozen CPU-offloaded PLE n-gram host tables from HF dir after Megatron distcp load."""
+    if not models:
+        return 0
+    bridge = getattr(getattr(models[0], 'config', None), 'bridge', None)
+    if not hasattr(bridge, 'load_offloaded_ple_tables'):
+        return 0
+    expected_ple_targets = 0
+    for mg_model in models:
+        for module in mg_model.modules():
+            ple = getattr(module, 'ple', None)
+            ple_emb = getattr(ple, 'ple_embedding', None) if ple is not None else None
+            if (ple_emb is not None and getattr(ple_emb, 'cpu_offload', False)
+                    and not getattr(ple_emb, '_host_table_loaded', True)
+                    and getattr(module, 'layer_number', None) is not None):
+                expected_ple_targets += 1
+    if expected_ple_targets == 0:
+        return 0
+    model_dir = getattr(args, 'model_dir', None)
+    if not model_dir:
+        model_info = getattr(args, 'model_info', None)
+        model_dir = getattr(model_info, 'model_dir', None)
+    if load_arg == 'mcore_ref_model' and getattr(args, 'ref_model', None):
+        ref_model = args.ref_model
+        if os.path.isdir(ref_model):
+            model_dir = ref_model
+        elif ref_model != getattr(args, 'model', None):
+            model_dir = safe_snapshot_download(
+                ref_model,
+                use_hf=getattr(args, 'use_hf', None),
+                hub_token=getattr(args, 'hub_token', None),
+            )
+    if not model_dir:
+        raise RuntimeError(f'Found {expected_ple_targets} unloaded CPU-offloaded PLE table(s) after loading '
+                           f'Megatron checkpoint ({load_arg}), but could not resolve an HF model directory '
+                           '(`args.model_dir` / `args.model_info.model_dir`) to reload them from.')
+    loaded_ple_tables = bridge.load_offloaded_ple_tables(models, model_dir)
+    if loaded_ple_tables < expected_ple_targets:
+        raise RuntimeError(f'Expected to reload {expected_ple_targets} CPU-offloaded PLE table(s) from '
+                           f'{model_dir!r}, but `load_offloaded_ple_tables` only loaded {loaded_ple_tables}.')
+    return loaded_ple_tables
 
 
 def load_mcore_checkpoint(args,
@@ -403,7 +564,15 @@ def load_mcore_checkpoint(args,
     tracker_path = os.path.join(load_dir, 'latest_checkpointed_iteration.txt')
     iteration = _load_iteration(tracker_path)
     checkpoint_dir = os.path.join(load_dir, f'iter_{iteration:07d}')
-    state_dict = dist_checkpointing.load_common_state_dict(checkpoint_dir)
+    fsdp_dtensor = getattr(args, 'use_megatron_fsdp', False) and fsdp_checkpoint.is_checkpoint(checkpoint_dir)
+    if fsdp_dtensor:
+        state_dict = fsdp_checkpoint.load_common_state_dict(checkpoint_dir)
+        checkpoint_uses_fsdp = getattr(state_dict['args'], 'use_megatron_fsdp', False)
+        if not checkpoint_uses_fsdp:
+            raise ValueError(f'Checkpoint `{checkpoint_dir}` uses PyTorch DCP storage but was not saved as a '
+                             'Megatron-FSDP fsdp_dtensor checkpoint.')
+    else:
+        state_dict = dist_checkpointing.load_common_state_dict(checkpoint_dir)
 
     ckpt_tp_pp = (
         state_dict['args'].tensor_model_parallel_size,
@@ -415,14 +584,25 @@ def load_mcore_checkpoint(args,
     )
     mismatch_msg = f'(TP, PP) mismatch after resume ({run_tp_pp} vs {ckpt_tp_pp} from checkpoint)'
     # Determine if RNG state will be loaded
-    if (ckpt_tp_pp == run_tp_pp and not finetune and not no_load_rng
-            and not getattr(state_dict['args'], 'no_save_rng', False)):
-        gen_sd_rng_state = _get_rng_state()  # we can load the rng state
+    if not finetune and not no_load_rng and not getattr(state_dict['args'], 'no_save_rng', False):
+        if fsdp_dtensor:
+            gen_sd_rng_state = _get_rng_state(
+                fsdp_dtensor=True,
+                data_parallel_random_init=args.data_parallel_random_init,
+            )
+        elif ckpt_tp_pp == run_tp_pp:
+            gen_sd_rng_state = _get_rng_state(
+                fsdp_dtensor=False,
+                data_parallel_random_init=args.data_parallel_random_init,
+            )  # we can load the rng state
+        else:
+            gen_sd_rng_state = None
+            logger.info(f'{mismatch_msg}: RNG state will be ignored')
     else:
         gen_sd_rng_state = None
         if ckpt_tp_pp != run_tp_pp:
             logger.info(f'{mismatch_msg}: RNG state will be ignored')
-    sharded_sd_metadata = state_dict.get('content_metadata')
+    sharded_sd_metadata = get_sharded_sd_metadata(args) if fsdp_dtensor else state_dict.get('content_metadata')
     if (not finetune and not no_load_optim and not getattr(state_dict['args'], 'no_save_optim', False)):
         gen_sd_optim = optimizer
         gen_sd_opt_param_scheduler = opt_param_scheduler
@@ -447,19 +627,20 @@ def load_mcore_checkpoint(args,
         gen_sd_rng_state,
         iteration=iteration,
         model_sd_kwargs=model_sd_kwargs,
-        optim_sd_kwargs=optim_sd_kwargs)
+        optim_sd_kwargs=optim_sd_kwargs,
+        fsdp_dtensor=fsdp_dtensor)
     _filter_adapter_state_dict(sharded_state_dict, peft_format, adapter_name=adapter_name)
     model_keys = [k for k in sharded_state_dict.keys() if k.startswith('model')]  # compat vpp
     for k in model_keys:
         patch_merge_fn(sharded_state_dict[k])
-    if mcore_017:
-        load_strategy = TorchDistLoadShardedStrategy()
+    if fsdp_dtensor:
+        state_dict = fsdp_checkpoint.load_checkpoint(args, sharded_state_dict, models[0], checkpoint_dir)
     else:
-        load_strategy = get_default_load_sharded_strategy(checkpoint_dir)
+        load_strategy = TorchDistLoadShardedStrategy()
 
-    load_strategy = FullyParallelLoadStrategyWrapper(load_strategy,
-                                                     mpu.get_data_parallel_group(with_context_parallel=True))
-    state_dict = dist_checkpointing.load(sharded_state_dict, checkpoint_dir, load_strategy)
+        load_strategy = FullyParallelLoadStrategyWrapper(load_strategy,
+                                                         mpu.get_data_parallel_group(with_context_parallel=True))
+        state_dict = dist_checkpointing.load(sharded_state_dict, checkpoint_dir, load_strategy)
 
     if finetune:
         iteration = 0
@@ -474,21 +655,28 @@ def load_mcore_checkpoint(args,
                 continue
             m.load_state_dict(state_dict[f'model{i}'])
 
+    if not peft_format and models:
+        _reload_offloaded_ple_tables(args, models, load_arg=load_arg)
+
     if not finetune and not no_load_optim:
         if optimizer is not None:
             _load_optimizer_state_dict(optimizer, state_dict['optimizer'])
         if opt_param_scheduler is not None:
-            opt_param_scheduler.load_state_dict(state_dict['opt_param_scheduler'])
+            _load_opt_param_scheduler_state_dict(opt_param_scheduler, state_dict['opt_param_scheduler'])
     elif (args.fp16 or args.bf16) and optimizer is not None:
         optimizer.reload_model_params()
 
     if not finetune and not no_load_rng:
         if 'rng_state' in state_dict:
-            rng_state = state_dict['rng_state']
-            if args.data_parallel_random_init:
-                rng_state = rng_state[mpu.get_data_parallel_rank()]
+            if fsdp_dtensor:
+                rng_state = fsdp_checkpoint.select_rng_state(
+                    state_dict['rng_state'],
+                    args.data_parallel_random_init,
+                )
+            elif args.data_parallel_random_init:
+                rng_state = state_dict['rng_state'][mpu.get_data_parallel_rank()]
             else:
-                rng_state = rng_state[0]
+                rng_state = state_dict['rng_state'][0]
             random.setstate(rng_state['random_rng_state'])
             np.random.set_state(rng_state['np_rng_state'])
             torch.set_rng_state(rng_state['torch_rng_state'])
@@ -501,12 +689,53 @@ def load_mcore_checkpoint(args,
     return iteration
 
 
+def _set_fsdp_tensor_parallel_attributes(param, partition_dim: int) -> None:
+    if not hasattr(param, 'tensor_model_parallel'):
+        param.tensor_model_parallel = True
+    if not hasattr(param, 'partition_dim'):
+        param.partition_dim = partition_dim
+
+
+def _ensure_fsdp_tensor_parallel_attributes(args, model) -> None:
+    """Restore TP metadata omitted when MCore builds parameters without initialization."""
+    if not getattr(args, 'use_megatron_fsdp', False):
+        return
+
+    from megatron.core.tensor_parallel.layers import ColumnParallelLinear, RowParallelLinear, VocabParallelEmbedding
+
+    for module in model.modules():
+        weight = getattr(module, 'weight', None)
+        if isinstance(module, (VocabParallelEmbedding, ColumnParallelLinear)) and weight is not None:
+            _set_fsdp_tensor_parallel_attributes(weight, 0)
+        elif isinstance(module, RowParallelLinear) and weight is not None:
+            _set_fsdp_tensor_parallel_attributes(weight, 1)
+        if isinstance(module, ColumnParallelLinear):
+            bias = getattr(module, 'bias', None)
+            if bias is not None:
+                _set_fsdp_tensor_parallel_attributes(bias, 0)
+
+    if getattr(args, 'expert_tensor_parallel_size', 1) > 1:
+        for name, param in model.named_parameters():
+            if not (name.startswith('experts.') or '.experts.' in name):
+                continue
+            if 'linear_fc1.weight' in name or 'linear_fc1.bias' in name:
+                _set_fsdp_tensor_parallel_attributes(param, 0)
+            elif 'linear_fc2.weight' in name:
+                _set_fsdp_tensor_parallel_attributes(param, 1)
+
+
 def wrap_model(args, models, wrap_with_ddp: bool = True):
+    if getattr(args, 'use_megatron_fsdp', False) and is_torch_npu_available():
+        from swift.model.npu_patch.megatron_fsdp import patch_megatron_fsdp_optimizer
+        patch_megatron_fsdp_optimizer(
+            use_precision_aware_optimizer=getattr(args, 'use_precision_aware_optimizer', False))
+
     # Set tensor model parallel attributes if not set.
     # Only parameters that are already tensor model parallel have these
     # attributes set for them. We should make sure the default attributes
     # are set for all params so the optimizer can use them.
     for m in models:
+        _ensure_fsdp_tensor_parallel_attributes(args, m)
         for param in m.parameters():
             tensor_parallel.set_defaults_if_not_set_tensor_model_parallel_attributes(param)
         m.cuda(torch.cuda.current_device())
@@ -545,9 +774,13 @@ def wrap_model(args, models, wrap_with_ddp: bool = True):
     # Setup stream for DDP initialization with proper synchronization.
     ddp_stream = torch.cuda.Stream()
     ddp_stream.wait_stream(torch.cuda.current_stream())
+    if getattr(args, 'use_megatron_fsdp', False):
+        DP = megatron_FSDP
+    else:
+        DP = DDP
     with torch.cuda.stream(ddp_stream):
         models = [
-            DDP(
+            DP(
                 config=config,
                 ddp_config=ddp_config,
                 module=model_chunk,
@@ -602,7 +835,10 @@ def get_optimizer_param_scheduler(args, optimizer):
 
 def should_disable_forward_pre_hook(args):
     """Block forward pre-hook for certain configurations."""
-    return args.use_distributed_optimizer and args.overlap_param_gather
+    # Megatron-FSDP manages its own param all-gather, so the distributed optimizer's
+    # forward pre-hook must not be disabled/enabled for it.
+    return (not getattr(args, 'use_megatron_fsdp', False) and args.use_distributed_optimizer
+            and args.overlap_param_gather)
 
 
 def enable_forward_pre_hook(model_chunks):
@@ -724,16 +960,20 @@ def get_batch_on_this_cp_rank(args, batch: Dict[str, Any]):
             keys.append('input_ids')
 
         packed_seq_params = batch.get('packed_seq_params')
+        cp_partition_mode = getattr(args, 'cp_partition_mode', 'zigzag')
+        kwargs = {}
+        if cp_partition_mode == 'contiguous':
+            kwargs['cp_partition_mode'] = 'contiguous'
         for key, val in batch.items():
             if key not in keys:
                 continue
             if args.task_type in ('seq_cls', 'embedding', 'generative_reranker') and key == 'labels':
                 continue
             if val is not None:
-                batch[key] = split_cp_inputs(val, getattr(packed_seq_params, 'cu_seqlens_q', None), -1)
+                batch[key] = split_cp_inputs(val, getattr(packed_seq_params, 'cu_seqlens_q', None), -1, **kwargs)
         attention_mask = batch.get('attention_mask')
         if is_torch_npu_available() and attention_mask is not None and attention_mask.ndim >= 4:
             batch['attention_mask'] = split_cp_inputs(attention_mask, getattr(packed_seq_params, 'cu_seqlens_q', None),
-                                                      -2)
+                                                      -2, **kwargs)
 
     return batch

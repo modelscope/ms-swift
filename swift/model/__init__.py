@@ -8,7 +8,7 @@ from .model_meta import Model, ModelGroup, ModelInfo, ModelMeta, get_matched_mod
 from .patcher import get_lm_head_model, patch_module_forward
 from .register import (MODEL_MAPPING, ModelLoader, fix_do_sample_warning, get_default_device_map, get_model_info_meta,
                        get_model_list, get_model_processor, get_processor, load_by_unsloth, register_model)
-from .utils import get_ckpt_dir, get_default_torch_dtype, get_llm_model, save_checkpoint
+from .utils import auxiliary_model_load_context, get_ckpt_dir, get_default_torch_dtype, get_llm_model, save_checkpoint
 
 if is_torch_npu_available():
     from . import npu_patcher

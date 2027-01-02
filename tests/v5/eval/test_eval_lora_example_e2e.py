@@ -1,0 +1,81 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+import gc
+import os
+import pytest
+
+from tests.v5.eval.conftest import MODEL, read_jsonl, run_eval_cli
+
+pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
+
+
+@pytest.fixture(scope='module')
+def lora_adapter(tmp_path_factory):
+    """A real (randomly-initialised) LoRA over ``MODEL``, saved as a PEFT adapter directory."""
+    import torch
+    from peft import LoraConfig, get_peft_model
+
+    from swift.dev.builder import load_model_processor
+    from swift.dev.config import ModelConfig
+
+    dest = str(tmp_path_factory.mktemp('lora') / 'checkpoint-100')
+    # No model_type: swift resolves it from --model (Qwen2.5 text -> qwen2), exactly as the eval CLI does.
+    model_config = ModelConfig(model=MODEL, torch_dtype='bfloat16')
+    model, _ = load_model_processor(model_config, load_model=True, device_map='cpu')
+    lora_config = LoraConfig(r=8, lora_alpha=16, lora_dropout=0.0, target_modules=['q_proj', 'v_proj'], bias='none')
+    peft_model = get_peft_model(model, lora_config)
+    peft_model.save_pretrained(dest)
+    # Release the CPU copy of the base before the subprocess loads its own for the engine.
+    del peft_model
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    assert os.path.isfile(os.path.join(dest, 'adapter_config.json'))
+    return dest
+
+
+def test_eval_lora_example_scores_live_adapter_end_to_end(tmp_path, lora_adapter):
+    """``swift eval --adapters``: exit 0, the adapter recorded, scored, and never merged to disk."""
+    out_dir = tmp_path / 'eval_output'
+    jsonl = out_dir / 'results.jsonl'
+    proc = run_eval_cli([
+        '--model',
+        MODEL,
+        '--adapters',
+        lora_adapter,
+        '--infer_backend',
+        'vllm',
+        '--eval_dataset',
+        'gsm8k',
+        '--eval_limit',
+        '5',
+        '--eval_num_proc',
+        '8',
+        '--eval_generation_config',
+        '{"max_tokens": 256, "temperature": 0.0}',
+        '--vllm_gpu_memory_utilization',
+        '0.5',
+        '--eval_output_dir',
+        str(out_dir),
+        '--result_jsonl',
+        str(jsonl),
+    ])
+    # A non-zero exit here would mean the engine rejected the live adapter (LoRA not enabled, or adapter_path
+    # not honoured per request) -- the exact failure eval_lora.sh's live-load path must never hit.
+    assert proc.returncode == 0, f'swift eval --adapters failed:\n--- stdout ---\n{proc.stdout}\n' \
+                                 f'--- stderr ---\n{proc.stderr}'
+
+    recorded = read_jsonl(str(jsonl))
+    assert len(recorded) == 1, recorded
+    row = recorded[0]
+    # run_eval records the adapters it threaded to the engine; the base model is still --model (resolved to
+    # its local cache snapshot by config validation, so compare the checkpoint's leaf name, not the raw id).
+    assert MODEL.split('/')[-1] in row['model'], row['model']
+    assert [os.path.realpath(a) for a in row['adapters']] == [os.path.realpath(lora_adapter)], row['adapters']
+    assert [r for r in row['Native'] if r.get('dataset_name') == 'gsm8k'], row['Native']
+
+    # Live-load, not merge: nothing was folded into a merged checkpoint beside the adapter (deploy's
+    # merge_lora writes ``{adapter}-merged``), and the adapter dir is left exactly as it was.
+    assert not os.path.exists(f'{lora_adapter}-merged'), 'eval must load the adapter live, not merge it'
+    assert not os.path.isfile(os.path.join(lora_adapter, 'model.safetensors')), 'adapter gained merged weights'
+    assert os.path.isfile(os.path.join(lora_adapter, 'adapter_config.json'))

@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # Part of the implementation is borrowed from huggingface/transformers.
 import inspect
+import json
 import math
 import os
 import torch
@@ -9,9 +10,11 @@ import torch.nn.functional as F
 from contextlib import contextmanager
 from modelscope.hub.api import HubApi
 from peft import PeftModel
+from safetensors import safe_open
 from torch import nn
 from torch.nn import CrossEntropyLoss, Module
 from transformers import PreTrainedModel
+from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME, WEIGHTS_INDEX_NAME
 from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
@@ -23,6 +26,31 @@ if TYPE_CHECKING:
     from .arguments import TrainingArguments
 
 logger = get_logger()
+
+
+def accepts_parameter(method, parameter_name: str) -> bool:
+    parameters = inspect.signature(method).parameters
+    if parameter_name in parameters:
+        return True
+    return any(param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values())
+
+
+def check_dlrover_flash_checkpoint_api(checkpointer_cls, checkpoint_engine_cls):
+    """Report up front when the installed DLRover predates the Flash Checkpoint arguments ms-swift uses.
+
+    The trainer adapts its calls to either API, so this only warns: on the older API the final save is not
+    blocking, which the `wait_latest_checkpoint` call at the end of training covers anyway.
+    """
+    optional_parameters = [
+        (checkpointer_cls.save_checkpoint_to_storage, 'blocking'),
+        (checkpoint_engine_cls.wait_latest_checkpoint, 'max_steps'),
+    ]
+    missing_parameters = [name for method, name in optional_parameters if not accepts_parameter(method, name)]
+    if missing_parameters:
+        missing = ', '.join(missing_parameters)
+        logger.warning(f'The installed DLRover Flash Checkpoint API does not accept: {missing}. ms-swift falls '
+                       'back to the legacy calls; install the latest DLRover source to get the newer API: '
+                       '`pip install git+https://github.com/intelligent-machine-learning/dlrover.git`.')
 
 
 def _get_deepspeed_elastic_world_size():
@@ -139,7 +167,7 @@ def is_instance_of_ms_model(model: Module) -> bool:
     return False
 
 
-def per_token_loss_func_sp(outputs, labels, enable_dft_loss=False, **kwargs) -> torch.Tensor:
+def per_token_loss_func_sp(outputs, labels, enable_dft_loss=False, return_labels=False, **kwargs):
     """Common loss function for sequence parallel training"""
     if hasattr(outputs, 'logits'):
         logits = outputs.logits
@@ -167,25 +195,38 @@ def per_token_loss_func_sp(outputs, labels, enable_dft_loss=False, **kwargs) -> 
     if position_ids is not None and position_ids.min() == -1:
         _pos_mask = position_ids >= 0
         loss = loss[_pos_mask].contiguous()
+        labels = labels[_pos_mask].contiguous()
 
+    if return_labels:
+        return loss, labels
     return loss
 
 
 def per_token_loss_func(outputs, labels, enable_dft_loss: bool = False, **kwargs):
     logits = outputs.logits
-    # Upcast to float if we need to compute the loss to avoid potential precision issues
-    logits = logits.float()
+    batch_size = labels.shape[0]
     labels = torch.roll(labels, shifts=-1, dims=-1).view(-1)
 
     # Flatten the tokens
-    logits = logits.view(-1, logits.shape[-1])
+    logits = logits.reshape(-1, logits.shape[-1])
     # Enable model parallelism
     labels = labels.to(logits.device)
-    loss = F.cross_entropy(logits, labels, ignore_index=-100, reduction='none')
+    valid_indices = (labels != -100).nonzero(as_tuple=True)[0]
+    if labels.numel() - valid_indices.numel() > batch_size:
+        # Select supervised rows before the vocabulary-sized FP32 cast and CE buffers.
+        logits = logits.index_select(0, valid_indices)
+        loss_labels = labels.index_select(0, valid_indices)
+    else:
+        # logits_to_keep may have already removed everything except the alignment padding.
+        valid_indices = None
+        loss_labels = labels
+    loss = F.cross_entropy(logits.float(), loss_labels, ignore_index=-100, reduction='none')
     if enable_dft_loss:
         with torch.no_grad():
             target_probs = torch.exp(-loss)
         loss *= target_probs
+    if valid_indices is not None:
+        loss = loss.new_zeros(labels.shape).index_copy_(0, valid_indices, loss)
     return loss
 
 
@@ -297,6 +338,31 @@ def disable_gradient_checkpointing(model: PreTrainedModel, gradient_checkpointin
             model.gradient_checkpointing_enable(gradient_checkpointing_kwargs)
 
 
+def pad_to_global_max_len(tensor: torch.Tensor, global_max_len: int, padding_value: int = 0) -> torch.Tensor:
+    """Pad a [batch, seq_len] tensor on the right to ``global_max_len``."""
+    if tensor.ndim != 2:
+        return tensor
+    pad_len = global_max_len - tensor.shape[1]
+    if pad_len <= 0:
+        return tensor
+    return F.pad(tensor, (0, pad_len), value=padding_value)
+
+
+def get_ddp_global_max_seq_len(local_seq_len: int, device: torch.device) -> int:
+    """Return the max sequence length across all DDP ranks."""
+    if dist.is_available() and dist.is_initialized():
+        max_len = torch.tensor([local_seq_len], device=device, dtype=torch.long)
+        dist.all_reduce(max_len, op=dist.ReduceOp.MAX)
+        return int(max_len.item())
+    return local_seq_len
+
+
+def pad_for_ddp_gather(tensor: torch.Tensor, padding_value: int = 0) -> torch.Tensor:
+    """Pad predictions/labels so every rank shares the same seq length before DDP gather."""
+    global_max_len = get_ddp_global_max_seq_len(tensor.shape[1], tensor.device)
+    return pad_to_global_max_len(tensor, global_max_len, padding_value=padding_value)
+
+
 def gather_for_unpadded_tensors(input_data, use_gather_object=False):
     from accelerate.utils import gather_object
     if getattr(sequence_parallel, 'dp_group', None) is not None:
@@ -390,6 +456,53 @@ def replace_index_file(output_dir: str):
     from contextlib import suppress
     with suppress(FileNotFoundError):
         os.remove(os.path.join(output_dir, WEIGHTS_INDEX_NAME))
+
+
+def align_state_dict_keys_to_model(state_dict, model):
+    """Restore ``model``'s key names when every key of ``state_dict`` carries the same extra prefix."""
+    if not state_dict:
+        return state_dict
+    target = set(model.state_dict())
+    keys = set(state_dict)
+    if keys == target:
+        return state_dict
+    shortest = min(keys, key=len)
+    for tail in target:
+        if not shortest.endswith(tail) or len(tail) >= len(shortest):
+            continue
+        prefix = shortest[:-len(tail)]
+        if {key[len(prefix):] for key in keys} == target:
+            logger.info(f'Stripped prefix {prefix!r} from {len(keys)} checkpoint keys.')
+            return {key[len(prefix):]: value for key, value in state_dict.items()}
+    return state_dict
+
+
+def _saved_weight_keys(output_dir):
+    if not output_dir or not os.path.isdir(output_dir):
+        return None
+    for name in (WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_INDEX_NAME):
+        path = os.path.join(output_dir, name)
+        if os.path.isfile(path):
+            with open(path) as f:
+                return set(json.load(f)['weight_map'])
+    path = os.path.join(output_dir, SAFE_WEIGHTS_NAME)
+    if not os.path.isfile(path):
+        return None
+    with safe_open(path, framework='pt') as f:
+        return set(f.keys())
+
+
+def verify_saved_checkpoint_keys(output_dir, model):
+    """Return checkpoint keys the model does not declare, which make the file unloadable outside swift."""
+    keys = _saved_weight_keys(output_dir)
+    if keys is None:
+        return None
+    unexpected = keys - set(model.state_dict())
+    if unexpected:
+        logger.warning(f'{output_dir} has {len(unexpected)} key(s) absent from {type(model).__name__} '
+                       f'(e.g. {sorted(unexpected)[:3]}); native transformers / vLLM may fail to load it.')
+        return unexpected
+    return None
 
 
 @contextmanager

@@ -19,6 +19,7 @@ import asyncio
 import inspect
 import multiprocessing
 import os
+import secrets
 import time
 import torch
 import torch.distributed.distributed_c10d as c10d
@@ -28,11 +29,11 @@ from aiohttp import ClientConnectorError
 from collections.abc import Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from itertools import chain
 from multiprocessing import Pipe, Process
 from multiprocessing.connection import Connection
-from transformers.utils import is_torch_npu_available
+from transformers.utils import is_torch_musa_available, is_torch_npu_available
 from typing import Any, Dict, List, Optional, Union
 
 from swift.arguments import RolloutArguments
@@ -47,7 +48,8 @@ from swift.rlhf_trainers.utils import (VLLM_LORA_INT_ID, VLLM_LORA_NAME, VLLM_LO
                                        patch_vllm_moe_model_weight_loader, vllm_supports_lora_load_inplace)
 from swift.rollout import RolloutScheduler, multi_turns
 from swift.utils import (gc_collect, get_logger, get_physical_device_count, get_seed, ipc_collect, is_torch_rocm,
-                         is_vllm_ascend_available, is_vllm_metax_available, synchronize)
+                         is_vllm_ascend_available, is_vllm_kunlun_available, is_vllm_metax_available, synchronize)
+from swift.utils.import_utils import ensure_vllm_metax_patch
 from ..base import SwiftPipeline
 
 try:
@@ -61,8 +63,11 @@ try:
     if is_vllm_ascend_available():
         from vllm_ascend.distributed.device_communicators.pyhccl import PyHcclCommunicator as PyNcclCommunicator  # noqa
 
+    if is_vllm_kunlun_available():
+        from vllm_kunlun.distributed.py_kunlun_communicator import PyKunlunCommunicator as PyNcclCommunicator  # noqa
+
     if is_vllm_metax_available():
-        import vllm_metax.patch
+        ensure_vllm_metax_patch()
 except ImportError:
     pass
 """
@@ -103,10 +108,25 @@ def _set_death_signal():
 
 
 def _patch_full_weight_reload_loader(model) -> None:
-    if is_vllm_ascend_available():
-        from swift.model.npu_patch.vllm_ascend_moe import configure_vllm_ascend_moe_preprocessed_weight_sync
-        configure_vllm_ascend_moe_preprocessed_weight_sync(model)
-    patch_vllm_moe_model_weight_loader(model)
+    patch_vllm_moe_model_weight_loader(model, load_preprocessed_weight=is_vllm_ascend_available())
+
+
+def _format_lora_dtype(dtype: Any) -> Optional[str]:
+    if isinstance(dtype, torch.dtype):
+        return str(dtype).removeprefix('torch.') if dtype.is_floating_point else None
+    if isinstance(dtype, str):
+        name = dtype.removeprefix('torch.')
+        parsed = getattr(torch, name, None)
+        if isinstance(parsed, torch.dtype) and parsed.is_floating_point:
+            return name
+    return None
+
+
+def _get_engine_lora_dtype(engine: Any) -> Optional[str]:
+    inner_engine = getattr(engine, 'engine', None)
+    lora_config = getattr(inner_engine, 'lora_config', None) or getattr(
+        getattr(inner_engine, 'vllm_config', None), 'lora_config', None)
+    return _format_lora_dtype(getattr(lora_config, 'lora_dtype', None))
 
 
 class WeightSyncWorkerExtension:
@@ -501,7 +521,7 @@ class WeightSyncWorkerExtension:
                 raw = buffer[offset:offset + size]
                 tensor = raw.view(dtype=dtype).view(shape)
                 if use_shm:
-                    tensor = tensor.to(device)
+                    tensor = tensor.to(device, copy=True)
                 else:
                     tensor = tensor.clone()
                 weights.append((name, tensor))
@@ -509,11 +529,13 @@ class WeightSyncWorkerExtension:
             if _torch.cuda.is_available():
                 _torch.cuda.synchronize()
 
-            if is_driver:
-                socket.send(b'')  # bucket received
-
+            # The sender can overwrite the shared buffer as soon as it receives
+            # the ACK, so every TP rank must finish its local copies first.
             if tp_size > 1:
                 _dist.barrier(group=cpu_group)
+
+            if is_driver:
+                socket.send(b'')  # all TP ranks have copied this bucket
 
             if is_lora_sync:
                 for name, tensor in weights:
@@ -600,6 +622,9 @@ def _set_visible_devices_for_dp_rank(data_parallel_rank: int, tensor_parallel_si
     def _get_device_env_var():
         if is_torch_npu_available():
             return 'ASCEND_RT_VISIBLE_DEVICES'
+        if is_torch_musa_available():
+            # CUDA_VISIBLE_DEVICES is moved to MUSA_VISIBLE_DEVICES on `import swift`.
+            return 'MUSA_VISIBLE_DEVICES'
         return 'CUDA_VISIBLE_DEVICES'
 
     env_var = _get_device_env_var()
@@ -623,7 +648,9 @@ def _set_visible_devices_for_dp_rank(data_parallel_rank: int, tensor_parallel_si
     # the selected devices come first: vLLM still lands on the intended physical
     # GPUs (cuda:0..tp-1 -> selected), while RCCL can resolve all peers (incl. the
     # trainer's GPUs) by PCI bus id, so train<->rollout communication works.
-    if env_var == 'CUDA_VISIBLE_DEVICES' and is_torch_rocm():
+    is_rocm = is_torch_rocm()
+    is_metax = is_vllm_metax_available()
+    if env_var == 'CUDA_VISIBLE_DEVICES' and (is_rocm or is_metax):
         total = get_physical_device_count()
         sel_ints = []
         for x in selected:
@@ -636,7 +663,10 @@ def _set_visible_devices_for_dp_rank(data_parallel_rank: int, tensor_parallel_si
             rest = [i for i in range(total) if i not in sel_ints]
             reordered = ','.join(str(i) for i in (sel_ints + rest))
             os.environ['CUDA_VISIBLE_DEVICES'] = reordered
-            os.environ['HIP_VISIBLE_DEVICES'] = reordered
+            if is_rocm:
+                os.environ['HIP_VISIBLE_DEVICES'] = reordered
+            elif is_metax and 'MACA_VISIBLE_DEVICES' in os.environ:
+                os.environ['MACA_VISIBLE_DEVICES'] = reordered
             return
 
     os.environ[env_var] = ','.join(selected)
@@ -655,7 +685,7 @@ def llm_worker(args: RolloutArguments, data_parallel_rank: int, master_port: int
     except Exception:
         connection.send({'status': 'error', 'error': traceback.format_exc()})
         return
-    connection.send({'status': 'ready'})
+    connection.send({'status': 'ready', 'lora_dtype': _get_engine_lora_dtype(engine)})
 
     while True:
         # Wait for commands from the parent process
@@ -693,7 +723,7 @@ async def async_llm_worker(args: RolloutArguments, data_parallel_rank: int, mast
     except Exception:
         connection.send({'status': 'error', 'error': traceback.format_exc()})
         return
-    connection.send({'status': 'ready'})
+    connection.send({'status': 'ready', 'lora_dtype': _get_engine_lora_dtype(engine)})
 
     loop = asyncio.get_running_loop()
     while True:
@@ -728,22 +758,49 @@ class SwiftRolloutDeploy(SwiftPipeline):
     args_class = RolloutArguments
     args: args_class
 
+    def _require_api_key(self):
+        """enforces the inherited ``api_key`` on every route."""
+
+        async def _dep(request: Request) -> None:
+            api_key = self.args.api_key
+            if not api_key:
+                return  # explicitly unauthenticated
+            authorization = request.headers.get('Authorization', '')
+            if not authorization or not authorization.startswith('Bearer '):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, 'Missing bearer token')
+            if not secrets.compare_digest(authorization[7:], api_key):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, 'Invalid API key')
+
+        return _dep
+
+    def _warn_if_unauthenticated(self):
+        """Warn when the rollout server is reachable from other hosts with authentication disabled."""
+        args = self.args
+        if args.api_key or args.host in {'127.0.0.1', 'localhost', '::1'}:
+            return
+        logger.warning(f'The rollout server is listening on {args.host}:{args.port} without an API key, so '
+                       'anyone able to reach this port can overwrite model weights, run inference, or '
+                       'disrupt the service. Pass `--api_key` to require one, and `--host 127.0.0.1` '
+                       'to accept local connections only.')
+
     def _register_rl_rollout_app(self):
+        guard = [Depends(self._require_api_key())]
+        self.app.get('/health')(self.health)
         self.app.get('/health/')(self.health)
-        self.app.get('/get_world_size/')(self.get_world_size)
-        self.app.get('/get_model_state_keys/')(self.get_model_state_keys)
-        self.app.post('/init_communicator/')(self.init_communicator)
-        self.app.post('/update_named_param/')(self.update_named_param)
-        self.app.post('/update_adapter_flattened_param/')(self.update_adapter_flattened_param)
-        self.app.post('/update_adapter_param/')(self.update_adapter_param)
-        self.app.post('/update_flattened_params/')(self.update_flattened_params)
-        self.app.post('/process_weights_after_loading/')(self.process_weights_after_loading)
-        self.app.post('/reset_prefix_cache/')(self.reset_prefix_cache)
-        self.app.post('/reset_encoder_cache/')(self.reset_encoder_cache)
-        self.app.post('/reset_mm_cache/')(self.reset_mm_cache)
-        self.app.post('/close_communicator/')(self.close_communicator)
-        self.app.post('/infer/', response_model=None)(self.infer)
-        self.app.post('/get_engine_type/')(self.get_engine_type)
+        self.app.get('/get_world_size/', dependencies=guard)(self.get_world_size)
+        self.app.get('/get_model_state_keys/', dependencies=guard)(self.get_model_state_keys)
+        self.app.post('/init_communicator/', dependencies=guard)(self.init_communicator)
+        self.app.post('/update_named_param/', dependencies=guard)(self.update_named_param)
+        self.app.post('/update_adapter_flattened_param/', dependencies=guard)(self.update_adapter_flattened_param)
+        self.app.post('/update_adapter_param/', dependencies=guard)(self.update_adapter_param)
+        self.app.post('/update_flattened_params/', dependencies=guard)(self.update_flattened_params)
+        self.app.post('/process_weights_after_loading/', dependencies=guard)(self.process_weights_after_loading)
+        self.app.post('/reset_prefix_cache/', dependencies=guard)(self.reset_prefix_cache)
+        self.app.post('/reset_encoder_cache/', dependencies=guard)(self.reset_encoder_cache)
+        self.app.post('/reset_mm_cache/', dependencies=guard)(self.reset_mm_cache)
+        self.app.post('/close_communicator/', dependencies=guard)(self.close_communicator)
+        self.app.post('/infer/', response_model=None, dependencies=guard)(self.infer)
+        self.app.post('/get_engine_type/', dependencies=guard)(self.get_engine_type)
 
     def __init__(self, args: Optional[Union[List[str], RolloutArguments]] = None):
         super().__init__(args)
@@ -756,6 +813,7 @@ class SwiftRolloutDeploy(SwiftPipeline):
         self.master_port = get_open_port()
         self.connections = []
         self.processes = []
+        self.lora_dtype: Optional[str] = None
         self._start_data_parallel_workers()
 
     def _start_data_parallel_workers(self):
@@ -784,6 +842,8 @@ class SwiftRolloutDeploy(SwiftPipeline):
                     error_msg = msg.get('error', 'Unknown error')
                     raise RuntimeError(f'Worker process {idx} failed during initialization:\n{error_msg}')
                 if isinstance(msg, dict) and msg.get('status') == 'ready':
+                    if msg.get('lora_dtype') is not None:
+                        self.lora_dtype = msg['lora_dtype']
                     pending_connections.discard(idx)
 
         yield
@@ -1030,11 +1090,27 @@ class SwiftRolloutDeploy(SwiftPipeline):
             use_gym_env = True
         engine_type = 'AsyncLLMEngine' if self.use_async_engine else 'LLMEngine'
         enable_lora = self.args.vllm_enable_lora
+        lora_dtype = None
+        if enable_lora:
+            lora_dtype = getattr(self, 'lora_dtype', None)
+            if lora_dtype is None:
+                vllm_engine_kwargs = getattr(self.args, 'vllm_engine_kwargs', None) or {}
+                lora_dtype = _format_lora_dtype(vllm_engine_kwargs.get('lora_dtype')) or _format_lora_dtype(
+                    getattr(self.args, 'torch_dtype', None))
+        # The engine template lives in the worker process; the main process only has self.args.
+        # args.get_template() builds the worker template from these same values, with delete
+        # normalized to raise (mirroring get_template_kwargs).
+        truncation_strategy = self.args.truncation_strategy
+        if truncation_strategy == 'delete':
+            truncation_strategy = 'raise'
         return {
             'engine_type': engine_type,
             'enable_multi_turn': enable_multi_turn,
             'use_gym_env': use_gym_env,
             'enable_lora': enable_lora,
+            'lora_dtype': lora_dtype,
+            'max_length': self.args.max_length,
+            'truncation_strategy': truncation_strategy,
         }
 
     async def close_communicator(self):
@@ -1075,6 +1151,7 @@ class SwiftRolloutDeploy(SwiftPipeline):
 
     def run(self):
         args = self.args
+        self._warn_if_unauthenticated()
         uvicorn.run(self.app, host=args.host, port=args.port, log_level=args.log_level)
 
 

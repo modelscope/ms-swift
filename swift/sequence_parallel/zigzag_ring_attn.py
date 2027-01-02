@@ -10,35 +10,38 @@ from .ring_utils import RingComm
 from .zigzag_ring_attn_npu import is_npu_tensor, npu_backward, npu_forward
 
 
-def get_half_index(cu_seqlens, *, front: bool):
+def get_half_index(cu_seqlens, *, front: bool, output_size: int | None = None):
     """Get half of the index
 
     Args:
         cu_seqlens: The cu_seqlens passed into flash_attn
         front: The head part or the tail part
+        output_size: Optional precomputed output length for packed inputs
 
     Returns:
-        The slice or the tensor mask.
+        The slice or the index tensor.
     """
 
     if len(cu_seqlens) == 2:
-        if front:
-            return slice(None, cu_seqlens[-1] // 2)
-        else:
-            return slice(cu_seqlens[-1] // 2, None)
+        mid = int(cu_seqlens[-1].item()) // 2
+        return slice(None, mid) if front else slice(mid, None)
 
-    index = torch.zeros((cu_seqlens[-1].item(), ), dtype=torch.bool)
-    for i in range(len(cu_seqlens) - 1):
-        start, end = cu_seqlens[i], cu_seqlens[i + 1]
-        if front:
-            end = (start + end) // 2
-        else:
-            start = (start + end) // 2
-        index[start:end] = True
-    return index
+    cu_seqlens_long = cu_seqlens.to(dtype=torch.long)
+    lengths = cu_seqlens_long[1:] - cu_seqlens_long[:-1]
+    half_lengths = lengths // 2
+    if front:
+        starts = cu_seqlens_long[:-1]
+        selected_lengths = half_lengths
+    else:
+        starts = cu_seqlens_long[:-1] + half_lengths
+        selected_lengths = lengths - half_lengths
+    dest_starts = torch.cumsum(selected_lengths, dim=0) - selected_lengths
+    offsets = starts - dest_starts
+    base_offsets = torch.repeat_interleave(offsets, selected_lengths, output_size=output_size)
+    total_len = base_offsets.shape[0]
+    return base_offsets + torch.arange(total_len, device=cu_seqlens.device, dtype=torch.long)
 
 
-@torch.jit.script
 def get_half_lse(lse, cu_seqlens, *, front: bool):
     """Get half of the lse
 
@@ -50,6 +53,22 @@ def get_half_lse(lse, cu_seqlens, *, front: bool):
     Returns:
         The filtered lse with the same shape as lse
     """
+    # Vector index construction has fixed overhead; use it only for sufficiently packed inputs.
+    if cu_seqlens.numel() >= 9:
+        cu_seqlens = cu_seqlens.to(device=lse.device, dtype=torch.long)
+        lengths = cu_seqlens[1:] - cu_seqlens[:-1]
+        half_lengths = lengths // 2
+        half_total_len = lse.shape[1] // 2
+        if front:
+            source_starts = cu_seqlens[:-1]
+        else:
+            source_starts = cu_seqlens[:-1] + half_lengths
+        destination_starts = cu_seqlens[:-1] // 2
+        source_indices = torch.repeat_interleave(source_starts, half_lengths, output_size=half_total_len)
+        destination_indices = torch.repeat_interleave(destination_starts, half_lengths, output_size=half_total_len)
+        source_indices = source_indices + torch.arange(half_total_len, device=lse.device) - destination_indices
+        return lse.index_select(1, source_indices)
+
     new_lse = torch.empty(
         (lse.shape[0], lse.shape[1] // 2),
         dtype=lse.dtype,
@@ -64,6 +83,13 @@ def get_half_lse(lse, cu_seqlens, *, front: bool):
             start += (end - start) // 2
         new_lse[:, new_start:new_end] = lse[:, start:end]
     return new_lse
+
+
+# TorchScript is unavailable on newer PyTorch versions. Keep the compiled
+# helper on versions that still expose it, and let compilation errors surface.
+_jit_script = getattr(getattr(torch, 'jit', None), 'script', None)
+if _jit_script is not None:
+    get_half_lse = _jit_script(get_half_lse)
 
 
 def update_out_and_lse(out, lse, block_out, block_lse):
@@ -129,7 +155,7 @@ def squeeze_batch(*t):
     return tuple(tensors)
 
 
-def padding(tensor, cu_seqlens, padding_value, front):
+def padding(tensor, cu_seqlens, padding_value, front, half_index=None):
     """Pad the tensor according to the cu_seqlens
 
     Args:
@@ -137,29 +163,64 @@ def padding(tensor, cu_seqlens, padding_value, front):
         cu_seqlens: The cu_seqlens
         padding_value: The padding value
         front: tensor is the head or tail part
+        half_index: Optional precomputed slice or index tensor
     """
-    if len(cu_seqlens) == 2:
-        if front:
-            return torch.cat((tensor, torch.full_like(tensor, padding_value).to(tensor.dtype).to(tensor.device)), dim=0)
+    if len(cu_seqlens) == 2 or isinstance(half_index, slice):
+        out = torch.full(
+            (tensor.shape[0] * 2, *tensor.shape[1:]),
+            padding_value,
+            dtype=tensor.dtype,
+            device=tensor.device,
+        )
+        if isinstance(half_index, slice):
+            out[half_index] = tensor
+        elif front:
+            out[:tensor.shape[0]] = tensor
         else:
-            return torch.cat((torch.full_like(tensor, padding_value).to(tensor.dtype).to(tensor.device), tensor), dim=0)
+            out[tensor.shape[0]:] = tensor
+        return out
 
-    output = []
-    acc = 0
-    for i in range(len(cu_seqlens) - 1):
-        start, end = cu_seqlens[i], cu_seqlens[i + 1]
-        half_len = (end - start) // 2
-        acc += half_len
-        half_start = start // 2
-        local_tensor = tensor[half_start:half_start + half_len]
-        if front:
-            output.append(local_tensor)
-            output.append(torch.full_like(local_tensor, padding_value).to(local_tensor.dtype).to(local_tensor.device))
+    if half_index is None:
+        lengths = cu_seqlens[1:] - cu_seqlens[:-1]
+        half_lengths = lengths // 2
+        acc = int(half_lengths.sum().item())
+        assert acc == tensor.shape[0]
+        total_len = int(cu_seqlens[-1].item())
+        if acc * 2 == total_len:
+            half_index = get_half_index(
+                cu_seqlens.to(device=tensor.device),
+                front=front,
+                output_size=tensor.shape[0],
+            )
         else:
-            output.append(torch.full_like(local_tensor, padding_value).to(local_tensor.dtype).to(local_tensor.device))
-            output.append(local_tensor)
-    assert acc == tensor.shape[0]
-    return torch.cat(output)
+            # Keep baseline per-segment padding when standalone packed segments have odd lengths.
+            output = []
+            for i in range(len(cu_seqlens) - 1):
+                start, end = cu_seqlens[i], cu_seqlens[i + 1]
+                half_len = (end - start) // 2
+                half_start = start // 2
+                local_tensor = tensor[half_start:half_start + half_len]
+                pad = torch.full_like(local_tensor, padding_value).to(local_tensor.dtype).to(local_tensor.device)
+                if front:
+                    output.append(local_tensor)
+                    output.append(pad)
+                else:
+                    output.append(pad)
+                    output.append(local_tensor)
+            return torch.cat(output)
+
+    assert half_index.shape[0] == tensor.shape[0]
+    if half_index.device != tensor.device:
+        half_index = half_index.to(device=tensor.device)
+    out = torch.full(
+        (tensor.shape[0] * 2, *tensor.shape[1:]),
+        padding_value,
+        dtype=tensor.dtype,
+        device=tensor.device,
+    )
+    if torch.is_grad_enabled() and tensor.requires_grad:
+        return out.index_copy(0, half_index, tensor)
+    return out.index_copy_(0, half_index, tensor)
 
 
 def forward(q, k, v, causal, cu_seqlens, max_seqlen, block_seq_len, dropout_p, softmax_scale, alibi_slopes,
@@ -475,9 +536,9 @@ def zigzag_ring_flash_attn_varlen_backward(
         block_lse = block_lse.transpose(0, 1).unsqueeze(-1)
         if step > kv_comm.rank:
             # cat zeros because there are may be a half of the out/lse
-            block_out = padding(block_out, cu_seqlens, 0, front=False)
-            block_lse = padding(block_lse, cu_seqlens, -1e5, front=False)
-            sig_diff = padding(sig_diff, cu_seqlens, 0, front=False)
+            block_out = padding(block_out, cu_seqlens, 0, front=False, half_index=half_index1)
+            block_lse = padding(block_lse, cu_seqlens, -1e5, front=False, half_index=half_index1)
+            sig_diff = padding(sig_diff, cu_seqlens, 0, front=False, half_index=half_index1)
 
         # save to out_lse
         out_lse.append((fout, flse, block_out, block_lse, sig_diff))
@@ -508,7 +569,7 @@ def zigzag_ring_flash_attn_varlen_backward(
     for step in range(kv_comm.world_size):
         _, _, block_out, block_lse, _ = out_lse[step]
         if block_out.isnan().any() or block_lse.isnan().any():
-            raise
+            raise RuntimeError(f'NaN detected in block_out/block_lse at step {step}.')
         block_lse = block_lse.transpose(0, 1).squeeze(2)
 
         if step + 1 != kv_comm.world_size:
@@ -522,7 +583,7 @@ def zigzag_ring_flash_attn_varlen_backward(
             block_dout = block_gradients[step]['grad_block_out']
 
         if block_dout.isnan().any():
-            raise
+            raise RuntimeError(f'NaN detected in block_dout at step {step}.')
 
         if step == 0:
             backward(
@@ -532,7 +593,7 @@ def zigzag_ring_flash_attn_varlen_backward(
             dk = dk_buffer.to(torch.float32)
             dv = dv_buffer.to(torch.float32)
             if dq.isnan().any() or dk.isnan().any() or dv.isnan().any():
-                raise
+                raise RuntimeError(f'NaN detected in dq/dk/dv at step {step}.')
         else:
             if step <= kv_comm.rank:
                 k0 = k[half_index0]
@@ -568,7 +629,7 @@ def zigzag_ring_flash_attn_varlen_backward(
                 dk += dk_buffer
                 dv += dv_buffer
             if dq.isnan().any() or dk.isnan().any() or dv.isnan().any():
-                raise
+                raise RuntimeError(f'NaN detected in dq/dk/dv at step {step}.')
         if step + 1 != kv_comm.world_size:
             kv_comm.wait()
             k, v = next_k, next_v
@@ -606,8 +667,10 @@ class ZigZagRingFlashAttnVarlenFunc(torch.autograd.Function):
         k = k.contiguous()
         v = v.contiguous()
         rp_world_size = dist.get_world_size(group)
-        half_index0 = get_half_index(cu_seqlens // rp_world_size, front=True)
-        half_index1 = get_half_index(cu_seqlens // rp_world_size, front=False)
+        q_seqlen = q.shape[1] if q.dim() == 4 else q.shape[0]
+        local_cu_seqlens = cu_seqlens // rp_world_size
+        half_index0 = get_half_index(local_cu_seqlens, front=True, output_size=q_seqlen // 2)
+        half_index1 = get_half_index(local_cu_seqlens, front=False, output_size=q_seqlen // 2)
         out, softmax_lse = zigzag_ring_flash_attn_varlen_forward(
             group,
             q,

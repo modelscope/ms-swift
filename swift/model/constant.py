@@ -62,6 +62,8 @@ class LLMModelType:
 
     telechat = 'telechat'
     telechat2 = 'telechat2'
+    xing4_0 = 'xing4_0'
+    flint = 'flint'
 
     mistral = 'mistral'
     devstral = 'devstral'
@@ -101,6 +103,7 @@ class LLMModelType:
     dbrx = 'dbrx'
     grok = 'grok'
     mamba = 'mamba'
+    nemotron_h = 'nemotron_h'
     polylm = 'polylm'
     aya = 'aya'
     mimo = 'mimo'
@@ -111,14 +114,23 @@ class LLMModelType:
     ernie4_5 = 'ernie4_5'
     ernie4_5_moe = 'ernie4_5_moe'
     gemma_emb = 'gemma_emb'
+    gemma2_emb = 'gemma2_emb'
     longchat = 'longchat'
     iquestcoder = 'iquestcoder'
     youtu_llm = 'youtu_llm'
+    spark2_5 = 'spark2_5'
 
     modern_bert_gte_reranker = 'modern_bert_gte_reranker'
     bge_reranker = 'bge_reranker'
 
     olmoe = 'olmoe'
+    olmo3 = 'olmo3'
+
+    generic_decision = 'generic_decision'
+    laya = 'laya'
+
+    lfm3 = 'lfm3'
+    nanbeige = 'nanbeige'
 
 
 class BertModelType:
@@ -136,6 +148,8 @@ class RMModelType:
 
 
 class MLLMModelType:
+    inkling2_loop = 'inkling2_loop'
+    moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
     qwen2_vl = 'qwen2_vl'
@@ -151,16 +165,33 @@ class MLLMModelType:
     qwen3_vl_reranker = 'qwen3_vl_reranker'
     qwen3_5 = 'qwen3_5'
     qwen3_5_moe = 'qwen3_5_moe'
+    qwen3_5_emb = 'qwen3_5_emb'
+    wemm_embedding = 'wemm_embedding'
+    wemm_video = 'wemm_video'
+    qwen4_exp = 'qwen4_exp'
+    qwen4_moe = 'qwen4_moe'
+
+    # typed-decision (System-1 scoring) task_type models
+    jev = 'jev'
+    clef = 'clef'
+    omnijev = 'omnijev'
+    kev = 'kev'
+    thx02 = 'thx02'
+    startlux = 'startlux'
+    h2o = 'h2o'
+    d3 = 'd3'
 
     qwen2_gme = 'qwen2_gme'
     ovis1_6 = 'ovis1_6'
     ovis2 = 'ovis2'
     ovis2_5 = 'ovis2_5'
+    ovis_ocr2 = 'ovis_ocr2'
     midashenglm = 'midashenglm'
 
     chatglm4v = 'chatglm4v'
     glm4v = 'glm4v'
     glm4v_moe = 'glm4v_moe'
+    glm5_next = 'glm5_next'
     glm_edge_v = 'glm_edge_v'
     glm_ocr = 'glm_ocr'
     cogvlm = 'cogvlm'
@@ -201,14 +232,18 @@ class MLLMModelType:
     llava_next_qwen = 'llava_next_qwen'
     llama3_llava_next = 'llama3_llava_next'
     llava_onevision1_5 = 'llava_onevision1_5'
+    llava_onevision2 = 'llava_onevision2'
 
+    deepseek_v41 = 'deepseek_v41'
     deepseek_vl = 'deepseek_vl'
     deepseek_vl2 = 'deepseek_vl2'
     deepseek_janus = 'deepseek_janus'
     deepseek_janus_pro = 'deepseek_janus_pro'
     deepseek_ocr = 'deepseek_ocr'
     deepseek_ocr2 = 'deepseek_ocr2'
-    unlimited_ocr = 'unlimited-ocr'
+    unlimited_ocr = 'unlimited_ocr'
+    # NOTE: `unlimited-ocr` is not a typo: it is the model_type declared by v2's `config.json`.
+    unlimited_ocr2 = 'unlimited-ocr'
 
     minicpmv = 'minicpmv'
     minicpmv2_5 = 'minicpmv2_5'
@@ -216,6 +251,8 @@ class MLLMModelType:
     minicpmv4 = 'minicpmv4'
     minicpmv4_5 = 'minicpmv4_5'
     minicpmv4_6 = 'minicpmv4_6'
+    minicpmv4_7 = 'minicpmv4_7'
+    minicpm_ocr = 'minicpm_ocr'
     minicpmo = 'minicpmo'
 
     minimax_vl = 'minimax_vl'
@@ -235,10 +272,12 @@ class MLLMModelType:
     step_audio2_mini = 'step_audio2_mini'
     kimi_vl = 'kimi_vl'
     kimi_k25 = 'kimi_k25'
+    kimi_k3 = 'kimi_k3'
     keye_vl = 'keye_vl'
     keye_vl_1_5 = 'keye_vl_1_5'
     dots_ocr = 'dots_ocr'
     sail_vl2 = 'sail_vl2'
+    mimo_v2 = 'mimo_v2'
 
     phi3_vision = 'phi3_vision'
     phi4_multimodal = 'phi4_multimodal'
@@ -262,8 +301,16 @@ class MLLMModelType:
     paddleocr_vl = 'paddleocr_vl'
     hunyuan_ocr = 'hunyuan_ocr'
     step3_vl = 'step3_vl'
+    muse_glimmer = 'muse_glimmer'
+    muse_glimmer_1_5 = 'muse_glimmer_1_5'
 
     jina_reranker_m0 = 'jina_reranker_m0'
+    monkeyocrv2 = 'monkeyocrv2'
+
+    nemotron_h_omni = 'nemotron_h_omni'
+    nemo_speechlm = 'nemo_speechlm'
+
+    lfm3_vl = 'lfm3_vl'
 
 
 class ModelType(LLMModelType, MLLMModelType, BertModelType, RMModelType):

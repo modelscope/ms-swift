@@ -243,6 +243,13 @@ class LoraModel(_LoraModel):
             self.model = model
 
     def _mark_only_adapters_as_trainable(self, model: nn.Module) -> None:
+        # peft semantics: only adapter parameters (and modules_to_save) stay trainable. Dropping this
+        # loop trains the whole base model, which for a 5B checkpoint means Adam states for every
+        # parameter.
+        for name, parameter in model.named_parameters():
+            if self.prefix in name or 'modules_to_save' in name:
+                continue
+            parameter.requires_grad = False
         for active_adapter in self.active_adapters:
             bias = self.peft_config[active_adapter].bias
             if bias == 'none':
@@ -517,7 +524,7 @@ class LoRALayer(ActivationMixin):
         adapter_name: str,
         module_key: str,
         r: int,
-        lora_alpha: int,
+        lora_alpha: float,
         lora_dropout: float,
         merge_weights: bool,
     ):
@@ -544,7 +551,7 @@ class MergedLinear(nn.Linear, LoRALayer):
                  module_key: str,
                  base_layer: nn.Linear,
                  r: int = 0,
-                 lora_alpha: int = 1,
+                 lora_alpha: float = 1.0,
                  lora_dropout: float = 0.,
                  enable_lora: List[bool] = [False],
                  fan_in_fan_out: bool = False,

@@ -1,18 +1,18 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import concurrent.futures
-import importlib.metadata
+import inspect
 import logging
 import os
 import torch
 import torch.distributed as dist
 from contextlib import contextmanager
 from copy import copy, deepcopy
-from packaging import version
 from tqdm import tqdm
 from transformers.modeling_utils import custom_object_save
 from transformers.utils import is_torch_npu_available
-from transformers.utils.versions import require_version
+from typing import Union
 
+from swift.megatron.utils import get_hf_mtp_num_layers
 from swift.model import get_model_processor, save_checkpoint
 from swift.utils import (HfConfigFactory, disable_safe_ddp_context_use_barrier, get_logger, get_modules_to_not_convert,
                          get_multimodal_target_regex, is_master, split_list)
@@ -35,6 +35,8 @@ def _patch__batched_p2p_ops():
 def _patch_torch_FileSystemReader():
     from torch.distributed.checkpoint.filesystem import FileSystemReader
     from torch.futures import Future
+    if getattr(FileSystemReader.read_data, '_swift_patched', False):
+        return
     _origin_read_data = FileSystemReader.read_data
     _origin__slice_file = FileSystemReader._slice_file
     READER_MAX_WORKERS = int(os.environ.get('MCORE_READER_MAX_WORKERS', '16'))
@@ -58,21 +60,42 @@ def _patch_torch_FileSystemReader():
             _origin_read_data(self, plan_shard, planner)
 
         prog_bar = tqdm(total=len(plan.items), dynamic_ncols=True, desc='Loading: ')
-        plan_shards = split_list(plan.items, READER_MAX_WORKERS, contiguous=False)
-        with _patch__slice_file(prog_bar):
-            with concurrent.futures.ThreadPoolExecutor(max_workers=READER_MAX_WORKERS) as pool:
-                futures = []
-                for i in range(READER_MAX_WORKERS):
-                    plan_shard = copy(plan)
-                    plan_shard.items = plan_shards[i]
-                    futures.append(pool.submit(_worker, plan_shard))
-                concurrent.futures.wait(futures)
-        prog_bar.close()
+        try:
+            plan_shards = split_list(plan.items, READER_MAX_WORKERS, contiguous=False)
+            with _patch__slice_file(prog_bar):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=READER_MAX_WORKERS) as pool:
+                    futures = []
+                    for i in range(READER_MAX_WORKERS):
+                        plan_shard = copy(plan)
+                        plan_shard.items = plan_shards[i]
+                        futures.append(pool.submit(_worker, plan_shard))
+                    concurrent.futures.wait(futures)
+                    for future in futures:
+                        future.result()
+        finally:
+            prog_bar.close()
         fut: Future = Future()
         fut.set_result(None)
         return fut
 
+    read_data._swift_patched = True
     FileSystemReader.read_data = read_data
+
+
+def _dcp_validation_returns_errors(default_planner) -> bool:
+    """Whether `_validate_global_plan` is expected to return a list of error messages."""
+    try:
+        # The caller is what defines the contract, so it is the most reliable thing to inspect.
+        source = inspect.getsource(default_planner.DefaultSavePlanner._create_global_plan)
+        return 'validation_errors' in source
+    except (OSError, TypeError):
+        pass
+    annotation = inspect.signature(default_planner._validate_global_plan).return_annotation
+    if annotation is inspect.Signature.empty:
+        logger.warning(f'Could not determine the `_validate_global_plan` contract of torch=={torch.__version__}; '
+                       'assuming the legacy boolean form.')
+        return False
+    return annotation not in (bool, 'bool')
 
 
 def _patch_validate_non_overlapping_shards_metadata():
@@ -87,8 +110,19 @@ def _patch_validate_non_overlapping_shards_metadata():
     api.validate_non_overlapping_shards_metadata = validate_non_overlapping_shards_metadata
     api2.validate_non_overlapping_shards_metadata = validate_non_overlapping_shards_metadata
 
-    def _validate_global_plan(*args, **kwargs):
-        return True
+    # The return contract changed across torch versions: it used to be a bool (falsy meaning
+    # "invalid"), while newer versions return a list of error messages (empty meaning "valid").
+    # Returning the wrong type is not harmless -- a bool sends the newer caller into its error
+    # branch, where `'; '.join(True)` raises `TypeError: can only join an iterable` and buries the
+    # real reason for the failure.
+    if _dcp_validation_returns_errors(default_planner):
+
+        def _validate_global_plan(*args, **kwargs):
+            return []
+    else:
+
+        def _validate_global_plan(*args, **kwargs):
+            return True
 
     default_planner._validate_global_plan = _validate_global_plan
 
@@ -117,11 +151,11 @@ def _patch_unified_memory():
 
 
 def _patch_mcore_bridge():
-    require_version('mcore-bridge>=1.4.0', 'please install mcore-bridge via `pip install mcore-bridge -U`')
     import mcore_bridge
     from mcore_bridge import GPTBridge
     logger.info(f'mcore_bridge.__version__: {mcore_bridge.__version__}')
     origin_save_weights = GPTBridge.save_weights
+    origin_parameters = inspect.signature(origin_save_weights).parameters
 
     def save_weights(
         self,
@@ -131,8 +165,16 @@ def _patch_mcore_bridge():
         max_shard_size: str = '5GB',
         args=None,
         processor=None,
+        save_missing_weights: Union[bool, str] = False,
     ) -> None:
-        origin_save_weights(self, mg_models, output_dir, peft_format=peft_format, max_shard_size=max_shard_size)
+        kwargs = {}
+        if 'save_missing_weights' in origin_parameters:
+            kwargs['save_missing_weights'] = save_missing_weights
+        elif save_missing_weights:
+            logger.warning('The installed `mcore-bridge` does not support `save_missing_weights`. '
+                           'Please upgrade it via `pip install mcore-bridge -U`. Ignoring this parameter.')
+        origin_save_weights(
+            self, mg_models, output_dir, peft_format=peft_format, max_shard_size=max_shard_size, **kwargs)
         if processor is None or args is None:
             return
         hf_config = self.config.hf_config
@@ -170,13 +212,18 @@ def _patch_mcore_bridge():
                 config = self.config
                 llm_config = HfConfigFactory.get_text_config(hf_config)
                 if config.mtp_num_layers:
+                    mtp_config_layers = get_hf_mtp_num_layers(config.mtp_num_layers,
+                                                              getattr(config, 'mtp_use_repeated_layer', False))
                     for key in ['num_nextn_predict_layers', 'mtp_num_hidden_layers']:
                         if hasattr(llm_config, key):
-                            setattr(llm_config, key, config.mtp_num_layers)
+                            setattr(llm_config, key, mtp_config_layers)
                             break
                     else:
-                        llm_config.num_nextn_predict_layers = config.mtp_num_layers
+                        llm_config.num_nextn_predict_layers = mtp_config_layers
                 HfConfigFactory.del_config_attr(hf_config, 'quantization_config')
+                patch_export_config = getattr(self, 'patch_export_hf_config', None)
+                if patch_export_config is not None:
+                    patch_export_config(hf_config)
                 expert_dtype = None
                 if config.fp8 is not None and config.fp8_recipe == 'blockwise' and config.fp8_param:
                     from transformers.utils.quantization_config import FineGrainedFP8Config
@@ -209,7 +256,6 @@ def init_megatron_env():
     os.environ.pop('VLLM_USE_MODELSCOPE', None)
     logging_level = logging.root.level
     _patch_unified_memory()
-    _patch_mcore_bridge()
     _patch__batched_p2p_ops()
     logging.root.setLevel(logging_level)  # revert logger level
     try:

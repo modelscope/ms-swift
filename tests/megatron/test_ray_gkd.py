@@ -144,8 +144,7 @@ def test_extract_active_non_opsd_uses_student_labels():
     """Non-OPSD: teacher_output.labels is None (Ray GKD non-OPSD path).
 
     The student label mask should apply to both student and teacher.
-    This is the Critical #1 regression test: before the fix, extract_active
-    crashed with TypeError on ``None != -100``.
+    Before the fix, extract_active crashed with TypeError on ``None != -100``.
     """
     V, k = 8, 3
     # student: length 5, 3 response positions (indices 2,3,4)
@@ -192,7 +191,7 @@ def test_megatron_assemble_teacher_outputs_api_topk_rolls_labels():
     """
     try:
         from swift.megatron.trainers.gkd_trainer import MegatronGKDTrainer
-    except Exception as e:  # noqa: megatron-core not installed in this env
+    except Exception as e:  # noqa
         print(f'SKIP test_megatron_assemble_teacher_outputs_api_topk_rolls_labels: {e}')
         return
 
@@ -375,8 +374,10 @@ def test_ray_gkd_generate_uses_multi_turn_scheduler():
     # The scheduler's infer_engine is None; we need to mock the inference
     # Instead, verify that the multi-turn path is taken by checking call_count
     # We mock on_trajectory_start to be a no-op
-    import asyncio
-    trainer._multi_turn_scheduler.on_trajectory_start = lambda reqs: asyncio.coroutine(lambda: None)()
+    async def _noop(reqs):
+        pass
+
+    trainer._multi_turn_scheduler.on_trajectory_start = _noop
 
     try:
         outputs = trainer._generate([sample2])

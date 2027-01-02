@@ -20,6 +20,13 @@ from swift.utils import get_packed_seq_params as _get_packed_seq_params
 logger = get_logger()
 
 
+def get_hf_mtp_num_layers(mtp_num_layers, repeated):
+    """HF configs record physical MTP layers, not the logical prediction depth."""
+    if not mtp_num_layers:
+        return mtp_num_layers
+    return 1 if repeated else mtp_num_layers
+
+
 def find_all_linears(model, extra_layers=None):
 
     def _cond(name, module):
@@ -78,13 +85,21 @@ def get_multimodal_target_regex(
         sub_module = deep_getattr(model, module)
         if sub_module is None:
             continue
+        if not isinstance(sub_module, nn.Module):
+            logger.debug(f'Skip non-module LoRA target path: {module} ({type(sub_module).__name__}).')
+            continue
         target_modules = find_all_linears(sub_module, extra_layers)
         if not target_modules:
             continue
-        target_modules = [tm for tm in target_modules if tm]
-        target_pattern = rf'.*\.({"|".join(target_modules)})' if target_modules else ''
         rejected_pattern = rf'(?!({"|".join(rejected_modules)}))' if rejected_modules else ''
-        res.append(rf'{rejected_pattern}{re.escape(module)}(?=\.){target_pattern}')
+        module_pattern = rf'{rejected_pattern}{re.escape(module)}'
+        # An empty relative name denotes the module itself, e.g. a Linear aligner.
+        if '' in target_modules:
+            res.append(module_pattern)
+        target_modules = [tm for tm in target_modules if tm]
+        if target_modules:
+            target_pattern = rf'.*\.({"|".join(target_modules)})'
+            res.append(rf'{module_pattern}(?=\.){target_pattern}')
 
     return rf'^({"|".join(res)})$'
 
@@ -117,6 +132,11 @@ def get_target_modules(args, model):
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            meta = getattr(args, 'megatron_model_meta', None)
+            excludes = getattr(meta, 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
+            target_modules += list(getattr(meta, 'lora_extra_modules', ()))
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
@@ -171,11 +191,31 @@ def _prepare_full_vit(args, model):
             module.requires_grad_(True)
 
 
+def _freeze_engram_parameters(model) -> None:
+    """Freeze DeepSeek-V4.1 Engram parameters for on-policy RL.
+
+    Engram tables reach hundreds of GiB on the real checkpoint, so they cannot be resynced to the
+    rollout engine every step. Freezing the whole Engram subsystem keeps training on-policy: the
+    rest of the model is updated and vLLM keeps the base Engram (the RL weight-sync path skips
+    exporting them; see MegatronRolloutMixin._export_and_load_weights).
+    """
+    frozen = []
+    for name, param in model.named_parameters():
+        if ('.engram.' in name or getattr(param, 'is_engram_embedding', False)) and param.requires_grad:
+            param.requires_grad = False
+            frozen.append(name)
+    if frozen:
+        logger.info(f'Froze {len(frozen)} DeepSeek-V4.1 Engram parameters for on-policy RL, '
+                    f'e.g. {frozen[:2]}.')
+
+
 def prepare_mcore_model(args, model):
     if args.tuner_type == 'full':
         freeze_parameters(model, args.freeze_parameters_ratio, args.freeze_parameters, args.freeze_parameters_regex)
         if args.trainable_parameters or args.trainable_parameters_regex:
             activate_parameters(model, args.trainable_parameters, args.trainable_parameters_regex)
+        if args.rlhf_type == 'grpo' and args.model_type == 'deepseek_v41':
+            _freeze_engram_parameters(model)
     elif args.tuner_type in {'lora', 'lora_llm'}:
         model = prepare_adapter(args, model)
         if args.tuner_type == 'lora_llm':
@@ -217,6 +257,11 @@ def get_padding_to(args):
     fp4_format = getattr(args, 'fp4_format', None) or getattr(args, 'fp4', None)
     if args.fp8_recipe == 'blockwise':
         padding_to = (padding_to or 1) * 128
+    elif args.fp8_recipe == 'mxfp8':
+        # MXFP8 uses a block size of 32. Under sequence parallel, the sequence is
+        # split across TP ranks, so each per-rank shard (seq_len / TP) must itself
+        # be divisible by 32. Pad the total length to TP * 32 to guarantee this.
+        padding_to = (padding_to or 1) * 32
     elif fp8_format is not None or fp4_format is not None:
         padding_to = (padding_to or 1) * 16
     if args.attention_backend == 'fused':
@@ -224,14 +269,30 @@ def get_padding_to(args):
     return padding_to
 
 
-def get_packed_seq_params(position_ids: torch.Tensor) -> PackedSeqParams:
+def get_packed_seq_params(args, position_ids: torch.Tensor) -> PackedSeqParams:
     params = _get_packed_seq_params(position_ids)
+    # max_seqlen must be a Python int rather than a 0-dim CUDA tensor.
+    # flash-attn 4 (CuTe DSL) embeds booleans derived from max_seqlen into its
+    # backward-kernel compile-cache key; a tensor there hashes by object identity,
+    # so the cache never hits and every micro-batch backward triggers a full JIT
+    # recompilation (~30s each), slowing training by >10x.
+    max_seqlen_q = params['max_length_q']
+    max_seqlen_kv = params['max_length_k']
+    if isinstance(max_seqlen_q, torch.Tensor):
+        max_seqlen_q = int(max_seqlen_q.item())
+    if isinstance(max_seqlen_kv, torch.Tensor):
+        max_seqlen_kv = int(max_seqlen_kv.item())
     packed = PackedSeqParams(
         cu_seqlens_q=params['cu_seq_lens_q'],
         cu_seqlens_kv=params['cu_seq_lens_k'],
-        max_seqlen_q=params['max_length_q'],
-        max_seqlen_kv=params['max_length_k'],
-        qkv_format='thd')
+        max_seqlen_q=max_seqlen_q,
+        max_seqlen_kv=max_seqlen_kv,
+        qkv_format='thd',
+    )
+    if hasattr(packed, 'total_tokens'):
+        packed.total_tokens = position_ids.numel()
+    if hasattr(packed, 'cp_partition_mode'):
+        packed.cp_partition_mode = args.cp_partition_mode
 
     if is_torch_npu_available():
         packed.cu_seqlens_q_padded = params['cu_seq_lens_q']
@@ -240,8 +301,8 @@ def get_packed_seq_params(position_ids: torch.Tensor) -> PackedSeqParams:
     return packed
 
 
-def reconstruct_tensor_cp(tensor, packed_seq_params, dim=1) -> torch.Tensor:
-    """In CP mode, all-gather and undo the load-balanced (zigzag) chunking
+def reconstruct_tensor_cp(tensor, packed_seq_params, dim=1, cp_partition_mode='zigzag') -> torch.Tensor:
+    """In CP mode, all-gather and undo the configured partitioning
     produced by ``split_cp_inputs``, restoring the full sequence in original
     token order along ``dim``.
 
@@ -250,6 +311,7 @@ def reconstruct_tensor_cp(tensor, packed_seq_params, dim=1) -> torch.Tensor:
         packed_seq_params: ``PackedSeqParams`` for THD inputs, or ``None`` for
             regular ``[B, S, ...]`` inputs.
         dim: Sequence dimension index of ``tensor`` (default: 1).
+        cp_partition_mode: CP partition layout, either ``zigzag`` or ``contiguous``.
 
     Returns:
         torch.Tensor: Full-sequence tensor with the same shape as ``tensor``
@@ -268,6 +330,8 @@ def reconstruct_tensor_cp(tensor, packed_seq_params, dim=1) -> torch.Tensor:
     torch.distributed.all_gather(output_list, tensor.contiguous(), group=cp_group)
     output_list[cp_rank] = tensor
     gathered = torch.cat(output_list, dim=dim)
+    if cp_partition_mode == 'contiguous':
+        return gathered
 
     # `_undo_attention_load_balancing` assumes sequence dim is 0; transpose if needed.
     if dim != 0:

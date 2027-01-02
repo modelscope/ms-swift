@@ -373,6 +373,72 @@ register_model(
         architectures=['BailingMoeV2ForCausalLM'],
     ))
 
+
+class BailingHybridLoader(ModelLoader):
+
+    @staticmethod
+    def _patch_dynamic_cache_auto_extend():
+        """Patch DynamicCache.update to auto-extend layers for MTP/NextN layers."""
+        from transformers.cache_utils import DynamicCache
+        if getattr(DynamicCache, '_swift_auto_extend_patched', False):
+            return
+
+        _original_update = DynamicCache.update
+
+        def auto_extend_update(self, key_states, value_states, layer_idx, *args, **kwargs):
+            from transformers import DynamicLayer
+            while len(self.layers) <= layer_idx:
+                self.layers.append(DynamicLayer())
+            return _original_update(self, key_states, value_states, layer_idx, *args, **kwargs)
+
+        DynamicCache.update = auto_extend_update
+        DynamicCache._swift_auto_extend_patched = True
+
+    def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor, model_kwargs) -> Any:
+        is_bailing_v3 = 'BailingMoeV3ForCausalLM' in (getattr(config, 'architectures', None) or [])
+        if not is_bailing_v3:
+            return super().get_model(model_dir, config, processor, model_kwargs)
+        from .ling3_compat import install_ling3_compat, is_ling3_tiny, patch_ling3_packing
+
+        tiny = is_ling3_tiny(config)
+        tf_path = None
+        if tiny:
+            from transformers import __version__
+
+            from .ling3_rope import ling3_rope_construction, transformers_compatibility
+            tf_path = transformers_compatibility(__version__, warn=True)
+        import transformers.utils.import_utils as import_utils
+        if not hasattr(import_utils, 'is_torch_fx_available'):
+
+            def is_torch_fx_available():
+                try:
+                    import torch.fx  # noqa: F401
+                    return True
+                except ImportError:
+                    return False
+
+            import_utils.is_torch_fx_available = is_torch_fx_available
+        rope_scaling = getattr(config, 'rope_scaling', None)
+        if isinstance(rope_scaling, dict) and 'factor' not in rope_scaling:
+            if not tiny or (tf_path == 'tf4' and rope_scaling.get('rope_type', 'default') == 'default'
+                            and rope_scaling.get('type', 'default') == 'default'):
+                rope_scaling['factor'] = 1.0
+                rope_scaling['rope_type'] = 'linear'
+        if getattr(config, 'num_nextn_predict_layers', 0) > 0:
+            self._patch_dynamic_cache_auto_extend()
+        if not tiny:
+            return super().get_model(model_dir, config, processor, model_kwargs)
+        with ling3_rope_construction(model_dir, config, model_kwargs) as finalize:
+            model = super().get_model(model_dir, config, processor, model_kwargs)
+            if finalize is not None:
+                finalize(model)
+        # Preserve upstream MTP forwards; the entry hook still rejects packing.
+        if is_ling3_tiny(config) and not getattr(config, 'num_nextn_predict_layers', 0):
+            install_ling3_compat(model)
+        patch_ling3_packing(model)
+        return model
+
+
 register_model(
     ModelMeta(
         LLMModelType.bailing_hybrid,
@@ -384,12 +450,18 @@ register_model(
             ],
                        template=TemplateType.ling2),
             ModelGroup([
+                Model('inclusionAI/Ling-3.0-tiny', 'inclusionAI/Ling-3.0-tiny'),
+                Model('inclusionAI/Ling-3.0-flash', 'inclusionAI/Ling-3.0-flash'),
+            ],
+                       template=TemplateType.ling3),
+            ModelGroup([
                 Model('inclusionAI/Ring-2.5-1T', 'inclusionAI/Ring-2.5-1T'),
                 Model('inclusionAI/Ring-2.6-1T', 'inclusionAI/Ring-2.6-1T'),
             ],
                        template=TemplateType.ring2_5),
         ],
-        architectures=['BailingMoeV2_5ForCausalLM'],
+        BailingHybridLoader,
+        architectures=['BailingMoeV2_5ForCausalLM', 'BailingMoeV3ForCausalLM'],
     ))
 
 register_model(

@@ -10,9 +10,10 @@ class AgentFlanLossScale(ConfigLossScale):
     is_binary = False
     loss_scale_config = 'agentflan.json'
 
-    def get_loss_scale(self, context: str, *, query: Optional[str] = None, **kwargs):
+    def get_loss_scale(self, context: str, *, query: Optional[str] = None, is_start: bool = True, **kwargs):
         if isinstance(context, str):
-            return calculate_loss_scale(query, context, self.loss_scale_map['response'], self.loss_scale_map['query'])
+            return calculate_loss_scale(
+                query, context, self.loss_scale_map['response'], self.loss_scale_map['query'], is_start=is_start)
         return super().get_loss_scale(context)
 
 

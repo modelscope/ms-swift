@@ -10,9 +10,9 @@ from torch.utils.data import DataLoader
 from transformers import PreTrainedModel
 from trl.models.utils import prepare_deepspeed
 from trl.trainer import disable_dropout_in_model
-from trl.trainer.utils import selective_log_softmax
 from typing import Dict, List, Optional, Tuple, Union
 
+from swift.rlhf_trainers.utils import selective_log_softmax
 from swift.sequence_parallel import GatherLoss, sequence_parallel
 from swift.utils import HfConfigFactory
 
@@ -68,7 +68,9 @@ class RLHFTrainerMixin:
         return inputs
 
     def get_train_dataloader(self, *args, **kwargs):
-        train_dataloader = super().get_train_dataloader(*args, **kwargs)
+        # KTO precomputes reference logps here, before any compute_loss, so the upcast must cover it too.
+        with self._fp32_preference_logits(self.model):
+            train_dataloader = super().get_train_dataloader(*args, **kwargs)
         base_dataloader = train_dataloader.base_dataloader if hasattr(
             train_dataloader, 'base_dataloader') and isinstance(train_dataloader.base_dataloader,
                                                                 DataLoader) else train_dataloader
@@ -80,6 +82,10 @@ class RLHFTrainerMixin:
                 num_workers=self.args.dataloader_num_workers,
                 rank=self.args.process_index)
         return train_dataloader
+
+    def get_eval_dataloader(self, *args, **kwargs):
+        with self._fp32_preference_logits(self.model):
+            return super().get_eval_dataloader(*args, **kwargs)
 
     def concatenated_forward(
         self, model: nn.Module, batch: Dict[str, Union[List, torch.LongTensor]]
@@ -118,8 +124,42 @@ class RLHFTrainerMixin:
         with _patch_concatenated_forward():
             return super().concatenated_forward(model, model_kwargs)
 
+    #: Families whose loss subtracts two SEQUENCE-level logp sums. At seq 512 a sum is ~-296, where
+    #: the bf16 ulp is 2.0, so the difference cancels catastrophically. Keyed by trainer class, not
+    #: args.rlhf_type: TrainerFactory.get_training_args drops fields absent from the TrainingArguments
+    #: signature, and rlhf_type is not one of them. SimPO is carried by CPOTrainer; RewardTrainer is
+    #: excluded because its loss differences scalar scores, not sequence sums.
+    _FP32_LOGITS_TRAINERS = ('DPOTrainer', 'KTOTrainer', 'CPOTrainer', 'ORPOTrainer')
+
+    @contextmanager
+    def _fp32_preference_logits(self, model):
+        """Upcast policy AND reference logits to fp32 inside the preference loss.
+
+        Both sides are required: a bf16 reference sum cancels just as badly as the policy one. With
+        fp32 logits, selective_log_softmax (swift's and TRL's) takes its stable gather+logsumexp
+        branch, so the per-token logps and every later sequence sum stay fp32.
+        """
+        if self.__class__.__name__ not in self._FP32_LOGITS_TRAINERS:
+            yield
+            return
+
+        def upcast(module, args, output):
+            logits = getattr(output, 'logits', None)
+            if logits is not None and logits.dtype in (torch.float16, torch.bfloat16):
+                # ModelOutput.__setattr__ writes through to the dict, so attribute and item agree.
+                output.logits = logits.float()
+            return output
+
+        handles = [m.register_forward_hook(upcast) for m in (model, self.ref_model) if m is not None]
+        try:
+            yield
+        finally:
+            for handle in handles:
+                handle.remove()
+
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-        res = super().compute_loss(model, inputs, return_outputs=return_outputs)
+        with self._fp32_preference_logits(model):
+            res = super().compute_loss(model, inputs, return_outputs=return_outputs)
         # compat transformers>=4.46.*
         if num_items_in_batch is not None and self.model_accepts_loss_kwargs:
             loss = res[0] if return_outputs else res
@@ -127,11 +167,49 @@ class RLHFTrainerMixin:
             return (loss, res[1:]) if return_outputs else loss
         return res
 
+    def prediction_step(self, model, inputs, prediction_loss_only=False, *args, **kwargs):
+        # A trainer may score eval batches itself instead of routing them through compute_loss (DPO's
+        # prediction_step calls get_batch_loss_metrics directly); the eval-side sequence logp sums
+        # cancel in bf16 exactly like the training ones, so the upcast is entered here for all families.
+        with self._fp32_preference_logits(model):
+            return super().prediction_step(model, inputs, prediction_loss_only, *args, **kwargs)
+
     def _get_train_sampler(self, train_dataset=None):
+        if train_dataset is None:
+            train_dataset = self.train_dataset
+        if getattr(self.args, 'train_dataloader_shuffle', True) or train_dataset is None:
+            # shuffle=True keeps HF Trainer's own sampler strategy untouched, so an existing run's
+            # read order is not silently changed by this override.
+            get_train_sampler = super()._get_train_sampler
+            parameters = inspect.signature(get_train_sampler).parameters
+            kwargs = {'train_dataset': train_dataset} if 'train_dataset' in parameters else {}
+            return get_train_sampler(**kwargs)
+        # `--train_dataloader_shuffle false` used to be silently DEAD on the RLHF path: the SFT
+        # trainers consume it in DataLoaderMixin's BatchSamplerShard, but this trainer family never
+        # reaches that mixin, so HF Trainer's default RandomSampler shuffled the data whatever the
+        # flag said. Honor the flag by reading the dataset in its own order, as SFT does.
         get_train_sampler = super()._get_train_sampler
         parameters = inspect.signature(get_train_sampler).parameters
         kwargs = {'train_dataset': train_dataset} if 'train_dataset' in parameters else {}
-        return get_train_sampler(**kwargs)
+        sampler = get_train_sampler(**kwargs)
+        # GRPO's RepeatSampler carries the num_generations copies of each prompt and owns its shuffle
+        # flag; replacing it would put unrelated prompts into one advantage group.
+        if hasattr(sampler, 'shuffle'):
+            sampler.shuffle = False
+            return sampler
+        from torch.utils.data import SequentialSampler
+        return SequentialSampler(train_dataset)
+
+    @staticmethod
+    def _packed_sequence_sum(values: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+        """Sum contiguous packed token values without reading sequence lengths on the host."""
+        segment_ids = torch.repeat_interleave(
+            torch.arange(lengths.shape[0], device=lengths.device), lengths, output_size=values.shape[0])
+        # Match torch.sum's effective accumulation precision for low-precision inputs.
+        accumulation_values = values.float() if values.dtype in (torch.float16, torch.bfloat16) else values
+        result = accumulation_values.new_zeros((lengths.shape[0], *values.shape[1:]))
+        result.index_add_(0, segment_ids, accumulation_values)
+        return result.to(values.dtype)
 
     def get_per_token_logps(
         self,
@@ -163,7 +241,7 @@ class RLHFTrainerMixin:
             labels = labels.to(logits.device)
             loss_mask = loss_mask.to(logits.device)
             mean_logits = reduce_logits
-            per_token_logps = torch.gather(logits.log_softmax(-1), dim=2, index=labels.unsqueeze(2)).squeeze(2)
+            per_token_logps = selective_log_softmax(logits, labels)
             position_ids = sequence_parallel.real_position_ids
             total_per_token_logps, total_loss_mask = GatherLoss.apply(per_token_logps, loss_mask, 1, position_ids)
             total_mean_logits = sequence_parallel.gather(mean_logits, dim=1, position_ids=position_ids)

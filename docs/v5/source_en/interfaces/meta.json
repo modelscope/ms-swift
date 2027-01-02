@@ -1,0 +1,12 @@
+{
+  "title": "🧩 Interfaces and Components",
+  "pages": [
+    "cli",
+    "custom-dataset",
+    "template",
+    "plugins",
+    "profiling",
+    "mp-separation",
+    "server-client"
+  ]
+}

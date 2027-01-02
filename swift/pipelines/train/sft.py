@@ -26,17 +26,20 @@ class SwiftSft(SwiftPipeline, TunerMixin):
     def __init__(self, args: Optional[Union[List[str], SftArguments]] = None) -> None:
         super().__init__(args)
         self.train_msg = {}
+        self._prepare_flash_ckpt()
         self._prepare_model_tokenizer()
         self._prepare_template()
-        self._prepare_flash_ckpt()
 
     @RayHelper.function(group='default')
     def _prepare_flash_ckpt(self):
         if self.args.use_flash_ckpt:
             try:
-                import dlrover.trainer.torch.flash_checkpoint.hf_trainer
+                from dlrover.trainer.torch.flash_checkpoint.engine import CheckpointEngine
+                from dlrover.trainer.torch.flash_checkpoint.hf_trainer import HfFlashCheckpointer
             except ImportError:
-                raise ValueError('Please install dlrover to use flash ckpt `pip install dlrover[k8s,torch]')
+                raise ValueError('Please install DLRover to use Flash Checkpoint: `pip install dlrover[k8s,torch]`.')
+            from swift.trainers.utils import check_dlrover_flash_checkpoint_api
+            check_dlrover_flash_checkpoint_api(HfFlashCheckpointer, CheckpointEngine)
 
     def _prepare_generation_config(self):
         args = self.args
@@ -145,7 +148,8 @@ class SwiftSft(SwiftPipeline, TunerMixin):
                     packing_num_proc=args.packing_num_proc,
                     packing_strategy=args.packing_strategy,
                     strict=args.strict,
-                    load_from_cache_file=args.load_from_cache_file)
+                    load_from_cache_file=args.load_from_cache_file,
+                    multiprocessing_context=getattr(args, 'dataloader_multiprocessing_context', None))
             elif args.streaming:
                 preprocessor = EncodePreprocessor(template=template)
                 dataset = preprocessor(
@@ -159,6 +163,9 @@ class SwiftSft(SwiftPipeline, TunerMixin):
     @RayHelper.function(group='default')
     def run(self):
         args = self.args
+        # B-005: under ray this run executes in a worker process, which does not inherit the driver's
+        # SwiftPipeline.main env cap; setdefault is idempotent, so the shared entry and this one agree.
+        os.environ.setdefault('TORCHINDUCTOR_COMPILE_THREADS', '1')
         train_dataset, val_dataset = self._prepare_dataset()
 
         if args.task_type == 'seq_cls':
@@ -262,6 +269,12 @@ class SwiftSft(SwiftPipeline, TunerMixin):
             if self.args.use_flash_ckpt and hasattr(trainer, 'flash_checkpointer'):
                 trainer.wait_latest_checkpoint(trainer.FLASH_CKPT_WAIT_TIMEOUT, trainer.state.global_step)
 
+        # B-006: synchronize all ranks after training + checkpoint cleanup before exit. Otherwise rank 0
+        # returns first and the torch elastic agent SIGTERMs peers still finishing cleanup (exitcode -15
+        # -> ChildFailedError -> EXIT=1 despite a green run).
+        import torch.distributed as dist
+        if dist.is_available() and dist.is_initialized():
+            dist.barrier()
         return res
 
     @staticmethod

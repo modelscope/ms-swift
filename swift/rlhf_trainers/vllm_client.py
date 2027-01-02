@@ -10,14 +10,15 @@ from packaging import version
 from pydantic import ValidationError
 from requests import ConnectionError
 from torch import nn
-from typing import List, Optional, Union
+from typing import Iterable, List, Optional, Union
 from urllib.parse import urlparse
 
 from swift.infer_engine import AdapterRequest, RequestConfig
 from swift.infer_engine.protocol import ChatCompletionResponse, RolloutInferRequest, RolloutOutput
 from swift.metrics import Metric
-from swift.utils import (is_trl_available, is_vllm_ascend_available, is_vllm_available, is_vllm_metax_available,
-                         synchronize)
+from swift.utils import (get_torch_device, is_trl_available, is_vllm_ascend_available, is_vllm_available,
+                         is_vllm_kunlun_available, is_vllm_metax_available, synchronize)
+from swift.utils.import_utils import ensure_vllm_metax_patch
 from .utils import (broadcast_tensor_for_vllm_weight_sync, format_host_for_url, is_valid_ipv6_address,
                     peft_config_to_dict, resolve_hostname)
 
@@ -28,14 +29,45 @@ if is_vllm_available():
     if is_vllm_ascend_available():
         from vllm_ascend.distributed.device_communicators.pyhccl import PyHcclCommunicator as PyNcclCommunicator  # noqa
 
+    if is_vllm_kunlun_available():
+        from vllm_kunlun.distributed.py_kunlun_communicator import PyKunlunCommunicator as PyNcclCommunicator  # noqa
+
     if is_vllm_metax_available():
-        import vllm_metax.patch
+        ensure_vllm_metax_patch()
 
 if is_trl_available():
     import trl
     trl_verison = version.parse(trl.__version__)
 
 logger = logging.getLogger(__name__)
+
+
+def _broadcast_tensors_for_vllm_weight_sync(communicator, tensors: Iterable[torch.Tensor]) -> None:
+    """Broadcast outgoing tensors on the device owned by ``communicator``."""
+    tensors = list(tensors)
+    if not tensors:
+        return
+
+    # Exported tensors may originate from a different model-parallel device.
+    # Wait for each source device before starting a blocking cross-device copy.
+    source_devices = dict.fromkeys(tensor.device for tensor in tensors)
+    for source_device in source_devices:
+        if source_device.type != 'cpu':
+            synchronize(source_device)
+
+    prepared_tensors = [
+        tensor if tensor.device == communicator.device else tensor.to(device=communicator.device, non_blocking=False)
+        for tensor in tensors
+    ]
+
+    # VLLM's communicator and its stream must use the same device. This is
+    # especially important in ThreadPoolExecutor workers, whose current device
+    # is not inherited from the caller thread.
+    device_module = get_torch_device()
+    with device_module.device(communicator.device):
+        for tensor in prepared_tensors:
+            broadcast_tensor_for_vllm_weight_sync(communicator, tensor, src=communicator.rank)
+        synchronize(communicator.device)
 
 
 class VLLMInferClient:
@@ -78,7 +110,7 @@ class VLLMInferClient:
 
         def check_single_server(i):
             start_time = time.time()
-            url = f'{self.base_urls[i]}/health/'
+            url = f'{self.base_urls[i]}/health'
             while True:
                 try:
                     response = requests.get(url, timeout=retry_interval)
@@ -193,6 +225,7 @@ class VLLMClient(VLLMInferClient):
             raise ValueError('group_port must be int or list of length num_servers')
 
         self.pynccl_comms = []
+        self.lora_dtype = None
 
     def init_communicator(self, device: Union[int, str] = 0):
         self.pynccl_comms = []
@@ -247,10 +280,9 @@ class VLLMClient(VLLMInferClient):
                 if response.status_code != 200:
                     raise Exception(f'Server {i} update failed: {response.text}')
 
-                synchronize()
-                broadcast_tensor_for_vllm_weight_sync(self.pynccl_comms[i], weights, src=self.pynccl_comms[i].rank)
-                synchronize()
-                self.pynccl_comms[i].group.barrier()
+                comm = self.pynccl_comms[i]
+                _broadcast_tensors_for_vllm_weight_sync(comm, [weights])
+                comm.group.barrier()
             except Exception as e:
                 errors[i] = e
 
@@ -292,11 +324,9 @@ class VLLMClient(VLLMInferClient):
                 if response.status_code != 200:
                     raise Exception(f'Server {i} update adapter failed: {response.text}')
 
-                synchronize()
-                broadcast_tensor_for_vllm_weight_sync(
-                    self.pynccl_comms[i], flattened_tensor, src=self.pynccl_comms[i].rank)
-                synchronize()
-                self.pynccl_comms[i].group.barrier()
+                comm = self.pynccl_comms[i]
+                _broadcast_tensors_for_vllm_weight_sync(comm, [flattened_tensor])
+                comm.group.barrier()
             except Exception as e:
                 errors[i] = e
 
@@ -350,12 +380,10 @@ class VLLMClient(VLLMInferClient):
                 if response.status_code != 200:
                     raise Exception(f'Server {i} update adapter failed: {response.text}')
 
-                # Broadcast each tensor individually
-                synchronize()
-                for name, param in lora_params.items():
-                    broadcast_tensor_for_vllm_weight_sync(self.pynccl_comms[i], param, src=self.pynccl_comms[i].rank)
-                synchronize()
-                self.pynccl_comms[i].group.barrier()
+                # Broadcast each tensor individually.
+                comm = self.pynccl_comms[i]
+                _broadcast_tensors_for_vllm_weight_sync(comm, lora_params.values())
+                comm.group.barrier()
             except Exception as e:
                 errors[i] = e
 
@@ -392,11 +420,9 @@ class VLLMClient(VLLMInferClient):
                 if response.status_code != 200:
                     raise Exception(f'Server {i} update flattened params failed: {response.text}')
 
-                synchronize()
-                broadcast_tensor_for_vllm_weight_sync(
-                    self.pynccl_comms[i], flattened_tensor, src=self.pynccl_comms[i].rank)
-                synchronize()
-                self.pynccl_comms[i].group.barrier()
+                comm = self.pynccl_comms[i]
+                _broadcast_tensors_for_vllm_weight_sync(comm, [flattened_tensor])
+                comm.group.barrier()
             except Exception as e:
                 errors[i] = e
 
@@ -506,6 +532,7 @@ class VLLMClient(VLLMInferClient):
         self.enable_multi_turn = result.get('enable_multi_turn', False)
         self.use_gym_env = result.get('use_gym_env', False)
         self.enable_lora = result.get('enable_lora', False)
+        self.lora_dtype = result.get('lora_dtype')
         return result
 
     def get_model_state_keys(self):

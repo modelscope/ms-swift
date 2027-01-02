@@ -4,6 +4,7 @@ import shutil
 import torch
 import torch.nn.functional as F
 from accelerate.utils import find_device
+from contextlib import contextmanager
 from functools import wraps
 from packaging import version
 from peft import PeftModel
@@ -11,12 +12,13 @@ from torch import nn
 from transformers import PretrainedConfig, PreTrainedModel
 from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.utils import (is_torch_bf16_gpu_available, is_torch_cuda_available, is_torch_mps_available,
-                                is_torch_npu_available, strtobool)
+                                is_torch_musa_available, is_torch_npu_available, strtobool)
 from types import MethodType
-from typing import List, Optional, TypeVar, Union
+from typing import Dict, List, Optional, TypeVar, Union
 
 from swift.utils import (HfConfigFactory, Processor, deep_getattr, get_dist_setting, get_env_args, get_logger, is_mp,
                          to_device)
+from .host_state import merge_host_state
 
 logger = get_logger()
 
@@ -214,21 +216,28 @@ class InitModelStrategy:
         logger.info(f'initialization strategy: {init_strategy}')
 
         init_func = InitModelStrategy._INIT_STRATEGY_MAP[init_strategy]
+        model_type = getattr(getattr(model, 'config', None), 'model_type', None)
 
         for name, param in model.named_parameters():
             if InitModelStrategy.is_uninitialized(param):
                 logger.info(f'Initializing parameters: {name}.')
-                init_func(param)
+                if model_type in {'qwen3_5', 'qwen3_5_moe'} and name.endswith('A_log'):
+                    with torch.no_grad():
+                        param.uniform_(0.01, 16).log_()
+                else:
+                    init_func(param)
 
 
 def get_default_device_map():
-    if is_deepspeed_zero3_enabled() or os.environ.get('ACCELERATE_USE_FSDP', 'False') == 'true':
+    if is_deepspeed_zero3_enabled() or os.environ.get('ACCELERATE_USE_FSDP', 'False').lower() == 'true':
         return None
     local_rank = get_dist_setting()[1]
     if local_rank == -1:
         local_rank = 0
     if is_torch_npu_available():
         return 'auto' if is_mp() else f'npu:{local_rank}'
+    elif is_torch_musa_available():
+        return 'auto' if is_mp() else f'musa:{local_rank}'
     elif is_torch_mps_available():
         return f'mps:{local_rank}'
     elif is_torch_cuda_available():
@@ -243,12 +252,13 @@ def get_default_torch_dtype(torch_dtype: Optional[torch.dtype]):
         return torch_dtype
 
     try:
-        is_bf16_available = is_torch_bf16_gpu_available() or (is_torch_npu_available()
-                                                              and torch.npu.is_bf16_supported())
+        is_bf16_available = (
+            is_torch_bf16_gpu_available() or (is_torch_npu_available() and torch.npu.is_bf16_supported())
+            or (is_torch_musa_available() and torch.musa.is_bf16_supported()))
     except Exception:  # noqa
         is_bf16_available = False
 
-    if is_torch_cuda_available() or is_torch_npu_available():
+    if is_torch_cuda_available() or is_torch_npu_available() or is_torch_musa_available():
         if is_bf16_available:
             return torch.bfloat16
         else:
@@ -285,6 +295,27 @@ requires_patch = version.parse('2.9.0') <= version.parse(torch.__version__) < ve
 if requires_patch:
     _patch_conv3d()
 
+_OVERWRITE_SIDECAR_FILES = ('preprocessor_config.json', )
+_BACKFILL_SIDECAR_FILES = ('args.json', 'generation_config.json', 'chat_template.jinja', 'configuration.json')
+
+
+def _copy_sidecar_file(src_file: str, model_dirs: List[str], output_dir: str, *, overwrite: bool) -> None:
+    tgt_path = os.path.join(output_dir, src_file)
+    if not overwrite and os.path.exists(tgt_path):
+        return
+    for model_dir in model_dirs:
+        if not model_dir:
+            continue
+        src_path = os.path.join(model_dir, src_file)
+        if os.path.exists(tgt_path) and os.path.exists(src_path) and os.path.samefile(src_path, tgt_path):
+            return
+        if os.path.isfile(src_path):
+            shutil.copy(src_path, tgt_path)
+            return
+        if os.path.isdir(src_path):
+            shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
+            return
+
 
 def save_checkpoint(model: Optional[PreTrainedModel],
                     processor: Processor,
@@ -293,10 +324,14 @@ def save_checkpoint(model: Optional[PreTrainedModel],
                     safe_serialization: bool = True,
                     max_shard_size: Union[int, str] = '5GB',
                     model_dirs: List[str] = None,
-                    additional_saved_files: Optional[List[str]] = None) -> None:
+                    additional_saved_files: Optional[List[str]] = None,
+                    state_dict: Optional[Dict[str, torch.Tensor]] = None) -> None:
     if model is not None:
+        state_dict = merge_host_state(model, state_dict)
         if model.__class__.__name__ != 'SentenceTransformer':
-            model.save_pretrained(output_dir, safe_serialization=safe_serialization, max_shard_size=max_shard_size)
+            kwargs = {'state_dict': state_dict} if state_dict is not None else {}
+            model.save_pretrained(
+                output_dir, safe_serialization=safe_serialization, max_shard_size=max_shard_size, **kwargs)
         else:
             model.save_pretrained(output_dir, safe_serialization=safe_serialization)
             # copy sentencetransformers files
@@ -311,18 +346,62 @@ def save_checkpoint(model: Optional[PreTrainedModel],
         model_dirs = model_dirs.copy()
     if model and model.model_dir and model.model_dir not in model_dirs:
         model_dirs.append(model.model_dir)
-    for src_file in (additional_saved_files or []) + ['preprocessor_config.json', 'args.json']:
-        tgt_path = os.path.join(output_dir, src_file)
-        if os.path.exists(tgt_path) and src_file == 'args.json':
-            continue
-        for model_dir in model_dirs:
-            src_path: str = os.path.join(model_dir, src_file)
-            if os.path.isfile(src_path):
-                shutil.copy(src_path, tgt_path)
-                break
-            elif os.path.isdir(src_path):
-                shutil.copytree(src_path, tgt_path)
-                break
+    for src_file in (*(additional_saved_files or ()), *_OVERWRITE_SIDECAR_FILES):
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=True)
+    for src_file in _BACKFILL_SIDECAR_FILES:
+        _copy_sidecar_file(src_file, model_dirs, output_dir, overwrite=False)
+    if model is not None:
+        backfill_ignored_base_weights(model, output_dir)
+
+
+def backfill_ignored_base_weights(model: PreTrainedModel, output_dir: str) -> None:
+    """Carry over base weights the model class refuses to own, so the export is not lossy.
+
+    A class may declare ``_keys_to_ignore_on_load_unexpected`` (Qwen3_5ForConditionalGeneration
+    ignores ``^mtp.*``): those tensors are never instantiated, so saving the materialized model
+    silently drops them even though the saved config still describes them. Only keys matching the
+    class's own patterns AND absent from the output are copied, so owned weights are never touched.
+    """
+    import json
+    import re
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    patterns = getattr(model, '_keys_to_ignore_on_load_unexpected', None) or []
+    base_dir = getattr(model, 'model_dir', None)
+    if not patterns or not base_dir:
+        return
+    index_name = 'model.safetensors.index.json'
+    base_index_path = os.path.join(base_dir, index_name)
+    out_index_path = os.path.join(output_dir, index_name)
+    if not os.path.exists(base_index_path) or not os.path.exists(out_index_path):
+        return
+    with open(base_index_path, encoding='utf-8') as handle:
+        base_map = json.load(handle)['weight_map']
+    with open(out_index_path, encoding='utf-8') as handle:
+        out_index = json.load(handle)
+    compiled = [re.compile(pattern) for pattern in patterns]
+    missing = [
+        key for key in base_map
+        if key not in out_index['weight_map'] and any(pattern.search(key) for pattern in compiled)
+    ]
+    if not missing:
+        return
+    shard_name = 'ignored_base_weights.safetensors'
+    tensors = {}
+    for key in sorted(missing):
+        with safe_open(os.path.join(base_dir, base_map[key]), framework='pt') as handle:
+            tensors[key] = handle.get_tensor(key)
+    save_file(tensors, os.path.join(output_dir, shard_name), metadata={'format': 'pt'})
+    for key in tensors:
+        out_index['weight_map'][key] = shard_name
+    metadata = out_index.get('metadata')
+    if isinstance(metadata, dict) and 'total_size' in metadata:
+        metadata['total_size'] += sum(t.numel() * t.element_size() for t in tensors.values())
+    with open(out_index_path, 'w', encoding='utf-8') as handle:
+        json.dump(out_index, handle, indent=2)
+    logger.info(f'Carried over {len(tensors)} base weights the model class ignores on load '
+                f'(e.g. {sorted(tensors)[:3]}); the merged export would otherwise drop them.')
 
 
 def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:
@@ -336,3 +415,80 @@ def get_ckpt_dir(model_dir: str, adapters_dir: Optional[List[str]]) -> str:
             ckpt_dir = model_dir
             break
     return ckpt_dir
+
+
+@contextmanager
+def deferred_zero3_load_context():
+    """Suppress transformers' own ``zero.Init`` during ``from_pretrained`` so a frozen host table
+    (e.g. the Qwen4 PLE n-gram embedding) stays 2-D and can be offloaded before partitioning.
+
+    Under ZeRO-3 transformers wraps model construction in ``deepspeed.zero.Init`` (driven by the
+    ``hf_deepspeed_config`` weakref), which flattens the table to 1-D before the tuner can offload it.
+    Temporarily clearing the weakref lets ``from_pretrained`` materialize full parameters; partitioning
+    is deferred to :func:`partition_deferred_zero3_model`. Mirrors twinkle's ``_deferred_zero3_context``.
+    """
+    from transformers.integrations import deepspeed as hf_deepspeed
+
+    previous = hf_deepspeed._hf_deepspeed_config_weak_ref
+    hf_deepspeed.unset_hf_deepspeed_config()
+    try:
+        yield
+    finally:
+        hf_deepspeed._hf_deepspeed_config_weak_ref = previous
+
+
+_AUXILIARY_MODEL_LOAD = False
+
+
+@contextmanager
+def auxiliary_model_load_context():
+    """Mark a frozen auxiliary load (ref / reward / teacher) so loaders skip the deferred zero.Init.
+
+    The deferral exists for the trainable policy alone: its tuner places the frozen PLE host table
+    BEFORE partitioning (prepare_model). Auxiliary models never enter prepare_model, so a deferred
+    load would leave them full-parameter and unpartitioned for deepspeed.initialize, which then
+    replicates the whole model onto every rank. Inside this context the loader keeps the
+    construction-time zero.Init those models had before the deferral existed.
+    """
+    global _AUXILIARY_MODEL_LOAD
+    previous = _AUXILIARY_MODEL_LOAD
+    _AUXILIARY_MODEL_LOAD = True
+    try:
+        yield
+    finally:
+        _AUXILIARY_MODEL_LOAD = previous
+
+
+def is_auxiliary_model_load() -> bool:
+    """Whether the current model load is a frozen auxiliary one (see :func:`auxiliary_model_load_context`)."""
+    return _AUXILIARY_MODEL_LOAD
+
+
+def partition_deferred_zero3_model(model: PreTrainedModel, device=None) -> None:
+    """Partition a model whose ``zero.Init`` was deferred during load, after frozen host tables are placed.
+
+    Giving the parameters a DeepSpeed id makes ``deepspeed.initialize`` skip its full ``module.to(device)``
+    (which would otherwise materialize the whole model on every rank and OOM). Mirrors transformers' own
+    construction-time ``zero.Init(config_dict_or_path=deepspeed_config())``: the active HfTrainerDeepSpeedConfig
+    weakref supplies the resolved config (``auto`` batch sizes already filled by ``trainer_config_process``
+    during TrainingArguments creation), not the raw ``args.deepspeed`` dict whose ``auto`` strings would fail
+    DeepSpeedConfig's batch assertion. Host-resident tables are invisible to the partitioner.
+
+    Cast to the compute dtype first: ``zero.Init`` freezes each parameter's real data into ``ds_tensor``,
+    which ``deepspeed.initialize``'s later ``module.bfloat16()`` (an ``_apply`` over ``param.data``) cannot
+    reach. PEFT upcasts adapters to fp32 (``autocast_adapter_dtype``); partitioning them while still fp32
+    would leave fp32 shards beside bf16 base shards and break the uniform-dtype weight-sync all_gather.
+    In the normal path ``initialize`` casts the still-unpartitioned adapters before sharding them; do the
+    same here, before ``zero.Init``.
+    """
+    import deepspeed
+    from transformers.integrations import deepspeed_config
+
+    cfg = deepspeed_config()
+    if cfg.get('bf16', {}).get('enabled'):
+        model.bfloat16()
+    elif cfg.get('fp16', {}).get('enabled'):
+        model.half()
+    deepspeed.zero.Init(module=model, config_dict_or_path=cfg)
+    if device is not None:
+        model.to(device)

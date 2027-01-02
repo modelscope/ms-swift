@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from functools import partial
 from mcore_bridge import set_random_seed
 from megatron.core import mpu
-from megatron.core.rerun_state_machine import RerunDataIterator
+from megatron.core.utils import get_attr_wrapped_model
 from transformers.utils import ContextManagers
 from typing import Dict, List, Optional
 
@@ -20,11 +20,11 @@ from swift.rlhf_trainers.gkd_loss import DataSource, TeacherOutput, gkd_loss
 from swift.template import Template
 from swift.utils import get_logger, to_device
 from ..utils import forward_step_helper, get_padding_to
-from .gkd_utils import cp_reduce, tp_gather_topk, vocab_parallel_topk
+from .gkd_utils import cp_slice_teacher_output, tp_gather_topk, vocab_parallel_topk
 from .rlhf_mixin import MegatronRLHFTrainer
 from .rollout_mixin import MegatronRolloutMixin
 from .utils import gather_object
-from .vocab_parallel_utils import vocab_parallel_kl_div, vocab_parallel_log_softmax
+from .vocab_parallel_utils import vocab_parallel_jsd_loss
 
 logger = get_logger()
 
@@ -202,6 +202,7 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         )
 
     def _assemble_teacher_outputs(self, encoded_batches: List[Dict]) -> None:
+        cp_size = self.args.context_parallel_size
         for encoded_batch in encoded_batches:
             parsed = encoded_batch.pop('_teacher_parsed')
             teacher_model_inputs = encoded_batch['teacher_model_inputs']
@@ -211,6 +212,7 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
                 topk=self.gkd_logits_topk,
                 template_padding_free=self.template.padding_free,
                 device=self.device,
+                cp_size=cp_size,
             )
             if teacher_out.labels is not None:
                 teacher_out.labels = torch.roll(teacher_out.labels, shifts=-1, dims=-1)
@@ -303,12 +305,11 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
                         handle, topk=self.gkd_logits_topk, teacher_client=client),
                     scatter_fn=self._scatter_teacher_parsed,
                     is_main_process=self.is_main_process,
-                    tag_key=getattr(self.args, 'teacher_tag_key', 'dataset'))
+                    tag_key=self.args.teacher_tag_key)
 
-        # Encode micro-batches
-        total_microbatches = self.args.num_microbatches * self.steps_per_generation
-        micro_batch_size = len(samples) // total_microbatches
-        assert micro_batch_size == self.args.micro_batch_size
+        micro_batch_size = self.args.micro_batch_size
+        total_microbatches = len(samples) // micro_batch_size
+        assert total_microbatches * micro_batch_size == len(samples)
         all_encoded_batches = []
         for i in range(total_microbatches):
             start_idx = i * micro_batch_size
@@ -322,37 +323,26 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         self._compute_teacher_logits(all_encoded_batches)
         return all_encoded_batches
 
-    def _replace_data_iterator(self, data_iterator):
+    def _build_rollout_buffer(self, data_iterator):
         num_microbatches = self.args.num_microbatches
-        steps_per_generation = self.steps_per_generation
+        num_gen_steps = self.steps_per_generation if self.unwrapped_models[0].training else 1
+        total_microbatches = num_microbatches * num_gen_steps
+        global_batch = []
+        for _ in range(total_microbatches):
+            raw_batch = next(data_iterator)
+            if self.truncation_strategy == 'delete' and self.resample_data_iterator is not None:
+                raw_batch = self.resample_encode_failed_inputs(raw_batch)
+            global_batch.extend(raw_batch)
 
-        if self._step % steps_per_generation == 0:
-            total_microbatches = num_microbatches * steps_per_generation
-            global_batch = []
-            for _ in range(total_microbatches):
-                raw_batch = next(data_iterator)
-                if self.truncation_strategy == 'delete' and self.resample_data_iterator is not None:
-                    raw_batch = self.resample_encode_failed_inputs(raw_batch)
-                global_batch.extend(raw_batch)
+        all_encoded_batches = self._generate_and_score_completions(global_batch)
+        return [all_encoded_batches[i * num_microbatches:(i + 1) * num_microbatches] for i in range(num_gen_steps)]
 
-            all_encoded_batches = self._generate_and_score_completions(global_batch)
-            self._buffered_inputs = [
-                all_encoded_batches[i * num_microbatches:(i + 1) * num_microbatches]
-                for i in range(steps_per_generation)
-            ]
-
-        step_idx = self._step % steps_per_generation
-        encoded_batches = self._buffered_inputs[step_idx]
-
+    def _on_train_step_batch(self, encoded_batches):
         # Self-distillation teacher == current student weights. Recompute per train step (weights are
         # constant within a step) instead of once per generation cycle, so it tracks student updates
         # across steps_per_generation. Runs outside the pipeline schedule, so PP > 1 is supported.
         if self._is_self_distillation:
             self._compute_teacher_logits_local(encoded_batches)
-
-        self._step += 1
-
-        return RerunDataIterator(iter(encoded_batches))
 
     def loss_func(self,
                   output_tensor: torch.Tensor,
@@ -370,16 +360,13 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             self.beta,
             self.temperature,
             gather_fn=tp_gather_topk,
-            log_softmax_fn=vocab_parallel_log_softmax,
-            kl_div_fn=vocab_parallel_kl_div)
-        jsd_loss_val = cp_reduce(jsd_total, jsd_num_valid, cp_size=self.args.context_parallel_size)
+            full_vocab_loss_fn=vocab_parallel_jsd_loss)
 
-        loss = jsd_loss_val
+        loss = jsd_total
 
         # Add SFT loss if enabled (skip for student-generated responses)
-        sft_loss = None
+        sft_loss_sum = None
         if self.sft_alpha > 0 and data_source != DataSource.STUDENT:
-            args = self.args
             logits_sbv = student_logits.transpose(0, 1).contiguous()
             model = self.unwrapped_models[0]
             if hasattr(model, 'language_model'):
@@ -387,35 +374,31 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             per_token_loss = model.compute_language_model_loss(labels, logits_sbv)
             loss_mask = labels != -100
             sft_loss_sum = (per_token_loss * loss_mask).sum()
-            sft_loss_count = loss_mask.sum().float()
 
-            # All-reduce across CP group for correct averaging
-            if args.context_parallel_size > 1:
-                sft_stats = torch.stack([sft_loss_sum, sft_loss_count])
-                torch.distributed.all_reduce(
-                    sft_stats, op=torch.distributed.ReduceOp.SUM, group=mpu.get_context_parallel_group())
-                sft_loss_sum, sft_loss_count = sft_stats[0], sft_stats[1]
+            loss = loss + self.sft_alpha * sft_loss_sum
 
-            sft_loss = sft_loss_sum / sft_loss_count
+        # CP shards report their local counts; finalize_model_grads all-reduces the token
+        # count over the DP*CP group, matching the per-shard loss sums the same group sums
+        # during grad reduction, so no explicit CP all-reduce is needed here.
+        num_tokens = jsd_num_valid.detach().to(torch.int)
 
-            loss = loss + self.sft_alpha * sft_loss
-
-        metric = {'loss': loss.detach().clone()}
-        if sft_loss is not None:
-            metric['jsd_loss'] = jsd_loss_val.detach().clone()
-            metric['sft_loss'] = sft_loss.detach().clone()
-        metric = self._all_reduce_metric(metric)
-
-        loss = loss / mpu.get_context_parallel_world_size()
+        # Metrics are [sum, count] pairs: SUM-reduced across the DP*CP group here, then summed
+        # across micro-batches by _aggregated_metrics; the logger reports sum/count (mean).
+        metric = {'loss': torch.stack([loss.detach().float(), num_tokens.float()])}
+        if sft_loss_sum is not None:
+            metric['jsd_loss'] = torch.stack([jsd_total.detach().float(), num_tokens.float()])
+            metric['sft_loss'] = torch.stack([sft_loss_sum.detach().float(), num_tokens.float()])
+        metric = self._all_reduce_metric(
+            metric, torch.distributed.ReduceOp.SUM, group=mpu.get_data_parallel_group(with_context_parallel=True))
 
         # Flush completion logs at generation cycle boundaries.
         if (self._step - 1) % self.steps_per_generation == 0:
             self._flush_log_completions()
 
-        return loss, metric
+        return loss, num_tokens, metric
 
     def forward_step(self, data_iterator, model):
-        unwrapped_model = model.module.module
+        unwrapped_model = get_attr_wrapped_model(model, 'get_input_tensor', return_model_obj=True)
         input_tensor = unwrapped_model.get_input_tensor()
         vp_stage = unwrapped_model.vp_stage
 
@@ -424,6 +407,9 @@ class MegatronGKDTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         teacher_output = data.pop('teacher_output')
         data.pop('teacher_model_inputs', None)  # consumed by _compute_teacher_logits; not needed for student forward
         data = self._prepare_batch(data, vp_stage)
+        if self.use_teacher_api:
+            teacher_output = cp_slice_teacher_output(teacher_output, data.get('packed_seq_params'),
+                                                     getattr(self.args, 'cp_partition_mode', 'zigzag'))
 
         data.pop('loss_scale', None)
         labels = data.pop('labels', None)

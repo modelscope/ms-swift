@@ -18,11 +18,19 @@ class Llama3AgentTemplate(BaseAgentTemplate):
         if response.endswith(self.eom_token):
             response = response[:-len(self.eom_token)]
         functions = []
-        res_list = re.findall(r'{[^{]*?"name":.*?"parameters":\s*?{.*?}\s*?}', response, re.DOTALL)
-        for res in res_list:
-            res = self._parse_json(res)
+        pattern = re.compile(r'{[^{]*?"name":.*?"parameters":\s*?{.*?}\s*?}', re.DOTALL)
+        match = pattern.search(response)
+        while match:
+            # The match ends at the first '}}', which may be inside nested arguments, so decode the whole object.
+            try:
+                res, end = json.JSONDecoder().raw_decode(response, match.start())
+            except json.JSONDecodeError:
+                res = None
+            if not isinstance(res, dict) or 'name' not in res or not isinstance(res.get('parameters'), dict):
+                res, end = self._parse_json(match.group()), match.end()
             if isinstance(res, dict) and 'name' in res and 'parameters' in res:
                 functions.append(Function(name=res['name'], arguments=res['parameters']))
+            match = pattern.search(response, end)
         if len(functions) == 0:
             # compat react_en
             return super().get_toolcall(response)
