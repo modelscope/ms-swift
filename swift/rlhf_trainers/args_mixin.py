@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import List, Literal, Optional, Union
 
 from swift.utils import json_parse_to_dict
+from .triage import TriageConfig
 
 
 @dataclass
@@ -344,6 +345,20 @@ class GRPOArgumentsMixin(RolloutTrainerArgumentsMixin):
         fipo_safety_threshold (Optional[float]): Safety threshold for negative advantages. Tokens with
             `advantage < 0` and importance ratio above this value have their FIPO influence weight capped to
             `[0.8, 1.0]` to avoid over-penalization. Defaults to 4.0.
+        triage_gate_segment_size (int): Width of each Gate segment from the first valid token. Defaults to 64.
+        triage_gate_mean_gap_threshold (float): Mean learner minus rollout log-probability gap below which
+            Gate reduces negative-gap token weights in negative-advantage segments. Defaults to -0.15.
+        triage_gate_mean_gap_weight (float): Raw weight below the mean gap threshold. Defaults to 0.3.
+        triage_gate_severe_gap_threshold (float): Mean gap below which Gate uses the severe weight.
+            Defaults to -0.45.
+        triage_gate_severe_weight (float): Minimum raw weight for severe gaps or saturated tails. Defaults to 0.1.
+        triage_gate_tail_gap_threshold (float): Token gaps below this value count towards the tail. Defaults to -1.5.
+        triage_gate_tail_count (int): Tail count at which the interpolated weight saturates. Defaults to 2.
+        triage_repair_segment_size (int): Width of each segment for the Repair penalty. Defaults to 128.
+        triage_repair_gap_threshold (float): Target mean gap for positive-advantage segments. Only gaps below
+            this threshold incur a penalty. Defaults to -0.03.
+        triage_repair_huber_beta (float): Pseudo-Huber transition scale and gradient bound. Defaults to 0.022360679775.
+        triage_repair_coef (float): Weight of the segment-averaged Repair loss. Zero disables Repair. Defaults to 0.015.
         advantage_estimator (Literal['grpo', 'rloo', 'reinforce_plus_plus']): The advantage estimation
             function to use. 'grpo' calculates the relative advantage within a group. Options are 'grpo', 'rloo',
             'reinforce_plus_plus'. Defaults to 'grpo'.
@@ -468,6 +483,18 @@ class GRPOArgumentsMixin(RolloutTrainerArgumentsMixin):
     fipo_clip_high_only: bool = True
     fipo_safety_threshold: Optional[float] = 4.0
 
+    triage_gate_segment_size: int = TriageConfig.gate_segment_size
+    triage_gate_mean_gap_threshold: float = TriageConfig.gate_mean_gap_threshold
+    triage_gate_mean_gap_weight: float = TriageConfig.gate_mean_gap_weight
+    triage_gate_severe_gap_threshold: float = TriageConfig.gate_severe_gap_threshold
+    triage_gate_severe_weight: float = TriageConfig.gate_severe_weight
+    triage_gate_tail_gap_threshold: float = TriageConfig.gate_tail_gap_threshold
+    triage_gate_tail_count: int = TriageConfig.gate_tail_count
+    triage_repair_segment_size: int = TriageConfig.repair_segment_size
+    triage_repair_gap_threshold: float = TriageConfig.repair_gap_threshold
+    triage_repair_huber_beta: float = TriageConfig.repair_huber_beta
+    triage_repair_coef: float = TriageConfig.repair_coef
+
     num_generations_eval: Optional[int] = None
 
     # dataset
@@ -487,6 +514,9 @@ class GRPOArgumentsMixin(RolloutTrainerArgumentsMixin):
 
     def __post_init__(self):
         super().__post_init__()
+        # GRPOConfig initializes Liger before the outer RLHFArguments validation runs.
+        if getattr(self, 'loss_type', None) == 'triage' and self.use_liger_kernel:
+            raise ValueError("loss_type='triage' does not support use_liger_kernel.")
         # gym_env implies use_gym_env unless the user said otherwise; mirrors deploy_args behavior so the
         # default propagates to GRPOConfig too (not just RLHFArguments).
         if self.use_gym_env is None and self.gym_env is not None:

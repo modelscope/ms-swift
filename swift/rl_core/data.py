@@ -317,11 +317,11 @@ class GRPOBatch:
     2. ``old_per_token_logps``, ``ref_per_token_logps`` — computed via
        model/ref forward on the collated batch.
     3. ``advantages`` — computed from gathered rewards.
-    4. ``rollout_per_token_logps``, ``num_items_in_batch`` — optional,
-       filled when rollout IS / DAPO is enabled.
+    4. ``rollout_per_token_logps``, ``num_items_in_batch``, ``num_repair_segments`` — optional
+       rollout log-probabilities, global token count and TRIAGE segment count.
     """
     completion_mask: torch.Tensor  # [B, T]
-    truncated_mask: torch.Tensor  # [B]
+    truncated_mask: Optional[torch.Tensor]  # [B]
     seq_lengths: torch.Tensor  # [B] or [B+n] for padding_free
 
     old_per_token_logps: Optional[torch.Tensor] = None  # [B, T]
@@ -331,6 +331,7 @@ class GRPOBatch:
     advantages: Optional[torch.Tensor] = None  # [B, T] per-token (base broadcast minus per-token teacher KL)
     num_items_in_batch: Optional[torch.Tensor] = None  # scalar
     logits_to_keep: Optional[int] = None
+    num_repair_segments: Optional[torch.Tensor] = None  # scalar across the TRIAGE update
 
     def to_device(self, device) -> 'GRPOBatch':
         """Move all tensor fields to ``device`` in place (Ray: collated on the CPU

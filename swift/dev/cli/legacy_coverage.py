@@ -112,6 +112,20 @@ RLHF_REMOVED_ROLLOUT_FIELDS: Tuple[str, ...] = ('gym_env', 'use_gym_env', 'multi
 # the channel, its LoRA/type/revision/template ride the channel's companion lists on RewardConfig.
 REWARD_MODEL_RETIRED_FIELDS: Tuple[str, ...] = ('reward_model', 'reward_adapters', 'reward_model_type',
                                                 'reward_model_revision', 'reward_template')
+RLHF_V4_ONLY_TRIAGE_FIELDS: Tuple[str, ...] = (
+    'triage_gate_segment_size',
+    'triage_gate_mean_gap_threshold',
+    'triage_gate_mean_gap_weight',
+    'triage_gate_severe_gap_threshold',
+    'triage_gate_severe_weight',
+    'triage_gate_tail_gap_threshold',
+    'triage_gate_tail_count',
+    'triage_repair_segment_size',
+    'triage_repair_gap_threshold',
+    'triage_repair_huber_beta',
+    'triage_repair_coef',
+)
+
 # RL rollout/training knobs parsed but never consumed: the round-based sample-reuse knobs, the batched
 # weight-move/flattened sync buffers, and the weight-bridge offload between syncs.
 RLHF_REMOVED_RL_KNOBS: Tuple[str, ...] = ('move_model_batches', 'enable_flattened_weight_sync', 'steps_per_generation',
@@ -354,7 +368,7 @@ CLI_LEGACY_ONLY: Dict[str, Mapping[str, Tuple[str, ...]]] = {
         'unsupported_command':
         TRAIN_UNSUPPORTED_DISTRIBUTED_FIELDS,
         'unsupported_training':
-        TRAIN_UNSUPPORTED_FIELDS + TUNER_UNSUPPORTED_FIELDS,
+        TRAIN_UNSUPPORTED_FIELDS + TUNER_UNSUPPORTED_FIELDS + RLHF_V4_ONLY_TRIAGE_FIELDS,
         'unsupported_checkpoint':
         CHECKPOINT_RUNTIME_UNSUPPORTED_FIELDS + CHECKPOINT_TRANSFORMERS_STATE_FIELDS
         + MCORE_REFERENCE_CHECKPOINT_FIELDS,

@@ -122,6 +122,12 @@ The FIPO influence weight is detached by default and uses the same global token 
 
 **Normalization Dimension:** Global token dimension (total completion tokens across all processes)
 
+## TRIAGE
+
+`--loss_type triage --use_vllm true --vllm_mode colocate`
+
+[TRIAGE](../AdvancedResearch/TRIAGE.md) uses the signed gap between training and rollout log-probabilities. Gate reduces the relative weight of negative-gap tokens in negative-advantage segments while preserving each response’s total weight. Repair applies a one-sided pseudo-Huber penalty to positive-advantage segments. The policy term uses the global token count and Repair uses the global valid segment count. Record rollout log-probabilities with vLLM >= 0.10.2.
+
 ## SAPO
 
 `--loss_type sapo`

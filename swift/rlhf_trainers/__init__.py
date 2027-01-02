@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from .ppo_trainer import PPOTrainer
     from .reward_trainer import RewardTrainer
     from .rlhf_mixin import RLHFTrainerMixin
+    from .triage import (TriageConfig, compute_gate_weights, compute_repair_penalty, compute_repair_penalty_with_stats,
+                         compute_triage_loss, count_segments)
     from .utils import _ForwardRedirection, patch_lora_merge, patch_lora_unmerge, round_robin
     from .vllm_client import VLLMClient, VLLMInferClient
 else:
@@ -29,6 +31,10 @@ else:
         'gkd_trainer': ['GKDTrainer'],
         'rlhf_mixin': ['RLHFTrainerMixin'],
         'args_mixin': ['VllmArguments', 'GRPOArgumentsMixin'],
+        'triage': [
+            'TriageConfig', 'compute_gate_weights', 'compute_repair_penalty', 'compute_repair_penalty_with_stats',
+            'compute_triage_loss', 'count_segments'
+        ],
         'utils': ['patch_lora_merge', 'patch_lora_unmerge', 'round_robin', '_ForwardRedirection'],
         'vllm_client': ['VLLMClient', 'VLLMInferClient'],
         'arguments':

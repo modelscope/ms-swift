@@ -55,6 +55,7 @@ from swift.utils import (JsonlWriter, get_cu_seqlens_from_position_ids, get_logg
                          is_wandb_available, remove_response, seed_worker, to_device, unwrap_model_for_generation)
 from .arguments import GRPOConfig
 from .rollout_mixin import DataType, RolloutTrainerMixin, SyncRefModelCallback
+from .triage import TriageConfig, compute_gate_weights, count_segments, reduce_triage_loss
 from .utils import (_ForwardRedirection, collate_to_grpo_micro_batch, compute_chord_loss, encode_sample,
                     get_even_process_data, identity_data_collator, load_pil_img, make_chord_sft_dataset,
                     pad_logps_back_to_batch, patch_save_last_checkpoint, profiling_context, profiling_decorator,
@@ -77,12 +78,13 @@ if is_swanlab_available():
 
 # Losses normalized by the completion tokens of the whole gradient-accumulation window instead of the tokens of
 # the current micro-batch. See `GRPOTrainer._undo_gradient_accumulation_scaling`.
-WINDOW_NORMALIZED_LOSS_TYPES = ['cispo', 'dapo', 'fipo']
+WINDOW_NORMALIZED_LOSS_TYPES = ['cispo', 'dapo', 'fipo', 'triage']
 
 
 class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     sample_cls = GRPOSample
+    triage_config: Optional[TriageConfig] = None
 
     def __init__(self,
                  model: Optional[Union[PreTrainedModel, nn.Module]] = None,
@@ -431,10 +433,11 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             for batch_encoded in batch_encoded_inputs:
                 grpo_batch = batch_encoded['grpo_batch']
                 per_token_kl = grpo_batch.old_per_token_logps - grpo_batch.ref_per_token_logps
+                if self.loss_type == 'triage':
+                    per_token_kl = torch.where(grpo_batch.completion_mask > 0, per_token_kl, 0.0)
                 kl = (per_token_kl * grpo_batch.completion_mask).sum(-1)
                 kl_list.append(kl)
-            kl_values = torch.cat(kl_list, dim=0)
-            kl_values = gather(kl_values)
+            kl_values = self._gather_per_sample(torch.cat(kl_list, dim=0))
 
         # Keep weighted rewards for the request-aware (multi-turn) path below.
         rewards = (rewards_per_func * self.reward_weights.unsqueeze(0)).nansum(dim=1)
@@ -720,8 +723,14 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         """
         template = self.template
         gas_chunks = self.split_by_mini_batches(samples)
+        if self.loss_type == 'triage' and self.dynamic_num_samples:
+            # All ranks must agree before entering the per-micro-batch model forwards.
+            if any(gather_object([not gas_chunks or any(not batch for batch in gas_chunks)])):
+                raise ValueError('TRIAGE requires a nonempty micro-batch on each rank for dynamic sampling.')
         ga_batch_encoded_inputs: List[Dict[str, Any]] = []
         for batch in gas_chunks:
+            if self.loss_type == 'triage' and not batch:
+                continue
             teacher_model_inputs = teacher_grpo_batch = None
             with self._template_context(template):
                 for s in batch:
@@ -730,6 +739,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                     s.encoded = encoded_inputs
                 model_inputs, grpo_batch = collate_to_grpo_micro_batch(
                     batch, template, device=self.accelerator.device, use_logits_to_keep=True)
+                if self.loss_type == 'triage' and grpo_batch.rollout_per_token_logps is not None:
+                    # Empty turns can leave an active response filled with zeros in the shared collator.
+                    for i, sample in enumerate(batch):
+                        if not any(sample.rollout_logprobs) and grpo_batch.completion_mask[i].any():
+                            grpo_batch.rollout_per_token_logps = None
+                            break
                 # OPSD: the local teacher forwards its own (teacher_prompt + same response)
                 # encoding, so collate a separate teacher micro-batch (different length).
                 has_opsd_batch = build_opsd_samples(batch)
@@ -784,18 +799,41 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         device = self.accelerator.device
         local_lengths = [inp['grpo_batch'].completion_mask.sum(1).tolist() for inp in ga_batch_encoded_inputs]
         total_lengths = self._gather_and_flatten(local_lengths, dtype=torch.float32, device=device, flatten_level=1)
+        if self.loss_type == 'triage' and not total_lengths.numel():
+            return ga_batch_encoded_inputs
 
         # Store num_items_in_batch for DAPO loss (total completion tokens across all processes)
-        num_items_in_batch = total_lengths.sum()
+        num_items_in_batch = total_lengths.sum(dtype=torch.int64) if self.loss_type == 'triage' else total_lengths.sum()
         for batch_encoded in ga_batch_encoded_inputs:
             batch_encoded['grpo_batch'].num_items_in_batch = num_items_in_batch
+
+        if self.loss_type == 'triage' and self.triage_config is not None and self.triage_config.repair_coef > 0:
+            local_repair_segments = []
+            for inp in ga_batch_encoded_inputs:
+                batch = inp['grpo_batch']
+                mask = batch.completion_mask
+                if self.overlong_filter and batch.truncated_mask is not None:
+                    mask = mask & ~batch.truncated_mask.unsqueeze(1)
+                local_repair_segments.append(count_segments(mask, self.triage_config.repair_segment_size))
+            if local_repair_segments:
+                local_count = torch.stack(local_repair_segments).sum()
+            else:
+                local_count = torch.zeros((), dtype=torch.int64, device=device)
+            num_repair_segments = gather(local_count.reshape(1)).sum()
+            for inp in ga_batch_encoded_inputs:
+                inp['grpo_batch'].num_repair_segments = num_repair_segments
 
         self._metrics[mode]['completions/mean_length'].append(total_lengths.mean().item())
         self._metrics[mode]['completions/min_length'].append(total_lengths.min().item())
         self._metrics[mode]['completions/max_length'].append(total_lengths.max().item())
 
         # --- log completion clipped ratio ---
-        local_trunc_masks = [inp['grpo_batch'].truncated_mask.tolist() for inp in ga_batch_encoded_inputs]
+        local_trunc_masks = []
+        for inp in ga_batch_encoded_inputs:
+            batch = inp['grpo_batch']
+            truncated = batch.truncated_mask
+            local_trunc_masks.append(truncated.tolist() if truncated is not None else [False]
+                                     * len(batch.completion_mask))
         total_trunc_masks = self._gather_and_flatten(
             local_trunc_masks, dtype=torch.bool, device=device, flatten_level=1)
 
@@ -931,11 +969,27 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         }
         return influence_weight, metrics
 
+    def _gather_per_sample(self, values):
+        if self.loss_type == 'triage' and self.dynamic_num_samples:
+            # Multi-turn rollouts can give ranks different numbers of responses.
+            return self._gather_and_flatten(values.tolist(), dtype=values.dtype, device=values.device, flatten_level=0)
+        return gather(values)
+
+    def _gather_entropy_metrics(self, values):
+        entropies = self._gather_per_sample(values)
+        return {
+            'entropy_logs': entropies.tolist(),
+            'entropy_mean': entropies.nanmean().item(),
+            'entropy_max': nanmax(entropies).item(),
+            'entropy_min': nanmin(entropies).item()
+        }
+
     def _compute_loss_and_metrics(self,
                                   model,
                                   model_inputs: Dict[str, Any],
                                   grpo_batch: GRPOBatch,
-                                  policy_loss_scale: float = 1.0):
+                                  policy_loss_scale: float = 1.0,
+                                  defer_triage_metrics: bool = False):
         """Core loss computation without metrics recording."""
         mode = 'train' if self.model.training else 'eval'
         completion_mask = grpo_batch.completion_mask
@@ -950,14 +1004,11 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             # fill the padded token with NaN
             entropies = entropies.masked_fill(completion_mask == 0, float('nan'))
             if self.args.log_entropy:
-                per_completion_entropies_mean = torch.nanmean(entropies, dim=1)
-                global_per_completion_entropies_mean = gather(per_completion_entropies_mean)
-                entropy_metrics = {
-                    'entropy_logs': global_per_completion_entropies_mean.tolist(),
-                    'entropy_mean': global_per_completion_entropies_mean.nanmean().item(),
-                    'entropy_max': nanmax(global_per_completion_entropies_mean).item(),
-                    'entropy_min': nanmin(global_per_completion_entropies_mean).item()
-                }
+                per_completion_entropies_mean = torch.nanmean(entropies, dim=1).detach()
+                if self.loss_type == 'triage' and defer_triage_metrics:
+                    entropy_metrics['local_entropy'] = per_completion_entropies_mean
+                else:
+                    entropy_metrics = self._gather_entropy_metrics(per_completion_entropies_mean)
 
             # compute the entropy threshold across all tokens in the batch
             if self.args.top_entropy_quantile < 1.0:
@@ -966,32 +1017,49 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 entropy_mask = entropies >= entropy_threshold
 
         # apply the completion_mask to exclude loss and metrics for overlong completions
-        if self.overlong_filter and any(truncated_mask):
+        if self.overlong_filter and truncated_mask is not None and any(truncated_mask):
             if all(truncated_mask):
                 logger.info('All completions are overlong and truncated, '
                             'resulting in NaN some values for some metrics (e.g., KL)')
             truncated_mask = truncated_mask.unsqueeze(-1).expand_as(completion_mask)
             completion_mask = completion_mask & (~truncated_mask)
 
-        per_token_kl = None
-        if self.beta != 0.0 and not self.kl_in_reward:
-            ref_per_token_logps = grpo_batch.ref_per_token_logps
-            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
-
         advantages = grpo_batch.advantages
         old_per_token_logps = (
             per_token_logps.detach() if grpo_batch.old_per_token_logps is None else grpo_batch.old_per_token_logps)
+        if self.loss_type == 'triage':
+            # Mask before exp and sequence reductions, since even a zero upstream gradient can multiply NaN.
+            active = completion_mask > 0
+            per_token_logps = torch.where(active, per_token_logps, 0.0)
+            if per_token_logps.dtype in (torch.float16, torch.bfloat16):
+                per_token_logps = per_token_logps.float()
+            old_per_token_logps = torch.where(active, old_per_token_logps, 0.0)
+            advantages = torch.where(active, advantages, 0.0)
+
+        per_token_kl = None
+        if self.beta != 0.0 and not self.kl_in_reward:
+            ref_per_token_logps = grpo_batch.ref_per_token_logps
+            if self.loss_type == 'triage':
+                ref_per_token_logps = torch.where(active, ref_per_token_logps, 0.0)
+            per_token_kl = compute_reference_kl_per_token(ref_per_token_logps, per_token_logps)
 
         # Compute rollout diagnostic metrics and apply IS correction if enabled
         rollout_correction_metrics = {}
         should_compute_rollout_metrics = (
             self.rollout_importance_sampling_mode is not None or self.log_rollout_offpolicy_metrics)
 
-        local_has_rollout = grpo_batch.rollout_per_token_logps is not None
-        should_compute_rollout_metrics = should_compute_rollout_metrics and all(gather_object([local_has_rollout]))
+        rollout_per_token_logps = grpo_batch.rollout_per_token_logps
+        if should_compute_rollout_metrics or self.loss_type == 'triage':
+            # All ranks must agree before any rollout-dependent collective.
+            has_rollout = all(gather_object([rollout_per_token_logps is not None]))
+            if self.loss_type == 'triage':
+                if not has_rollout:
+                    raise ValueError("loss_type='triage' requires rollout_per_token_logps (enable vLLM rollout with "
+                                     '--use_vllm true so rollout log-probabilities are recorded).')
+                rollout_per_token_logps = torch.where(active, rollout_per_token_logps.detach(), 0.0)
+            should_compute_rollout_metrics = should_compute_rollout_metrics and has_rollout
         rollout_is_weights = None
         if (not self.disable_rollout_importance_sampling and should_compute_rollout_metrics):
-            rollout_per_token_logps = grpo_batch.rollout_per_token_logps
 
             # Compute diagnostic metrics (KL, PPL, etc.) for monitoring off-policy gap
             rollout_correction_metrics = self._compute_rollout_offpolicy_metrics(old_per_token_logps,
@@ -1048,7 +1116,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             per_token_loss = -soft_gate * advantages
         elif self.loss_type == 'real':
             per_token_loss = torch.zeros_like(per_token_logps)
-        elif self.loss_type in ['grpo', 'bnpo', 'dr_grpo', 'dapo', 'fipo']:
+        elif self.loss_type in ['grpo', 'bnpo', 'dr_grpo', 'dapo', 'fipo', 'triage']:
             if self.loss_type == 'fipo':
                 fipo_weight, fipo_metrics = self._compute_fipo_influence(log_ratio, coef_1, advantages, completion_mask)
 
@@ -1061,6 +1129,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             per_token_loss = -torch.min(per_token_loss1, per_token_loss2)
             if self.loss_type == 'fipo':
                 per_token_loss = per_token_loss * fipo_weight
+            elif self.loss_type == 'triage':
+                triage_config = self.triage_config or TriageConfig.from_args(self.args)
+                triage_delta = per_token_logps - rollout_per_token_logps
+                triage_gate_weights, triage_downweighted = compute_gate_weights(triage_delta, advantages,
+                                                                                completion_mask, triage_config)
+                per_token_loss = per_token_loss * triage_gate_weights
         if entropy_mask is not None:
             per_token_loss = per_token_loss * entropy_mask
         if per_token_kl is not None:
@@ -1071,8 +1145,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
         if self.off_policy_sequence_mask_delta is not None:
             old_policy_per_token_logps = (
-                grpo_batch.rollout_per_token_logps
-                if grpo_batch.rollout_per_token_logps is not None else old_per_token_logps)
+                rollout_per_token_logps if rollout_per_token_logps is not None else old_per_token_logps)
             # advantages is per-token [B, T] (constant across tokens without a teacher); the mask
             # needs a per-sequence scalar.
             seq_advantages = (advantages * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
@@ -1127,9 +1200,22 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 kl_loss = (per_token_kl * completion_mask).sum() / completion_mask.sum().clamp(min=1.0)
                 loss = loss + kl_loss * self.beta
         elif self.loss_type in WINDOW_NORMALIZED_LOSS_TYPES:
-            # CISPO, DAPO, and FIPO: Normalize by total completion tokens across all processes
-            normalizer = grpo_batch.num_items_in_batch / self.accelerator.num_processes
-            loss = (per_token_loss * completion_mask).sum() / normalizer
+            if self.loss_type == 'triage':
+                loss, triage_metrics, valid_segments = reduce_triage_loss(
+                    per_token_loss,
+                    triage_delta,
+                    advantages,
+                    completion_mask,
+                    triage_config,
+                    triage_gate_weights,
+                    triage_downweighted,
+                    grpo_batch.num_items_in_batch,
+                    grpo_batch.num_repair_segments,
+                    num_processes=self.accelerator.num_processes)
+            else:
+                # CISPO, DAPO, and FIPO: Normalize by total completion tokens across all processes
+                normalizer = grpo_batch.num_items_in_batch / self.accelerator.num_processes
+                loss = (per_token_loss * completion_mask).sum() / normalizer
             # Compensate here, before the auxiliary losses below: `num_items_in_batch` already covers the whole
             # accumulation window, while SDAR/CHORD are micro-batch means that still need the Trainer division.
             loss = self._undo_gradient_accumulation_scaling(loss) * policy_loss_scale
@@ -1153,11 +1239,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 self._metrics[mode][_sdar_key].append(_sdar_val)
             self._metrics[mode]['sdar/coef'].append(self.sdar_loss_coef)
 
-        completion_token_count = completion_mask.sum().clamp(min=1.0)
+        token_count = completion_mask.sum()
+        completion_token_count = token_count.clamp(min=1.0)
 
         def masked_batch_mean(x):
             # compute for token-level average
-            if x.shape[1] == 1:  # when importance_sampling_level == "sequence"
+            if x.shape[1] == 1 and self.loss_type != 'triage':  # when importance_sampling_level == "sequence"
                 return x.mean()
             else:
                 return (x * completion_mask).sum() / completion_token_count
@@ -1169,6 +1256,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             'completion_mask': completion_mask,
             'completion_token_count': completion_token_count,
         }
+
+        if self.loss_type == 'triage':
+            metrics_data['completion_token_count'] = token_count
+            metrics_data['triage_valid_segments'] = valid_segments
+            metrics_data['triage'] = triage_metrics if defer_triage_metrics else self._gather_triage_metrics(
+                triage_metrics)
 
         if fipo_metrics is not None:
             fipo_future_kl = masked_batch_mean(fipo_metrics['future_kl'])
@@ -1243,6 +1336,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             loss = loss * gradient_accumulation_steps
         return loss
 
+    def _gather_triage_metrics(self, metrics):
+        # Gather one row per rank after reducing real chunks, excluding dummy chunks on smaller ranks.
+        values = torch.stack(list(metrics.values())).detach().unsqueeze(0)
+        means = gather(values).nanmean(0)
+        return dict(zip(metrics, means.tolist()))
+
     def _update_metrics(self, metrics_data):
         """Update metrics from metrics_data."""
         mode = metrics_data['mode']
@@ -1272,6 +1371,9 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         if 'fipo' in metrics_data:
             for key, value in metrics_data['fipo'].items():
                 self._metrics[mode][f'fipo/{key}'].append(value)
+
+        for key, value in metrics_data.get('triage', {}).items():
+            self._metrics[mode][f'triage/{key}'].append(value)
 
         # Update clipping metrics
         if 'clipping' in metrics_data:
@@ -1328,7 +1430,8 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 model,
                 chunk_model_inputs,
                 chunk_grpo_batch,
-                policy_loss_scale=batch_size / chunk_weight if not is_dummy else 1.0)
+                policy_loss_scale=batch_size / chunk_weight if not is_dummy else 1.0,
+                defer_triage_metrics=True)
 
             if not is_dummy:
                 losses.append(chunk_loss * chunk_weight)
@@ -1357,10 +1460,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
         # Separate metrics by type for aggregation
         entropy_logs, entropy_stats, kl_values = [], [], []
+        local_entropies = []
         clip_values = {'low': [], 'high': [], 'region': [], 'low_min': [], 'high_max': []}
         cispo_clip_values = []
         entropy_thresholds = []
         fipo_values = {}
+        triage_values = {}
 
         for chunk_metrics, chunk_weight in all_metrics_data:
             chunk_tokens = chunk_metrics['completion_token_count']
@@ -1368,6 +1473,8 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
             # Collect entropy metrics
             if chunk_metrics['entropy']:
                 entropy_metrics = chunk_metrics['entropy']
+                if 'local_entropy' in entropy_metrics:
+                    local_entropies.append(entropy_metrics['local_entropy'])
                 if 'entropy_logs' in entropy_metrics:
                     entropy_logs.extend(entropy_metrics['entropy_logs'])
                     entropy_stats.append({
@@ -1388,6 +1495,12 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 for key, value in chunk_metrics['fipo'].items():
                     fipo_values.setdefault(key, []).append((value, weight))
 
+            if 'triage' in chunk_metrics:
+                for key, value in chunk_metrics['triage'].items():
+                    segments = chunk_metrics['triage_valid_segments']
+                    weight = segments if key == 'repair_active_segment_ratio' else chunk_tokens
+                    triage_values.setdefault(key, []).append((value, weight))
+
             # Collect clipping metrics (weighted by tokens)
             if 'clipping' in chunk_metrics:
                 clipping = chunk_metrics['clipping']
@@ -1405,7 +1518,9 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         aggregated_metrics = {'mode': mode, 'entropy': {}}
 
         # Aggregate entropy
-        if entropy_logs:
+        if local_entropies:
+            aggregated_metrics['entropy'] = self._gather_entropy_metrics(torch.cat(local_entropies))
+        elif entropy_logs:
             # Directly update entropy logs
             aggregated_metrics['entropy'] = {
                 'entropy_logs': entropy_logs,
@@ -1422,7 +1537,16 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
         # Aggregate clipping (token-weighted averages)
         def weighted_avg(values):
-            return sum(v * w for v, w in values) / sum(w for _, w in values)
+            total = sum(w for _, w in values)
+            denominator = total.clamp_min(1) if isinstance(total, torch.Tensor) else max(total, 1)
+            return sum(v * w for v, w in values) / denominator
+
+        if triage_values:
+            metrics = {
+                key: sum(v for v, _ in values) if key == 'repair_penalty' else weighted_avg(values)
+                for key, values in triage_values.items()
+            }
+            aggregated_metrics['triage'] = self._gather_triage_metrics(metrics)
 
         if cispo_clip_values:
             # CISPO specific metric
@@ -2066,7 +2190,8 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
 
         chunk_grpo_batch = GRPOBatch(
             completion_mask=grpo_batch.completion_mask[start_idx:end_idx],
-            truncated_mask=grpo_batch.truncated_mask[start_idx:end_idx],
+            truncated_mask=(grpo_batch.truncated_mask[start_idx:end_idx]
+                            if grpo_batch.truncated_mask is not None else None),
             seq_lengths=(grpo_batch.seq_lengths[start_idx:end_idx]
                          if grpo_batch.seq_lengths.numel() > 0 else grpo_batch.seq_lengths),
             old_per_token_logps=(grpo_batch.old_per_token_logps[start_idx:end_idx]
@@ -2077,8 +2202,11 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                                      if grpo_batch.rollout_per_token_logps is not None else None),
             advantages=grpo_batch.advantages[start_idx:end_idx] if grpo_batch.advantages is not None else None,
             num_items_in_batch=grpo_batch.num_items_in_batch,
+            num_repair_segments=grpo_batch.num_repair_segments,
             logits_to_keep=grpo_batch.logits_to_keep,
         )
+        if grpo_batch.teacher_per_token_logps is not None and self.loss_type == 'triage':
+            chunk_grpo_batch.teacher_per_token_logps = grpo_batch.teacher_per_token_logps[start_idx:end_idx]
 
         if self.is_multimodal and origin_data is not None:
             chunk_origin_data = origin_data[start_idx:end_idx]
@@ -2146,6 +2274,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
         self.shuffle_dataset = args.dataset_shuffle
 
         self.loss_type = args.loss_type  # loss normalization
+        self.triage_config = TriageConfig.from_args(args) if self.loss_type == 'triage' else None
         self.scale_rewards = args.scale_rewards
 
         # GRPO, https://arxiv.org/abs/2402.03300
