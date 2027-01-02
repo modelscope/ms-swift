@@ -292,8 +292,6 @@ def add_trained_adapter(model: Any,
     restored; ``task_type`` / ``model_config`` resolve the head as the remote tuner does. Others are
     added from their directory as-is.
     """
-    from .remote import _remote_task_head_kwargs
-
     needs_attached = attached_head_checkpoint(adapter) or (_adapter_carries_head_keys(adapter)
                                                            and _headless_fallback_family(model_config, model))
     if not needs_attached:
@@ -303,7 +301,7 @@ def add_trained_adapter(model: Any,
         raise ValueError(f'adapter {adapter!r} carries a trained readout head, but task_type={task_type!r} '
                          'has no readout head to restore it into.')
     model.add_adapter_to_model(
-        adapter_name, adapter, is_trainable=False, **_remote_task_head_kwargs(task_type, model_config))
+        adapter_name, adapter, is_trainable=False, **_local_task_head_kwargs(task_type, model_config))
 
 
 def configure_frozen_adapter(model: Any,
