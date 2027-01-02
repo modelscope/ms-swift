@@ -264,7 +264,7 @@ def get_padding_to(args):
         padding_to = (padding_to or 1) * 32
     elif fp8_format is not None or fp4_format is not None:
         padding_to = (padding_to or 1) * 16
-    if args.attention_backend == 'fused':
+    if getattr(args.attention_backend, 'name', args.attention_backend) == 'fused':
         padding_to = max(padding_to or 1, ((origin_padding_to) or 1) * 64)
     return padding_to
 
