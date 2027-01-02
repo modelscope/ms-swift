@@ -62,16 +62,19 @@ class InferStreamer(InferTools):
             response = response[cur_num_space - self.first_num_space:]
         return response
 
-    def _get_response(self, response: str, is_finished: bool, token_len: int) -> str:
+    def _get_response(self, response: str, is_finished: bool, token_len: int, can_flush_cache: bool = True) -> str:
         # After the symbol for a new line, we flush the cache.
         if self.first_token:
             printable_text = response
             self.first_token = False
-        elif response.endswith('\n') or is_finished:
+        elif is_finished or (response.endswith('\n') and can_flush_cache):
             printable_text = response[self.print_idx:]
             self.cache_idx += token_len
             self.first_num_space = -1
             self.print_idx = 0
+        elif response.endswith('\n'):
+            printable_text = response[self.print_idx:]
+            self.print_idx += len(printable_text)
         # If the last token is a CJK character, we print the characters.
         elif len(response) > 0 and self._is_chinese_char(ord(response[-1])):
             printable_text = response[self.print_idx:]
@@ -90,7 +93,15 @@ class InferStreamer(InferTools):
         response = self.template.decode_generate_ids(
             raw_tokens, is_finished=is_finished, first_token=self.first_token, **self.decode_kwargs)
         response = self._align_blank_suffix(response)
-        return self._get_response(response, is_finished, len(raw_tokens))
+        # Keep raw_tokens cached when streaming holds back a trailing stop token or partial prefix after '\n'.
+        can_flush_cache = True
+        if not is_finished and response.endswith('\n') and raw_tokens:
+            has_held_back = getattr(self.template, '_has_held_back_stop', None)
+            if callable(has_held_back):
+                can_flush_cache = not has_held_back(raw_tokens, **self.decode_kwargs)
+            else:
+                can_flush_cache = self.tokenizer.decode(raw_tokens[-1:]).endswith('\n')
+        return self._get_response(response, is_finished, len(raw_tokens), can_flush_cache=can_flush_cache)
 
 
 class StreamerMixin:
