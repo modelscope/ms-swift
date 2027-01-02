@@ -28,6 +28,31 @@ def test_ambiguous_architecture_returns_every_candidate():
     assert match_model_types_by_architectures(['Qwen2ForCausalLM']) == ['qwen2', 'qwen2_gte']
 
 
+def test_hy4_flash_resolves_to_multimodal_loader():
+    assert match_model_type('Tencent-Hunyuan/Hy4-flash') == 'hy_v4_flash'
+    assert match_model_types_by_architectures(['HYV4FlashForConditionalGeneration']) == ['hy_v4_flash']
+    loader = get_model_loader('hy_v4_flash')
+    assert loader.is_multimodal
+    assert loader.model_cls.endswith(':HYV4FlashForConditionalGeneration')
+    assert resolve_template('hy_v4_flash') == 'hy_v4_flash'
+
+
+def test_hy4_flash_preserves_engram_on_config_reload():
+    from swift.dev.model.loader.base import LoaderModelInfo
+
+    hy4 = pytest.importorskip('transformers.models.hy_v4_flash')
+    config = hy4.HYV4FlashConfig(text_config={
+        'engram_layer_ids': [2],
+        'engram_layer_head_vocab_sizes': {
+            '2': [[17] * 8, [19] * 8]
+        }
+    })
+    loader = get_model_loader('hy_v4_flash')(LoaderModelInfo(model_type='hy_v4_flash', model_dir='m'))
+    processed = loader.process_config(config)
+    reloaded = hy4.HYV4FlashConfig.from_dict(processed.to_dict())
+    assert reloaded.text_config.ple_layer_ids == [2]
+
+
 def test_thinking_variants_route_by_checkpoint_name():
     """Thinking/Instruct variants share an architecture, so the family is selected by checkpoint name
     only; a variant must not declare the architecture (it would make the reverse lookup ambiguous),
