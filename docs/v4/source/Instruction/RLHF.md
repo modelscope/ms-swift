@@ -21,7 +21,7 @@ RM和DPO类算法如ORPO，CPO，SimPO，则需要 $(x,y_w,y_l)$ 格式的数据
 ## DPO
 [论文arvix](https://arxiv.org/abs/2305.18290)
 
-Swift 的 `DPOTrainer` 暂不支持预计算参考模型的 log probabilities。使用 Python API 时，请将继承的 `DPOConfig.precompute_ref_log_probs` 选项保持为默认值 `False`；设为 `True` 会在创建 trainer 时抛出 `ValueError`。参考模型的 log probabilities 会在训练过程中计算。Swift CLI 未提供此选项。
+Swift 的 `DPOTrainer` 暂不支持预计算参考模型的 log probabilities。使用 Python API 时，请将继承的 `DPOConfig.precompute_ref_log_probs` 选项保持为默认值 `False`；设为 `True` 会在创建 trainer 时抛出 `ValueError`。参考模型的 log probabilities 会在训练过程中计算。CLI 中的 `--precompute_ref_log_probs` 仅支持 KTO。
 
 超参
 
@@ -100,6 +100,7 @@ RLHF中的PPO(proximal policy optimization)阶段, 涉及到四个模型
 - beta： KL正则系数，值越大表示对偏离参考模型的惩罚越大。默认为0.1
 - desirable_weight ：损失函数中的$\lambda_D$项，偏好回答样本的损失权重, 默认为1.0
 - undesirable_weight ：损失函数中的$\lambda_U$项，拒绝回答样本的损失权重，默认为1.0
+- precompute_ref_log_probs：训练前一次性计算训练集在参考模型上的 log probabilities，而不是每一步都计算。默认为False
 
 用 $n_D$ 和 $n_U$ 分别表示数据集中偏好回答和拒绝回答的样本数量，对于超参 $\lambda_D$ 和 $\lambda_U$ ，作者推荐设置 $\frac{\lambda_Dn_D}{\lambda_Un_U}\in[1,\frac{4}{3}]$
 

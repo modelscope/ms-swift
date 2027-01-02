@@ -215,6 +215,8 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
             Defaults to 1.0.
         undesirable_weight (float): In KTO, the weight applied to the undesirable loss to counteract data imbalance.
             Defaults to 1.0.
+        precompute_ref_log_probs (bool): In KTO, compute the reference model's log probabilities once before training
+            instead of at every step. Defaults to False.
         temperature (float): The temperature for sampling, used in PPO, GRPO, and GKD algorithms. Defaults to 0.9.
         center_rewards_coefficient (Optional[float]): Used for Reward Model (RM) training. A coefficient to encourage
             the reward model to output rewards with a mean of zero. A value of 0.01 is recommended. Defaults to None.
@@ -254,6 +256,7 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
     # KTO
     desirable_weight: float = 1.0
     undesirable_weight: float = 1.0
+    precompute_ref_log_probs: bool = False
     # PPO/GRPO/GKD
     temperature: float = 0.9
     # RM
@@ -286,6 +289,7 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
         self._check_teacher()
         self._check_grpo()
         self._check_gkd()
+        self._check_precompute_ref_log_probs()
 
         if isinstance(self.ref_adapters, str):
             self.ref_adapters = [self.ref_adapters]
@@ -715,6 +719,10 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
                 raise NotImplementedError(
                     f"The current rlhf_type '{self.rlhf_type}' does not support padding_free/packing. "
                     'Please set --padding_free/packing to false.')
+
+    def _check_precompute_ref_log_probs(self):
+        if self.precompute_ref_log_probs and (self.rlhf_type != 'kto' or self.packing):
+            raise ValueError('precompute_ref_log_probs is only supported for KTO without packing.')
 
     def _check_sequence_parallel(self):
         if self.sequence_parallel_size > 1:
