@@ -228,14 +228,16 @@ class _Evaluation:
             return None
         self.history.append(result)
         self.state.tracker.log(result, self.state.global_step, stage='evaluation')
-        self.state.best_metric, self.best_step, self.best_ckpt = track_best(
-            result,
-            (self.state.best_metric, self.best_step, self.best_ckpt),
-            metric_for_best_model=self.metric_for_best_model,
-            greater_is_better=self.greater_is_better,
-            global_step=self.state.global_step,
-            output_dir=self.output_dir,
-        )
+        # Step 0 is the untrained baseline (never checkpointed), so do not let it claim best_ckpt.
+        if self.state.global_step > 0:
+            self.state.best_metric, self.best_step, self.best_ckpt = track_best(
+                result,
+                (self.state.best_metric, self.best_step, self.best_ckpt),
+                metric_for_best_model=self.metric_for_best_model,
+                greater_is_better=self.greater_is_better,
+                global_step=self.state.global_step,
+                output_dir=self.output_dir,
+            )
         self.state.publish_state(metrics=result)
         # save_strategy='best': track_best returns the CURRENT step only when this pass improved
         # the metric; step 0 is the untrained baseline, not an improvement worth checkpointing.
@@ -481,14 +483,22 @@ def run_supervised(
         )
         evaluation.final_eval()
         if load_best_model_at_end:
-            load_best_model(
-                model,
-                evaluation.best_ckpt,
-                metric_for_best_model=metric_for_best_model,
-                best_metric=state.best_metric,
-                best_step=evaluation.best_step,
-                adapter_name=best_model_adapter_name,
-            )
+            if evaluation.best_ckpt and evaluation.best_step == state.global_step:
+                logger.info(f'load_best_model_at_end: current weights are already at best step {evaluation.best_step} '
+                            f'({metric_for_best_model}={state.best_metric}); skipping checkpoint reload.')
+            else:
+                # Flush any background checkpoint writes before reloading an earlier best checkpoint.
+                wait_async = getattr(model, 'wait_async_saves', None)
+                if callable(wait_async):
+                    wait_async()
+                load_best_model(
+                    model,
+                    evaluation.best_ckpt,
+                    metric_for_best_model=metric_for_best_model,
+                    best_metric=state.best_metric,
+                    best_step=evaluation.best_step,
+                    adapter_name=best_model_adapter_name,
+                )
     finally:
         pending_error = sys.exc_info()[1]
         cleanup_error = None
