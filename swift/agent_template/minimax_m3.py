@@ -49,29 +49,36 @@ _INVOKE_RE = re.compile(rf'{_NS}<invoke\s+name="([^"]+)">(.*?){_NS}</invoke>', r
 _TOOLCALL_RE = re.compile(rf'{_TC_BEGIN}(.*?){_TC_END}', re.DOTALL)
 
 
-def _parse_xml_value(content: str) -> Any:
+def _parse_xml_value(content: str, schema: Any = None) -> Any:
     """Parse an XML fragment produced by ``to_xml`` back into a Python value.
 
     The expected fragments use ``NS_TOKEN`` as a tag prefix. The function
     handles nested ``<item>`` lists, dict-like ``<key>...</key>`` structures
     and falls back to a stripped string for primitive payloads.
     """
+    schema = schema if isinstance(schema, dict) else {}
+    if BaseAgentTemplate._is_string_param(schema, content):
+        return content
     content = content.strip()
     if not content:
+        # Empty containers have no child tags on the wire.
+        if schema.get('type') == 'array':
+            return []
+        if schema.get('type') == 'object':
+            return {}
         return ''
 
-    # Try list of items first (heuristic: starts with `<item>`).
-    if content.startswith(f'{NS_TOKEN}<item>'):
-        items = []
-        for inner in _iter_tagged(content, 'item'):
-            items.append(_parse_xml_value(inner))
-        return items
+    # An object can also have a property named "item".
+    if content.startswith(f'{NS_TOKEN}<item>') and schema.get('type') != 'object':
+        return [_parse_xml_value(inner, schema.get('items')) for inner in _iter_tagged(content, 'item')]
 
-    # Try mapping (heuristic: starts with a NS_TOKEN<tag>).
     if content.startswith(NS_TOKEN + '<'):
-        result: dict = {}
+        properties = schema.get('properties')
+        properties = properties if isinstance(properties, dict) else {}
+        result = {}
         for key, inner in _iter_keyed(content):
-            result[key] = _parse_xml_value(inner)
+            child = properties.get(key, schema.get('additionalProperties'))
+            result[key] = _parse_xml_value(inner, child)
         if result:
             return result
 

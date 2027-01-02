@@ -162,6 +162,8 @@ print(f'[LABELS] {template.safe_decode(encoded["labels"])}')
 
 
 ## tools格式
+
+使用参数不带引号的工具模板时，推理时请传入工具的参数定义，以保留 `"123"` 等字符串标识符。MiniMax-M3 也会根据 `properties` 和 `items` 解析嵌套对象及数组。请显式指定 `object` 或 `array` 类型，以区分空容器和空字符串。
 tools字段提供了模型可以调用的API信息。你需要提供tools的名字，描述和参数，示例如下：
 
 ```python
