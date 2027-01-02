@@ -136,6 +136,10 @@ print(inputs['loss_scale'])
 
 #### DPO/ORPO/CPO/SimPO/RM
 
+使用 Transformers 后端进行 DPO 训练时，可在偏好对的顶层添加 `"channel": "math"` 并设置 `--enable_channel_loss true`。训练日志中的 `loss_math` 和评估日志中的 `eval_loss_math` 分别记录该渠道的平均偏好损失。缺少 `channel` 的样本归入 `None`。即使启用 packing，也按实际处理的偏好对计数，包括分布式采样器为补齐尾批而重复的样本。
+
+该指标沿用 `loss_weights`，只统计能对应到原始偏好对的损失项。它不包含跨样本排序的 `aot`、`aot_unpaired`，也不包含整批计算的 SFT、RPO 辅助项或路由器辅助损失。如果没有可逐对统计的项，则不输出渠道指标。开启统计不会改变训练目标。
+
 ```jsonl
 {"messages": [{"role": "system", "content": "你是个有用无害的助手"}, {"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "明天天气晴朗"}], "rejected_response": "我不知道"}
 {"messages": [{"role": "system", "content": "你是个有用无害的数学计算器"}, {"role": "user", "content": "1+1等于几"}, {"role": "assistant", "content": "等于2"}, {"role": "user", "content": "再加1呢"}, {"role": "assistant", "content": "等于3"}], "rejected_response": "我不知道"}

@@ -126,6 +126,7 @@ class _LogitsToKeepModel:
         self.logits = logits
 
     def __call__(self, logits_to_keep=None, **kwargs):
+        assert 'channel' not in kwargs
         logits = self.logits
         if isinstance(logits_to_keep, torch.Tensor):
             logits = logits[:, logits_to_keep]
@@ -137,7 +138,7 @@ class _LogitsToKeepModel:
 class _PaddingFreeDPOStub:
 
     def __init__(self, ld_alpha=0.5):
-        self.args = SimpleNamespace(ld_alpha=ld_alpha, use_logits_to_keep=True)
+        self.args = SimpleNamespace(ld_alpha=ld_alpha, use_logits_to_keep=True, tuner_backend='peft')
         self.template = SimpleNamespace(sequence_parallel_size=1, padding_free=True)
         self.aux_loss_enabled = False
         self.is_encoder_decoder = False
@@ -165,11 +166,12 @@ def test_padding_free_dpo_matches_padded(use_logits_to_keep):
         trainer = _PaddingFreeDPOStub(ld_alpha=0.0)
         trainer.template.padding_free = padding_free
         trainer.args.use_logits_to_keep = use_logits_to_keep
-        batch = {'labels': labels}
+        batch = {'labels': labels, 'channel': ['math']}
         if padding_free:
             batch['position_ids'] = torch.cat([torch.arange(len(row)) for row in rows]).unsqueeze(0)
         with patch.dict(os.environ, {'SWIFT_SINGLE_DEVICE_MODE': '1'}):
             output = DPOTrainer.concatenated_forward(trainer, _LogitsToKeepModel(logits), batch)
+        assert batch['channel'] == ['math']
         score = torch.cat((output['chosen_logps'], output['rejected_logps']))
         score.sum().backward()
         scores.append(score)

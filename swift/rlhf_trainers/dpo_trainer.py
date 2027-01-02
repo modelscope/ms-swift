@@ -6,6 +6,7 @@ import torch.nn.functional as F
 import warnings
 from accelerate.utils import gather_object
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from peft import PeftModel
 from transformers import PreTrainedModel
 from transformers.utils.versions import require_version
@@ -44,6 +45,16 @@ def new_gather_function(tensor):
     tensor_list = gather_object([tensor])
     tensor_list = [t[None] if t.ndim == 0 else t for t in tensor_list]
     return torch.concat(to_device(tensor_list, tensor.device), dim=0)
+
+
+def _collate_with_channels(batch, *, collator):
+    # Keep one channel per pair before the template splits chosen and rejected sequences.
+    if isinstance(batch[0], list):
+        batch = [row for pack in batch for row in pack]
+    channels = [row.get('channel') for row in batch]
+    inputs = collator(batch)
+    inputs['channel'] = channels
+    return inputs
 
 
 class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
@@ -100,6 +111,12 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
         if self.template.packing:
             self.accelerator.gather_for_metrics = new_gather_function
 
+    def _get_data_collator(self, args, template):
+        collator = super()._get_data_collator(args, template)
+        if args.enable_channel_loss:
+            return partial(_collate_with_channels, collator=collator)
+        return collator
+
     def get_batch_samples(self, *args, **kwargs):
         batch_samples, num_items_in_batch = super().get_batch_samples(*args, **kwargs)
         if self.template.packing and batch_samples:
@@ -121,6 +138,7 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
         is_ref_model: bool = False
     ) -> Tuple[torch.FloatTensor, torch.FloatTensor, torch.FloatTensor, torch.FloatTensor, torch.FloatTensor]:
         batch = batch.copy()
+        batch.pop('channel', None)
 
         use_logits_to_keep = self.get_use_logits_to_keep(self.template.sequence_parallel_size == 1)
         if use_logits_to_keep:
@@ -389,6 +407,8 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
         losses = 0
         chosen_rewards = 0
         rejected_rewards = 0
+        channels = batch.get('channel') if self.args.enable_channel_loss else None
+        channel_losses = None
 
         loss_types = self.loss_type if isinstance(self.loss_type, list) else [self.loss_type]
         loss_weights = self.loss_weights if hasattr(self, 'loss_weights') and self.loss_weights else None
@@ -413,13 +433,22 @@ class DPOTrainer(RLHFTrainerMixin, SwiftMixin, DataLoaderMixin, HFDPOTrainer):
                 model_output,
                 train_eval=train_eval,
             )
+            weight = loss_weights[idx] if loss_weights else 1.0
+            # AOT sorts across pairs and SFT broadcasts a batch mean. Only attribute
+            # pair-aligned terms, before packed gradient accumulation rescales them.
+            if channels is not None and loss_type not in {'aot', 'aot_unpaired', 'sft'}:
+                weighted = _losses.detach() * weight
+                channel_losses = weighted if channel_losses is None else channel_losses + weighted
             if pair_loss_scale is not None and loss_type != 'sft':
                 # Preserve the existing reduction of SFT/RPO and router losses.
                 _losses = _losses * (_losses.numel() * pair_loss_scale)
-            weight = loss_weights[idx] if loss_weights else 1.0
             losses = losses + _losses * weight
             chosen_rewards = chosen_rewards + _chosen_rewards * weight
             rejected_rewards = rejected_rewards + _rejected_rewards * weight
+
+        if channel_losses is not None:
+            for channel, value in zip(channels, channel_losses.tolist(), strict=True):
+                self.custom_metrics[train_eval][f'loss_{channel}'].update(value)
 
         reward_accuracies = (chosen_rewards > rejected_rewards).float()
 
