@@ -1399,22 +1399,20 @@ def _run_qwen3_5_gated_delta_net_sequence_parallel_forward(
                 f'linear_num_key_heads ({mod.num_k_heads}) and linear_num_value_heads ({mod.num_v_heads}).')
         local_num_k_heads = mod.num_k_heads // sp_world_size
         local_num_v_heads = mod.num_v_heads // sp_world_size
-        q_proj, k_proj, v_proj = torch.split(mixed_qkv, [mod.key_dim, mod.key_dim, mod.value_dim], dim=-1)
-        q_proj = q_proj.reshape(batch_size, seq_len, mod.num_k_heads, mod.head_k_dim)
-        k_proj = k_proj.reshape(batch_size, seq_len, mod.num_k_heads, mod.head_k_dim)
-        v_proj = v_proj.reshape(batch_size, seq_len, mod.num_v_heads, mod.head_v_dim)
-        q_proj = seq_to_head_shard(q_proj)
-        k_proj = seq_to_head_shard(k_proj)
-        v_proj = seq_to_head_shard(v_proj)
-        b = seq_to_head_shard(b.reshape(batch_size, seq_len, mod.num_v_heads, 1)).squeeze(-1)
-        a = seq_to_head_shard(a.reshape(batch_size, seq_len, mod.num_v_heads, 1)).squeeze(-1)
-        seq_after_shard = q_proj.shape[1]
-        mixed_qkv = torch.cat((
-            q_proj.reshape(batch_size, seq_after_shard, local_num_k_heads * mod.head_k_dim),
-            k_proj.reshape(batch_size, seq_after_shard, local_num_k_heads * mod.head_k_dim),
-            v_proj.reshape(batch_size, seq_after_shard, local_num_v_heads * mod.head_v_dim),
-        ),
-                              dim=-1)
+        # Pack Q/K/V directly in send order [destination, batch, local sequence, local channels].
+        widths = (mod.key_dim, mod.key_dim, mod.value_dim)
+        mixed_qkv = torch.cat(
+            [x.unflatten(-1, (sp_world_size, -1)).movedim(-2, 0) for x in mixed_qkv.split(widths, dim=-1)], dim=-1)
+        # Singleton batch and sequence axes let Ulysses exchange each block as one head without another transpose copy.
+        mixed_qkv = seq_to_head_shard(mixed_qkv.reshape(1, 1, sp_world_size, -1)).view_as(mixed_qkv)
+        mixed_qkv = mixed_qkv.transpose(0, 1).contiguous().flatten(1, 2)
+        # Pack compatible gates along the batch axis so both gates and their gradients stay contiguous.
+        if b.dtype == a.dtype and b.requires_grad == a.requires_grad:
+            gates = seq_to_head_shard(torch.cat((b, a), dim=0).unsqueeze(-1))
+            b, a = gates.squeeze(-1).chunk(2, dim=0)
+        else:
+            b = seq_to_head_shard(b.unsqueeze(-1)).squeeze(-1)
+            a = seq_to_head_shard(a.unsqueeze(-1)).squeeze(-1)
         sp_rank = sequence_parallel.sp_rank
         conv_weight, conv_bias = _get_local_conv_weights(
             mod, sp_rank=sp_rank, local_num_k_heads=local_num_k_heads, local_num_v_heads=local_num_v_heads)
