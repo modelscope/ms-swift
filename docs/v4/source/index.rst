@@ -66,6 +66,7 @@ Swift DOCUMENTATION
    BestPractices/GRPO-Code-Training.md
    BestPractices/Qwen3-Best-Practice.md
    BestPractices/Qwen3-VL-Best-Practice.md
+   BestPractices/MiniCPMO55.md
    BestPractices/Qwen3_8-Best-Practice.md
    BestPractices/Qwen3_8-Flash-Next-Best-Practice.md
    BestPractices/Qwen4-MoE-Best-Practice.md

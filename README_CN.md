@@ -116,6 +116,8 @@ swift sft \
     --output_dir output/sft
 ```
 
+多模态输入与文字回答的 v4 微调示例见 [MiniCPM-o 5.5 LoRA](docs/v4/source/BestPractices/MiniCPMO55.md)。
+
 </details>
 
 按任务选择入口：

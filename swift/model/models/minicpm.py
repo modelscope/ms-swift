@@ -136,6 +136,48 @@ register_model(
     ))
 
 
+class MiniCPMO55Loader(ModelLoader):
+
+    @staticmethod
+    def check_sft_args(args) -> None:
+        if args.template != TemplateType.minicpmo5_5:
+            raise ValueError('MiniCPM-o 5.5 requires --template minicpmo5_5.')
+        if args.tuner_backend != 'peft' or args.use_swift_lora:
+            raise ValueError('Use --tuner_backend peft --use_swift_lora false for MiniCPM-o 5.5 training.')
+
+    def get_config(self, model_dir: str):
+        from transformers.utils.versions import require_version
+        for requirement in self.model_meta.requires:
+            require_version(requirement, f"Run `pip install '{requirement}'` for MiniCPM-o 5.5.")
+
+        from o55_toolkit.training import modes
+        _, train_tts = modes()
+        config = super().get_config(model_dir)
+        config.init_tts = train_tts
+        return config
+
+    def get_model(self, model_dir: str, config, processor, model_kwargs) -> PreTrainedModel:
+        from o55_toolkit.batch import validate_profile
+        from o55_toolkit.model import prepare_model
+        validate_profile(config, processor)
+        # Keep the outer forward for media fusion and Canvas M-RoPE.
+        model = super().get_model(model_dir, config, processor, model_kwargs)
+        return prepare_model(model, processor.tokenizer)
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.minicpmo5_5,
+        [ModelGroup([Model(None, 'openbmb/MiniCPM-o-5_5')])],
+        MiniCPMO55Loader,
+        template=TemplateType.minicpmo5_5,
+        model_arch=ModelArch.minicpmo,
+        requires=['o55_toolkit==0.2.1', 'transformers>=5.24.0,<=5.27.0'],
+        tags=['vision', 'video', 'audio', 'omni'],
+        is_multimodal=True,
+    ))
+
+
 class MiniCPMO2Loader(MiniCPMV2Loader):
 
     def get_model(self, model_dir: str, config, *args, **kwargs) -> PreTrainedModel:
