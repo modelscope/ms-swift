@@ -35,8 +35,8 @@ USE_SWIFT_V5=0 swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sa
 ```
 
 在当前文件夹的`sample_output`目录下，会生成以时间戳为文件名的jsonl文件，该文件**至多包含**10行，每一行都是一个完整`messages`格式的数据。
-> 之所以至多包含10行，是因为虽然设置了共处理5个数据，每个数据保留2个（n_best_to_keep），但是orm可能会校验失败，失败数据不会保留到文件中。
-> 另外，增加了--prm_model或--orm_model后文件格式有所不同，包含了rejected_response key，内容来自于prm评分最低的行。
+> 每条数据最多保留 `n_best_to_keep` 个正样本。候选回答（含参考答案）须通过所有已启用的阈值检查（ORM 分数大于 0，PRM 分数大于 `prm_threshold`）。采样器只在通过检查的回答中分别归一化两类分数，按 `10 × ORM + PRM` 从高到低选择正样本。
+> 选择 `rejected_response` 时，采样器先对全部候选回答归一化并找出组合分数最低的回答。如果它未通过阈值检查，就用它作负样本。如果它通过了检查，就取合格回答中重新排名后的最后一名。采样器先排除与负样本文本完全相同的所有回答，再按排名保留最多 `n_best_to_keep` 个正样本。
 
 ## 自定义PRM或ORM
 
