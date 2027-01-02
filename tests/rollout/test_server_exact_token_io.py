@@ -93,6 +93,17 @@ class ServerBoundaryScheduler(MultiTurnScheduler):
         return {'infer_request': infer_request}
 
 
+class FinalTurnOverrideScheduler(ServerBoundaryScheduler):
+
+    def __init__(self, turn_result, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.turn_result = turn_result
+
+    async def on_turn_end(self, infer_request, response_choice, current_turn):
+        await super().on_turn_end(infer_request, response_choice, current_turn)
+        return dict(self.turn_result) if current_turn >= 2 else {}
+
+
 def make_response(token_ids, text, logprobs, finish_reason=None):
     choice = ChatCompletionResponseChoice(
         0,
@@ -129,6 +140,50 @@ def test_server_scheduler_preserves_exact_token_history():
     assert result.response_token_ids == [[9, 8, 11, 12], [9, 8, 13]]
     assert result.response_loss_mask == [[0, 0, 1, 1], [0, 0, 1]]
     assert result.rollout_logprobs == [[-0.2, -0.4], [-0.7]]
+
+
+def run_final_turn_override(turn_result):
+    request = RolloutInferRequest(
+        messages=[{
+            'role': 'user',
+            'content': 'question'
+        }], chat_template_kwargs={'response_prefix': '<prefix>'})
+    engine = AsyncTwoTurnEngine([
+        make_response([11, 12], 'first action', [-0.2, -0.4]),
+        make_response([13], 'second action', [-0.7], finish_reason='stop'),
+    ])
+    scheduler = FinalTurnOverrideScheduler(
+        turn_result, infer_engine=engine, tokenizer=PrefixTokenizer(), template=PrefixTemplate())
+    return asyncio.run(scheduler.run(request, RequestConfig(n=1)))
+
+
+def test_server_final_turn_applies_on_turn_end_token_data():
+    result = run_final_turn_override({
+        'response_token_ids': [13, 14],
+        'response_loss_mask': [1, 0],
+        'rollout_logprobs': [-0.7],
+    })
+
+    assert result.response_token_ids == [[9, 8, 11, 12], [9, 8, 13, 14]]
+    assert result.response_loss_mask == [[0, 0, 1, 1], [0, 0, 1, 0]]
+    assert result.rollout_logprobs == [[-0.2, -0.4], [-0.7]]
+
+
+def test_server_final_turn_clears_rollout_logprobs_returned_empty():
+    result = run_final_turn_override({'rollout_logprobs': []})
+
+    assert result.response_token_ids == [[9, 8, 11, 12], [9, 8, 13]]
+    assert result.response_loss_mask == [[0, 0, 1, 1], [0, 0, 1]]
+    assert result.rollout_logprobs == []
+
+
+def test_server_final_turn_rejects_mismatched_loss_mask():
+    try:
+        run_final_turn_override({'response_token_ids': [13], 'response_loss_mask': [1, 0]})
+    except AssertionError as error:
+        assert 'same length' in str(error)
+    else:
+        raise AssertionError('a mismatched response_loss_mask must not be dropped silently')
 
 
 def test_multimodal_chunk_rebuild_preserves_exact_response_tokens():
@@ -269,6 +324,15 @@ class TestServerExactTokenIO(unittest.TestCase):
 
     def test_server_scheduler_preserves_exact_token_history(self):
         test_server_scheduler_preserves_exact_token_history()
+
+    def test_server_final_turn_applies_on_turn_end_token_data(self):
+        test_server_final_turn_applies_on_turn_end_token_data()
+
+    def test_server_final_turn_clears_rollout_logprobs_returned_empty(self):
+        test_server_final_turn_clears_rollout_logprobs_returned_empty()
+
+    def test_server_final_turn_rejects_mismatched_loss_mask(self):
+        test_server_final_turn_rejects_mismatched_loss_mask()
 
     def test_multimodal_chunk_rebuild_preserves_exact_response_tokens(self):
         test_multimodal_chunk_rebuild_preserves_exact_response_tokens()

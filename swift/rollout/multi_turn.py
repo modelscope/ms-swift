@@ -164,6 +164,10 @@ class RolloutScheduler(ABC):
             Dict with optional keys:
             - 'done' (bool): if present, overrides ``check_finished`` result
             - 'rollout_infos' (dict): merged into the trajectory's accumulated infos
+            - 'response_token_ids' (List[int]): exact IDs of the stopping turn, defaults to the sampled IDs
+            - 'response_loss_mask' (List[int]): loss mask of the stopping turn, same length as the IDs
+            - 'rollout_logprobs' (List[float]): logprobs of the stopping turn, defaults to the sampled logprobs
+        The last three keys apply only to the turn that stops the trajectory; other turns return them from ``step``.
         Default: empty dict (no-op).
         """
         return {}
@@ -413,8 +417,14 @@ class MultiTurnScheduler(RolloutScheduler, ABC):
             if should_stop:
                 # Collect final turn's data
                 current_logprobs = self._extract_logprobs_from_choice(response_choice)
+                if 'rollout_logprobs' in turn_result:
+                    current_logprobs = turn_result['rollout_logprobs'] or []
                 final_token_ids, final_loss_mask = self.get_response_token_data(
-                    current_request, response_choice, is_continuation=is_continuation)
+                    current_request,
+                    response_choice,
+                    is_continuation=is_continuation,
+                    response_token_ids=turn_result.get('response_token_ids'),
+                    response_loss_mask=turn_result.get('response_loss_mask'))
 
                 if is_continuation and total_response_ids:
                     # For continuation, extend the last turn's data
