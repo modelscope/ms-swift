@@ -143,6 +143,18 @@ Parameters:
 - soft_max_length: L_max in the paper, the model's maximum generation length, defaulting to max_completion_length.
 - soft_cache_length: L_cache in the paper, controlling the length penalty interval, which is [soft_max_length - soft_cache_length, soft_max_length].
 
+### 6. **rlpr**
+
+Use `--reward_funcs rlpr` with Transformers GRPO for single-turn text rollouts using the Swift template backend. Supply the reference answer as a non-empty `solution` string, for example
+
+```json
+{"messages": [{"role": "user", "content": "What is 6 times 7? Reason inside <think>...</think>, then answer."}], "solution": "42"}
+```
+
+Following [RLPR, equations 2 and 4](https://arxiv.org/abs/2506.18254), the current policy computes the mean probability of the reference tokens with and without the generated reasoning. The reward is the first mean minus the second, clipped to `[0, 1]`. Scoring excludes the generated answer text, so RLPR does not verify the final answer.
+
+Replies must start with a non-empty `<think>...</think>` block followed by a non-empty answer in plain text or a single `<answer>...</answer>` block. Missing reasoning or answers, nested or mismatched tags, and length-limited replies with only a partial opening tag (e.g. `<ans`) after the reasoning receive zero. Both formats use the same `<answer>` prefix. Scoring adds two no-gradient forward passes. Leave room for the normalized prefix and reference in the context window.
+
 ## Notes
 
 If a model needs to be loaded in the reward function, the training DeepSpeed plugin (transformers logic) will be used by default. Under Zero3, this may cause the model to fail to perform inference properly. Refer to this [issue](https://github.com/modelscope/ms-swift/issues/4580) to skip the DeepSpeed initialization environment.
