@@ -9,12 +9,24 @@ import unittest
 from packaging.version import Version
 from pathlib import Path
 from transformers.utils import is_flash_attn_2_available
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from swift.dev.model.decision_head import QUESTION_TYPES, StartLuxInstantHead, StartLuxLetterHead
 from swift.dev.model.loader.decision import StartLuxInstantLoader
 
 
 class StartLuxInstantTests(unittest.TestCase):
+
+    def test_processor_chat_template(self):
+        from swift.dev.model.loader.qwen import Qwen3_5Loader
+
+        loader = StartLuxInstantLoader(None)
+        for current, embedded, expected in [(None, 'inner', 'inner'), ('outer', 'inner', 'outer'), (None, None, None)]:
+            processor = SimpleNamespace(chat_template=current, tokenizer=SimpleNamespace(chat_template=embedded))
+            with patch.object(Qwen3_5Loader, 'process_tokenizer', return_value=processor):
+                self.assertIs(loader.process_tokenizer(processor), processor)
+            self.assertEqual(processor.chat_template, expected)
 
     def test_prompt_attention_mismatch(self):
         with tempfile.TemporaryDirectory() as folder:

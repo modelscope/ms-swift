@@ -1022,6 +1022,15 @@ class StartLuxLoader(ScoringLoader, Qwen3_5Loader):
     requires = ['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord']
     tags = ['vision', 'decision']
 
+    def process_tokenizer(self, processor):
+        processor = super().process_tokenizer(processor)
+        # Some StartLux checkpoints ship the template only in tokenizer_config.json.
+        if getattr(processor, 'chat_template', None) is None:
+            template = getattr(_tokenizer_of(processor), 'chat_template', None)
+            if template is not None:
+                processor.chat_template = template
+        return processor
+
     def build_head(self, model: PreTrainedModel, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
         return self.head_cls.from_pretrained(model_dir, model=model, config=config, tokenizer=_tokenizer_of(processor))
 
