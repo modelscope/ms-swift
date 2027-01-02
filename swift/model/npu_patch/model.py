@@ -96,23 +96,28 @@ class GmmFunction(torch.autograd.Function):
     def backward(ctx, grad_output):
         input_tensor, weight = ctx.saved_tensors
         group_list = ctx.group_list
+        grad_input = grad_weight = None
 
-        weight = torch.transpose(weight, 1, 2)
-        grad_input = torch_npu.npu_grouped_matmul([grad_output], [weight],
-                                                  bias=None,
-                                                  group_list=group_list,
-                                                  split_item=2,
-                                                  group_type=0,
-                                                  group_list_type=1)[0]
-        grad_weight = torch_npu.npu_grouped_matmul(
-            [input_tensor.T],
-            [grad_output],
-            bias=None,
-            group_list=group_list,
-            split_item=3,
-            group_type=2,
-            group_list_type=1,
-        )[0]
+        if ctx.needs_input_grad[0]:
+            grad_input = torch_npu.npu_grouped_matmul(
+                [grad_output],
+                [weight.transpose(1, 2)],
+                bias=None,
+                group_list=group_list,
+                split_item=2,
+                group_type=0,
+                group_list_type=1,
+            )[0]
+        if ctx.needs_input_grad[1]:
+            grad_weight = torch_npu.npu_grouped_matmul(
+                [input_tensor.T],
+                [grad_output],
+                bias=None,
+                group_list=group_list,
+                split_item=3,
+                group_type=2,
+                group_list_type=1,
+            )[0]
         return grad_input, grad_weight, None
 
 
