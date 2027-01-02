@@ -19,6 +19,7 @@ Running it directly (no torchrun) exercises the tp_size == 1 path only.
 import os
 import torch
 import unittest
+from unittest.mock import patch
 
 BATCH, SEQ, VOCAB = 2, 6, 16
 # -100 marks masked positions; the remaining targets are spread over every shard so that
@@ -118,7 +119,11 @@ class TestVocabParallelGrad(unittest.TestCase):
             return entropy, (entropy * self.pos_weight).sum()
 
         def sharded(logits):
-            entropy = vocab_parallel_entropy(vocab_parallel_log_softmax(logits))
+            log_probs = vocab_parallel_log_softmax(logits)
+            # Split 12 tokens into 5 + 5 + 2 and count only the entropy reduction.
+            with patch.object(torch.distributed, 'all_reduce', wraps=torch.distributed.all_reduce) as all_reduce:
+                entropy = vocab_parallel_entropy(log_probs, chunk_size=5)
+            self.assertEqual(all_reduce.call_count, 1 if self.world > 1 else 0)
             return entropy, (entropy * self.pos_weight).sum()
 
         self._assert_matches('entropy', ref, sharded, shard_output=False)

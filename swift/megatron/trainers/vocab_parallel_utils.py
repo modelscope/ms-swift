@@ -101,7 +101,7 @@ def vocab_parallel_entropy(log_probs: torch.Tensor, chunk_size: int = 512) -> to
     When using Tensor Parallelism, vocab is sharded across TP ranks.
     This function correctly computes entropy by:
     1. Computing partial entropy = -sum(exp(log_p) * log_p) on each rank's partition
-    2. All-reducing the partial entropies to get the global sum.
+    2. Concatenating the chunks and reducing all token entropies in one TP sum.
 
     Entropy is computed in chunks to reduce memory usage.
 
@@ -131,21 +131,16 @@ def vocab_parallel_entropy(log_probs: torch.Tensor, chunk_size: int = 512) -> to
         probs = torch.exp(log_probs_chunk)
         partial_entropy = -(probs * log_probs_chunk).sum(dim=-1)  # [chunk_size]
 
-        # All-reduce to get global entropy if using TP. A raw all_reduce is correct
-        # here: the vocab dimension is fully reduced away, so everything downstream is
-        # replicated across the TP group and each rank's incoming gradient is already
-        # the total derivative. Routing this through an autograd-aware reduce would
-        # sum it tp_size times instead.
-        if tp_size > 1:
-            torch.distributed.all_reduce(partial_entropy, op=torch.distributed.ReduceOp.SUM, group=tp_group)
-
         entropies_list.append(partial_entropy)
 
-    # Concatenate all chunks and reshape back
     entropies = torch.cat(entropies_list, dim=0)
-    entropies = entropies.view(original_shape)
+    if tp_size > 1:
+        # Each rank already receives the full gradient from the replicated loss.
+        # Only reduce in forward to avoid scaling that gradient by tp_size.
+        with torch.no_grad():
+            torch.distributed.all_reduce(entropies, op=torch.distributed.ReduceOp.SUM, group=tp_group)
 
-    return entropies
+    return entropies.view(original_shape)
 
 
 def vocab_parallel_kl_div(input_log_probs: torch.Tensor, target_log_probs: torch.Tensor) -> torch.Tensor:
