@@ -406,6 +406,9 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             from swift.model.npu_patch.vllm_ascend import validate_vllm_ascend_lora_training
             validate_vllm_ascend_lora_training(self.model, args)
 
+        if not self.vllm_version_ge_0_10_2 and getattr(args, 'loss_type', None) == 'triage':
+            raise ValueError("loss_type='triage' requires vLLM >= 0.10.2 to record rollout log-probabilities.")
+
         if not self.vllm_version_ge_0_10_2 and getattr(self.args, 'rollout_importance_sampling_mode', None) is not None:
             raise ValueError('rollout_importance_sampling_mode is not supported in vLLM version < 0.10.2, '
                              'please update vLLM to 0.10.2 or later.')

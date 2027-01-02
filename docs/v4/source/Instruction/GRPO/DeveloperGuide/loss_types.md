@@ -122,6 +122,12 @@ FIPO 的 influence weight 默认不参与梯度计算，并使用与 DAPO 相同
 
 **归一化维度:** 全局 token 维度（所有进程的 completion token 总数）
 
+## TRIAGE
+
+`--loss_type triage --use_vllm true --vllm_mode colocate`
+
+[TRIAGE](../AdvancedResearch/TRIAGE.md) 按训练策略与 rollout 策略的 log 概率差及 advantage 的符号调整更新。Gate 对负 advantage 分段内的负偏差 token 降权，并保持每条回复的总权重。Repair 对正 advantage 分段的平均偏差施加单侧伪 Huber 惩罚。策略项按全局 token 数归一化，Repair 按全局有效分段数归一化。使用 vLLM 记录 rollout log 概率时需要 0.10.2 或更高版本。
+
 ## SAPO
 
 `--loss_type sapo`

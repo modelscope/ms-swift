@@ -533,6 +533,7 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
     def _check_grpo(self):
         if self.rlhf_type != 'grpo':
             return
+        self._check_triage()
         import importlib.metadata
         import trl
         from packaging import version
@@ -571,6 +572,17 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
         self._check_opd_rl()
         self._check_rlsd()
         self._check_sdar()
+
+    def _check_triage(self):
+        if self.loss_type != 'triage':
+            return
+        from swift.rlhf_trainers import TriageConfig
+        TriageConfig.from_args(self)
+        if self.use_liger_kernel:
+            raise ValueError("loss_type='triage' does not support use_liger_kernel.")
+        if not self.use_vllm:
+            logger.warning("loss_type='triage' requires rollout_per_token_logps. Use vLLM >= 0.10.2 "
+                           'with --use_vllm true --vllm_mode colocate to record rollout log-probabilities.')
 
     def _check_rlsd(self):
         """Validate RLSD (Self-Distilled RLVR) advantage reweighting parameters.

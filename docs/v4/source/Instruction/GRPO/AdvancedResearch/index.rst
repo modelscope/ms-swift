@@ -15,5 +15,6 @@ Advanced Research
    REAL.md
    router_replay.md
    SAPO.md
+   TRIAGE.md
    training_inference_mismatch.md
    treepo.md
