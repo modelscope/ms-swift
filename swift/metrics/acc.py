@@ -34,6 +34,11 @@ def compute_acc(preds,
             # padding_free
             for i in range(cu_seqlens.shape[0] - 1):
                 start, end = cu_seqlens[i], cu_seqlens[i + 1]
+                if not is_encoder_decoder:
+                    # labels/preds are shifted by 1 above; exclude the cross-boundary pair at end - 1.
+                    if end <= start + 1:
+                        continue
+                    end = end - 1
                 mask = masks[0, start:end]
                 # np.all() of an empty selection is True, so a sequence without any supervised label
                 # would be scored as a correct prediction.

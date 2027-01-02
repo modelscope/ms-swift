@@ -53,6 +53,38 @@ class TestComputeAcc(unittest.TestCase):
     def test_token_acc_reports_nothing_when_no_label_is_supervised(self):
         self.assertEqual(compute_acc(ALL_IGNORED_PREDS, ALL_IGNORED_LABELS, acc_strategy='token'), {})
 
+    def test_padding_free_seq_acc_matches_padded_when_first_token_supervised(self):
+        batch_labels = torch.tensor([[1, 2, 3, 4], [10, 20, 30, 40]])
+        batch_preds = torch.tensor([[2, 3, 4, 999], [20, 30, 999, 0]])
+        cu_seqlens = torch.tensor([0, 4, 8])
+
+        packed = compute_acc(
+            batch_preds.reshape(1, -1), batch_labels.reshape(1, -1), acc_strategy='seq', cu_seqlens=cu_seqlens)
+        padded = compute_acc(batch_preds, batch_labels, acc_strategy='seq')
+
+        self.assertEqual([bool(acc) for acc in padded['seq_acc']], [True, False])
+        self.assertEqual([bool(acc) for acc in packed['seq_acc']], [True, False])
+        self.assertEqual(cu_seqlens.tolist(), [0, 4, 8])
+
+    def test_padding_free_seq_acc_skips_single_token_sequence(self):
+        labels = torch.tensor([[10, 1, 2, 3]])
+        preds = torch.tensor([[999, 2, 3, 0]])
+        cu_seqlens = torch.tensor([0, 1, 4])
+
+        metrics = compute_acc(preds, labels, acc_strategy='seq', cu_seqlens=cu_seqlens)
+
+        self.assertEqual([bool(acc) for acc in metrics['seq_acc']], [True])
+        self.assertEqual(cu_seqlens.tolist(), [0, 1, 4])
+
+    def test_padding_free_encoder_decoder_keeps_full_cu_seqlens_span(self):
+        labels = torch.tensor([[1, 2, 3, 4, 10, 20]])
+        preds = torch.tensor([[1, 2, 3, 999, 10, 20]])
+        cu_seqlens = torch.tensor([0, 4, 6])
+
+        metrics = compute_acc(preds, labels, acc_strategy='seq', is_encoder_decoder=True, cu_seqlens=cu_seqlens)
+
+        self.assertEqual([bool(acc) for acc in metrics['seq_acc']], [False, True])
+
 
 if __name__ == '__main__':
     unittest.main()
