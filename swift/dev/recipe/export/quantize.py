@@ -306,6 +306,7 @@ class ModelQuantizer(BaseWeightTransform):
             strict=dataset_config.strict,
             use_hf=dataset_config.use_hf,
             hub_token=dataset_config.hub_token,
+            dataset_revision=dataset_config.dataset_revision,
         )[0]
         logger.info(f'quant_dataset: {dataset}')
         dataset = dataset.shuffle()

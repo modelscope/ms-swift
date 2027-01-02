@@ -550,20 +550,25 @@ class DatasetLoader:
         return train_datasets, val_datasets
 
     @staticmethod
-    def parse_dataset_syntax(entry: str) -> Tuple[str, List[str], Optional[int], Optional[bool]]:
+    def _is_local_path_hint(path: str) -> bool:
+        return os.path.exists(path) or os.path.isabs(path) or path.startswith(('./', '../', '.\\', '..\\', '~'))
+
+    @staticmethod
+    def parse_dataset_syntax(entry: str) -> Tuple[str, List[str], Optional[int], Optional[bool], Optional[str]]:
         """Pull the one-string dataset syntax apart into the plain loader fields.
 
-        ``hf://org/name:sub1/sub2#500`` selects hub ``hf``, id ``org/name``, subsets ``sub1``/``sub2``,
-        a 500-row budget. Returns ``(dataset, subsets, sample_count, use_hf)``. An existing path
-        returns untouched -- its name can contain the split characters.
+        ``hf://org/name@rev:sub1/sub2#500`` selects hub ``hf``, id ``org/name``, revision ``rev``,
+        subsets ``sub1``/``sub2``, a 500-row budget. Returns ``(dataset, subsets, sample_count,
+        use_hf, revision)``. An existing path returns untouched -- its name can contain the split
+        characters.
         """
         if os.path.exists(entry):
-            return entry, [], None, None
+            return entry, [], None, None, None
         if is_remote_url(entry):
             # An oss:// / s3:// file or dir is a path, not a hub selector: only a row budget
             # comes off (load_dataset materializes it into the local cache).
             entry, sample_count = DatasetLoader.split_sample_count(entry)
-            return entry, [], sample_count, None
+            return entry, [], sample_count, None, None
 
         use_hf: Optional[bool] = None
         hub, sep, rest = entry.partition('://')
@@ -579,10 +584,17 @@ class DatasetLoader:
 
         entry, sample_count = DatasetLoader.split_sample_count(entry)
         if os.path.exists(entry):
-            return entry, [], sample_count, use_hf
+            return entry, [], sample_count, use_hf, None
 
         entry, sep, subsets = entry.partition(':')
-        return entry, subsets.split('/') if sep and subsets else [], sample_count, use_hf
+        subset_list = subsets.split('/') if sep and subsets else []
+        revision: Optional[str] = None
+        if not DatasetLoader._is_local_path_hint(entry):
+            parsed_entry, at_sep, parsed_revision = entry.partition('@')
+            if at_sep and parsed_entry.strip():
+                entry = parsed_entry.strip()
+                revision = parsed_revision.strip() or None
+        return entry, subset_list, sample_count, use_hf, revision
 
     @staticmethod
     def shuffle_dataset(dataset: DATASET_TYPE, seed: Optional[int] = None, buffer_size: int = 1000) -> DATASET_TYPE:
@@ -666,6 +678,7 @@ def load_dataset(
     shuffle_buffer_size: int = 1000,
     use_hf: Optional[bool] = None,
     hub_token: Optional[str] = None,
+    dataset_revision: Optional[str] = None,
     trust_remote_code: bool = True,
     strict: bool = False,
     download_mode: str = 'reuse_dataset_if_exists',
@@ -689,10 +702,12 @@ def load_dataset(
         # by one process and `datasets` rejects the pair.
         num_proc = None
 
+    if isinstance(dataset_revision, str):
+        dataset_revision = dataset_revision.strip() or None
     train_parts: List[DATASET_TYPE] = []
     val_parts: List[DATASET_TYPE] = []
     for entry in datasets:
-        dataset, entry_subsets, sample_count, entry_use_hf = DatasetLoader.parse_dataset_syntax(entry)
+        dataset, entry_subsets, sample_count, entry_use_hf, entry_revision = DatasetLoader.parse_dataset_syntax(entry)
         if is_remote_url(dataset):
             if streaming:
                 raise ValueError(f'streaming=True cannot read {dataset}: an object-store dataset is materialized '
@@ -709,15 +724,20 @@ def load_dataset(
         load_id = dataset
         if loader_cls.dataset_paths and not loader_cls.datasets and not os.path.exists(dataset):
             load_id = loader_cls.dataset_paths[0]
+        source = DatasetLoader.detect_source(load_id, entry_use_hf)
+        default_revision = loader_cls.hf_revision if entry_use_hf else loader_cls.ms_revision
+        effective_revision = entry_revision if entry_revision is not None else dataset_revision
+        if effective_revision is None:
+            effective_revision = default_revision
         info = DatasetInfo(
             dataset=load_id,
             dataset_type=dataset_type,
-            source=DatasetLoader.detect_source(load_id, entry_use_hf),
+            source=source,
             subsets=entry_subsets or list(subsets or []),
             sample_count=sample_count,
             # The two hubs number their revisions separately, so a family declares one for each and
-            # the chosen hub decides which is meant.
-            revision=loader_cls.hf_revision if entry_use_hf else loader_cls.ms_revision)
+            # the chosen hub decides which is meant; explicit per-entry or CLI revisions win.
+            revision=None if source == 'path' else effective_revision)
         loader = loader_cls(
             info,
             num_proc=num_proc,

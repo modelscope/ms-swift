@@ -12,6 +12,7 @@ class DatasetConfig(Config):
     # === Dataset Sources ===
     dataset: List[str] = field(default_factory=list)
     val_dataset: List[str] = field(default_factory=list)
+    dataset_revision: Optional[str] = None
     cached_dataset: List[str] = field(default_factory=list)
     cached_val_dataset: List[str] = field(default_factory=list)
 

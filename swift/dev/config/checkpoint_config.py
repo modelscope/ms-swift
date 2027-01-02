@@ -98,6 +98,7 @@ CHECKPOINT_FORCE_LOAD_FIELDS = {
 CHECKPOINT_DATA_FIELDS = (
     'dataset',
     'val_dataset',
+    'dataset_revision',
     'cached_dataset',
     'cached_val_dataset',
     'split_dataset_ratio',

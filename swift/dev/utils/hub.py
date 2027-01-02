@@ -371,7 +371,7 @@ class HFHub:
                      token: Optional[str] = None,
                      **kwargs):
         from datasets import load_dataset
-        if revision is None or revision == 'master':
+        if revision is None:
             revision = 'main'
         # A token is only sent when there is one: passing `token=None` explicitly would override the
         # credentials the hub client has already cached for the user (private / gated datasets).
