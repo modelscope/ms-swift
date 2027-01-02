@@ -62,6 +62,7 @@ class LLMTemplateType:
     glm5_1 = 'glm5_1'
     glm5_2 = 'glm5_2'
     glm5_3 = 'glm5_3'
+    glm5_4 = 'glm5_4'
     codegeex4 = 'codegeex4'
     longwriter_llama = 'longwriter_llama'
 
