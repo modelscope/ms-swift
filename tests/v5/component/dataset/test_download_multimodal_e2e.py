@@ -183,3 +183,90 @@ def test_real_remote_download(tmp_path):
         pytest.skip(f'remote download unavailable: {exc}')
     finally:
         shutil.rmtree(os.path.join(MediaDownloader.cache_dir, alias), ignore_errors=True)
+
+
+def _make_nested_zip(path, entries):
+    """Build a zip holding nested ``arcname -> bytes`` entries and return its ``file://`` URL."""
+    path = str(path)
+    with zipfile.ZipFile(path, 'w') as archive:
+        for arcname, payload in entries.items():
+            archive.writestr(arcname, payload)
+    return 'file://' + path
+
+
+def test_compressed_downloader_preserves_extracted_cache_across_aliases(tmp_path, monkeypatch):
+    """Staging files must leave HF's extracted cache intact so a second alias does not commit empty dirs."""
+    monkeypatch.setattr(MediaDownloader, 'cache_dir', str(tmp_path / 'media_cache'))
+    url = _make_nested_zip(tmp_path / 'nested.zip', {'images/001.png': b'img1', 'images/002.png': b'img2'})
+    first = MediaDownloader.download(url, local_alias='alias_1', file_type='compressed')
+    second = MediaDownloader.download(url, local_alias='alias_2', file_type='compressed')
+    assert sorted(os.listdir(os.path.join(first, 'images'))) == ['001.png', '002.png']
+    assert sorted(os.listdir(os.path.join(second, 'images'))) == ['001.png', '002.png']
+
+
+def test_sharded_downloader_retry_preserves_earlier_shards_and_overwrites_duplicates(tmp_path, monkeypatch):
+    """After a later shard fails, retrying must retain earlier shards and overwrite shared filenames."""
+    monkeypatch.setattr(MediaDownloader, 'cache_dir', str(tmp_path / 'media_cache'))
+    shard1 = tmp_path / 'shard1.zip'
+    shard2 = tmp_path / 'shard2.zip'
+    url1 = _make_nested_zip(shard1, {'images/s1.png': b's1', 'meta.txt': b'v1'})
+    url2 = 'file://' + str(shard2)
+
+    with pytest.raises(Exception):
+        MediaDownloader.download([url1, url2], local_alias='sharded_retry', file_type='sharded')
+
+    _make_nested_zip(shard2, {'images/s2.png': b's2', 'meta.txt': b'v2'})
+    final = MediaDownloader.download([url1, url2], local_alias='sharded_retry', file_type='sharded')
+    assert sorted(os.listdir(os.path.join(final, 'images'))) == ['s1.png', 's2.png']
+    with open(os.path.join(final, 'meta.txt'), 'rb') as f:
+        assert f.read() == b'v2'
+
+
+def test_file_and_files_downloaders_keep_hf_download_cache_intact(tmp_path, monkeypatch):
+    """FileDownloader and FilesDownloader must not evict HF's cached download on first stage."""
+    import functools
+    import http.server
+    import threading
+
+    monkeypatch.setattr(MediaDownloader, 'cache_dir', str(tmp_path / 'media_cache'))
+    srv_dir = tmp_path / 'http_srv'
+    srv_dir.mkdir()
+    (srv_dir / 'single.bin').write_bytes(b'payload-single')
+    (srv_dir / 'part_a.txt').write_bytes(b'alpha')
+    gets = []
+
+    class CountingHandler(http.server.SimpleHTTPRequestHandler):
+
+        def do_GET(self):
+            gets.append(self.path)
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    class ReusableHTTPServer(http.server.ThreadingHTTPServer):
+        allow_reuse_address = True
+
+    httpd = ReusableHTTPServer(('127.0.0.1', 0), functools.partial(CountingHandler, directory=str(srv_dir)))
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        single_url = f'http://127.0.0.1:{port}/single.bin'
+        d1 = MediaDownloader.download(single_url, local_alias='file_a', file_type='file')
+        d2 = MediaDownloader.download(single_url, local_alias='file_b', file_type='file')
+        assert os.path.isfile(os.path.join(d1, 'single.bin'))
+        assert os.path.isfile(os.path.join(d2, 'single.bin'))
+        assert gets.count('/single.bin') == 1
+
+        a_url = f'http://127.0.0.1:{port}/part_a.txt'
+        b_url = f'http://127.0.0.1:{port}/part_b.txt'
+        with pytest.raises(Exception):
+            MediaDownloader.download([a_url, b_url], local_alias='files_retry', file_type='files')
+        (srv_dir / 'part_b.txt').write_bytes(b'beta')
+        df = MediaDownloader.download([a_url, b_url], local_alias='files_retry', file_type='files')
+        assert sorted(os.listdir(df)) == ['part_a.txt', 'part_b.txt']
+        assert gets.count('/part_a.txt') == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
