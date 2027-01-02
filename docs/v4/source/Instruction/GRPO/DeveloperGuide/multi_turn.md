@@ -34,9 +34,9 @@ class MultiTurnScheduler(ABC):
         """
         pass
 
-    def on_turn_end(self, infer_request: 'RolloutInferRequest',
-                    response_choice: 'ChatCompletionResponseChoice',
-                    current_turn: int) -> Dict[str, Any]:
+    async def on_turn_end(self, infer_request: 'RolloutInferRequest',
+                          response_choice: 'ChatCompletionResponseChoice',
+                          current_turn: int) -> Dict[str, Any]:
         """在 assistant 消息追加后、check_finished 前调用。
 
         用于推进环境状态（如 env.step）并返回每轮元数据。
@@ -45,6 +45,8 @@ class MultiTurnScheduler(ABC):
             Dict[str, Any]: 可选包含以下键：
                 - 'done' (bool): 若存在，将覆盖 check_finished 的结果
                 - 'rollout_infos' (dict): 合并到轨迹累积的额外信息中
+                - 'response_token_ids'、'response_loss_mask'、'rollout_logprobs'：覆盖最后一轮的 token 数据。
+                  传入 'rollout_logprobs': [] 可清空本轮的采样对数概率。中间轮次请在 step 中返回这些字段。
         默认返回空字典（no-op）。
         """
         return {}
