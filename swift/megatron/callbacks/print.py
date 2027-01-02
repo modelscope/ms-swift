@@ -32,9 +32,14 @@ class PrintCallback(MegatronCallback):
         self.jsonl_writer = JsonlWriter(logging_path, enable_async=True, write_on_rank='last')
 
     def on_train_end(self):
-        self.jsonl_writer.close()
-        self.training_bar.close()
-        self.training_bar = None
+        try:
+            if self.jsonl_writer is not None:
+                self.jsonl_writer.close()
+        finally:
+            self.jsonl_writer = None
+            if self.training_bar is not None:
+                self.training_bar.close()
+                self.training_bar = None
 
     def on_step_end(self):
         n_step = self.state.iteration - self.current_step
