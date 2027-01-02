@@ -1053,6 +1053,8 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 fipo_weight, fipo_metrics = self._compute_fipo_influence(log_ratio, coef_1, advantages, completion_mask)
 
             coef_2 = torch.clamp(coef_1, 1 - self.epsilon_low, 1 + self.epsilon_high)
+            # Dual-Clip PPO (Ye et al., "Mastering Complex Control in MOBA Games with Deep Reinforcement Learning",
+            # AAAI 2020, https://arxiv.org/abs/1912.09729)
             if self.args.delta is not None:
                 coef_1 = torch.clamp(coef_1, max=self.args.delta)
 
