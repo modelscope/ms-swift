@@ -291,11 +291,11 @@ class RowPreprocessor:
 
         return dataset
 
-    @staticmethod
-    def remove_useless_columns(dataset: DATASET_TYPE) -> DATASET_TYPE:
+    @classmethod
+    def remove_useless_columns(cls, dataset: DATASET_TYPE) -> DATASET_TYPE:
         dataset = RowPreprocessor.get_features_dataset(dataset)
         features = dataset.features
-        k_list = [k for k in RowPreprocessor.standard_keys if k in features]
+        k_list = [k for k in cls.standard_keys if k in features]
         if len(k_list) != len(features):
             dataset = dataset.select_columns(k_list)
         return dataset
@@ -382,7 +382,7 @@ class RowPreprocessor:
         dataset = self._cast_pil_image(dataset)
         if isinstance(dataset, HfIterableDataset):
             # fix: https://github.com/huggingface/datasets/issues/6408
-            columns = {k: f'__@{k}' for k in RowPreprocessor.standard_keys if k in dataset.features}
+            columns = {k: f'__@{k}' for k in self.standard_keys if k in dataset.features}
             if columns:
                 dataset = dataset.rename_columns(columns)
 
@@ -742,8 +742,10 @@ class AutoPreprocessor:
         self.columns = columns or {}
         self.kwargs = kwargs
 
-    def _get_preprocessor(self, dataset: DATASET_TYPE) -> RowPreprocessor:
+    def _get_preprocessor(self, dataset: DATASET_TYPE, *, message_tree: bool = False) -> RowPreprocessor:
         features = dataset.features
+        if message_tree and 'message_lists' in features:
+            return MessageTreePreprocessor(**self.kwargs)
         for key in ['conversation', 'conversations', 'messages']:
             if key in features:
                 return MessagesPreprocessor(**self.kwargs)
@@ -757,8 +759,26 @@ class AutoPreprocessor:
         *,
         num_proc: int = 1,
         load_from_cache_file: bool = True,
+        message_tree: bool = False,
         **kwargs,
     ) -> DATASET_TYPE:
         dataset = RowPreprocessor.safe_rename_columns(dataset, self.columns)
-        preprocessor = self._get_preprocessor(dataset)
+        preprocessor = self._get_preprocessor(dataset, message_tree=message_tree)
         return preprocessor(dataset, num_proc=num_proc, load_from_cache_file=load_from_cache_file, **kwargs)
+
+
+class MessageTreePreprocessor(RowPreprocessor):
+    standard_keys = RowPreprocessor.standard_keys + ['message_lists']
+    cache_format_version = 'v3_message_tree'
+
+    def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        branches = row.get('message_lists')
+        if row.get('messages') is not None:
+            raise ValueError('Provide either messages or message_lists for each row.')
+        if not isinstance(branches, list) or not branches:
+            raise ValueError('message_lists must contain at least one conversation.')
+        for messages in branches:
+            if not isinstance(messages, list):
+                raise ValueError('Each message_lists entry must be a list of messages.')
+            self._check_messages({'messages': messages})
+        return row

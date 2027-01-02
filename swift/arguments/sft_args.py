@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from transformers.utils.versions import require_version
 from typing import Literal, Optional
 
+from swift.template.constant import MLLMTemplateType
 from swift.trainers import Seq2SeqTrainingArguments, TrainerFactory
 from swift.trainers.utils import prepare_deepspeed_elastic_config
 from swift.utils import (add_version_to_work_dir, get_device_count, get_logger, get_pai_tensorboard_dir, is_mp,
@@ -203,6 +204,12 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
                 raise ValueError(f'The "{feature}" feature requires a flash attention implementation. '
                                  f'Please use one of: {supported_impls_str}.')
 
+    def get_dataset_kwargs(self):
+        kwargs = super().get_dataset_kwargs()
+        if self.template == MLLMTemplateType.qwen3_vl_message_tree:
+            kwargs['message_tree'] = True
+        return kwargs
+
     def __post_init__(self) -> None:
         if self.resume_from_checkpoint:
             self.resume_from_checkpoint = to_abspath(self.resume_from_checkpoint, True)
@@ -213,6 +220,16 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
                 else:
                     self.adapters = [self.resume_from_checkpoint]
         BaseArguments.__post_init__(self)
+        if self.template == MLLMTemplateType.qwen3_vl_message_tree:
+            if self.attn_impl != 'sdpa':
+                raise ValueError('Qwen3-VL message tree requires --attn_impl sdpa.')
+            if not self.freeze_vit or not self.freeze_aligner:
+                raise ValueError('Qwen3-VL message tree requires --freeze_vit true and --freeze_aligner true.')
+            if self.padding_free or self.packing or self.sequence_parallel_size != 1 or self.padding_side != 'right':
+                raise ValueError(
+                    'Qwen3-VL message tree requires right padding without packing or sequence parallelism.')
+            if self.truncation_strategy != 'delete':
+                raise ValueError('Qwen3-VL message tree requires --truncation_strategy delete.')
         self._init_decision_callbacks()
         self._init_override()
         TunerArguments.__post_init__(self)
