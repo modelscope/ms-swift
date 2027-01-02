@@ -124,7 +124,7 @@ Full parameter details: [command-line parameters](./Command-line-parameters.md#r
 
 Deploy the teacher via `swift deploy --model xxx --infer_backend vllm`; the training process requests logprobs by prompt without loading teacher weights on training GPUs.
 
-- **GKD**: Requires `--gkd_logits_topk` (API returns only top-k logprobs) for JSD divergence loss.
+- **GKD**: Set `--gkd_logits_topk` to K for the distillation loss. The teacher must return at least K candidates per scored position. If training reports fewer candidates, check that the endpoint honors `prompt_logprobs=K`.
 - **OPD-RL**: Uses sampled-token logp (`prompt_logprobs=0`) injected into advantage; coefficient is global `--teacher_kl_coef` (see [3.2](#opd-rl-kl-as-rl-advantage)).
 
 #### Multi-Teacher Routing

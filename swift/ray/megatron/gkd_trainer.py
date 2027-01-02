@@ -12,7 +12,7 @@ from typing import List
 from swift.infer_engine.protocol import RequestConfig, RolloutOutput
 from swift.rl_core.data import GKDSample
 from swift.rlhf_trainers.gkd_loss import DataSource, TeacherOutput
-from swift.rlhf_trainers.utils import parse_prompt_logprobs
+from swift.rlhf_trainers.utils import parse_prompt_logprobs, validate_teacher_topk
 from swift.rollout import MultiTurnScheduler, invoke_async_hook, multi_turns, run_multi_turn
 from swift.utils import get_logger, remove_response
 from .base_trainer import BaseRayTrainer
@@ -369,6 +369,7 @@ class GKDTrainer(BaseRayTrainer):
         topk_logprobs = torch.full((seq_len, topk), float('-inf'), dtype=torch.float32)
         topk_indices = torch.zeros(seq_len, topk, dtype=torch.long)
         length = min(parsed_len, seq_len)
+        validate_teacher_topk(lps, ixs, topk, length, sample_idx=0)
         if length > 0:
             topk_logprobs[:length] = torch.tensor(lps[:length], dtype=torch.float32)
             topk_indices[:length] = torch.tensor(ixs[:length], dtype=torch.long)

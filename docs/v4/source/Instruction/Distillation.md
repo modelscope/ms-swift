@@ -127,7 +127,7 @@ swift 提供三种蒸馏训练方法，它们共享同一套教师基础设施�
 
 通过 `swift deploy --model xxx --infer_backend vllm` 部署教师服务后，训练进程按 prompt 向 API 请求 logprobs，无需在训练卡上加载教师权重。
 
-- **GKD**：需设置 `--gkd_logits_topk`（API 仅返回 top-k logprobs），用于计算 JSD 散度损失。
+- **GKD**：将 `--gkd_logits_topk` 设为 K 后，教师服务须为每个打分位置返回至少 K 个候选。若训练报错提示候选不足，请检查服务端是否按 `prompt_logprobs=K` 返回结果。
 - **OPD-RL**：取采样 token 的 logp（`prompt_logprobs=0`），注入 advantage；系数由全局 `--teacher_kl_coef` 控制（见 [3.2](#opd-rl-kl-rl-advantage)）。
 
 #### Multi-Teacher（多教师路由）
