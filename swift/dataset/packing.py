@@ -76,9 +76,8 @@ def calculate_matched_group(sequences, packing_length: int, is_finished: bool = 
                 packs.append(cur)
             return packs, []
         return packs, cur
-    # default: best-fit-decreasing bin packing (https://arxiv.org/pdf/2404.10830)
-    import binpacking
-    sequences = binpacking.to_constant_volume(sequences, packing_length, weight_pos=1)
+    from swift.utils.np_utils import binpack_sequences
+    sequences = binpack_sequences(sequences, packing_length)
     if sequences and not is_finished:
         sequences, ret_sequences = sequences[:-1], sequences[-1]
     else:

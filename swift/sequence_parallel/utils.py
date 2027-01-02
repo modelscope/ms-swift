@@ -146,15 +146,16 @@ class SequenceParallelSampler(Sampler):
             g = torch.Generator()
             g.manual_seed(self.seed + self.epoch)
             shuffle_size = len(self.dataset) if self.round_up else self.total_size
-            indices = torch.randperm(shuffle_size, generator=g).tolist()
+            indices = torch.randperm(shuffle_size, generator=g)
         else:
-            indices = torch.arange(len(self.dataset)).tolist()
+            indices = torch.arange(len(self.dataset))
 
-        if self.round_up:
-            indices = (indices * int(self.total_size / len(indices) + 1))[:self.total_size]
-
-        indices = indices[self.rank:self.total_size:self.world_size]
-        return iter(indices)
+        shard = indices[self.rank:self.total_size:self.world_size].tolist()
+        # Rounding up adds fewer than world_size entries, so each rank needs at most one repeated index.
+        if self.round_up and len(shard) < self.num_samples:
+            position = self.rank + len(shard) * self.world_size
+            shard.append(indices[position % len(indices)].item())
+        return iter(shard)
 
     def __len__(self) -> int:
         return self.num_samples

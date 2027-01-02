@@ -136,13 +136,15 @@ class MegatronPretrainingRandomSampler:
                 g.manual_seed(self.seed + self.epoch)
                 if self.group_by_length:
                     from transformers.trainer_pt_utils import get_length_grouped_indices
-                    idx_range_total = get_length_grouped_indices(
+                    idx_range = get_length_grouped_indices(
                         self.lengths, self.micro_batch_times_data_parallel_size, generator=g)
                 else:
-                    idx_range_total = torch.randperm(full_bucket_size, generator=g).tolist()
+                    idx_range = torch.randperm(full_bucket_size, generator=g)
                 # Drop the global tail before sharding to keep DP ranks in the same epoch.
-                idx_range_active = idx_range_total[full_bucket_offset:active_total_samples]
-                idx_range = idx_range_active[self.data_parallel_rank::self.data_parallel_size]
+                start = full_bucket_offset + self.data_parallel_rank
+                idx_range = idx_range[start:active_total_samples:self.data_parallel_size]
+                if isinstance(idx_range, torch.Tensor):
+                    idx_range = idx_range.tolist()
         else:
             full_bucket_offset = current_epoch_samples
             idx_range = range(full_bucket_offset + self.data_parallel_rank, active_total_samples,

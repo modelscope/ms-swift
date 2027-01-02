@@ -1468,11 +1468,17 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     tensors.append(types)
                 packed[key] = torch.cat(tensors, dim=-1)
             elif key in {'input_ids', 'labels', 'loss_scale', 'position_ids', 'token_type_ids'}:
-                packed[key] = sum((x.get(key) or [] for x in row), start=[])
+                values = []
+                for x in row:
+                    values.extend(x.get(key) or ())
+                packed[key] = values
             elif key == 'channel':
                 packed[key] = [x.get(key) for x in row]
         if 'position_ids' not in packed:
-            packed['position_ids'] = sum((list(range(x)) for x in length), start=[])
+            positions = []
+            for size in length:
+                positions.extend(range(size))
+            packed['position_ids'] = positions
 
         packed.update(self._data_collator_mm_data(row))
         return packed
