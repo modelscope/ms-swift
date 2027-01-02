@@ -86,6 +86,65 @@ def test_opened_but_unparseable_call_is_an_error():
     assert parser.parse_errors(text)
 
 
+@pytest.mark.parametrize(
+    'arguments',
+    [
+        {
+            'path': 'a.py',
+            'content': 'print("hi")\n'
+        },
+        {
+            'cmd': 'ls\ncd /tmp',
+            'text': 'a\tb\\c'
+        },
+        {
+            'q': 'a,b:c',
+            'expr': 'x{y:1}'
+        },
+        {
+            'text': 'foo",bar:"baz'
+        },
+        {
+            'opts': {
+                'name': 'say "hi"',
+                'a.b': 2,
+                '0': 'first',
+                'tags': ['a,b:c', 1, True, None],
+            },
+            'n': 3,
+            'f': 1.5,
+        },
+    ],
+)
+def test_gemma4_unescaped_string_and_nested_arguments_round_trip(arguments):
+    parser = AgentToolParser(agent_template_map['gemma4']())
+    text = f'Let me run it.\n{_render(parser.agent, [{"name": "run", "arguments": arguments}])}'
+    assert _parsed(parser, text) == [('run', arguments)]
+    assert parser.clean(text) == 'Let me run it.'
+    assert parser.parse_errors(text) == []
+
+
+def test_gemma4_raw_calls_tolerate_key_spacing_and_skip_braceless_opener():
+    parser = AgentToolParser(agent_template_map['gemma4']())
+    text = ('<|tool_call>call:broken<tool_call|>'
+            '<|tool_call>call:ping{}<tool_call|>'
+            '<|tool_call>call:search{ query : <|"|>x = "1"\ny = 2<|"|> , limit : 5 }<tool_call|>')
+    assert _parsed(parser, text) == [('ping', {}), ('search', {'query': 'x = "1"\ny = 2', 'limit': 5})]
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '<|tool_call>call:write{not valid}<tool_call|>',
+        '<|tool_call>call:write{path:<|"|>unclosed}<tool_call|>',
+    ],
+)
+def test_gemma4_malformed_call_body_is_reported_as_error(text):
+    parser = AgentToolParser(agent_template_map['gemma4']())
+    assert parser.parse(text) == []
+    assert parser.parse_errors(text)
+
+
 def test_llama_call_start_ignores_earlier_braces_and_tolerates_spacing():
     parser = AgentToolParser(agent_template_map['llama3']())
     text = 'The example {x: 1} is not a call.\n{ "name": "get_weather", "parameters": {"city": "Paris"} }'
