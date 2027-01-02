@@ -44,6 +44,28 @@ class TestToolbenchReward(unittest.TestCase):
                 self.assertEqual(
                     ReactORM.evaluate_action_reward(['search'], ['search'], [prediction], [reference]), expected)
 
+    def test_multiturn_and_eos_trailing_observation(self):
+        reward = ReactORM()
+        reference = 'Action: weather\nAction Input: {"city": "Oslo"}'
+        cases = [
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:', 1.0),
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:<|im_end|>', 1.0),
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:<|endoftext|>', 1.0),
+            (
+                'Thought: search\nAction: search\nAction Input: {"q": "Oslo"}\nObservation: found\n'
+                'Thought: weather\nAction: weather\nAction Input: {"city": "Oslo"}\nObservation:',
+                1.0,
+            ),
+            (
+                'Thought: weather\nAction: weather\nAction Input: {"city": "Oslo"}\nObservation: ok\n'
+                'Thought: done\nAction: finish\nAction Input: {"msg": "bye"}\nObservation:',
+                0.0,
+            ),
+        ]
+        for prediction, expected in cases:
+            with self.subTest(prediction=prediction):
+                self.assertEqual(reward([prediction], [reference]), [expected])
+
 
 if __name__ == '__main__':
     unittest.main()

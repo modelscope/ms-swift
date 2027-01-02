@@ -221,3 +221,27 @@ class TestToolbenchReward:
         from swift.dev.reward.rules import ToolbenchReward
 
         assert ToolbenchReward.evaluate_action_reward(['search'], ['search'], [prediction], [reference]) is expected
+
+    @pytest.mark.parametrize(
+        'prediction,expected',
+        [
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:', 1.0),
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:<|im_end|>', 1.0),
+            ('Action: weather\nAction Input: {"city": "Oslo"}\nObservation:<|endoftext|>', 1.0),
+            (
+                'Thought: search\nAction: search\nAction Input: {"q": "Oslo"}\nObservation: found\n'
+                'Thought: weather\nAction: weather\nAction Input: {"city": "Oslo"}\nObservation:',
+                1.0,
+            ),
+            (
+                'Thought: weather\nAction: weather\nAction Input: {"city": "Oslo"}\nObservation: ok\n'
+                'Thought: done\nAction: finish\nAction Input: {"msg": "bye"}\nObservation:',
+                0.0,
+            ),
+        ],
+    )
+    def test_multiturn_and_eos_trailing_observation(self, prediction, expected):
+        from swift.dev.reward.rules import ToolbenchReward
+
+        reference = 'Action: weather\nAction Input: {"city": "Oslo"}'
+        assert ToolbenchReward()([_row(prediction, ground_truth=reference)]) == [expected]

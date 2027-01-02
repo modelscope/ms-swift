@@ -214,10 +214,10 @@ class ToolbenchReward(RewardRule):
             ground_truth = self.column(trajectory, 'ground_truth')
             if ground_truth is None:
                 ground_truth = self.column(trajectory, 'solution')
-            if prediction.endswith('Observation:'):
-                prediction = prediction[:prediction.index('Observation:')].strip()
             reference = ground_truth
             prediction = prediction.replace('<|endoftext|>', '').replace('<|im_end|>', '').strip()
+            if prediction.endswith('Observation:'):
+                prediction = prediction.removesuffix('Observation:').strip()
             ref_action, ref_input = ToolbenchReward.parse_output(reference)
             pred_action, pred_input = ToolbenchReward.parse_output(prediction)
             reward = ToolbenchReward.evaluate_action_reward([pred_action or 'none'], [ref_action], [pred_input or '{}'],

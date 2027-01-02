@@ -320,14 +320,14 @@ class ReactORM(ORM):
         else:
             predictions = infer_requests
         for prediction, ground_truth in zip(predictions, solution):
-            if prediction.endswith('Observation:'):
-                prediction = prediction[:prediction.index('Observation:')].strip()
             action_ref = []
             action_input_ref = []
             action_pred = []
             action_input_pred = []
             reference = ground_truth
             prediction = prediction.replace('<|endoftext|>', '').replace('<|im_end|>', '').strip()
+            if prediction.endswith('Observation:'):
+                prediction = prediction.removesuffix('Observation:').strip()
             ref_action, ref_input = ReactORM.parse_output(reference)
             pred_action, pred_input = ReactORM.parse_output(prediction)
             action_ref.append(ref_action)
