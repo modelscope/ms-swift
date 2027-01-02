@@ -315,6 +315,8 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
         """
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError('You must specify exactly one of input_ids or inputs_embeds')
+        if input_ids is not None and per_layer_inputs is not None:
+            raise ValueError('You cannot specify per_layer_inputs if input_ids is provided')
 
         # transformers>=5.24 renames `past_key_values` to `cache`.
         if past_key_values is None:
@@ -330,15 +332,16 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
             llm_input_ids[multimodal_mask] = self.config.text_config.pad_token_id
             inputs_embeds = self.get_input_embeddings()(llm_input_ids)
 
-        if per_layer_inputs is None and self.config.get_text_config().hidden_size_per_layer_input:
-            pad_embedding = self.language_model.embed_tokens.weight[self.config.text_config.pad_token_id, :]
-            pad_embedding = pad_embedding.to(device=multimodal_mask.device)
-            llm_inputs_embeds = torch.where(multimodal_mask[..., None], pad_embedding.view(1, 1, -1), inputs_embeds)
+        text_config = self.config.get_text_config()
+        if not is_gemma4_unified and per_layer_inputs is None and text_config.hidden_size_per_layer_input:
+            llm_inputs_embeds = None
+            if llm_input_ids is None:
+                pad_id = inputs_embeds.new_tensor(text_config.pad_token_id, dtype=torch.long)
+                pad_embedding = self.get_input_embeddings()(pad_id)
+                llm_inputs_embeds = torch.where(multimodal_mask[..., None], pad_embedding, inputs_embeds)
             per_layer_inputs = self.language_model.get_per_layer_inputs(llm_input_ids, llm_inputs_embeds)
-        else:
-            per_layer_inputs = None
 
-        state = input_ids.new_tensor(
+        state = inputs_embeds.new_tensor(
             [pixel_values is not None or pixel_values_videos is not None, input_features is not None], dtype=torch.bool)
         if dist.is_initialized() and is_deepspeed_enabled():
             dist.all_reduce(state, dist.ReduceOp.MAX)
@@ -405,8 +408,8 @@ def _patch_gemma4_forward(model, processor, is_gemma4_unified: bool = False):
                 audio_mask.to(inputs_embeds.device), audio_features.to(inputs_embeds.device))
         elif has_audio and self.audio_tower is not None:
             feature_size = processor.feature_extractor.feature_size
-            dummy_features = input_ids.new_zeros([1, 128, feature_size], dtype=self.audio_tower.dtype)
-            dummy_mask = input_ids.new_ones([1, 128], dtype=torch.bool)
+            dummy_features = inputs_embeds.new_zeros([1, 128, feature_size], dtype=self.audio_tower.dtype)
+            dummy_mask = inputs_embeds.new_ones([1, 128], dtype=torch.bool)
             audio_output = self.get_audio_features(dummy_features, dummy_mask, return_dict=True)
             audio_features = audio_output.pooler_output
             inputs_embeds = inputs_embeds + audio_features.mean() * 0.
