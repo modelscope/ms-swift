@@ -675,6 +675,9 @@ USE_SWIFT_V5=1 swift sft \
 ### NPU模型Patch
 
 ms-swift 在 NPU 环境下自动启用模型层 patch，以适配部分 Transformers 模型在昇腾 NPU 上的算子和兼容性需求。开关跟随平台：在 NPU 上开启，在其他硬件上关闭，没有对应的命令行参数（旧版 `--enable_npu_model_patch` 已移除；外部设置的 `SWIFT_ENABLE_NPU_MODEL_PATCH` 与平台不符时会被覆盖并打印告警）。
+
+在本地和 Ray 的 Hugging Face 训练中，显式选择 Twinkle Kernel 会关闭 Swift 的可选模型优化。昇腾 A3 不支持直接转换到 E4M3FN，因此 Hy4-Flash Engram 仍使用软件模拟 FP8 舍入。使用原生 FSDP2 时，可通过 `NGRAM_EMBEDDING_CPU_OFFLOAD=1` 独立开启冻结 Engram 词表的 CPU 卸载。
+
 ## 模型保存，Merge LoRA 和断点续训
 
 训练时通过 `--output_dir` 指定输出目录，通过 `--save_steps` 控制 checkpoint 保存间隔，通过 `--save_total_limit` 控制最多保留多少个 checkpoint。LoRA 训练结束后，checkpoint 目录中会保存 adapter 权重，训练参数和 trainer 状态；常见目录形态如下：

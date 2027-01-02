@@ -48,10 +48,12 @@ def apply_all_patches() -> None:
     if _APPLIED:
         return
 
-    from . import env, fsdp
+    from . import env, fsdp, hy_v4_flash
 
     env.apply_patch()
     fsdp.apply_patch()
+    # A3 needs FP8 compatibility even when Twinkle supplies the optional model kernels.
+    hy_v4_flash.apply_patch()
     # The model patch switch is checked only on the first import; monkey patches are not reversible.
     if _is_model_patch_enabled():
         from . import model
