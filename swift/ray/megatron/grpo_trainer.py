@@ -515,6 +515,7 @@ class GRPOTrainer(BaseRayTrainer):
                 cur_rewards,
                 self.reward_weights,
                 num_gen,
+                scale_rewards=getattr(self, 'scale_rewards', 'group'),
             )
             keep_mask = grouped_std > 0
             for i in range(len(cur_samples)):
