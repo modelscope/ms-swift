@@ -304,9 +304,10 @@ swift 支持从 vLLM 侧返回 rollout 的 logps 用于纠正训推不一致问�
 - `rollout_logprobs` 的长度应该等于 `response_loss_mask` 中值为 1 的数量
 - 对于 `loss_mask=0` 的 token（如用户添加的提示、工具返回结果），不需要提供 logprobs
 - 如果 `step` 方法没有返回 `rollout_logprobs`，框架会自动从 `response_choice.logprobs` 中提取
+- 如果 `step` 显式返回 `rollout_logprobs=[]`，框架会跳过本轮的自动提取。若参与损失计算的 token 缺少概率，整条轨迹的 `rollout_logprobs` 将被清空。
 
 **重写 `run` 方法的场景**：
 
-如果你完全重写了 `run` 方法，需要手动收集和传递 `rollout_logprobs`
+如果你完全重写了 `run` 方法，需要手动收集和传递 `rollout_logprobs`。如果无法提供对齐的概率，请在返回的 `RolloutOutput` 中提供完整的 `messages` 并设置 `rollout_logprobs=[]`。训练器会保留空列表，避免把最后一次采样的概率用于其他 token。
 
 具体的实现请参考[内置实现](https://github.com/modelscope/ms-swift/blob/main/swift/rollout/multi_turn.py)

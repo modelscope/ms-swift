@@ -202,11 +202,9 @@ class OnPolicySample:
     def apply_rollout_output(self, *, rollout_output: RolloutOutput) -> None:
         """Merge one rollout output back onto this sample (used post-rollout).
 
-        Single- vs multi-turn is inferred from ``rollout_output`` itself, not
-        from external scheduler state: a multi-turn scheduler (colocate *or*
-        server) always returns the full ``messages`` history, while single-turn
-        leaves ``messages`` empty. ``choice.token_ids`` is the last single-shot
-        generation, so it is only a safe fallback in the single-turn case.
+        Schedulers return ``messages`` even when a trajectory ends on its first
+        turn. Only a bare engine response can safely use the last choice as
+        a fallback for the full trajectory.
         """
         choice = rollout_output.response.choices[0]
         return_by_scheduler = rollout_output.messages is not None
@@ -227,11 +225,10 @@ class OnPolicySample:
         elif not return_by_scheduler and choice.token_ids:
             self.response_token_ids = choice.token_ids
 
-        # rollout logprobs (for importance sampling); keep nested [turn][token]
-        if rollout_output.rollout_logprobs:
-            self.rollout_logprobs = rollout_output.rollout_logprobs
-        elif choice.logprobs is not None and 'content' in choice.logprobs:
-            self.rollout_logprobs = [[item['logprob'] for item in choice.logprobs['content']]]
+        # A scheduler may deliberately clear incomplete logprobs. Never restore them from its last choice.
+        self.rollout_logprobs = rollout_output.rollout_logprobs
+        if not return_by_scheduler and not self.rollout_logprobs:
+            self.rollout_logprobs = rollout_output.single_turn_logprobs()
 
         self.finish_reason = choice.finish_reason
         self.add_eos = False

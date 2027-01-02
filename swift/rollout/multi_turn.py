@@ -495,10 +495,9 @@ class MultiTurnScheduler(RolloutScheduler, ABC):
                 rollout_infos.update(ret['rollout_infos'])
 
             # Track rollout_logprobs for rollout importance sampling correction
-            # Prefer step's returned logprobs (which may be modified/truncated) over raw response_choice logprobs
-            if 'rollout_logprobs' in ret and ret['rollout_logprobs']:
-                current_logprobs = ret['rollout_logprobs']
-            else:
+            # An explicit [] clears this turn's logprobs.
+            current_logprobs = ret.get('rollout_logprobs')
+            if current_logprobs is None:
                 current_logprobs = self._extract_logprobs_from_choice(response_choice)
             if current_logprobs:
                 if is_continuation and total_rollout_logprobs:

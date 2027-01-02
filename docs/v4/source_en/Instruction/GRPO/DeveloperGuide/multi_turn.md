@@ -315,9 +315,10 @@ If you modify the response in your `step` method (e.g., truncation, adding conte
 - The length of `rollout_logprobs` should equal the count of 1s in `response_loss_mask`
 - For tokens with `loss_mask=0` (e.g., user-added prompts, tool return results), no logprobs are needed
 - If `step` does not return `rollout_logprobs`, the framework will automatically extract them from `response_choice.logprobs`
+- Returning `rollout_logprobs=[]` from `step` skips extraction for that turn. If any tokens contributing to the loss lack log probabilities, the scheduler clears `rollout_logprobs` for the trajectory.
 
 **When Overriding the `run` Method**:
 
-If you completely override the `run` method, you need to manually collect and pass `rollout_logprobs`
+If you override `run`, collect and pass `rollout_logprobs` yourself. If aligned log probabilities are unavailable, return the full `messages` and set `rollout_logprobs=[]` in `RolloutOutput`. The trainer preserves the empty list to avoid assigning the last generation's log probabilities to other tokens.
 
 For implementation, please refer to [here](https://github.com/modelscope/ms-swift/blob/main/swift/rollout/multi_turn.py)
